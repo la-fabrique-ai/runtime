@@ -12,6 +12,7 @@
 // Un doute vaut le chemin long, à chaque étape : tout ce qui n'est pas prouvé ici est « QA entière ».
 import type { Comment, Run } from "../../../../shared/src/ticket/model.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE, verdictsOf } from "../../../../shared/src/ticket/verdicts.ts";
+import { settledSince } from "./resolution-notes.ts";
 import type { ChangedCommit, RereadCommit, StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
 
 export const REPLACEMENT_STARTED = "[forge qa] replacement started";
@@ -34,15 +35,21 @@ export const isProgramNote = (c: Comment): boolean => /^\[forge replay\] \S+ rep
 // Le geste de l'humain (`ticket.replace`) garde le chemin d'avant : la pile replacée, puis la QA entière.
 const isHumanAsk = (c: Comment): boolean => mine(c) && first(c).startsWith("[forge replay] ") && first(c).includes(" goes back to QA: the human asked ");
 
+// T-154 : une sous-tâche de résolution réglée depuis le dernier verdict : ce que l'agent a replacé (`replaced`), la branche de ses
+// commits par-dessus (null : aucun), et combien.
+export type Resolved = { subtask: string; replaced: string; branch: string | null; onTop: number };
+
 export type ScopedBranch = { subtask: string; branch: string; comparison: Extract<StackComparison, { kind: "known" }>; byProgram: boolean };
 export type Scope =
   | { kind: "full"; why: string }
-  | { kind: "replacement"; branches: ScopedBranch[] };
+  | { kind: "replacement"; branches: ScopedBranch[]; resolutions?: Resolved[] };
 
 export type ScopeInput = {
   comments: Comment[]; runs: Run[];
   // La pile du ticket, de bas en haut : la sous-tâche et sa branche.
   stack: { subtask: string; branch: string }[];
+  // T-154 : les sous-tâches de résolution du ticket (annulées comprises) : id, sous-tâche replacée, branche (null sans commit par-dessus).
+  resolutions?: { subtask: string; replaced: string; branch: string | null }[];
   // Ce que l'hôte dit de la branche entre la pile d'avant et la pile d'après ; une panne y est une exception (HostError).
   compare: (branch: string, before: { oldBase: string; oldTip: string; byProgram?: boolean }) => Promise<StackComparison>;
 };
@@ -88,10 +95,19 @@ export async function scopeOf(input: ScopeInput): Promise<Scope> {
   // ou si le sommet d'avant est un autre commit, rien ne prouve que « l'avant » est ce qui a été testé.
   const tested = new RegExp(`^Commit: (${SHA})\\.$`, "m").exec(comments[at]!.text)?.[1];
   if (tested === undefined) return full("the last passed QA does not name the commit it covered");
-  const top = input.stack.at(-1)!;
+  // T-154 : une sous-tâche de résolution réglée depuis le verdict n'a pas de « avant » : elle n'est pas un sommet neuf qui élargit la
+  // QA. Ses commits par-dessus sont ce que la QA bornée reçoit en plus ; la pile d'avant est celle sans elle. Une résolution plus
+  // ancienne que le verdict faisait partie de ce que la QA a testé : elle reste dans la pile comparée.
+  const fresh = settledSince(comments, at);
+  const resolved: Resolved[] = (input.resolutions ?? []).filter((r) => fresh.has(r.subtask))
+    .map((r) => ({ ...r, onTop: fresh.get(r.subtask)! }));
+  const peeled = new Set(resolved.filter((r) => r.branch !== null && !firsts.has(r.subtask)).map((r) => r.subtask));
+  const stackBefore = input.stack.filter((s) => !peeled.has(s.subtask));
+  if (stackBefore.length === 0) return full("the stack is made of resolution sub-tasks only");
+  const top = stackBefore.at(-1)!;
   if (firsts.get(top.subtask)?.oldTip !== tested) return full("the stack before the replacement is not the one the last QA covered");
   const branches: Extract<Scope, { kind: "replacement" }>["branches"] = [];
-  for (const s of input.stack) {
+  for (const s of stackBefore) {
     const before = firsts.get(s.subtask);
     if (before === undefined) continue;
     let comparison: StackComparison;
@@ -104,7 +120,7 @@ export async function scopeOf(input: ScopeInput): Promise<Scope> {
     if (comparison.kind !== "known") return full(`the host could not establish the list for ${s.branch}: ${comparison.reason.slice(0, 120)}`);
     branches.push({ subtask: s.subtask, branch: s.branch, comparison, byProgram: program });
   }
-  return branches.length === 0 ? full("no replaced branch could be compared") : { kind: "replacement", branches };
+  return branches.length === 0 ? full("no replaced branch could be compared") : { kind: "replacement", branches, resolutions: resolved };
 }
 
 const full = (why: string): Scope => ({ kind: "full", why });

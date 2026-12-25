@@ -148,6 +148,8 @@ export type TicketWhole = {
     reason: string | null; branch: string | null; pr: string | null; text: string;
     // Its title and its runs, oldest first (#240, lot 3); absent from an older host.
     title?: string | null; runs?: RunLine[];
+    // T-154: the sub-task of resolution of a replacement names the sub-task replaced; absent from the others and from an older host.
+    resolves?: string | null;
   }[];
   // `type` (T-133): the question's type, null without one; absent from an older host.
   requests: { id: string; subtask: string; text: string; type?: QuestionType | null; recommended: string | null; answer: string | null }[];
@@ -367,7 +369,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!list(v.briefs, (b): b is TicketWhole["briefs"][number] => isObj(b) && str(b.path) && strOrNull(b.hash) && typeof b.present === "boolean")) throw bad();
   if (!list(v.subtasks, (s): s is TicketWhole["subtasks"][number] => isObj(s) && str(s.id) && str(s.repository) && int(s.position) && int(s.rank) &&
     str(s.status) && str(s.kind) && strOrNull(s.fixes) && strOrNull(s.reason) && strOrNull(s.branch) && strOrNull(s.pr) && str(s.text) &&
-    (s.title === undefined || s.title === null || isTitle(s.title)) && (s.runs === undefined || list(s.runs, runLine)))) throw bad();
+    (s.title === undefined || s.title === null || isTitle(s.title)) && (s.runs === undefined || list(s.runs, runLine)) && (s.resolves === undefined || strOrNull(s.resolves)))) throw bad();
   if (!list(v.requests, (r): r is TicketWhole["requests"][number] => isObj(r) && str(r.id) && str(r.subtask) && str(r.text) &&
     typeOk(r.type) && strOrNull(r.recommended) && strOrNull(r.answer))) throw bad();
   if (!list(v.comments, (c): c is TicketWhole["comments"][number] => isObj(c) && str(c.id) && str(c.author) && str(c.kind) && str(c.at) && str(c.text) &&

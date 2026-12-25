@@ -31,6 +31,8 @@ import type {
 //                                                    -> {"ok":true,"overlaps":[{"top":…,"sharedCount":<n>,"shared":[<chemin>…]}…]}
 //   {"op":"replace","repository":…,"branch":…,"base":…}
 //                                                    -> {"ok":true,"kind":"current"|"replaced"|"needs-agent",…} (ReplaceOutcome)
+//   {"op":"split","repository":…,"branch":…,"to":…,"onTop":<n>}   (T-154 : les n derniers commits de `branch` vont sur la branche `to` de la sous-tâche de résolution)
+//                                                    -> {"ok":true,"kept":<sha>,"tip":<sha>,"already":<bool>}
 //   {"op":"compare","repository":…,"branch":…,"oldBase":<sha>,"oldTip":<sha>}   (T-118, lecture seule : ce qu'un replacement a changé de la branche, commit par commit)
 //                                                    -> {"ok":true,"comparison":{StackComparison}}
 //   {"op":"ci-setting","repository":…}   (T-142, lecture seule : le réglage `ci` du dépôt) -> {"ok":true,"setting":{"command":…,"timeoutSeconds":<n>}|null}
@@ -103,6 +105,9 @@ export interface HostApi {
   // T-42 : rejoue la branche sur sa base par le programme de l'hôte, sans exécuteur ;
   // `needs-agent` laisse la branche intacte (conflit, commit vide, branche inhabituelle).
   replace(branch: StackBranch): Promise<ReplaceOutcome>;
+  // T-154 : sépare les `onTop` derniers commits de la branche rejouée sur `to`, la branche de la sous-tâche de résolution que
+  // l'orchestrateur vient de créer (l'hôte le refuse hors du sommet de la pile) ; rejoué, sans effet de plus.
+  split(repository: string, branch: string, to: string, onTop: number): Promise<{ kept: string; tip: string }>;
   // T-118 : ce qu'un replacement a changé de la branche, établi par le programme de l'hôte sur ses miroirs (lecture
   // seule) : `oldBase` et `oldTip` sont ceux que `replace` a rendus. Une liste que l'hôte ne sait pas établir, ou un hôte
   // qui ne connaît pas le verbe (une HostError), vaut « inconnue » : la QA entière.
@@ -608,6 +613,10 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     arrived: (repository, base, top, since) => run({ op: "arrived", repository, base, top, since }, parseArrived),
     overlap: (repository, base, top, others) => run({ op: "overlap", repository, base, top, others }, parseOverlap),
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
+    split: (repository, branch, to, onTop) => run({ op: "split", repository, branch, to, onTop }, (r) => {
+      if (!exact(r, ["ok", "kept", "tip", "already"]) || !isStr(r.kept) || !isStr(r.tip) || typeof r.already !== "boolean") throw new Error("réponse split invalide");
+      return { kept: r.kept, tip: r.tip };
+    }),
     compare: (b, before) => run({ op: "compare", repository: b.repository, branch: b.branch, oldBase: before.oldBase, oldTip: before.oldTip, ...(before.byProgram === true && { byProgram: true }) }, (r) => {
       const c = parseStackComparison(r.comparison);
       if (c === null || !exact(r, ["ok", "comparison"])) throw new Error("réponse compare invalide");

@@ -767,10 +767,40 @@ A replacement mission replays the commits of its sub-task and nothing else, exce
   on, more than 100 commits of its own, a merge commit or an unusual header in the earlier branch), which it then accepts as
   before, without comparing, and says so in its journal line.
 - **Without a commit on top**, the end is the normal one: `done` with the report. The event of `done` carries `onTop`, the
-  number of commits on top the host found (absent when nothing was compared), so that the resolution sub-task (a later change)
-  has a branch only when there is one. `done --no-commit` stays closed to a replacement.
+  number of commits on top the host found (absent when nothing was compared). `done --no-commit` stays closed to a replacement.
 - The agent creates no sub-task and reaches no pile but its ticket's: the verbs of an executor are `done`, `status`, `ask`,
   `no-object` and `interim`, and the host copies one branch, the one of the mission.
+
+### The sub-task of resolution (T-154)
+
+When a replacement mission is handed in (`done`), the **orchestrator** creates a sub-task of the ticket for it. The agent never
+creates it: no verb of an executor creates a sub-task, and the one the orchestrator writes comes from the event the host
+journaled, not from anything the agent says.
+
+- **What it is.** An `implementation` sub-task, never a new kind (an older console refuses a kind that is neither `implementation`
+  nor `fix`), marked by the first line of its text, `[forge resolution] replaced <sub-task> event <n>`, under the title
+  `Resolution of the replacement of <sub-task>`. A defect text written by an agent cannot take the mark: it goes with a title forge
+  writes. It is **one per replacement**: two replacements in a row give two sub-tasks, each with its own report. It is visible
+  in `forge ticket <id>` with the others (an optional field `resolves` in the JSON form names the sub-task replaced; an older
+  console reads it as an ordinary sub-task). It is created at the top of the stack (position after every other, rank after every
+  other), and is closed the moment it is created: it is never given to a developer.
+- **What it carries.** The agent's report (what was in conflict or in cause, what was changed, what was verified), quoted as a
+  datum: the report of the developer of the replaced sub-task stays under that sub-task, and the next missions, the QA and the
+  review report read both.
+- **With commits on top** (`onTop` above 0 in the event): the host separates those commits from the replayed branch onto
+  `agent/<resolution>` (the control-only verb `split`, refused anywhere but the top of the stack, never overwriting a branch
+  that exists, harmless when asked again), and the sub-task is `done` with that branch. It is a pull request of its own at the
+  top of the stack, shipped like any other (`forge fetch`, `forge ship`, the order of the stack, the CI branch by branch, a pull
+  request text asked of the QA). The replayed branch keeps its replayed commits alone.
+- **Without commits on top**: the sub-task is `cancelled` with a `[forge no-commit]` note, like a sub-task finished without a
+  commit: no branch, no pull request, and its report still reaches the next missions, the QA and the review report.
+- **A ticket that waits for this one** starts from the top of the stack, so from the branch of the resolution when it has one: a
+  ticket already begun on the former top is moved by the usual rule (a base that changed goes to the replacement).
+- **The bounded QA stays bounded** ([below](#after-a-replacement-the-qa-is-the-size-of-what-moved-t-118)): a resolution settled
+  since the last passed QA is not a new top without a "before" that widens the QA; the QA is handed its commits on top and its
+  report as data, and writes its pull request text. A development written since the last passed QA still gives the full QA.
+- **A red CI after a replacement takes the road it already had**: the fix of the CI on the red branch (the resolution's too).
+  When the base moved under that branch since the last QA, the mission of the fix says so.
 
 ### After a replacement, the QA is the size of what moved (T-118)
 

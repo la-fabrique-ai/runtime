@@ -24,6 +24,7 @@
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.
   - `src/services/git/mirror.ts` — the bare mirrors: never git in a folder an agent writes; what a push from the human's machine may write (`receivePackArgv`).
   - `src/services/git/replay.ts` — replays a branch on its base by a program, on the team mirror only (plumbing, no working tree): never a conflict resolved, never a signature.
+  - `src/services/git/split-branch.ts` — the control-only verb `split` (T-154): moves the last N commits of a replayed branch to the branch of the sub-task of resolution the orchestrator created, only on the top of the stack, never over an existing branch.
   - `src/services/git/replay-check.ts` — at the end of a replacement mission, replays each commit of the earlier branch itself and compares trees with the agent's: only the files in conflict may differ, nothing but commits on top of the top of the stack enters (read only, no work tree). Says what it could not compare.
   - `src/services/git/stack-comparison.ts` — after a replacement, compares the stack before and after, commit by commit, on the team mirror (read only): the changed commits with their files, and the files the stack shares with what arrived on the base. Anything it cannot prove identical is changed; anything it cannot read is `unknown`.
   - `src/commands/team/receive.ts` — receives the human's machine's push into a level-2 origin mirror.

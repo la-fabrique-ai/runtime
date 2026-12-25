@@ -62,6 +62,7 @@ import { cleanPrText, eatenWordSign, prLength, PR_BODY_MAX, PR_TITLE_MAX } from 
 import { parseResearchQuestions, researchTexts, type ResearchQuestion } from "../../../shared/src/ticket/research-questions.ts";
 import { NO_COMMIT_TITLE, noCommitReasonOf } from "../../../shared/src/ticket/no-commit.ts";
 import { checkReplacement, type ReplacementCheck } from "../services/git/replay-check.ts";
+import { SPLIT_MAX_COMMITS, splitBranch } from "../services/git/split-branch.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
@@ -191,6 +192,9 @@ export type MissionRequest =
   // `check` (T-72) : la même lecture, sans rien déplacer ni refuser sur la base de la fiche ou un exécuteur : la branche
   // est-elle dans le socle (`no-object`) ? Le geste « ce ticket est fusionné » s'appuie dessus.
   | { op: "replace"; repository: string; branch: string; base: string; check?: true }
+  // T-154 : la séparation des `onTop` derniers commits d'une branche rejouée sur la branche `to` de la sous-tâche de résolution
+  // que l'orchestrateur a créée (services/git/split-branch.ts). Un verbe du contrôle seul : un exécuteur ne crée aucune branche.
+  | { op: "split"; repository: string; branch: string; to: string; onTop: number }
   // T-118 : ce qu'un replacement a changé d'une branche, commit par commit, sur les miroirs de l'hôte, sans agent
   // (services/git/stack-comparison.ts) : la pile d'avant (`oldBase`, `oldTip`, que `replace` a rendus) contre la branche
   // telle qu'elle est posée maintenant (sa pointe, et la base de sa fiche). Lecture seule ; un verbe du contrôle seul.
@@ -237,13 +241,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "ci-setting", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell"],
+  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "split", "compare", "ci-run", "ci-result", "ci-setting", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell"],
   executor: ["done", "status", "ask", "no-object", "interim"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -593,6 +597,14 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       checkBase(base, branch.slice("agent/".length), "replace");
       if (json.check !== undefined && json.check !== true) throw new ForgeError("replace: check must be true when present");
       return json.check === true ? { op: "replace", repository, branch, base, check: true } : { op: "replace", repository, branch, base };
+    }
+    case "split": {
+      const { repository, branch, to, onTop } = json;
+      if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError("split: repository must be a repository name");
+      const agent = (b: unknown): b is string => typeof b === "string" && b.startsWith("agent/") && isSubtaskId(b.slice("agent/".length));
+      if (!agent(branch) || !agent(to) || branch === to) throw new ForgeError("split: branch and to must be two different agent/<sub-task>");
+      if (typeof onTop !== "number" || !Number.isInteger(onTop) || onTop < 1 || onTop > SPLIT_MAX_COMMITS) throw new ForgeError(`split: onTop must be a whole number from 1 to ${SPLIT_MAX_COMMITS}`);
+      return { op: "split", repository, branch, to, onTop };
     }
     case "compare": {
       const { repository, branch, oldBase, oldTip } = json;
@@ -1360,6 +1372,30 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
           : out;
       });
       return { reply: () => ({ ok: true, ...r }) };
+    }
+    case "split": {
+      if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
+      // Sous la même section que `done` et `replace` : la branche ne change pas sous un exécuteur qui la tient.
+      const out = await exclusive(async () => {
+        const instances = await listInstancesOrFail(bounded(d.ctx), { timeoutMs: INCUS_MS });
+        for (const m of executors(p)) {
+          const held = readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]);
+          if (held === "unreadable") throw new ForgeError(`split ${req.branch}: ${m.name} has an unreadable mission key: release it first`);
+          if (held !== null && held.repository === req.repository && (held.branch === req.branch || held.branch === req.to)) {
+            throw new ForgeError(`split ${req.branch}: ${m.name} holds ${held.subtask}, on one of the two branches`);
+          }
+        }
+        const record = branchRecord(req.repository, req.branch);
+        if (record === null) throw new ForgeError(`split ${req.branch}: the host has no record of this branch`);
+        // Le sommet : aucune autre branche publiée du ticket n'est posée sur celle-ci (la branche à créer n'en compte pas).
+        let above: string | null = null;
+        for (const r of readBranchRecords()) {
+          if (r.repository !== req.repository || r.ticket !== record.ticket || r.base !== req.branch || r.branch === req.branch || r.branch === req.to) continue;
+          if ((await mirrorTip(d.ctx, repoTeamMirror(req.repository), `refs/heads/${r.branch}`)) !== null) { above = r.branch; break; }
+        }
+        return splitBranch(d.ctx, { repository: req.repository, branch: req.branch, record, to: req.to, onTop: req.onTop, above });
+      });
+      return { reply: () => ({ ok: true, kept: out.kept, tip: out.tip, already: out.already }), note: `${req.repository} ${req.branch} -> ${req.to}` };
     }
     case "compare": {
       if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);

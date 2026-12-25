@@ -138,13 +138,13 @@ export class FakeHost implements HostApi {
       report, mission: m.kind, qa: null, noCommit: true,
     });
   }
-  finish(name: string, o: { report?: string } = {}): void {
+  finish(name: string, o: { report?: string; onTop?: number } = {}): void {
     const e = this.executors.find((x) => x.name === name)!;
     const m = e.mission!;
     e.session = "done";
     this.events_.push({
       id: this.events_.length + 1, kind: "done", executor: name, ticket: m.ticket, subtask: m.subtask, branch: m.branch,
-      report: o.report ?? null, mission: m.kind, qa: null,
+      report: o.report ?? null, mission: m.kind, qa: null, ...(o.onTop === undefined ? {} : { onTop: o.onTop }),
     });
   }
   // L'agent de QA rend son compte rendu.
@@ -239,6 +239,18 @@ export class FakeHost implements HostApi {
     const out = this.replies.get(b.branch) ?? { kind: "needs-agent", reason: "conflict", detail: "abc123def456 conflicts with 0123456789ab" };
     if (out.kind === "replaced") this.replacedBranches.push(b.branch);
     return out;
+  }
+  // T-154 : la séparation d'un commit par-dessus ; `splits` garde les demandes, `failSplit` un refus de l'hôte.
+  splits: { repository: string; branch: string; to: string; onTop: number }[] = [];
+  failSplit: HostError | null = null;
+  async split(repository: string, branch: string, to: string, onTop: number): Promise<{ kept: string; tip: string }> {
+    this.calls.push(`split ${branch} ${to}`);
+    if (this.failSplit) throw this.failSplit;
+    // Comme l'hôte : un exécuteur qui tient encore la sous-tâche d'une des deux branches refuse la séparation.
+    const held = this.executors.find((e) => e.mission !== undefined && e.mission !== null && (`agent/${e.mission.subtask}` === branch || `agent/${e.mission.subtask}` === to));
+    if (held !== undefined) throw new HostError(`${held.name} holds ${held.mission!.subtask}, on one of the two branches`);
+    this.splits.push({ repository, branch, to, onTop });
+    return { kept: "a".repeat(40), tip: "b".repeat(40) };
   }
   // T-118 : ce que l'hôte dit d'un replacement (par défaut, une liste inconnue : la QA entière), par branche.
   comparisons = new Map<string, StackComparison>();

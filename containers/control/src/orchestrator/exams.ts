@@ -66,11 +66,13 @@ import {
   KO_LIMIT,
   koStreak,
   VERDICT_AUTHOR,
+  VERDICT_LINE,
   verdictsOf,
 } from "../../../../shared/src/ticket/verdicts.ts";
+import { resolutionOf, resolutionsOf } from "../../../../shared/src/ticket/resolution.ts";
 import { noCommitsOf } from "../../../../shared/src/ticket/no-commit.ts";
 import { acceptancesOf, awaitsDossier, defectsOfVerdict, stoppedOf } from "../../../../shared/src/ticket/accept.ts";
-import { lastVerdict, VERDICT_LINE } from "../../../../shared/src/ticket/verdicts.ts";
+import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
 import {
   noObjectsOf,
   toShip,
@@ -358,9 +360,12 @@ export async function launchQa(
   try {
     const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
     // Le dernier compte rendu de chaque sous-tâche de la pile, correctifs compris (T-141).
+    // T-154 : celui de chaque sous-tâche de résolution aussi, annulée comprise (un replacement sans commit par-dessus), après les autres.
+    const allSubtasks = await tickets.listSubtasks({ ticket: q.ticket.id });
+    const resolutions = resolutionsOf(allSubtasks);
     const files = missionFiles(
       await tickets.readMission({ ticket: q.ticket.id }),
-      reportsFile(q.ticket.id, comments, await tickets.listSubtasks({ ticket: q.ticket.id }), [...q.subtasks, ...q.fixes].map((x) => x.id)),
+      reportsFile(q.ticket.id, comments, allSubtasks, [...q.subtasks, ...q.fixes, ...resolutions].map((x) => x.id)),
     );
     const briefs = briefsOf(store, q.ticket.id);
     // Les questions du Pilote sont dans le fichier `answers` : seules celles des développeurs ici.
@@ -381,6 +386,7 @@ export async function launchQa(
     const scope = accepted !== undefined ? { kind: "full" as const, why: "" } : await scopeOf({
       comments, runs: await tickets.listRuns({ ticket: q.ticket.id }),
       stack: q.stack.map((b, i) => ({ subtask: q.subtasks[i]!.id, branch: b.branch })),
+      resolutions: resolutions.map((r) => ({ subtask: r.id, replaced: resolutionOf(r)!.replaced, branch: r.status === "cancelled" ? null : `agent/${r.id}` })),
       compare: (branch, before) => host.compare(q.stack.find((b) => b.branch === branch)!, before),
     });
     // T-148 : après un correctif, la portée est le delta que l'hôte établit contre la pile que la QA d'avant a testée ; au doute, entière.
@@ -416,8 +422,9 @@ export async function launchQa(
       const changed = new Set(changedSubtasks(scope));
       const started = replacementOpen(comments) ? null : replacementStartedText(q.ticket.id, scope);
       if (started !== null) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: started });
-      const lines = ships.filter((id) => changed.has(id));
-      mission = { ...heldOf(q), instruction: replacementQaInstruction(q, { handed: handed(scope), files, briefs, finding, ships: lines, ci }), files, briefs, ships: lines };
+      // T-154 : la pull request d'une sous-tâche de résolution qui porte des commits est neuve : son texte est à écrire.
+      const lines = ships.filter((id) => changed.has(id) || (scope.resolutions ?? []).some((r) => r.subtask === id && r.branch !== null));
+      mission = { ...heldOf(q), instruction: replacementQaInstruction(q, { handed: handed(scope), files, briefs, finding, ships: lines, ci, resolutions: scope.resolutions ?? [] }), files, briefs, ships: lines };
     } else {
       // Une QA de replacement partie plus tôt dont la liste ne peut plus s'établir : sa note ne doit pas faire lire à la QA entière un verdict qu'elle n'écrit pas.
       if (replacementOpen(comments)) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: fullQaText(0, `The QA of the replacement cannot be told any more: ${scope.why}; the full QA runs.`, "") });

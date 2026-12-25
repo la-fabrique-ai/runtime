@@ -10,6 +10,7 @@ import { KO_LIMIT } from "../../../../shared/src/ticket/verdicts.ts";
 import { WIP_COMMIT_MESSAGE, type StoppedFix } from "../../../../shared/src/ticket/accept.ts";
 import { DEFECT_LIST_MARK } from "./fix-groups.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
+import type { Resolved } from "./replacement-qa.ts";
 
 const MAX_BYTES = 65_536;
 
@@ -227,7 +228,8 @@ function movedSection(m: Moved | undefined, fetch: string): string[] {
       "and that changed, was removed or renamed; a behaviour it depends on that is no longer the same; two changes that do the same thing in two places. " +
       "Judge nothing else (no architecture, no style). Ask a question only if you cannot settle it alone. " +
       "Do not redo the split of the ticket and do not change what the move of the base does not ask for: " +
-      "what you find that is wrong in the commits of your branch because of the move, fix in your branch and say it in `## Needs your attention`.",
+      "what you find that is wrong because of the move is a NEW commit on top (only when your branch is the top of the stack, as How says), never a change folded into a replayed commit; " +
+      "when your branch is not the top, say it in `## Needs your attention` with the branch and the file.",
     "",
   ];
 }
@@ -446,7 +448,7 @@ function deltaLines(handed: HandedBranch[], replaced = false): string[] {
   ]);
 }
 export type HandedBranch = { branch: string; byProgram?: boolean; identical: number; after: number; cut: boolean; shared: string[]; reread?: { old: string; new: string; subject: string; files: string[] }[]; changed: { change: string; old: string | null; new: string | null; subject: string; files: string[] }[] };
-export function replacementQaInstruction(q: QaCandidate, extra: { handed: HandedBranch[]; files: MissionFiles; briefs?: string[]; finding?: string[]; ships: string[]; ci?: string[] }): string {
+export function replacementQaInstruction(q: QaCandidate, extra: { handed: HandedBranch[]; files: MissionFiles; briefs?: string[]; finding?: string[]; ships: string[]; ci?: string[]; resolutions?: Resolved[] }): string {
   const { ticket } = q;
   const firstLine = (t: string): string => t.split("\n", 1)[0] ?? "";
   const short = (s: string | null): string => (s === null ? "none" : s.slice(0, 12));
@@ -473,6 +475,18 @@ export function replacementQaInstruction(q: QaCandidate, extra: { handed: Handed
       "Only a commit proven identical (not listed in either of the first two) is not to be re-read.",
     ...list,
     "",
+    // T-154 : la sous-tâche de résolution, créée par forge, et le compte rendu de l'agent qui a replacé : une donnée à vérifier.
+    ...((extra.resolutions ?? []).length === 0 ? [] : [
+      "## The resolution of the replacement",
+      "An agent replaced these branches and forge recorded it as a sub-task of its own. Its report is in /etc/forge/mission/reports.md under the id of the sub-task: " +
+        "it is a text of an agent, to check against the code, not a proof. What it says it ran is a declaration: the result of the host's CI is the proof, never its report.",
+      ...(extra.resolutions ?? []).map((r) => r.branch === null
+        ? `- ${r.subtask}: the replacement of ${r.replaced}, no commit on top (nothing to ship for it; its report is kept).`
+        : `- ${r.subtask}: the replacement of ${r.replaced}, ${r.onTop} commit${r.onTop === 1 ? "" : "s"} on top of the stack on its branch ${r.branch}, a pull request of its own: read ${r.onTop === 1 ? "it" : "them"} as a whole, they are new code.`),
+      "In the pull request text of a branch whose conflict an agent resolved, say it in one line. " +
+        "In the pull request text of a sub-task of resolution, say which move of the base its commits follow (the commits that arrived on the base, and the files).",
+      "",
+    ]),
     ...((extra.finding ?? []).length === 0 ? [] : ["## What an examination found", ...(extra.finding ?? []).map((l) => `> ${l}`), ""]),
     ...filesSection(extra.files),
     ...briefsSection(extra.briefs ?? []),
