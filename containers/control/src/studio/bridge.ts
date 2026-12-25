@@ -180,7 +180,8 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
               branch = resolved.base;
             }
             const id = db.importStudioTicket({ origin, id: summary.id, key, backlog }, {
-              title, description: description ?? "", priority: (priority === 0 ? 0 : 5 - priority) as Ticket["priority"],
+              title, description: description ?? "", // La même échelle des deux côtés (0 aucune, 1 urgente … 4 basse) : aucune conversion.
+              priority: priority as Ticket["priority"],
               repositories: [{ name: repository, base: branch }],
             });
             keepPlanning(db, origin, id, summary);

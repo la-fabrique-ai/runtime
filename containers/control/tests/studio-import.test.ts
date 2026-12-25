@@ -70,7 +70,7 @@ test("two passes of a paginated local Studio import eligible tasks once and repo
   for (const g of good) {
     const found = tickets.find(x => x.title === g.title)!;
     assert.deepEqual([found.status, found.description, found.priority, found.repositories],
-      ["todo", g.description, g.priority === 0 ? 0 : 5 - g.priority, [{ name: "demo", base: "trunk" }]]);
+      ["todo", g.description, g.priority, [{ name: "demo", base: "trunk" }]]);
     assert.equal(requests.filter(path => path.endsWith("/" + g.key)).length, 1);
   }
 });

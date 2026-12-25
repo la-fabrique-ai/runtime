@@ -76,7 +76,7 @@ test("a local ticket of the bridge's repository becomes a task of the epic, once
   assert.match(posts[0].key ?? "", /^runtime-[0-9a-f-]{36}$/);
   assert.deepEqual(posts[0].body, {
     backlogKey: "PLAN", type: "tache", parentKey: "PLAN-2", title: "Écran de présence", description: "Le détail",
-    priority: 4, statusId: statuses[1].id,
+    priority: 1, statusId: statuses[1].id,
   });
   const ticket = readFileSync(join(dir, id, "ticket.md"), "utf8");
   assert.match(ticket, new RegExp(`studio-id: ${created.id}\\n`));
