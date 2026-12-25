@@ -233,7 +233,7 @@ test("the list says what a prepared ticket waits for: question, spec-request, sp
   const { d, tickets } = await setup();
   await human(d, { op: "prepare", id: "T-1" });
   const fresh = await lineOf(d);
-  assert.deepEqual([fresh.awaits, fresh.preparing, fresh.pilot], [null, "interview", { state: "working", on: "questions", since: (await tickets.getPreparation({ ticket: "T-1" }))!.at }]);
+  assert.deepEqual([fresh.awaits, fresh.preparing, fresh.pilot], [null, "interview", { state: "waiting", on: "questions", since: (await tickets.getPreparation({ ticket: "T-1" }))!.at, queued: true, rank: 1 }]);
   await pilot(d, { op: "ask", id: "T-1", questions: QUESTIONS });
   const asked = await lineOf(d);
   const q1 = (await tickets.listRequests({ ticket: "T-1" }))[0]!;

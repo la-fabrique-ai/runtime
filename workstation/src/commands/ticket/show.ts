@@ -6,7 +6,7 @@ import { KO_LIMIT } from "../../../../shared/src/ticket/verdicts.ts";
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, readTickets, stageNote, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
+import { dependsNote, guarded, pendingNote, pilotNote, readRevision, readTicketWhole, readTickets, stageNote, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { priorityWord } from "../../../../shared/src/ticket/priority-words.ts";
 import { effectiveNote, shownEffective, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
@@ -143,7 +143,7 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   if (prep !== null) {
     // A ticket prepared on a screen (lot 4): its phase, who owes the next step, its questions and versions.
     ctx.out("");
-    const who = prep.pilot.state === "working" ? `the Pilot works on the ${prep.pilot.on ?? "ticket"}` : "waits for you";
+    const who = pilotNote(prep) ?? (prep.pilot.state === "working" ? `the Pilot works on the ${prep.pilot.on ?? "ticket"}` : "waits for you");
     ctx.out(`Preparation: ${p(prep.phase)} (${prep.phase === "launched" ? "launched" : who})`);
     for (const q of prep.questions) {
       ctx.out(`  question ${p(q.id)}${q.type ? ` [${q.type}]` : ""} (revision ${q.revision}): ${p(q.text.split("\n", 1)[0] ?? "")}`);

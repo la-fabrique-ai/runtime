@@ -135,7 +135,7 @@ From your machine, with no session on the host:
 
 ```bash
 forge                          # the loop: what waits for you, then every ticket, briefs and the Pilot
-forge tickets                  # the tickets under way, and what waits for you
+forge tickets                  # the tickets under way, and what waits for you (a ticket that waits for the Pilot says its rank)
 forge ticket T-3               # one ticket whole: its briefs, sub-tasks, open requests, comments
 forge ticket T-3 --spec        # one of its mission files (--answers, --split); a spec under review: its last version
 forge briefs show shop         # a brief set's files; shop/<path> prints a text file

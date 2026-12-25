@@ -1218,7 +1218,7 @@ export function blockersOf(t: { host?: string; phase?: string; retained?: boolea
   });
 }
 
-export function situationOf(t: { host?: string; waits?: string; waitingSince?: string; working?: readonly Working[]; problems?: readonly { text: string }[]; phase?: string; pilot?: { state: string; since: string }; retained?: boolean; dependsOn?: readonly { key: string; satisfied: boolean }[] }, issues?: readonly { key: string; host?: string; title: string }[]): Situation {
+export function situationOf(t: { host?: string; waits?: string; waitingSince?: string; working?: readonly Working[]; problems?: readonly { text: string }[]; phase?: string; pilot?: { state: string; since: string; queued?: true; rank?: number }; retained?: boolean; dependsOn?: readonly { key: string; satisfied: boolean }[] }, issues?: readonly { key: string; host?: string; title: string }[]): Situation {
   if (t.waits === "paused") return { tone: "human", text: "En pause", ...(t.waitingSince ? { since: t.waitingSince } : {}) };
   if (t.waits) return { tone: "human", text: `À toi · ${ASKED[t.waits] ?? t.waits}`, ...(t.waitingSince ? { since: t.waitingSince } : {}) };
   if (t.problems?.length) return { tone: "problem", text: "Problème signalé" };
@@ -1228,6 +1228,7 @@ export function situationOf(t: { host?: string; waits?: string; waitingSince?: s
     const more = (t.working?.length ?? 0) > 1 ? ` +${t.working!.length - 1}` : "";
     return { tone: "working", text: `${work.executor ? agentName(work.executor) : "Un exécuteur"} ${verb} ${work.subtask}${more}` };
   }
+  if (t.pilot?.queued && t.pilot.rank !== undefined) return { tone: "queued", text: `Attend le Pilote · rang ${t.pilot.rank}`, since: t.pilot.since };
   if (t.pilot) return { tone: "working", text: t.pilot.state === "working" ? "Le Pilote prépare" : "Le Pilote attend", since: t.pilot.since };
   const blockedBy = blockersOf(t, issues);
   if (blockedBy.length) return { tone: "queued", blockedBy, text: `Bloqué par ${blockedBy.map((one) => one.title ? `${one.key} · ${one.title.length > 40 ? `${one.title.slice(0, 39)}…` : one.title}` : one.key).join(", ")}` };

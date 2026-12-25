@@ -10,6 +10,10 @@ The Pilot's channel has **no verb that creates the stack, approves a version, la
 
 A ticket that was in `spec` without a preparation when the update came (opened by the Pilot before T-133, its files written by hand) gets a preparation in `interview` at its next `open`; the mission files it already holds stay as they are, and the preparation starts over from the questions.
 
+## The Pilot's queue
+
+When several tickets wait for a deposit of the Pilot (questions, the spec, the split, or a new version after a change you asked), they form a queue that is **calculated from the tickets at each reading**: nothing is kept for it. The order is the ticket's priority first, then the oldest wait, then its number, never what the Pilot says. Each ticket in the queue reads "waits for the Pilot, rank n" (`forge tickets`, `forge ticket <id>`, `forge-team tickets`, the console); rank 1 is the next. Only a deposit (`ask`, `end-interview`, `propose-spec`, `ack`, `propose-split`, or a new version for a change) takes a ticket out of it: a Pilot that reads a ticket with `forge-team inbox` and stops without a deposit leaves it in the queue, and is no longer shown as "working" for it without limit. A ticket you paused, and a ticket waiting for your answer, are not in the queue. See [the Pilot's queue](reading.md#the-pilots-queue) for the fields.
+
 ## The three gestures
 
 Three gestures of yours, distinct, each at a version it names:

@@ -222,7 +222,7 @@ order of a development, then the project's settings:
 
 Under them, **Projets** lists the chosen forge. Click the project to see its
 tickets: what is under way, then what is to do, with what waits for you first
-in each group. The tickets forge lists as missions (in preparation, handed to
+in each group. A ticket that waits for a deposit of the Pilot says "Attend le Pilote · rang n" (its place in [the Pilot's queue](reading.md#the-pilots-queue)). The tickets forge lists as missions (in preparation, handed to
 the Pilot or launched, and not finished) are also listed under the project in
 the menu, each with who has it in hand and, when forge dates it, since when;
 click one to open it. Any other ticket, opened from the project's page or from
