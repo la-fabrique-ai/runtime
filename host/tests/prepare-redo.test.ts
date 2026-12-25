@@ -34,7 +34,7 @@ const deleted = (ctx: { calls: string[][] }, name: string) => calls(ctx).some((c
 
 // Un projet déjà créé : les deux exécuteurs sont là, préparés (OLD) ou non.
 function existing(config: Record<string, string>, perExecutor: Record<string, Record<string, string>> = {}): FakeIncus {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-orchestrator", { status: "Running", config: { "user.forge.role": "orchestrator", "limits.memory": "1GiB" } });
   for (const n of [E1, E2]) fake.addInstance("agent-forge", n, { status: "Running", config: { "user.forge.role": "executor", ...config, ...perExecutor[n] } });
@@ -133,7 +133,7 @@ function vmProject(extra: Record<string, unknown>): FakeIncus {
     limits: { memory: "1GiB" },
     project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1, kind: "vm", packages: ["g++"], ...extra } },
   }));
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.drivers = "lxc | qemu";
   fake.addProfile("agent-forge", "agent-forge-vm");
   fake.addImage("agent-forge", "agent-base-vm", { "user.forge.commit": "aaaa1111" });

@@ -188,7 +188,7 @@ test("the executor's instructions say it was prepared by the project's script, a
 
 // Raison 3 : l'attribution d'une mission par la main de l'humain refuse un exécuteur hors service ou à refaire, et n'écrit aucune mission.
 test("assign refuses an out-of-service or to-redo executor and writes no mission", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   const fp = "e".repeat(64);
   for (const [n, state] of [[E1, "failed"], [E2, "redo"]] as const) {

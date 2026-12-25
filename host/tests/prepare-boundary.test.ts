@@ -69,7 +69,7 @@ function tarOf(files: Record<string, string | Buffer>): Buffer {
 const lastJson = (ctx: { out_lines: string[] }) => JSON.parse(ctx.out_lines.at(-1)!) as { fingerprint: string | null; previous: string | null; files: number; executors: { executor: string; effect: string }[] };
 
 test("prepare-push replaces the folder and says what became of each executor; a folder over the bounds is refused whole", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
   const ctx = fakeContext({ incus: fake, rules: [...RULES, { match: "-- test -d /workspace/", code: 1 }, { match: "remote get-url team", code: 2 }, scriptRule(() => ({}))] });
