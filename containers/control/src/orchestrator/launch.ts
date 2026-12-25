@@ -16,6 +16,7 @@ import type {
   HostApi,
 } from "./host-client.ts";
 import {
+  type Arrived,
   type ExecutorStatus,
   type HeldMission,
   type MissionSpec,
@@ -41,6 +42,7 @@ import type {
 import {
   devInstruction,
   missionFiles,
+  type Moved,
   rebaseInstruction,
 } from "./instruction.ts";
 import {
@@ -55,8 +57,10 @@ import {
 } from "./reports-file.ts";
 import {
   briefsOf,
-  noteResult,
 } from "./exams.ts";
+import {
+  rereadOf,
+} from "./reread.ts";
 import {
   cancelledOrTargetCancelled,
   codeOf,
@@ -99,8 +103,7 @@ export async function recover(
   if (unreadable.has(held.ticket)) return false;
   const entry = picture.find((p) => p.ticket.id === held.ticket);
   if (held.kind === "recheck") {
-    // Un examen perdu n'a rendu aucun verdict : « à replacer » (T-56).
-    await noteResult(tickets, held.ticket, ex.name, "none", "");
+    // Une mission `recheck` d'avant T-154 : plus de verdict, libérée ; le ticket repart par la mission unique (`releaseRechecks`).
     await releaseRun(tickets, host, report, ex.name, held.ticket);
     ex.mission = null;
     return false;
@@ -240,7 +243,20 @@ export async function launch(
         say(report, "host-error", `${c.ticket.id}: ${s.id}: stack: ${e.message}`);
         return false;
       }
-      instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs, files, await ciSettingOf(host, s.repository));
+      // Ce qui a bougé sous la branche, pour la mission : la base qui a touché des fichiers de la pile (la note de l'orchestrateur le
+      // dit), ou un conflit de lignes. Les fichiers viennent de l'hôte, en lecture seule ; une panne de l'hôte les laisse de côté.
+      const reread = rereadOf(comments, s.id);
+      const since = reread?.since ?? builtOn;
+      let arrived: Arrived | null = null;
+      if (since !== null) {
+        try {
+          arrived = await host.arrived(s.repository, reread?.base ?? c.base, c.branch, since);
+        } catch (e) {
+          if (!(e instanceof HostError)) throw e;
+        }
+      }
+      const moved: Moved = { case: reread === null ? "conflict" : "files", since: arrived?.advanced ? since : null, tip: arrived?.advanced ? arrived.tip : null, commits: arrived?.advanced ? arrived.commits : null, shared: arrived?.advanced ? arrived.shared : [], sharedCount: arrived?.advanced ? arrived.sharedCount : 0 };
+      instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs, files, await ciSettingOf(host, s.repository), moved);
     } else {
       // Le compte rendu d'étape d'une mission que forge a arrêtée (T-132) : la branche porte déjà son travail.
       const stop = interimStopOf(comments, s.id);

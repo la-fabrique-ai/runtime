@@ -34,8 +34,9 @@ test("la mission de développement, de correctif et de replacement nomme la comm
   for (const without of [
     devInstruction(candidate, false, { answered: [], files }),
     devInstruction(candidate, false, { answered: [], files, ci: null }),
-    rebaseInstruction(candidate, null, false, [], [], files, null),
   ]) assert.ok(!without.includes("CI command"));
+  // A replacement mission says so when no command is declared: it is asked to report that, branch by branch (T-154).
+  assert.ok(rebaseInstruction(candidate, null, false, [], [], files, null).includes("declares no command"));
   assert.deepEqual(ciCommandSection(null), []);
 });
 

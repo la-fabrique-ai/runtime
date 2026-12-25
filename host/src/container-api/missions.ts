@@ -329,6 +329,8 @@ function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   // Un secret n'a rien à faire dans un nom de branche ni dans une consigne.
   if (HELD_FIELDS.some((k) => hasSecret(m[k], secrets))) throw new ForgeError("assign: the mission holds a secret forge handed out: remove it");
   if (!(KINDS as readonly string[]).includes(m.kind)) throw new ForgeError('assign: mission.kind must be "dev", "rebase", "qa", "recheck" or "consolidate"');
+  // T-154 : la mission `recheck` n'existe plus. Le genre reste lu (la clé d'une mission d'avant, ses évènements), jamais écrit.
+  if (m.kind === "recheck") throw new ForgeError('assign: mission.kind "recheck" is retired: a base that touched files of the stack goes to a "rebase" mission');
   if (m.kind === "consolidate") return parseConsolidate(v, m, secrets);
   if (v.consolidation !== undefined) throw new ForgeError("assign: mission.consolidation goes with a consolidate mission only");
   if (!isTicketId(m.ticket)) throw new ForgeError("assign: mission.ticket is not a ticket id");

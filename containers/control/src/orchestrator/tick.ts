@@ -28,12 +28,9 @@ import { replayPending } from "./advance.ts";
 import { ciGate, ciHeldExecutors, type CiBusy } from "./ci-check.ts";
 import { fromDeveloper, isLegacyChecksRequest } from "../../../../shared/src/ticket/waiting.ts";
 import {
-  type DueExam,
   heldOf,
   launchQa,
-  launchRecheck,
-  onRecheckDone,
-  settleRechecks,
+  releaseRechecks,
   watchStacks,
 } from "./exams.ts";
 import {
@@ -73,13 +70,11 @@ import {
   alignShipped,
   closeMergedTickets,
   replaceFrom,
+  sendReread,
   settleLostReplays,
 } from "./stacks.ts";
 export {
-  RECHECK_MAX_MS,
-} from "./exams.ts";
-export type {
-  DueExam,
+  UNREACHED_MAX_MS,
 } from "./exams.ts";
 export {
   convertAllPending,
@@ -754,7 +749,6 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         else if (ev.kind === "ask") await onAsk(tickets, host, ev, report);
         else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report, refusals, why);
         else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report, refusals, why, d.notebook);
-        else if (ev.mission === "recheck") await onRecheckDone(tickets, host, ev, report);
         else await onDone(tickets, host, ev, report, refusals, why);
       } catch (e) {
         if (!local(e)) throw e;
@@ -948,7 +942,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   for (const ex of executors) {
     const m = ex.mission;
     if (!m || parkedIds.has(m.ticket)) continue;
-    // Un examen n'est libéré que par `settleRechecks`, plus bas (son ticket n'est pas dans la photographie).
+    // Une mission `recheck` d'avant T-154 n'est libérée que par `releaseRechecks`, plus bas (son ticket n'est pas dans la photographie).
     if (m.kind === "recheck") continue;
     if (m.kind === "qa") {
       // Une QA tient la sous-tâche du haut, finie : elle n'est libérée que
@@ -1094,9 +1088,6 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (offerAgain && n < REFUSALS_PER_EXECUTOR) free.push(to);
   };
   const touched = new Set<string>();
-  // Les examens (T-56, cas 2) : ceux qui tournent, et ceux que `watchStacks` trouve dus ce tour-ci.
-  const examHeld = new Set(executors.flatMap((e) => (e.mission?.kind === "recheck" ? [e.mission.ticket] : [])));
-  const exams: DueExam[] = [];
   // Après la QA (décision 48) : un ticket en `human-review` ou en `pr-review`
   // dont la pile entre en conflit avec sa base repart en développement, par la
   // même cascade, et repassera par la QA. Une base qui a seulement bougé ne
@@ -1104,8 +1095,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Avant lui (T-74.3) : une pile livrée dont les commits ont été re-signés reprend d'abord les commits signés ;
   // le contrôle d'ancienneté lit alors des branches alignées, et ne replace pas ce qui n'a qu'un autre identifiant.
   await alignShipped(tickets, host, report);
-  await settleRechecks(tickets, host, executors, report, now(), held);
-  await watchStacks(tickets, host, report, touched, held, settled, examHeld, exams, now());
+  await releaseRechecks(tickets, host, executors, report, held);
+  await watchStacks(tickets, host, report, touched, held, settled, now());
   await closeMergedTickets(tickets, host, report, d.mergeChecked ?? new Map<string, number>(), now());
 
   // Un ticket que retenait une demande `[forge checks]` (#380, retirée par T-115) : la demande ne
@@ -1189,7 +1180,6 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Le travail d'un ticket que `keep` retient, dans l'ordre des rangs. Un ticket marqué « faire passer maintenant » (T-134)
   // est servi avant tous les autres, le premier marqué d'abord, chacun avec ses replacements, sa QA, ses examens et ses
   // sous-tâches dans leur ordre ; ce qui reste est servi par rang.
-  const examKey = (id: string) => `${id}.recheck`;
   const qaHeldNow = () => new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
   const dispatchFor = async (keep: (ticket: string) => boolean): Promise<void> => {
     // Rang 1 : les replacements confiés à un agent, avant tout le reste.
@@ -1227,6 +1217,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         // sur la branche qui en a un. Tout replacé : la QA part dans ce tour.
         if ((await replaceFrom(tickets, host, q, stale, report, held, settled)) !== "all") continue;
       }
+      // T-154 : une base qui a touché des fichiers de la pile a renvoyé le ticket en QA ; la pile est replacée, un agent la relit d'abord.
+      if (await sendReread(tickets, q, report)) {
+        touched.add(q.ticket.id);
+        continue;
+      }
       // La commande de CI du dépôt, sans agent, sur la base puis sur chaque branche (T-127.3) : la QA ne part que si elle est tenue.
       const gate = await ciGate({ tickets, host, q, states, free, busy: ciBusy, report, now: t });
       if (gate !== "go") {
@@ -1249,24 +1244,6 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       }
     }
 
-    // Les examens dus (T-56) : au rang des QA, après elles, avant le développement neuf ; un seul par ticket.
-    for (const e of queueOrder(exams.filter((x) => keep(x.q.ticket.id)).map((x) => ({ ...x, ticket: x.q.ticket })), () => RANK.qa, order)) {
-      const id = e.q.ticket.id;
-      if (examHeld.has(id) || refusals.has(examKey(id))) continue;
-      for (;;) {
-        const to = free.shift();
-        if (to === undefined) break;
-        if (await launchRecheck(tickets, host, to, e, report, failed)) {
-          executors.find((x) => x.name === to)!.mission = heldOf(e.q, "recheck");
-          examHeld.add(id);
-          break;
-        }
-        if (failed.prepared.has(to)) continue;
-        refused(examKey(id), to, !failed.has(unansweredBy(to)));
-        break;
-      }
-    }
-
     // Rangs 3 et 4 : les tickets commencés, puis les développements neufs.
     await dispatchDev(found.candidates.filter((c) => keep(c.ticket.id)));
   };
@@ -1280,7 +1257,6 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     const launched = new Set(report.assigned.map((a) => a.subtask));
     const waiting =
       qa.candidates.some((q) => !qaHeldNow().has(q.ticket.id) && !startedQa.has(q.ticket.id)) ||
-      exams.some((e) => !examHeld.has(e.q.ticket.id)) ||
       found.candidates.some((c) => !launched.has(c.subtask.id));
     if (startOf({ pending: pendingIds(), state: d.consolidation.read(), othersWaiting: waiting, now: t }) === "auto") await consolidate();
   }
@@ -1315,7 +1291,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // encore candidate. Assignée à la main, annulée, ou son ticket ailleurs :
   // son attente est oubliée.
   const stillQa = new Set(qa.candidates.map((q) => `${q.ticket.id} qa`));
-  const stillDev = new Set([...found.candidates.map((c) => c.subtask.id), ...exams.map((e) => examKey(e.q.ticket.id))]);
+  const stillDev = new Set(found.candidates.map((c) => c.subtask.id));
   // Encore à faire, même si une question retient son ticket : la sous-tâche ni finie ni annulée, la QA d'un ticket en `qa`.
   const stillOpen = (id: string): boolean =>
     picture.some((p) => (id === `${p.ticket.id} qa` ? p.ticket.status === "qa" : p.subtasks.some((x) => x.id === id && (x.status === "ready" || x.status === "in-dev"))));
