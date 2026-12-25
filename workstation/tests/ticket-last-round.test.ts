@@ -44,6 +44,12 @@ test("the last round comes first, the earlier ones apart, and an agent's control
   assert.match(out, /T-3\.2/);
 });
 
+test("a held ticket prints the last round before its stored review report and the other lines", async () => {
+  const out = await show({ lastRound: round, heldCause: "three-refusals", reviewReport: { id: "r1", at: "2026-01-01", text: "REPORT-BODY" } });
+  assert.ok(out.indexOf("an old label") < out.indexOf("REPORT-BODY"));
+  assert.ok(out.indexOf("an old label") < out.indexOf("held after"));
+});
+
 test("an older host gives no field and null shows nothing: the ticket reads as before", async () => {
   for (const extra of [{}, { lastRound: null }]) assert.doesNotMatch(await show(extra), /old label/);
 });

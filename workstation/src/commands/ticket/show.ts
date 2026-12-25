@@ -70,6 +70,11 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   ctx.out(`${t.id} [${t.status}] priority ${priorityWord(t.priority)}${effective === undefined ? "" : ` (${effectiveNote(effective)})`} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
   const where = stageNote(reply);
   if (where !== null) ctx.out(where);
+  // T-173: at the head, before the report and the other lines: a held ticket says what the last QA round reproaches; the earlier rounds come apart, with the one fate the program knows.
+  if (reply.lastRound != null) {
+    ctx.out("");
+    for (const l of lastRoundLines(reply.lastRound)) ctx.out(p(l));
+  }
   // T-155: held after three refusals of the QA, with the gestures offered.
   if (reply.heldCause === "three-refusals") {
     ctx.out(`held after ${KO_LIMIT} refusals of the QA in a row: ${(reply.offered ?? []).includes("relaunch") ? `forge ticket ${t.id} relaunch (your instruction on stdin) sends the remaining defects back to work with it` : "the defects stay in the ticket"}`);
@@ -108,16 +113,11 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
     for (const f of r.fixes) ctx.out(`  ${f.fixes === null ? "ticket" : `fix of ${p(f.fixes)}`}: ${p(f.title)}`);
   }
   for (const l of stuckLines(reply.problems)) ctx.out(l);
-  // The review report first (spec T-24): what the human must look at, what was done and verified.
+  // The review report (spec T-24): what the human must look at, what was done and verified.
   const stored = reply.reviewReport != null && (t.status === "human-review" || t.status === "pr-review") ? reply.reviewReport.text : null;
   if (stored !== null) {
     ctx.out("");
     for (const l of p(stored).replace(/\n$/, "").split("\n")) ctx.out(l);
-  }
-  // T-173: a held ticket says first what the last QA round reproaches; the earlier rounds come apart, with the one fate the program knows.
-  if (reply.lastRound != null) {
-    ctx.out("");
-    for (const l of lastRoundLines(reply.lastRound)) ctx.out(p(l));
   }
   // T-148: what the QA verified, line by line, when the stored review report (which carries it) is not shown.
   if (stored === null && reply.record != null) {
