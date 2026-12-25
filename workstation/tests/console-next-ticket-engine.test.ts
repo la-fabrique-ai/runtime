@@ -34,8 +34,6 @@ test("a host that lists nothing gives no gesture, and an unversioned approval or
   r.put("ticket-T-3", whole("dev", { actions: [{ verb: "ticket.approve", params: { file: "split" } }, { verb: "ticket.request-change", params: { file: "brief", revision: 1 } }] }));
   assert.deepEqual((await r.action("missions.show", { issueKey: "T-3" })).data.gestures, {});
 });
-  assert.deepEqual(read.data?.gestures, {}, JSON.stringify(read));
-});
 
 test("a launched ticket gives the versions the host numbers and how each was approved; none is named without the host's preparation", async (t) => {
   const r = runtime(t);
