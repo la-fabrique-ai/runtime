@@ -6,6 +6,7 @@ import type { IssueSummary, Project } from "../../engine/contract.ts";
 import type { Reply } from "../engine/writes.ts";
 import { HELD_REASONS } from "../state/held.ts";
 import { arrived, LOADING, missed, type Loadable } from "../state/loadable.ts";
+import { WORDS } from "../words.ts";
 import { keepOrder } from "../state/stable-order.ts";
 
 export type Reader = (action: string, payload: unknown) => Promise<Reply>;
@@ -13,6 +14,7 @@ export type Reader = (action: string, payload: unknown) => Promise<Reply>;
 /** What waits for the human on one host: the tickets whose computed state is « à vous », the ones the human holds back among them, and the oldest wait. */
 export type YouSummary = { count: number; held: number; oldest: string | null };
 
+const ENGINE_STALE = "projects-stale";
 export const POLL_EVERY = 2; // the lists are read again every second tick (the tick is 3 s)
 export const NOTEBOOK_EVERY_MS = 30_000;
 
@@ -110,6 +112,7 @@ export class ShellStore {
     try {
       const reply = await this.read("projects.list", {});
       if ("data" in reply) {
+        this.clearMessage(ENGINE_STALE);
         this.projects = arrived(reply.data as Project[]);
         this.order = keepOrder(this.order, (reply.data as Project[]).map((p) => p.host));
       } else this.projects = missed(this.projects, reply.error.message);
@@ -118,10 +121,12 @@ export class ShellStore {
     } finally {
       this.reading.projects = false;
     }
+    // A read that failed after one that came: the hosts shown are the last known, and the band says so.
+    if (this.projects.phase === "ready" && this.projects.stale) this.setMessage(ENGINE_STALE, WORDS.hostsStale, "warning");
     this.changed();
     if (this.projects.phase !== "ready") return;
     const hosts = this.projects.value.map((p) => p.host);
-    for (const gone of [...this.you.keys()]) if (!hosts.includes(gone)) this.you.delete(gone);
+    for (const gone of [...this.you.keys()]) if (!hosts.includes(gone)) { this.you.delete(gone); this.notebook.delete(gone); this.notebookAt.delete(gone); }
     await Promise.all(hosts.map((host) => this.readYou(host)));
     const host = this.host;
     if (host !== null && !this.notebook.has(host)) await this.readNotebook(host);

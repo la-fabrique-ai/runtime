@@ -17,6 +17,7 @@ export const WORDS = {
   engineUnreadable: "La forge n’a pas pu être lue.",
   hostUnreadable: "Cet hôte n’a pas pu être lu ; les autres restent affichés.",
   codeOlder: "Le code de la nouvelle console est plus ancien que celui du clone. Relancez la console : elle recharge ses écrans.",
+  hostsStale: "La liste des hôtes n’a pas pu être relue : elle date de la dernière lecture réussie.",
   engineDown: "Le moteur de la console ne répond pas.",
   summary: {
     waiting: (n: number) => (n === 0 ? "rien ne vous attend" : n === 1 ? "1 chose vous attend" : `${n} choses vous attendent`),

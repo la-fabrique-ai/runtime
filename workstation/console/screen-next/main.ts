@@ -63,7 +63,7 @@ export default class NextConsole extends View {
     const now = Date.now();
     return shell({
       widths: widthsFor(this.width ?? viewportWidth()),
-      rail: railModel(store, now),
+      rail: railModel(store),
       menu: menuModel(store, "you"),
       header: headerModel(store, now),
       page: pageModel(store),

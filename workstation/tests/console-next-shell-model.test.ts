@@ -38,7 +38,7 @@ const make = (handlers: Record<string, Handler>, chosen: string | null = null) =
 
 test("before the first read every block waits in its place: the rail, the counts, the header and the page say they are reading, none is empty", () => {
   const { store, now } = make({});
-  assert.deepEqual(railModel(store, now()), { state: "loading" });
+  assert.deepEqual(railModel(store), { state: "loading" });
   assert.equal(pageModel(store).state, "reading");
   const entries = menuModel(store, "you").entries;
   assert.equal(entries.length, 7, "all the entries are there before anything is read");
@@ -60,14 +60,14 @@ test("a read that is under way after one that came keeps what is shown (no retur
   (store as any).read = async (a: string, p: unknown) => { await gate; return reader(a, p); };
   const during = store.refresh();
   assert.deepEqual(menuModel(store, "you").entries[0]!.count, { kind: "n", n: 3 });
-  assert.equal(railModel(store, now()).state, "hosts");
+  assert.equal(railModel(store).state, "hosts");
   release();
   await during;
   // The next read fails: the count stays, the host is told old.
   fail = true;
   await store.refresh();
   assert.deepEqual(menuModel(store, "you").entries[0]!.count, { kind: "n", n: 3 });
-  const rail = railModel(store, now());
+  const rail = railModel(store);
   assert.ok(rail.state === "hosts" && rail.items[0]!.old && rail.items[0]!.unreadable);
 });
 
@@ -78,7 +78,7 @@ test("a host that cannot be read says so and leaves the others as they are", asy
     "notebook.read": () => ({}),
   });
   await store.refresh();
-  const rail = railModel(store, now());
+  const rail = railModel(store);
   assert.ok(rail.state === "hosts");
   assert.deepEqual(rail.items.map((i) => [i.host, i.count.kind, i.unreadable]), [["a", "n", false], ["b", "unreadable", true]]);
   store.choose("b");
@@ -92,12 +92,12 @@ test("no host: the page says so, the rail has no item; an engine that cannot be 
   const none = make({ "projects.list": () => [] });
   await none.store.refresh();
   assert.equal(pageModel(none.store).state, "no-host");
-  assert.deepEqual(railModel(none.store, none.now()), { state: "none" });
+  assert.deepEqual(railModel(none.store), { state: "none" });
   assert.equal(headerModel(none.store, none.now()).summary.kind, "none");
   const down = make({ "projects.list": () => new Error("engine down") });
   await down.store.refresh();
   assert.equal(pageModel(down.store).state, "engine-unreadable");
-  assert.equal(railModel(down.store, down.now()).state, "unreadable");
+  assert.equal(railModel(down.store).state, "unreadable");
 });
 
 test("a host arriving is added after the hosts already shown, whatever order the engine gives; one that left is dropped", async () => {
@@ -109,7 +109,7 @@ test("a host arriving is added after the hosts already shown, whatever order the
   await store.refresh();
   hosts = ["c", "b", "a"];
   await store.refresh();
-  const rail = railModel(store, now());
+  const rail = railModel(store);
   assert.ok(rail.state === "hosts");
   assert.deepEqual(rail.items.map((i) => i.host), ["a", "b", "c"]);
 });

@@ -20,8 +20,7 @@ export function countOf(store: ShellStore, host: string): CountView {
   return { kind: "loading" };
 }
 
-export function railModel(store: ShellStore, now: number): RailModel {
-  void now;
+export function railModel(store: ShellStore): RailModel {
   const { projects } = store;
   if (projects.phase === "loading") return { state: "loading" };
   if (projects.phase === "failed") return { state: "unreadable", error: projects.error };

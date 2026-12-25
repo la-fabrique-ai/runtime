@@ -30,6 +30,6 @@ export function pageHeader(model: HeaderModel, gestures: Gesture[], stacked: boo
       .child(div().h(26).text_size(20).font_semibold().text_color(COLORS.text).child(WORDS.pageTitle[model.title]))
       .child(line === null
         ? h_flex().h(18).items_center().gap(8).child(reading === null ? shape(220, 12) : div().text_size(13).text_color(COLORS.muted).child(`${reading} · ${WORDS.reading}`))
-        : div().min_h(18).text_size(13).text_color(COLORS.muted).child(line)))
+        : div().h(18).truncate().text_size(13).text_color(COLORS.muted).child(line)))
     .child(h_flex().flex_none().gap(8).children(gestures));
 }
