@@ -13,6 +13,7 @@ import { parseOldTarget } from "../console/screen-next/switch/old-target.ts";
 import { keepOrder } from "../console/screen-next/state/stable-order.ts";
 import { HALF, WIDE, widthsFor, widthsKey } from "../console/screen-next/state/widths.ts";
 import { ShellStore, summarize, type Reader } from "../console/screen-next/store/shell-store.ts";
+import { YouStore } from "../console/screen-next/store/you-store.ts";
 
 type Handler = (payload: any) => unknown;
 /** A stand-in engine: each action answers what `handlers` say (a value, or a thrown/returned error), and every call is recorded. */
@@ -28,6 +29,8 @@ function engine(handlers: Record<string, Handler>) {
 }
 const project = (host: string, name = host) => ({ host, name, reachable: true });
 const you = (n: number, extra: object = {}) => Array.from({ length: n }, (_, i) => ({ key: `T-${i + 1}`, title: `t${i}`, status: "x", ticketState: "you", stateReason: { code: "answer" }, stateSince: new Date(1_700_000_000_000 - i * 60_000).toISOString(), ...extra }));
+/** The store of « À vous » over a shell store (the page model reads its rows from it). */
+const youOf = (store: ShellStore) => new YouStore(store, async () => ({ data: [] }), async () => ({ data: null }), () => 0, () => {});
 const make = (handlers: Record<string, Handler>, chosen: string | null = null) => {
   const e = engine(handlers);
   let changes = 0, now = 1_700_000_000_000;
@@ -39,7 +42,7 @@ const make = (handlers: Record<string, Handler>, chosen: string | null = null) =
 test("before the first read every block waits in its place: the rail, the counts, the header and the page say they are reading, none is empty", () => {
   const { store, now } = make({});
   assert.deepEqual(railModel(store), { state: "loading" });
-  assert.equal(pageModel(store).state, "reading");
+  assert.equal(pageModel(store, youOf(store)).state, "reading");
   const entries = menuModel(store, "you").entries;
   assert.equal(entries.length, 7, "all the entries are there before anything is read");
 });
@@ -82,21 +85,23 @@ test("a host that cannot be read says so and leaves the others as they are", asy
   assert.ok(rail.state === "hosts");
   assert.deepEqual(rail.items.map((i) => [i.host, i.count.kind, i.unreadable]), [["a", "n", false], ["b", "unreadable", true]]);
   store.choose("b");
-  assert.equal(pageModel(store).state, "host-unreadable");
+  const unreadable = pageModel(store, youOf(store));
+  assert.ok(unreadable.state === "you" && unreadable.unreadable !== null);
   assert.equal(headerModel(store, now()).summary.kind, "unreadable");
   store.choose("a");
-  assert.equal(pageModel(store).state, "not-yet");
+  const readable = pageModel(store, youOf(store));
+  assert.ok(readable.state === "you" && readable.unreadable === null);
 });
 
 test("no host: the page says so, the rail has no item; an engine that cannot be read says that instead", async () => {
   const none = make({ "projects.list": () => [] });
   await none.store.refresh();
-  assert.equal(pageModel(none.store).state, "no-host");
+  assert.equal(pageModel(none.store, youOf(none.store)).state, "no-host");
   assert.deepEqual(railModel(none.store), { state: "none" });
   assert.equal(headerModel(none.store, none.now()).summary.kind, "none");
   const down = make({ "projects.list": () => new Error("engine down") });
   await down.store.refresh();
-  assert.equal(pageModel(down.store).state, "engine-unreadable");
+  assert.equal(pageModel(down.store, youOf(down.store)).state, "engine-unreadable");
   assert.equal(railModel(down.store).state, "unreadable");
 });
 

@@ -152,7 +152,7 @@ test("an unknown outcome is read back before any other write; still unknown, not
 
 test("a refusal says its message and leaves nothing pending; a send that throws is an unknown outcome", async () => {
   const w = new Writes();
-  assert.deepEqual(await w.send({ send: async () => ({ error: { code: "stale", message: "plus à jour" } }), settle: async () => null }), { kind: "refused", message: "plus à jour" });
+  assert.deepEqual(await w.send({ send: async () => ({ error: { code: "stale", message: "plus à jour" } }), settle: async () => null }), { kind: "refused", message: "plus à jour", code: "stale" });
   assert.equal(w.pending, false);
   assert.equal((await w.send({ send: async () => { throw new Error("x"); }, settle: async () => null })).kind, "unknown");
   assert.equal(w.pending, true);

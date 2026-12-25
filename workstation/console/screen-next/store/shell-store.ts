@@ -33,6 +33,8 @@ export function summarize(issues: IssueSummary[]): YouSummary {
 export class ShellStore {
   projects: Loadable<Project[]> = LOADING;
   you = new Map<string, Loadable<YouSummary>>();
+  /** The tickets of each host as the last read gave them (« À vous » draws its rows from them); a failed read keeps the earlier list, marked old. */
+  issues = new Map<string, Loadable<IssueSummary[]>>();
   /** The hosts in the order they were first shown: a new host is added after the others. */
   order: string[] = [];
   /** The observations waiting for a consolidation, by host; null: the host does not say. */
@@ -126,7 +128,7 @@ export class ShellStore {
     this.changed();
     if (this.projects.phase !== "ready") return;
     const hosts = this.projects.value.map((p) => p.host);
-    for (const gone of [...this.you.keys()]) if (!hosts.includes(gone)) { this.you.delete(gone); this.notebook.delete(gone); this.notebookAt.delete(gone); }
+    for (const gone of [...this.you.keys()]) if (!hosts.includes(gone)) { this.you.delete(gone); this.issues.delete(gone); this.notebook.delete(gone); this.notebookAt.delete(gone); }
     await Promise.all(hosts.map((host) => this.readYou(host)));
     const host = this.host;
     if (host !== null && !this.notebook.has(host)) await this.readNotebook(host);
@@ -137,9 +139,17 @@ export class ShellStore {
     this.reading.you.add(host);
     try {
       const reply = await this.read("issues.list", { host });
-      this.you.set(host, "data" in reply ? arrived(summarize(reply.data as IssueSummary[])) : missed(this.you.get(host), reply.error.message));
+      if ("data" in reply) {
+        this.issues.set(host, arrived(reply.data as IssueSummary[]));
+        this.you.set(host, arrived(summarize(reply.data as IssueSummary[])));
+      } else {
+        this.issues.set(host, missed(this.issues.get(host), reply.error.message));
+        this.you.set(host, missed(this.you.get(host), reply.error.message));
+      }
     } catch (error) {
-      this.you.set(host, missed(this.you.get(host), error instanceof Error ? error.message : "Lecture impossible."));
+      const why = error instanceof Error ? error.message : "Lecture impossible.";
+      this.issues.set(host, missed(this.issues.get(host), why));
+      this.you.set(host, missed(this.you.get(host), why));
     } finally {
       this.reading.you.delete(host);
     }
