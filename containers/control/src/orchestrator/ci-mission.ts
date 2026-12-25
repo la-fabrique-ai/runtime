@@ -48,7 +48,8 @@ export function ciCommandSection(setting: CiCommand | null | undefined, scope: "
         `The total time you spend running it in this mission is at most ${CI_MISSION_BUDGET_MINUTES} minutes. Past that budget, or after a run that exceeds its time, stop running it ` +
         "and say in your report, branch by branch, \"not run\" or \"time exceeded\", with what you checked instead. Order: the branches the conflict or the moved files touch and the top first, then the others from the bottom up. " +
         "A branch not run is neither a failure nor a block: a gap, said. A branch that fails because of your resolution is fixed in the replayed commit of this mission; " +
-        "one that fails for another reason is said in your report, not fixed here. " +
+        "one that fails because of a change of substance (the base changed a contract that the stack uses) is fixed by a NEW commit on top of the stack, only when your branch is the top of it; " +
+        "otherwise say it under `## Needs your attention` of your report, with the branch and the file. " +
         "Write under `## What was verified`, per branch, what ran, its result and the commit it ran on. What you run is a declaration, never a proof: " +
         "forge runs its own command on each branch before the QA, and the QA reads that result, not your report.",
       "",

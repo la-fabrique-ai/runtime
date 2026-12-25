@@ -228,7 +228,8 @@ function movedSection(m: Moved | undefined, fetch: string): string[] {
       "and that changed, was removed or renamed; a behaviour it depends on that is no longer the same; two changes that do the same thing in two places. " +
       "Judge nothing else (no architecture, no style). Ask a question only if you cannot settle it alone. " +
       "Do not redo the split of the ticket and do not change what the move of the base does not ask for: " +
-      "what you find that is wrong in the commits of your branch because of the move, fix in your branch and say it in `## Needs your attention`.",
+      "what you find that is wrong because of the move is a NEW commit on top (only when your branch is the top of the stack, as How says), never a change folded into a replayed commit; " +
+      "when your branch is not the top, say it in `## Needs your attention` with the branch and the file.",
     "",
   ];
 }
