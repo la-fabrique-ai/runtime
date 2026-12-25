@@ -274,7 +274,7 @@ test("a foreign-origin ticket restored during a GET suspends outbound writes", a
     }
     const local = await db.createTicket(draft);
     const path = join(dir, local.id, "ticket.md");
-    writeFileSync(path, readFileSync(path, "utf8").replace("\n\n", "\nstudio-origin: https://other.example\n\n"));
+    writeFileSync(path, readFileSync(path, "utf8").replace("\n---\n", "\nstudio-origin: https://other.example\n---\n"));
     return Response.json({ item });
   });
   assert.ok((await publish()).problems.length);

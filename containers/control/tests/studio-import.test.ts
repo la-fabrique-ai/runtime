@@ -254,8 +254,8 @@ test("a mixed-origin base stops every import before receipt repair and recovers 
   // Copie d’un autre hôte, arrivée avec ses tickets des deux origines.
   const same = await db.createTicket(draft);
   const path = join(dir, same.id, "ticket.md");
-  writeFileSync(path, readFileSync(path, "utf8").replace("\n\n",
-    `\nstudio-origin: ${origin}\nstudio-id: ${randomUUID()}\nstudio-backlog: ${backlog.key}\nstudio-key: PLAN-4\n\n`));
+  writeFileSync(path, readFileSync(path, "utf8").replace("\n---\n",
+    `\nstudio-origin: ${origin}\nstudio-id: ${randomUUID()}\nstudio-backlog: ${backlog.key}\nstudio-key: PLAN-4\n---\n`));
   assert.match((await run()).problems.join(" "), /different Studio origin/i);
   assert.deepEqual(requests, []);
   assert.equal(existsSync(join(dir, ".studio-imports")), false);
