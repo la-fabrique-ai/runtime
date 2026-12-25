@@ -246,6 +246,9 @@ export class FakeHost implements HostApi {
   async split(repository: string, branch: string, to: string, onTop: number): Promise<{ kept: string; tip: string }> {
     this.calls.push(`split ${branch} ${to}`);
     if (this.failSplit) throw this.failSplit;
+    // Comme l'hôte : un exécuteur qui tient encore la sous-tâche d'une des deux branches refuse la séparation.
+    const held = this.executors.find((e) => e.mission !== undefined && e.mission !== null && (`agent/${e.mission.subtask}` === branch || `agent/${e.mission.subtask}` === to));
+    if (held !== undefined) throw new HostError(`${held.name} holds ${held.mission!.subtask}, on one of the two branches`);
     this.splits.push({ repository, branch, to, onTop });
     return { kept: "a".repeat(40), tip: "b".repeat(40) };
   }

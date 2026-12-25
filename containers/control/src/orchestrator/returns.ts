@@ -269,7 +269,12 @@ export async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, r
   // T-154 : le replacement d'une branche a sa sous-tâche de résolution, créée ici ; elle porte le compte rendu de l'agent (celui du
   // développeur de la sous-tâche reste sous elle) et, avec des commits par-dessus, sa branche. Avant la fin de la sous-tâche rejouée :
   // l'évènement relu après un arrêt refait ce qui manque.
-  if (ev.mission === "rebase") await settleResolution(tickets, host, ev, s, subtasks);
+  // L'exécuteur est libéré avant : l'hôte refuse `split` tant qu'un exécuteur tient une des deux branches (sa clé de mission survit à `done`).
+  let released = false;
+  if (ev.mission === "rebase") {
+    if (holds) { await host.release(ev.executor); released = true; }
+    await settleResolution(tickets, host, ev, s, subtasks);
+  }
   // Le lien d'abord : une sous-tâche `done` n'est jamais sans sa branche.
   await tickets.setSubtaskLinks({ id: s.id, branch: ev.branch });
   // Le compte rendu final de l'agent, gardé dans le ticket (#191), sa
@@ -281,7 +286,7 @@ export async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, r
   await tickets.setSubtaskStatus({ id: s.id, status: "done" });
   s.status = "done";
   report.completed.push(s.id);
-  if (holds) await host.release(ev.executor);
+  if (holds && !released) await host.release(ev.executor);
   // Pas de `qa` tant qu'une demande du ticket attend l'humain.
   if (finished(subtasks)) {
     const ticket = await tickets.getTicket({ id: ev.ticket });
