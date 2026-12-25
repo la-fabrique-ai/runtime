@@ -9,20 +9,22 @@ format of a ticket, for reading the base or fixing a ticket by hand.
 The ticket base is a folder on the host (`project.tickets.base`), mounted into
 the control container. It is plain Markdown: one folder per ticket, named by
 its id (`<prefix>-<n>`, such as `T-1`), with a `ticket.md` and one file per
-sub-task under `subtasks/`. Each file is a header of `key: value` lines, a
-blank line, then the text:
+sub-task under `subtasks/`. Each file is a header of `key: value` lines
+between two `---` lines, then the text:
 
 ```
 T-1/ticket.md
+---
 id: T-1
 title: Reject an empty password
 status: dev
 priority: 2
 repositories: web:main
-
+---
 The login form accepts an empty password. …
 
 T-1/subtasks/1.md
+---
 id: T-1.1
 repository: web
 position: 1
@@ -34,9 +36,22 @@ reason:
 branch:
 pr:
 title: Refuse an empty password
-
+---
 Refuse an empty password in the form's validation, with a test.
 ```
+
+The header opens on the file's first line, `---`, and closes on the next
+`---` line; the text after it is kept byte for byte. A key ends at the first
+`: `, a value is the rest of the line as it is, with no quoting, and a key
+never comes twice. This is the format Le Studio exchanges too
+([the Studio's lines](#studio-provenance)).
+
+A base written before this format holds files without the two `---` lines: the
+header from the first line to the first blank line, then the text. forge still
+reads them, and rewrites a file in the new form only when it next writes it (a
+status, a sub-task handed in): nothing is rewritten in bulk, since a ticket's
+date is the date of its files. **An older forge cannot read a file in the new
+form**: see [the upgrade note](updating.md#ticket-files-take-the-studios-exchange-format).
 
 A ticket's `status` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
 `pr-review`, `done`, `cancelled`; `priority` goes from 1 (most urgent) to 4,
@@ -68,13 +83,30 @@ gets no QA. Once you have reviewed it, a ticket is shipped as a whole: see
 
 ### Studio provenance
 
-A ticket imported from Le Studio carries four extra header fields in
-`ticket.md`. `studio-origin` is the canonical HTTPS origin, `studio-id` the
-stable item UUID, and `studio-backlog` and `studio-key` the readable keys at
-import time. The origin and UUID together identify the task across token
-rotations and item renames. A local ticket sent to the Studio gets the same
-four fields once its task is created; until then, its creation command waits
-in the hidden `.studio-exports/<sha256-of-origin>/<ticket>.json`.
+A ticket imported from Le Studio carries `studio-` lines in the header of
+`ticket.md`. `studio-origin` is the canonical HTTPS origin, written by forge
+from its configuration; the others are copied from the header the Studio
+returns for the task, at every pass: `studio-id` the stable item UUID,
+`studio-backlog` and `studio-key` the readable keys, then what the Studio says
+of the task (`studio-sprint`, `studio-sprint-state`, `studio-rank`,
+`studio-type`, `studio-kind`, `studio-title`, `studio-status`,
+`studio-priority`, `studio-parent`, `studio-assignee`, `studio-estimate`,
+`studio-start`, `studio-due`, `studio-labels`, `studio-updated`, and any
+`studio-` line a newer Studio adds; a line with nothing to say is empty). The origin and UUID together identify the task across token rotations
+and item renames. A local ticket sent to the Studio gets its lines once its
+task is created; until then, its creation command waits in the hidden
+`.studio-exports/<sha256-of-origin>/<ticket>.json`.
+
+The `studio-` lines are a reflection of the Studio: forge never copies a line
+whose key does not start with `studio-`, and the ticket's own `title`,
+`priority`, `status` and text are forge's copy, taken once at the import and
+never overwritten afterwards. `forge-team ticket <id>` shows the Pilot both
+(`studio:` and `in the Studio:` lines), so that a task renamed or re-prioritised
+in the Studio after the import is visible; an executor's mission says nothing
+of them. Do not edit a `studio-` line by hand: the next pass puts back what
+the Studio says. A pass that only changes `studio-` lines keeps the date of
+`ticket.md`: the ticket itself has not changed, and its date (the date of its
+files) does not move.
 
 Renaming a backlog in Le Studio rewrites the keys but not the UUIDs. Runtime
 does not follow the rename by itself and never adopts a task for a similar key:

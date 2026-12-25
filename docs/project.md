@@ -269,12 +269,21 @@ The ticket takes its title and description from Studio and its repository
 from the configuration. The priority is the same number on both sides, with
 no conversion: 1 is the most urgent, 4 the least, and zero means no priority.
 
-The sprint a task is in and its rank in the backlog's order follow the task at
-every pass, whether it is open or done: the bridge writes them in `ticket.md`
-(`studio-sprint`, `studio-sprint-state`, `studio-rank`, empty outside a sprint),
-and the console's Issues page lists the sprint under way first, in the
+The bridge asks the Studio for its exchange format (`format=document`): each
+task comes with a `document`, a header of `studio-` lines between two `---`
+lines, then its description. The JSON beside it stays the authority for what
+the bridge decides (identity, type, epic, status category). The `studio-` lines
+of that header are copied into `ticket.md` at every pass, whether the task is
+open or done ([the Studio's lines](tickets.md#studio-provenance)): what the
+Studio says of the task (its title, priority, status, sprint, rank) follows
+it there, while the ticket's own title, priority and text stay what the import
+took. The console's Issues page lists the sprint under way first, in the
 backlog's order, then the sprint to come, then the tickets outside any sprint.
-A Studio too old to give them leaves these lines out.
+
+A Studio that returns no `document` is too old for this forge. There is no
+fallback: the pass imports and sends nothing, and `forge tickets` reports, with
+code `studio-import`, that the Studio does not serve the exchange format, until
+the Studio is updated. Tickets already imported keep running.
 
 From your computer, run:
 

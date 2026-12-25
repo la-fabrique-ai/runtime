@@ -176,6 +176,49 @@ agent's user; a removal that fails is a warning, and the next converge tries aga
 there changes nothing). The repository's hook on your machine reads no marker in your home folder
 either: outside a forge instance its git, `gh` and `sudo` rules always apply.
 
+### Ticket files take the Studio's exchange format
+
+The files of the Markdown ticket base (`ticket.md`, `subtasks/<n>.md`, the
+import receipts) now carry their header between two `---` lines, the format Le
+Studio exchanges ([a ticket's files](tickets.md#write-tickets)). Nothing is
+converted at the update: a file written before keeps its old form until forge
+next writes it, and both forms are read.
+
+- **Back up the ticket base before you update** (the whole folder of
+  `project.tickets.base`, with `.studio-imports/`, `.studio-exports/` and
+  `.studio-outbox/`, the orchestrator stopped or from a consistent snapshot).
+  **An older forge cannot read a file in the new form**: it reports the ticket
+  as unreadable. Going back to an older forge therefore means restoring that
+  backup; there is no command that converts a base back.
+- **Update Le Studio first.** The Studio bridges now ask for the exchange
+  format and have no fallback: against a Studio that does not serve it, the
+  ticket bridge imports and sends nothing, the briefs bridge writes nothing on
+  either side, and `forge tickets` says the Studio is too old. Tickets under
+  way keep running meanwhile.
+- **Priorities are no longer converted.** The Studio's scale is now forge's (1
+  the most urgent, 4 the least, 0 none), so a task imported after the update
+  takes the Studio's number as it is. Tickets already imported keep the
+  priority they have.
+- **Empty `.studio-exports/` before you update.** A local ticket on its way
+  to the Studio waits there as a saved creation command
+  (`.studio-exports/<sha256-of-origin>/<ticket>.json`), and a command saved by
+  the older forge carries the priority on the old, converted scale: the new
+  forge sends it as it is, with no conversion, and the task would be created
+  with the wrong priority (1 for 4, 2 for 3). Before the update, let the
+  running forge deliver them, until the folder holds no `.json` file. If one stays (the Studio refuses it or is
+  out of reach), look in the Studio for a task with that ticket's title
+  first: when there is none, stop the orchestrator and remove the file, and
+  the new forge creates the task afresh with the right priority; when the
+  task exists, leave the file (the same command returns that task) and set
+  its priority in the Studio by hand after the update.
+- **The first pass after the update** copies the Studio's lines into the
+  `ticket.md` of every ticket that comes from the Studio (the file is
+  rewritten but keeps its date: this is not a change of the ticket), and adds
+  the Studio's header to every file of the set kept in step
+  with it. That is not a change of the briefs: no version moves and no ticket
+  stops. The host then holds newer files than your folder: `forge briefs pull`
+  (or `forge start`, which does it) before your next push of that set.
+
 ## Release notes: the ticket-driven model
 
 The teams of agents (a lead, developers, a reviewer, a pilot that talked to the
