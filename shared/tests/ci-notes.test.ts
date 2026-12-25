@@ -24,8 +24,7 @@ test("trois rouges de suite : un vert ou une retenue remet le compte à zéro, u
   assert.equal(streak(red(), red(), held, red()), 1);
 });
 
-test("le compte rendu : la base rouge en tête de l'attention, jamais de ligne sans note de CI", () => {
-  assert.deepEqual(ciReviewOf([]), { attention: [], verified: [] });
+test("le compte rendu : la base rouge en tête de l'attention", () => {
   const base = ciNoteText({ kind: "base-red", branch: "origin/main", tip, base: null, reason: null, exitCode: 1 });
   const r = ciReviewOf([c("orchestrator", "note", base)]);
   assert.equal(r.attention.length, 1);

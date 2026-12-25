@@ -855,10 +855,26 @@ asks a question. The mission of the QA gets what forge established per branch (g
 commit), and the QA does not run again what forge established green on the tip it tests. Without the setting, the
 missions are as before and the agents judge what to run.
 
-This repository's own CI is the `cli` job of `.github/workflows/ci.yml`: `pnpm test` (then `pnpm run check`). A
-maintainer who wants forge to run it on the stacks of this repository answers `pnpm test` at "the CI command" (the
-setting lives in the host's configuration, never in the repository). See [Tickets](tickets.md#the-ci-command-branch-by-branch-before-the-qa-t-127)
-for what forge does with it.
+Without the setting, forge checks no branch of a stack on its own (T-174): the pull requests of a ticket are one per
+sub-task and GitHub's CI runs on each, so a branch that only a later one repairs arrives red and nothing said so before.
+`forge project` says it, for each repository without a command, at every pass of its summary (nothing remembers it was
+said); a host that does not say whether there is a setting (no capability `project.ci`) gets "the host does not say",
+never "none". The review report of a ticket of such a repository says it first, under "Needs your attention", and
+`forge ship` says it before it asks anything. [Tickets](tickets.md#every-branch-passes-alone-t-174) has the rule.
+
+This repository's own CI is the `cli` jobs of `.github/workflows/ci.yml`: the tests of each project, then the type check
+(`pnpm run check`). `pnpm test` alone would be red in a fresh working tree, which has no dependencies installed. A
+command that does in one line what GitHub's CI does for the tests and the types, and installs what it needs, is:
+
+```
+corepack enable pnpm && pnpm install --frozen-lockfile && pnpm test && pnpm run check
+```
+
+with `timeoutSeconds` as large as the suite needs (7200 at most). It does not cover what the other jobs of the CI do:
+the lint and the unit tests of Ansible, the scan of secrets over the commits being added, and CodeQL. The bash and
+contract tests need `jq` and `herdr` in the executor. A maintainer who wants forge to run it on the stacks of this
+repository answers it at "the CI command" (the setting lives in the host's configuration, never in the repository). See
+[Tickets](tickets.md#the-ci-command-branch-by-branch-before-the-qa-t-127) for what forge does with it.
 
 ### Contributor mode
 

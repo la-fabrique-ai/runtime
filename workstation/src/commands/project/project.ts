@@ -38,7 +38,7 @@ import { contributorJourney } from "./contributor-journey.ts";
 import { applyNow, effectsOf, hasEffects, say, upNow } from "./apply.ts";
 import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
 import { loadHosts, saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
-import { readCapabilities, requireCapability } from "../../services/host/capability.ts";
+import { hostHas, readCapabilities, requireCapability } from "../../services/host/capability.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
 
 export type ProjectOptions = {
@@ -466,7 +466,13 @@ async function askBriefs(ctx: Context, clone: string | null, cwd: string): Promi
 
 // ---------------------------------------------------------------- l'écriture
 
-function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<string, string>, briefs: LaptopHost["briefs"], read: Read): void {
+// T-174: whether the host says what CI command a repository has (capability `project.ci`); an older one, or one that does not
+// answer, does not: the summary then says "the host does not say" and never claims a setting is missing.
+async function hostSaysCi(ctx: Context, host: LaptopHost): Promise<boolean> {
+  return readCapabilities(ctx, host).then((h) => hostHas(h, "project.ci"), () => false);
+}
+
+function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<string, string>, briefs: LaptopHost["briefs"], read: Read, ciSaid: boolean): void {
   ctx.out(`Project on ${host.name}:`);
   for (const [name, r] of Object.entries(p.repositories)) {
     const how = r.deployKey === false ? "refreshed from this machine"
@@ -474,6 +480,11 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
       : "a deploy key";
     const base = r.base ?? read.bases[name] ?? null;
     ctx.out(`  ${name}: ${r.repo}, ${how}${base ? `, base ${base}` : ""}${clones[name] ? `, clone ${clones[name]}` : ", no clone on this machine"}`);
+    // T-174: a line per repository without a CI command, at every pass (nothing remembers it was said): the branches of a stack
+    // are not checked one by one there, and GitHub's CI then meets each pull request first.
+    if (r.ci != null) continue;
+    if (!ciSaid) ctx.out(`    CI command: the host does not say; if there is none, the branches of a stack are not checked one by one before the QA`);
+    else ctx.out(`    CI command: none; the branches of a stack are not checked one by one before the QA (forge project, "the CI command")`);
   }
   const e = p.executors;
   const vm = e.kind === "vm"
@@ -648,7 +659,7 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
     control: { memory: memoryOf(line.controlBytes) },
   };
   const clones = Object.fromEntries(declared.map((d) => [d.name, d.clone]));
-  summary(ctx, host, p, clones, briefs ?? undefined, read);
+  summary(ctx, host, p, clones, briefs ?? undefined, read, await hostSaysCi(ctx, host));
   if (!(await write(ctx, host, p, () => record(host, clones, briefs ?? undefined)))) return 1;
   if ((await checkAll(ctx, host, p)).size > 0) return 1;
   if (await yes(ctx, "Import tasks from Le Studio? (its URL and an API token)")) {
@@ -724,7 +735,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
   };
   for (;;) {
     const fresh = loadHosts().find((h) => h.name === host.name) ?? host;
-    summary(ctx, host, p, fresh.clones ?? {}, fresh.briefs, read);
+    summary(ctx, host, p, fresh.clones ?? {}, fresh.briefs, read, await hostSaysCi(ctx, host));
     for (const n of unread) ctx.out(`  ${n}: ${host.name} cannot read it yet`);
     // The executors' kind (#347): offered on a host that can start a VM, or to go back from VMs.
     const kindItem = read.vm || p.executors.kind === "vm";

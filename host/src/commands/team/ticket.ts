@@ -21,6 +21,7 @@ import { hasLaunch } from "../../services/project/launch.ts";
 import { ticketComments } from "../../workstation-api/reads.ts";
 import { requireTicketId, TICKET_MS } from "../../workstation-api/control.ts";
 import { commitsBehind } from "../../container-api/missions.ts";
+import { ciBranchStates } from "../../../../shared/src/ticket/ci-notes.ts";
 import { nothingReasons } from "../../../../shared/src/ticket/verified.ts";
 
 // `forge team ticket <ticket>` : une ligne JSON, la pile de chaque dépôt du
@@ -90,6 +91,9 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     launch: stacks.some((s) => s.launch),
     // Les raisons « rien à faire » notées depuis la dernière QA (T-56) : des textes d'agent, cités ; forge ship les dit, sans rien refuser.
     nothingToDo: nothingReasons(comments),
+    // T-174 : l'état de CI de chaque branche de la pile, tel que l'hôte l'a établi sur un commit (jamais un compte rendu d'agent) ;
+    // forge ship dit les branches non vérifiées seules, sans rien refuser. Absent d'un hôte d'avant : forge ship ne dit rien de plus.
+    ci: ciBranchStates(comments, [...new Set(stacks.flatMap((s) => s.subtasks.map((x) => x.branch)))]),
     // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.
     followUp: followUpOf(comments),
     // T-147 : le dossier de la dernière QA qui a dit ok, avant les textes de pull request ; null d'un ticket qui n'en a pas.
