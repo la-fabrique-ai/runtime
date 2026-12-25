@@ -2937,13 +2937,13 @@ export function pageLine(project: string, counts: readonly string[]): string {
   return [project, ...counts].filter(Boolean).join(" · ");
 }
 
-/** Whether a project's Chat shows the terminal and the prompt because its conversation cannot be read (shared). */
 /** The height of the row of Pilot's page that says the restart owed or done (T-167). */
 const PILOT_NOTE_ROW = 44;
 /** Whether Pilot's page of a host draws that row now (`console.pilotNote`, told by the head's copy): the layout leaves it room. */
 function pilotNoteRow(host: string | undefined): boolean {
   try { return (shared("console.pilotNote") as Record<string, boolean> | undefined)?.[host ?? ""] === true; } catch { return false; }
 }
+/** Whether a project's Chat shows the terminal and the prompt because its conversation cannot be read (shared). */
 function pilotFallback(host: string | undefined): boolean {
   return (shared("console.pilotFallback") as Record<string, boolean> | undefined)?.[host ?? ""] === true;
 }
@@ -6207,7 +6207,7 @@ export default class Console extends View {
       .text_size(12).text_color("#F1C25B").child(div().min_w_0().truncate().child(text)).children(more);
     return codeNotes(this.codeNow ?? undefined, projects).map((note) => note === "console-older"
       ? pill("code-older", this.reloadSaid ?? CODE_OLDER,
-        ...(this.reloadSaid === null ? [h_flex().id("code-reload").flex_none().h(24).px(10).items_center().rounded(6).border_1().border_color("#6B5218").text_size(12).font_semibold()
+        ...(this.reloadSaid === null || this.reloadSaid === CONSOLE_NOT_RELOADED ? [h_flex().id("code-reload").flex_none().h(24).px(10).items_center().rounded(6).border_1().border_color("#6B5218").text_size(12).font_semibold()
           .text_color(this.reloading ? "#6F7883" : "#F1C25B").child(this.reloading ? "Relance…" : "Relancer la console")
           .when(!this.reloading, (el) => el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click((_event, cx) => this.reloadConsole(cx)))] : []))
       : pill("host-newer", HOST_NEWER));
