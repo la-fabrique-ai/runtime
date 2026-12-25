@@ -81,12 +81,15 @@ export function pilotOwes(
   if (prep.phase === "launched") {
     return open ? { on: changing.file === "split" ? "split" : "spec", since: changing.at } : null;
   }
-  const on = prep.phase === "interview" ? "questions" : prep.phase === "spec-writing" || prep.phase === "spec-review" ? "spec" : "split";
+  // T-165 : l'entretien clos et tout répondu, c'est la spec que le Pilote doit (aucun geste de l'humain ne la demande plus) ;
+  // avant la clôture il peut encore poser d'autres questions.
+  const interviewEnded = prep.phase === "interview" && prep.interviewEndedAt !== null && !questions.some((q) => q.answer === null);
+  const on = interviewEnded ? "spec" : prep.phase === "interview" ? "questions" : prep.phase === "spec-writing" || prep.phase === "spec-review" ? "spec" : "split";
   const bound = prep.pilotReadAt === null || prep.pilotWroteAt === null ? null : earliest(prep.pilotReadAt, prep.pilotWroteAt);
   const wrote = humanWrites(questions, comments, bound);
   const unserved = earliest(...wrote.answers.map((q) => q.answeredAt), ...wrote.texts.map((c) => c.at));
   const byPhase = prep.phase === "spec-writing" || prep.phase === "splitting" ||
-    (prep.phase === "interview" && prep.interviewEndedAt === null && !questions.some((q) => q.answer === null));
+    (prep.phase === "interview" && !questions.some((q) => q.answer === null));
   if (unserved === null && !byPhase) return null;
   // La phase dit « depuis l'étape qui l'a fait ainsi » : jamais avant l'entrée dans la phase, ni avant le dernier dépôt ou la dernière écriture de l'humain.
   const since = earliest(unserved, byPhase ? latest(prep.at, prep.pilotWroteAt, humanLast(questions, comments)) : null)!;
@@ -104,7 +107,7 @@ export function pilotState(
   return { state: "waiting", on: null, since: latest(prep.at, prep.pilotWroteAt)! };
 }
 
-// Le fichier de mission `answers`, écrit par `spec-request` : chaque question
+// Le fichier de mission `answers`, écrit par le canal au dépôt de la spec (T-165 ; avant, par `spec-request`) : chaque question
 // dans l'ordre où elle a été posée, avec son contexte, la proposition du Pilote
 // et la réponse de l'humain.
 export function answersText(questions: Request[]): string {
@@ -132,9 +135,9 @@ export function splitText(all: SplitItem[]): string {
 }
 
 // Ce qu'un ticket préparé attend de l'humain (lot 4, §7), et depuis quand :
-// une question sans réponse ; la demande de la spec, l'entretien fini et tout
-// répondu ; l'approbation de la version en revue. null : rien de la préparation.
+// une question sans réponse ; l'approbation de la version en revue. null : rien de la préparation.
 // `launch` : la spec et le plan en cours sont approuvés, la préparation attend le geste qui lance (T-133).
+// `spec-request` n'est plus produit (T-165) ; il reste dans le type pour qu'un poste ancien lise un ticket d'avant le déploiement.
 export type PreparationAwaits = "question" | "spec-request" | "spec-approval" | "split-approval" | "launch";
 
 // « Prêt » : le plan est en relecture, et la spec comme le plan en cours (leur dernière version) sont approuvés. La phase
@@ -148,7 +151,7 @@ export function preparationAwaits(prep: Preparation, questions: Request[], revis
   if (prep.phase === "interview") {
     const open = questions.filter((q) => q.answer === null);
     if (open.length > 0) return { awaits: "question", since: open.map((q) => q.at).reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a)) };
-    if (prep.interviewEndedAt !== null) return { awaits: "spec-request", since: latest(prep.interviewEndedAt, ...questions.map((q) => q.answeredAt)) };
+    // T-165 : plus d'attente `spec-request` : tout répondu, c'est le Pilote qui travaille, l'humain n'a rien à faire.
     return null;
   }
   if (prep.phase === "spec-review") return { awaits: "spec-approval", since: lastRevision(revisions, "spec")?.at ?? null };

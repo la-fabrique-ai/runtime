@@ -38,11 +38,10 @@ const ITEMS = [
   { repository: "web", title: "The sort", text: "Add the sort.", covers: ["sorting"] },
 ];
 
-// Jusqu'à la demande de la spec, sans aucun geste d'approbation ni de lancement.
+// Jusqu à la clôture de l entretien, sans aucun geste d'approbation ni de lancement.
 async function toSpecWriting(d: ChannelDeps): Promise<void> {
   await pilot(d, { op: "open", id: "T-1" });
   await pilot(d, { op: "end-interview", id: "T-1" });
-  await human(d, { op: "spec-request", id: "T-1" });
 }
 const propose = (d: ChannelDeps, text: string) => pilot(d, { op: "propose-spec", id: "T-1", text, note: "n" });
 const split = (d: ChannelDeps) => pilot(d, { op: "propose-split", id: "T-1", subtasks: ITEMS, note: "Two steps." });

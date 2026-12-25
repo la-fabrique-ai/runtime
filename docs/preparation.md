@@ -30,7 +30,7 @@ A version that is no longer the last one is refused when you approve it (`stale`
 
 ## A new version during the review
 
-In `spec-review` the Pilot may deposit `propose-spec`, and in `split-review` `propose-split`, with the note that is required as in the writing phases (one line, 1000 bytes at most; a deposit without it is refused). The phase does not move, no trace of a gesture of yours is written (no change request, no approval, no answer), and the Pilot is not put back in the queue of what it owes. `propose-spec` stays refused in `split-review` and in `interview` (outside the case of a spec without question), `propose-split` in `spec-review`, `ask` in both reviews, and nothing opens after the launch except what [a change after the launch](tickets.md) allows.
+In `spec-review` the Pilot may deposit `propose-spec`, and in `split-review` `propose-split`, with the note that is required as in the writing phases (one line, 1000 bytes at most; a deposit without it is refused). The phase does not move, no trace of a gesture of yours is written (no change request, no approval, no answer), and the Pilot is not put back in the queue of what it owes. `propose-spec` stays refused in `split-review`, and in `interview` unless the interview is ended with no question open (see below), `propose-split` in `spec-review`, `ask` in both reviews, and nothing opens after the launch except what [a change after the launch](tickets.md) allows.
 
 - **Never approved alone.** The option to approve (and, for a split, to launch) is not applied to a version deposited in the review: it stays ticked for the next version deposited in the writing phase. A split deposited over an approved split is born unapproved: the ticket is no longer `ready`.
 - **The screen says it.** The version read carries the optional `depositedInReview` ([reading](reading.md)): `forge ticket`, the review of the version in the loop of `forge`, and the console say that the last version was deposited by the Pilot during the review, with its note as a text of the agent. The gesture "Ask for a change" stays, for when you are not in the terminal.
@@ -60,11 +60,23 @@ A ticket base that does not know the type keeps the question and gives it back w
 
 The Pilot has none of these gestures: its channel cannot approve a version, create the stack or launch.
 
+## Everything answered: the Pilot goes on alone (T-165)
+
+There is no gesture to ask for the spec any more. What holds a ticket in the interview is **a question without an answer**, nothing else. When the last open question gets its answer, the Pilot is woken (as at every answer) and goes on by itself: it asks other questions, or it ends the interview (`end-interview`) and deposits the spec (`propose-spec`) in the same turn. The ticket stays in the `interview` phase until the spec is deposited; then it goes to `spec-review` and waits for your approval (or for the option you ticked).
+
+`propose-spec` is accepted in the `interview` phase **only when the interview is ended and no question is open**; otherwise it is refused, and the message says which. The guard is at the deposit itself: `ask` can publish a question again after the interview was ended, which takes the end back and holds the spec again. A Pilot that ends the interview and stops before depositing is given its line again like any other deposit it owes.
+
+**The answers file.** `answers.md` is written by forge, at the deposit of the spec, from the answers recorded at that moment (the same text as before): the Pilot writes nothing in it, and no text of the Pilot goes into it. An answer can be changed by the same gesture as long as the spec is not deposited (even after the interview was ended); the Pilot is woken at each answer, and the file written at the deposit shows the answer as changed. Once the spec is deposited, an answer is refused: ask for a change on the spec.
+
+**What the ticket says.** While a question is open the ticket is yours (`you`, `question`). After the last answer the Pilot works (it may still ask other questions), and once it ended the interview it "writes the spec" (`on: spec` in the Pilot's state). The wait `spec-request` ("waits for you to ask for the spec") is no longer produced; a ticket that was stopped there when this came is now the Pilot's, in its queue, and gets its line with no gesture.
+
+**`ticket.spec-request` is retired.** The host no longer offers it in `actions`. The verb stays accepted for an older workstation: it answers without error (`already`), writes no file, changes no phase, and stays reserved to your channel (refused to the Pilot and the missions). It will be removed for good once no known workstation sends it any more; no date is set. No capability names it, none is needed: a workstation that does not see it in `actions` simply has no gesture to show.
+
 ## A spec with no question is deposited without a request
 
-When the Pilot asks no question on a ticket, there is nothing to fix and nothing to ask for: it ends the interview and proposes the spec in the same turn (`propose-spec` is then accepted in the `interview` phase, once the interview is ended). The ticket goes to `spec-review` and waits for your approval (or for the option you ticked); the `answers.md` file is not written.
+When the Pilot asks no question on a ticket, there is nothing to fix: it ends the interview and proposes the spec in the same turn. The `answers.md` file is not written (there is no answer).
 
-Forge decides this by itself, with no argument from the Pilot: the ticket has **no request without a sub-task, answered or not**, and **`ask` never published a question**. When `ask` publishes a question, forge writes a note of its own on the ticket (author `orchestrator`, first line `[forge asked]`) that the Pilot cannot write or remove: a question that is gone from the list still shuts the door, and the spec is refused with the reason (you ask for it as before). When the door is used, forge writes a second note (first line `[forge spec-without-question]`), and the readings say it in one line (`forge ticket`, `ticket.read`'s `preparation.spec.withoutQuestion` and `notice`, the console), never in the Pilot's words. A ticket stopped before this change, with its interview ended and no question, keeps the **Ask for the spec** gesture (`ticket.spec-request`), and the Pilot's deposit also takes it out.
+Forge decides this by itself, with no argument from the Pilot: the ticket has **no request without a sub-task, answered or not**, and **`ask` never published a question**. When `ask` publishes a question, forge writes a note of its own on the ticket (author `orchestrator`, first line `[forge asked]`) that the Pilot cannot write or remove. When the door is used, forge writes a second note (first line `[forge spec-without-question]`), and the readings say it in one line (`forge ticket`, `ticket.read`'s `preparation.spec.withoutQuestion` and `notice`, the console), never in the Pilot's words.
 
 ## Three options, ticked in advance
 
@@ -73,7 +85,7 @@ You can tick in advance what you let through without you. Three options, unticke
 - **Approve the spec** and **approve the split**: the version the Pilot deposits next is approved by forge. The option holds for **one version**: it approves it, then unticks itself; the next version (after a change you ask for, say) comes back to you unless you tick again. An option does not approve a version that is already waiting: that one is yours.
 - **Launch**: the ticket is launched as soon as the spec and the split in progress are both approved, whether by your gesture or by an option. Ticked on a ticket that is already `ready`, it launches at once. If the launch is refused (a base the mirror does not have, say), the approval stays and the ticket stays `ready`: launch it by the gesture.
 
-With the three ticked, a ticket goes from its request to the development with no approval and no launch gesture (you ask for the spec only when the Pilot asked a question: with none, it deposits the spec itself, see below).
+With the three ticked, a ticket goes from its request to the development with no approval and no launch gesture (the Pilot goes on by itself once every question is answered, see above).
 
 **What an option lets through is a text an agent wrote and no person read.** The Pilot deposits the version, forge approves it. So a version tells how it was approved, in every reading (`forge ticket <id>`, `ticket.read`, the Pilot's `inbox`):
 

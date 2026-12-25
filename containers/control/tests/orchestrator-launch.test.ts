@@ -33,7 +33,6 @@ const ITEMS = [
 async function toSplitReview(d: ChannelDeps): Promise<void> {
   await human(d, { op: "prepare", id: "T-1" });
   await pilot(d, { op: "end-interview", id: "T-1" });
-  await human(d, { op: "spec-request", id: "T-1" });
   await pilot(d, { op: "propose-spec", id: "T-1", text: "# Spec\n\n20 rows.\n", note: "n" });
   await human(d, { op: "approve", id: "T-1", file: "spec", revision: 1 });
   await pilot(d, { op: "propose-split", id: "T-1", subtasks: ITEMS, note: "Two steps." });

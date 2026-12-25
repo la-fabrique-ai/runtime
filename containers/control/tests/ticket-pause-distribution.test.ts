@@ -133,7 +133,6 @@ test("a paused ticket is neither approved nor launched by its options", async ()
   for (const o of ["approve-spec", "approve-plan", "launch"]) assert.equal((await human(d, { op: "option", id, option: o, on: true })).ok, true);
   await pilot(d, { op: "open", id });
   await pilot(d, { op: "end-interview", id });
-  await human(d, { op: "spec-request", id });
   await park(tickets, id);
   const s = await pilot(d, { op: "propose-spec", id, text: "# Spec\n\nx\n", note: "n" });
   assert.equal(s.ok, true);

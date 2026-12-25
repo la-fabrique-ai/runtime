@@ -51,7 +51,9 @@ test("what the Pilot owes: questions after an answer, the spec, the split; a dep
   assert.equal(pilotOwes(prep({ phase: "interview", pilotWroteAt: at(1) }), [question("1")], []), null);
   // The human answered after the Pilot's last deposit: owed, since the answer.
   const answered = [question("1", { answer: "20", answeredAt: at(5) })];
-  assert.deepEqual(pilotOwes(prep({ phase: "interview", interviewEndedAt: at(6), pilotWroteAt: at(1) }), answered, []), { on: "questions", since: at(5) });
+  assert.deepEqual(pilotOwes(prep({ phase: "interview", pilotWroteAt: at(1) }), answered, []), { on: "questions", since: at(5) });
+  // T-165: the interview ended and everything answered, the Pilot owes the spec (no gesture of the human asks for it).
+  assert.deepEqual(pilotOwes(prep({ phase: "interview", interviewEndedAt: at(6), pilotReadAt: at(6), pilotWroteAt: at(6) }), answered, []), { on: "spec", since: at(6) });
   // The spec to write is owed from the phase's entry; the deposit moves the phase and the Pilot owes nothing.
   assert.deepEqual(pilotOwes(prep({ phase: "spec-writing", at: at(7) }), [], []), { on: "spec", since: at(7) });
   assert.equal(pilotOwes(prep({ phase: "spec-review", at: at(8), pilotWroteAt: at(8) }), [], []), null);

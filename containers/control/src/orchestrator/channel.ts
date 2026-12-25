@@ -1167,10 +1167,13 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // T-162 : en relecture, une nouvelle version, bornée, que rien n'approuve seul.
       const inReview = !changing && prep.phase === "spec-review";
       if (inReview) await mayDepositInReview(tickets, id, "propose-spec", "spec");
-      // T-152 : en entretien, seulement clos, et si le ticket n'a jamais porté de question. L'orchestrateur le lit lui-même :
-      // aucune demande sans sous-tâche (répondue ou non), et aucune trace que `ask` a publié une question.
-      const withoutQuestion = !changing && prep.phase === "interview";
-      if (withoutQuestion) await mayDepositWithoutQuestion(tickets, id, prep);
+      // T-152, puis T-165 : en entretien, seulement clos et sans question ouverte (le garde tient ici, au dépôt : `ask` peut
+      // republier une question après la clôture). Le fichier `answers` est écrit ici par le canal, des réponses enregistrées
+      // à cet instant (une réponse changée avant le dépôt y est), jamais d'un texte du Pilote.
+      const inInterview = !changing && prep.phase === "interview";
+      const asked = inInterview ? await mayDepositInInterview(tickets, id, prep) : { questions: [], withoutQuestion: false };
+      if (inInterview && asked.questions.length > 0) await tickets.writeMission({ ticket: id, file: "answers", text: answersText(asked.questions) });
+      const withoutQuestion = inInterview && asked.withoutQuestion;
       const v = await tickets.addRevision({ ticket: id, file: "spec", text: body, note });
       // Un changement ouvert (T-146) : la version est déposée, la préparation ne bouge pas et rien ne s'approuve seul.
       if (changing) {
@@ -2536,35 +2539,39 @@ async function answerQuestion(d: ChannelDeps, id: string, q: Request, req: Obj, 
   return gestureReply(tickets, id, { already: false, request: { id: a.id, revision: a.revision } });
 }
 
-// T-152 : le dépôt de la spec en entretien clos. Refusé dès qu'une question a existé : une demande du ticket sans sous-tâche,
-// répondue ou non, ou la trace que `ask` laisse en publiant (la demande a pu disparaître de la liste).
-async function mayDepositWithoutQuestion(tickets: Connector, id: string, prep: Preparation): Promise<void> {
+// T-165 : le dépôt de la spec en entretien. Refusé tant que l'entretien n'est pas clos et tant qu'une question est ouverte : c'est
+// la seule chose qui retient le ticket à cette étape (plus de geste de l'humain pour demander la spec). Rend les questions
+// enregistrées (pour `answers`), et si le ticket n'a jamais porté de question (T-152 : une demande du ticket sans sous-tâche,
+// répondue ou non, ou la trace que `ask` laisse en publiant ; la demande a pu disparaître de la liste).
+async function mayDepositInInterview(tickets: Connector, id: string, prep: Preparation): Promise<{ questions: Request[]; withoutQuestion: boolean }> {
   if (prep.interviewEndedAt === null) {
-    throw new ChannelError(`${id}: the interview is not ended: end it (end-interview) before the spec is proposed without a question`, "phase");
+    throw new ChannelError(`${id}: the interview is not ended: end it (end-interview) before the spec is proposed`, "phase");
   }
   const [requests, { comments }] = await Promise.all([tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id })]);
-  if (questionsOf(requests).length > 0 || hasForgeNote(comments, QUESTION_ASKED_MARK)) {
-    throw new ChannelError(`${id} has had a question: the human asks for the spec once every question is answered, and the Pilot proposes it after (propose-spec goes only in spec-writing)`, "phase");
+  const questions = questionsOf(requests);
+  const open = questions.filter((q) => q.answer === null);
+  if (open.length > 0) {
+    throw new ChannelError(
+      `${id}: ${open.length === 1 ? "question" : "questions"} ${open.map((q) => q.id).join(", ")} still ${open.length === 1 ? "waits" : "wait"} for the human's answer: the spec is proposed once every question is answered`,
+      "phase",
+    );
   }
+  return { questions, withoutQuestion: questions.length === 0 && !hasForgeNote(comments, QUESTION_ASKED_MARK) };
 }
 
-// `spec-request` : l'entretien fini et chaque question répondue, les réponses
-// vont dans le fichier `answers` ; la phase passe `spec-writing`. Plus tard : rejoué.
+// `spec-request` (retiré, T-165) : l'ancien geste de l'humain. Un poste plus ancien l'envoie encore : il répond sans erreur et ne
+// change rien (ni phase, ni fichier, ni commentaire, même pas la reprise des lignes du Pilote : `gestureReply` ne s'y prête pas).
+// Ce que fait le reste du ticket (le réveil du Pilote) suit son cours : `wake` dit seulement si le Pilote doit quelque chose.
 async function specRequest(d: ChannelDeps, id: string, _by: string | null): Promise<ChannelReply> {
   const { tickets } = d;
-  const now = await tickets.getPreparation({ ticket: id });
-  if (now !== null && now.phase !== "interview") return gestureReply(tickets, id, { already: true });
-  const { prep } = await prepared(tickets, id, "spec-request", ["interview"]);
-  if (prep.interviewEndedAt === null) {
-    throw new ChannelError(`${id}: the Pilot has not ended its interview: the spec is asked once it has no more questions`);
+  await tickets.getTicket({ id });
+  const prep = await tickets.getPreparation({ ticket: id });
+  let wake = false;
+  if (prep !== null) {
+    const [requests, { comments }] = await Promise.all([tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id })]);
+    wake = pilotOwes(prep, questionsOf(requests), comments) !== null;
   }
-  const questions = questionsOf(await tickets.listRequests({ ticket: id }));
-  const open = questions.filter((q) => q.answer === null);
-  if (open.length > 0) throw new ChannelError(`${id}: question ${open.map((q) => q.id).join(", ")} has no answer yet`);
-  await tickets.writeMission({ ticket: id, file: "answers", text: answersText(questions) });
-  await tickets.setPreparation({ ticket: id, phase: "spec-writing" });
-  d.log(`spec-request ${id}: ${questions.length} answers, spec-writing`);
-  return gestureReply(tickets, id, { already: false });
+  return { ok: true, already: true, phase: prep?.phase ?? null, wake };
 }
 
 // Les phases où un changement se demande sur un fichier, et celle où il ramène.

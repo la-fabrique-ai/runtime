@@ -42,7 +42,6 @@ async function toSpecReview(d: ChannelDeps): Promise<void> {
   assert.equal((await human(d, { op: "answer", id: "T-1", request: "1", accept: true, revision: 0 })).ok, true);
   assert.equal((await human(d, { op: "answer", id: "T-1", request: "2", text: "No", revision: 0 })).ok, true);
   assert.equal((await pilot(d, { op: "end-interview", id: "T-1" })).ok, true);
-  assert.equal((await human(d, { op: "spec-request", id: "T-1" })).ok, true);
   assert.equal((await pilot(d, { op: "propose-spec", id: "T-1", text: "# Spec\n\n20 rows.\n", note: "From the two answers." })).ok, true);
 }
 
@@ -79,15 +78,12 @@ test("a preparation from prepare to launched: questions, answers, the spec and i
   const [q1, q2] = await tickets.listRequests({ ticket: "T-1" });
   assert.deepEqual([q1!.answer, q1!.answeredBy, q2!.answer], ["20", "Ada", "No"]);
 
-  const early = await human(d, { op: "spec-request", id: "T-1" });
-  assert.deepEqual([early.ok, early.code], [false, "refused"], "refused: the interview is not ended");
+  const early = await pilot(d, { op: "propose-spec", id: "T-1", text: "# Spec\n\nv0\n", note: "Too early." });
+  assert.deepEqual([early.ok, early.code], [false, "phase"], "refused: the interview is not ended");
   assert.equal((await pilot(d, { op: "end-interview", id: "T-1" })).ok, true);
-  const asked = await human(d, { op: "spec-request", id: "T-1" });
-  assert.deepEqual([asked.ok, asked.phase, asked.wake], [true, "spec-writing", true]);
+  assert.equal((await pilot(d, { op: "propose-spec", id: "T-1", text: "# Spec\n\nv1\n", note: "From the answers." })).ok, true);
   const answers = (await tickets.readMission({ ticket: "T-1" })).answers!;
   assert.ok(answers.includes("How many rows per page?") && answers.includes("20") && answers.includes("Keep the page in the URL?"), answers);
-
-  assert.equal((await pilot(d, { op: "propose-spec", id: "T-1", text: "# Spec\n\nv1\n", note: "From the answers." })).ok, true);
   assert.equal(await phaseOf(tickets), "spec-review");
   const change = await human(d, { op: "request-change", id: "T-1", file: "spec", revision: 1, text: "Say 25 rows.", gesture: "g-1", by: "Ada" });
   assert.deepEqual([change.ok, change.phase, change.wake], [true, "spec-writing", true]);
@@ -130,7 +126,7 @@ test("phase refusals: a Pilot verb, a gesture, prepare on a ticket opened in the
   assert.equal((await tickets.getPreparation({ ticket: other.id }))!.phase, "interview");
 });
 
-test("one replay of each kind answers already: prepare, answer, spec-request, approve, a gesture id", async () => {
+test("one replay of each kind answers already: prepare, answer, approve, a gesture id", async () => {
   const { d, tickets } = await setup();
   await toSpecReview(d);
   const again = async (req: object) => {
@@ -139,7 +135,6 @@ test("one replay of each kind answers already: prepare, answer, spec-request, ap
   };
   await again({ op: "prepare", id: "T-1" });
   await again({ op: "answer", id: "T-1", request: "2", text: "No", revision: 0 });
-  await again({ op: "spec-request", id: "T-1" });
   const told = await human(d, { op: "tell", id: "T-1", text: "Nice.", gesture: "g-2" });
   assert.equal(told.already, false);
   await again({ op: "tell", id: "T-1", text: "Nice.", gesture: "g-2" });
@@ -229,7 +224,7 @@ test("inbox: what the human wrote stays in news until the Pilot writes, however 
 type Line = { id: string; awaits: string | null; waitingSince: string | null; preparing: string | null; pilot: { state: string; on: string | null } | null };
 const lineOf = async (d: ChannelDeps) => ((await pilot(d, { op: "tickets" })) as unknown as { tickets: Line[] }).tickets.find((t) => t.id === "T-1")!;
 
-test("the list says what a prepared ticket waits for: question, spec-request, spec-approval; preparing and pilot", async () => {
+test("the list says what a prepared ticket waits for: question, spec-approval; preparing and pilot", async () => {
   const { d, tickets } = await setup();
   await human(d, { op: "prepare", id: "T-1" });
   const fresh = await lineOf(d);
@@ -242,8 +237,7 @@ test("the list says what a prepared ticket waits for: question, spec-request, sp
   await human(d, { op: "answer", id: "T-1", request: "2", accept: true, revision: 0 });
   await pilot(d, { op: "inbox", id: "T-1" });
   await pilot(d, { op: "end-interview", id: "T-1" });
-  assert.equal((await lineOf(d)).awaits, "spec-request");
-  await human(d, { op: "spec-request", id: "T-1" });
+  // Tout répondu et l'entretien clos : rien n'attend l'humain, le Pilote doit la spec.
   assert.deepEqual([(await lineOf(d)).awaits, (await lineOf(d)).pilot!.on], [null, "spec"]);
   await pilot(d, { op: "propose-spec", id: "T-1", text: "s", note: "n" });
   const review = await lineOf(d);
