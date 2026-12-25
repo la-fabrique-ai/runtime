@@ -288,6 +288,41 @@ action with `cut: true`; **Non** sends nothing and nothing changes. A refusal
 shows its reason. When forge does not confirm, the page says to look at the
 Pilot's terminal.
 
+**The restart after an update, on the Pilot's page (T-167).** When an update changes the Pilot's instructions and finds it at work,
+the host notes "to restart" (a closed reason and a date) and restarts the Pilot itself as soon as it is at rest ([updating](updating.md)).
+The control's row of `team.list` then carries `pilotRestart` (`pending`: the reason, its date or `null`, and `since` once the host's
+bound passed; `last`: the host's time of the last fresh start; `canDrop`: the host announces `pilot.restart-note`). The Pilot's page
+(its header) reads it every 15 seconds and adds a row under the title, and the layout gives the header that row's height only while there
+is something to say:
+
+- **Owed**: "to restart to apply the update, as soon as it has finished" (then "to restart since …, nothing is forced" past the bound),
+  with **Relancer maintenant** (the button of Suivi, with its **Couper** / **Non** question when the Pilot works) and **Ne pas relancer**.
+  The second drops the note through `agents.dropRestart` (`pilot.restart-drop`, the human's channel only) and the row says that the
+  Pilot keeps its old instructions and how to restart it by hand. It is offered only when the host announces `pilot.restart-note`.
+- **Done**: for a day after a fresh start the row says when the Pilot started again on its new instructions (the host's time).
+- Suivi and Paramètres keep their note and button, as above. A host that does not say `pilotRestart` (an older one) leaves the page as it
+  was; the dates drawn are only ISO instants, any other text from the host is dropped by the engine and the screen.
+
+**The console's own code, in the strip (T-167).** What already works of the stamp comparison: the engine fixes its stamp at its start and
+looks at the clone's every 10 seconds, the installation writes the screens' (`mods/console/code.json`), and the screen reaches a verdict
+(`current`, `screen`, `engine`, `both`) that it said once, as a notification, in the page's copy only. It sees a clone changed while the
+console runs (a `git pull`). It never compared anything with the host: `forge update` on the host leaves the clone of this machine alone.
+Now the tab strip, under every page, carries two **distinct** notes as long as they hold:
+
+- **The console's code is older than the clone's** (the verdict is not `current`), with **Relancer la console**. It runs the screens'
+  installation again for the running app (`install.ts --reload`: the screens only, never the layout the app opens on): Herdr App reloads
+  an installed module by itself and keeps the last valid version when a file does not load, so nothing quits or restarts the
+  application; the older engine leaves by itself after a few seconds without a request and the next request starts the new one. The gesture
+  says what happened, in the strip and in a notification that outlives the reload; an installation that fails (a screen that does not
+  strip to valid code) writes nothing, says so, and the app keeps what it had. It acts on this machine only: no protocol verb. The note goes
+  once the screens carry the clone's stamp again.
+- **The host is newer than this machine's clone** (`projects.list`: the host's commit date is later than the clone's and the commits
+  differ; the same two commits the project line shows), with no gesture: the clone is updated by `forge update` from this machine.
+
+"Reopen on the same page" is **not established**: Herdr App's commands (`herdr-app commands`, run with `herdr-app do`) could not be listed
+in the environment this was built in (no Herdr App there), so the gesture does not try it. The page the operator was on stays where it is
+while the screens reload; if one does not come back as it was, `launch.sh` shows the Pilot's page again.
+
 **Pin a page.** The pin at the right of the title of Inbox, Suivi, Briefs, a
 project's page and an open ticket keeps that page as a tab of the strip,
 between **PILOT** and the browsers. Click the tab to show the page; its cross,
@@ -783,7 +818,8 @@ the host, which reads `status` and can save the aliases (above).
 | `briefs.file` | `{ host, path }` | `{ host, path, bytes, text }` | `brief.read` |
 | `briefs.entries` | `{ host, set }` | `{ host, set, entries: [{ name, kind, files, main, annexes, state, tickets }], gone: [{ key, entry }] }` | `briefs.list`, `brief.read`, `tickets.list` |
 | `briefs.tickets` | `{ host }` | `{ host, tickets: [{ key, title, status, paths }], unread }` | `tickets.list` |
-| `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart?, pilotStale? }]` | `status` |
+| `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart?, pilotStale?, pilotRestart? }]` | `status` (and `hello`, for the capability) |
+| `agents.dropRestart` | `{ host }` | `{ dropped }` | `pilot.restart-drop` |
 | `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio? }` | `project.read` |
 
 `briefs.entries` has no verb of its own: it joins the set's files and the tickets

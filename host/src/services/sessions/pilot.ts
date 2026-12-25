@@ -7,7 +7,7 @@
 // une ligne qui nomme le brief qu'il vient d'écrire, par `forge pilot --brief`)
 // et `forge notify` (le surveillant de mémoire), rien d'autre ; aucune question de développeur,
 // aucun message de l'orchestrateur.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { withMissionLock } from "../../container-api/mission-lock.ts";
 import { apiDataDir } from "../config/paths.ts";
@@ -22,19 +22,13 @@ import { PilotRefusal } from "../../../../shared/src/workstation-api/pilot-check
 import type { PilotDelivery } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { isConversationId } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 import { CONTROL } from "../project/project.ts";
+import { noteFreshStart, pilotInstructionsStale } from "./pilot-stale.ts";
 import { hasQueued, noteTold, queueNotice, restarting, setRestarting, takeQueued, toldRecently } from "./pilot-queue.ts";
 
 export { PilotRefusal };
 
-// Le Pilote tourne avec d'anciennes instructions : converge le note ici, la
-// station de l'humain le lit dans `forge team status --json` pour le dire en
-// bloc final (T-22). Une session lancée l'efface.
-const staleMarker = (): string => join(apiDataDir(), "pilot-instructions-stale");
-export const pilotInstructionsStale = (): boolean => existsSync(staleMarker());
-export function markPilotInstructionsStale(): void {
-  mkdirSync(apiDataDir(), { recursive: true });
-  writeFileSync(staleMarker(), "");
-}
+// Le Pilote tourne avec d'anciennes instructions : la note est tenue par pilot-stale.ts (T-167) ; un démarrage frais l'efface.
+export { markPilotInstructionsStale, pilotInstructionsStale } from "./pilot-stale.ts";
 
 export const PILOT_INSTRUCTION = "[forge] You are the Pilot of this project. Read /workspace/notes.md if it exists; if it says nothing of this human and there is no ticket, this is your first meeting (your prompt says how to start it); then wait for the human.";
 
@@ -197,7 +191,7 @@ async function startFresh(sessionCtx: Context, bypassPermissions: boolean): Prom
     throw e instanceof ForgeError ? new PilotAgentCredential(e.message) : e;
   }
   await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: bypassPermissions ? "bypassPermissions" : "auto", profile, keepMessages: true });
-  rmSync(staleMarker(), { force: true });
+  noteFreshStart();
 }
 
 // La reprise de la session du Pilote quand ses consignes ont changé (T-31, T-62). Elle ne coupe jamais un
@@ -278,6 +272,18 @@ export async function restartPilotForUpdate(
     if (looks > 1) await (ctx.sleep ? ctx.sleep(pollMs) : new Promise<void>((r) => setTimeout(r, pollMs)));
   }
   return talking ? "talking" : "kept";
+}
+
+// La relance qui attend son tour (T-167) : appelée par le passage de l'orchestrateur quand aucune demande de dépôt n'attend et que
+// la file des lignes est vide, jamais autrement. Elle ne relance que si la note est là, la session au repos (`idle` ou `done`,
+// garde de 60 s passée) et l'humain n'y a pas écrit depuis EXCHANGE_IDLE_MS (un doute vaut « en échange »). Elle ne coupe jamais :
+// `restartAtRest` regarde encore une fois sous le verrou. Les lignes arrivées entre-temps vont à la session neuve.
+export async function restartPilotIfDue(ctx: Context, now: () => number = Date.now): Promise<"none" | "waiting" | "restarted"> {
+  if (!pilotInstructionsStale()) return "none";
+  const info = await sessionInfo(ctx, CONTROL, 7_000);
+  if (pilotSessionAbsent(info.state) || !(info.state === "idle" || info.state === "done") || toldRecently(now())) return "waiting";
+  if (await inExchange(ctx, info.pid, now())) return "waiting";
+  return (await restartAtRest(ctx, info)) ? "restarted" : "waiting";
 }
 
 async function restartAtRest(ctx: Context, seen: Awaited<ReturnType<typeof sessionInfo>>): Promise<boolean> {

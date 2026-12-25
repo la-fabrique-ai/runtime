@@ -9,6 +9,7 @@ import { lineBrief, lineTicket } from "../services/sessions/pilot-lines.ts";
 import { queuePilotLine } from "../services/sessions/pilot-notice.ts";
 import { ensurePilot, PilotAgentCredential, PilotAgentSettings, PilotDeadlineExpired, pilotRunning, PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
 import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "../../../shared/src/workstation-api/pilot-conversation.ts";
+import { dropPilotRestartNote } from "../services/sessions/pilot-stale.ts";
 import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { checkPilotMessage } from "../../../shared/src/workstation-api/pilot-checks.ts";
 import { isBriefName } from "../../../shared/src/workstation-api/briefs-archive.ts";
@@ -161,6 +162,11 @@ export async function pilotStart(ctx: Context, p: ProjectConfig, params: Params<
   const warnings: Warning[] = [];
   const r = await openPilot(ctx, p, { brief: params.brief, fresh: params.fresh, cut: params.cut }, expiresAt, (w) => warnings.push(w));
   return { running: r.running, ...(r.running && r.working ? { working: true } : {}), ...(warnings.length > 0 ? { warnings } : {}) };
+}
+
+// « Ne pas relancer » : l'humain retire la note ; la session n'est pas touchée.
+export async function pilotRestartDrop(): Promise<Result<"pilot.restart-drop">> {
+  return { dropped: dropPilotRestartNote() };
 }
 
 export async function pilotOpen(ctx: Context, p: ProjectConfig, params: Params<"pilot.open">, expiresAt: number): Promise<Result<"pilot.open">> {

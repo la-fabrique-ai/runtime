@@ -70,7 +70,7 @@ import {
 } from "../../../../shared/src/ticket/verdicts.ts";
 import { noCommitsOf } from "../../../../shared/src/ticket/no-commit.ts";
 import { acceptancesOf, awaitsDossier, defectsOfVerdict, stoppedOf } from "../../../../shared/src/ticket/accept.ts";
-import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
+import { lastVerdict, VERDICT_LINE } from "../../../../shared/src/ticket/verdicts.ts";
 import {
   noObjectsOf,
   toShip,

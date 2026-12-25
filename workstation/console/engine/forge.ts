@@ -9,7 +9,7 @@ import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
 import { printable } from "../../../shared/src/safe-text/printable.ts";
 import { briefEntries, entryState, orphanTickets, ticketsOfEntry } from "../../../shared/src/ticket/brief-entries.ts";
-import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
+import type { ProjectMemberStatus, ProjectStatus } from "../../../shared/src/workstation-api/results.ts";
 import { createContext } from "../../../shared/src/system/context.ts";
 import type { TicketLine, TicketWhole as ForgeTicket } from "../../src/services/host/reading.ts";
 import { loadHosts, validHostName } from "../../src/services/host/state.ts";
@@ -59,20 +59,22 @@ export function isHostAlias(value: unknown): value is string {
 /** The hosts of this checkout (hosts.json), each read by `status`, all at once (§4 of the design). */
 export async function projects(names: Map<string, string>): Promise<Project[]> {
   const hosts = loadHosts().map((h) => h.name);
-  const mine = stampText(await ownStamp(createContext()));
+  const own = await ownStamp(createContext());
+  const mine = stampText(own);
   return Promise.all(hosts.map(async (host) => {
     // The commit and date of both sides, as `hello` says them: an older host says none, and that is no failure.
-    const forge = async (): Promise<Project["forge"]> => {
+    const forge = async (): Promise<{ forge: Project["forge"]; hostNewer?: true }> => {
       try {
         const { data } = await call(host, "hello", {});
-        return { workstation: mine, host: stampText({ commit: data.commit, date: data.commitDate ?? null }) };
+        const stamp = { commit: data.commit ?? null, date: data.commitDate ?? null };
+        return { forge: { workstation: mine, host: stampText(stamp) }, ...(hostIsNewer(own, stamp) ? { hostNewer: true as const } : {}) };
       } catch {
-        return { workstation: mine, host: null };
+        return { forge: { workstation: mine, host: null } };
       }
     };
     try {
       await call(host, "status", {});
-      return { host, name: names.get(host) ?? host, reachable: true, connection: "connected", forge: await forge() };
+      return { host, name: names.get(host) ?? host, reachable: true, connection: "connected", ...await forge() };
     } catch (error) {
       // A host that does not answer stays selectable: its reason goes with it. One that waits for the human (a signature asked
       // and not given) is not one that does not answer: the screen says which, and offers the button.
@@ -121,9 +123,23 @@ export async function members(forge: Forge): Promise<Member[]> {
 }
 
 /** `status` whole: the members, and whether the Pilot's session runs on old instructions (a host that does not say it says no). */
-export async function teamStatus(forge: Forge): Promise<{ members: Member[]; pilotStale: boolean }> {
+export async function teamStatus(forge: Forge): Promise<{ members: Member[]; pilotStale: boolean; pilotRestart?: NonNullable<ProjectStatus["pilotRestart"]> }> {
   const { data } = await call(forge.host, "status", {});
-  return { members: data.members as unknown as Member[], pilotStale: data.pilotStale === true };
+  return { members: data.members as unknown as Member[], pilotStale: data.pilotStale === true, ...(data.pilotRestart ? { pilotRestart: data.pilotRestart } : {}) };
+}
+
+/** T-167, "do not restart": the host drops its restart note (the human's verb; the session and its instructions stay). */
+export async function dropPilotRestart(forge: Forge): Promise<{ dropped: boolean }> {
+  const { data } = await call(forge.host, "pilot.restart-drop", {});
+  return { dropped: data.dropped === true };
+}
+
+/** Whether the host's commit is later than the clone's: both dates read, the commits differ. Anything unknown is no. */
+export function hostIsNewer(own: { commit: string | null; date: string | null }, host: { commit: string | null; date: string | null }): boolean {
+  if (!own.commit || !host.commit || own.commit === host.commit) return false;
+  const mine = Date.parse(own.date ?? "");
+  const theirs = Date.parse(host.date ?? "");
+  return Number.isFinite(mine) && Number.isFinite(theirs) && theirs > mine;
 }
 
 export async function pilotMessages(forge: Forge): Promise<Results["pilot.messages"]> {
