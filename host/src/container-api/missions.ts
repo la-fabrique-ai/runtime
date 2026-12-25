@@ -26,7 +26,7 @@ import { dirname, join } from "node:path";
 import { isQuestionType, QUESTION_TYPES, type QuestionType } from "../../../shared/src/ticket/model.ts";
 import type { Context, ExecResult } from "../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
-import { branchRecord, readBranchRecords, recordBranch, setBase, setBuiltOn, setClean } from "../services/git/branch-records.ts";
+import { branchRecord, readBranchRecords, recordBranch, setBase, setBuiltOn, setClean, setReplacing } from "../services/git/branch-records.ts";
 import { createMissionTmp, removeMissionTmp, sweepLeftovers } from "../services/sessions/mission-tmp.ts";
 import { AGENT_PROFILE_KEY, clearMessages, hcArgv, interruptSession, PILOT_OPERATION_MS, sessionInfo, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
@@ -2549,8 +2549,27 @@ async function publishHeldWork(ctx: Context, to: string): Promise<void> {
   const from = stacked ? `team/${m.base}` : m.base;
   const count = await git(GIT_MS, "rev-list", "--count", `${from}..${m.branch}`);
   if (fetched && count.code === 0 && !(Number.parseInt(count.stdout.trim(), 10) > 0)) return;
-  await copyToTeamMirror(ctx, to, m.repository, m.branch);
+  await copyHeldBranch(ctx, to, m);
   await recordPublished(ctx, git, m);
+}
+
+// T-154 : la copie d'une branche tenue (une question, un arrêt avec publication, `release --publish`). Pour une mission de
+// replacement, le rendu en cours de route n'est jamais jugé : il ne devient donc pas la « branche d'avant » du contrôle de
+// `done`. La première copie note la pointe du miroir et la base de la fiche d'avant la mission (`replacing`) ; les suivantes
+// la gardent tant que la branche du miroir est celle que la mission y a posée. Une pointe que le miroir ne rend pas se refuse :
+// sans elle, le contrôle de `done` ne saurait plus d'où il part.
+async function copyHeldBranch(ctx: Context, executor: string, m: HeldMission): Promise<void> {
+  if (m.kind !== "rebase") return copyToTeamMirror(ctx, executor, m.repository, m.branch);
+  const team = repoTeamMirror(m.repository);
+  const before = await mirrorTip(ctx, team, `refs/heads/${m.branch}`);
+  const record = branchRecord(m.repository, m.branch);
+  const kept = record?.replacing ?? null;
+  const reference = kept !== null && before !== null && kept.published === before
+    ? kept : { tip: before, builtOn: record?.builtOn ?? null, published: before ?? "" };
+  await copyToTeamMirror(ctx, executor, m.repository, m.branch);
+  const after = await mirrorTip(ctx, team, `refs/heads/${m.branch}`);
+  if (after === null || !SHA.test(after)) throw new ForgeError(`${m.branch} could not be read in the team mirror after the copy`);
+  setReplacing(m.repository, m.branch, { ...reference, published: after });
 }
 
 // Le contrat de `session` (orchestrator/host.ts) : `none` seulement pour un
@@ -3108,7 +3127,7 @@ async function handBack(
     }
   }
   if (ahead) {
-    if (!published) await copyToTeamMirror(ctx, caller.name, m.repository, m.branch);
+    if (!published) await copyHeldBranch(ctx, caller.name, m);
     await recordPublished(ctx, git, m);
   }
   const entry = d.journal.append(entryFields(caller, req, "ok", null, m, undefined, undefined, replacement), d.now());
@@ -3127,8 +3146,14 @@ async function publishReplacement(d: ApiDeps, executor: string, m: HeldMission):
   const onto = stacked
     ? await mirrorTip(ctx, team, `refs/heads/${m.base}`)
     : await mirrorTip(ctx, repoOriginMirror(m.repository), `refs/heads/${m.base.slice("origin/".length)}`);
-  const oldTip = await mirrorTip(ctx, team, `refs/heads/${m.branch}`);
-  const builtOn = branchRecord(m.repository, m.branch)?.builtOn ?? null;
+  const mirrorNow = await mirrorTip(ctx, team, `refs/heads/${m.branch}`);
+  // Une question ou un arrêt avec publication a pu poser un rendu non jugé dans le miroir : la référence est alors la branche
+  // d'avant la mission (`replacing`), tant que le miroir porte encore ce que la mission y a posée.
+  const record = branchRecord(m.repository, m.branch);
+  const earlier = record?.replacing ?? null;
+  const fromEarlier = earlier !== null && mirrorNow !== null && earlier.published === mirrorNow;
+  const oldTip = fromEarlier ? earlier.tip : mirrorNow;
+  const builtOn = fromEarlier ? earlier.builtOn : (record?.builtOn ?? null);
   const ref = `${CANDIDATE}/${m.branch}`;
   const refGit = (timeoutMs: number, args: string[]) =>
     ctx.exec(["git", `--git-dir=${team}`, "-c", "core.hooksPath=/dev/null", ...args], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs });
@@ -3147,6 +3172,7 @@ async function publishReplacement(d: ApiDeps, executor: string, m: HeldMission):
     });
     const moved = await refGit(GIT_MS, ["update-ref", `refs/heads/${m.branch}`, candidate]);
     if (moved.timedOut || moved.code !== 0) throw new ForgeError(`${m.branch} could not be moved in the team mirror: ${moved.stderr.trim().split("\n")[0] || "timed out"}`);
+    setReplacing(m.repository, m.branch, null);
     return check;
   } finally {
     await refGit(GIT_MS, ["update-ref", "-d", ref]).catch(() => undefined);

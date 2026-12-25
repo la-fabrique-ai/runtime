@@ -1726,7 +1726,8 @@ test("replace: a base that is not the noted one, and a branch an executor holds,
 
 test("a rebase mission stopped by a question (rebase aborted, so not on its base) may still ask", async () => {
   hold(E1, rebaseHeld());
-  setup([notAncestor("team/agent/T-1.1", "agent/T-1.2"), { match: "rev-list --count", stdout: "1\n" }]);
+  setup([notAncestor("team/agent/T-1.1", "agent/T-1.2"), { match: "rev-list --count", stdout: "1\n" },
+    tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.2", "5".repeat(40))]);
   assert.deepEqual(await call(E1, { op: "ask", text: "Which side of the conflict?" }), { ok: true, id: 1 });
 });
 
