@@ -282,8 +282,9 @@ function parseEvent(e: unknown): HostEvent {
     };
   }
   if (
-    e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"], ["consolidation", "noCommit", "questions"]) &&
-    isStr(e.branch) && (e.report === null || isStr(e.report)) && KINDS.includes(e.mission as string) && (e.noCommit === undefined || e.noCommit === true)
+    e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"], ["consolidation", "noCommit", "onTop", "questions"]) &&
+    isStr(e.branch) && (e.report === null || isStr(e.report)) && KINDS.includes(e.mission as string) && (e.noCommit === undefined || e.noCommit === true) &&
+    (e.onTop === undefined || (typeof e.onTop === "number" && Number.isInteger(e.onTop) && e.onTop >= 0))
   ) {
     const mission = e.mission as MissionKind;
     // Le compte rendu structuré n'existe que pour une QA, et la QA l'a toujours.
@@ -300,7 +301,7 @@ function parseEvent(e: unknown): HostEvent {
         bad();
       }
     }
-    return { ...base, kind: "done", branch: e.branch, report: e.report as string | null, mission, qa, ...(questions === undefined ? {} : { questions }), ...(mission === "consolidate" ? { consolidation: (e.consolidation ?? null) as ConsolidationResult | null } : {}), ...(e.noCommit === true && mission === "dev" ? { noCommit: true as const } : {}) };
+    return { ...base, kind: "done", branch: e.branch, report: e.report as string | null, mission, qa, ...(questions === undefined ? {} : { questions }), ...(mission === "consolidate" ? { consolidation: (e.consolidation ?? null) as ConsolidationResult | null } : {}), ...(e.noCommit === true && mission === "dev" ? { noCommit: true as const } : {}), ...(typeof e.onTop === "number" && mission === "rebase" ? { onTop: e.onTop } : {}) };
   }
   throw new Error("évènement invalide");
 }
