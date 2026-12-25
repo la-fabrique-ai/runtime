@@ -156,6 +156,7 @@ function planOf(subtasks: LiveSubtask[]): Plan {
         after: before ? [before] : [], minutes: 0, sensitive: false, parallel: { dev: 1, step: index + 1 },
         ...(subtask.repository ? { repository: subtask.repository } : {}),
         ...(subtask.kind === "implementation" && subtask.pr ? { pr: subtask.pr } : {}),
+        ...(subtask.repairsMerged ? { repairsMerged: { repairs: stripHidden(subtask.repairsMerged.repairs).slice(0, 80), branch: stripHidden(subtask.repairsMerged.branch).slice(0, 200) } } : {}),
       };
     }),
   };
@@ -321,6 +322,8 @@ function ticketOffersOf(actions: TicketWhole["actions"]): NonNullable<MissionDet
     if (action?.verb === "ticket.pause") offers.pause = true;
     if (action?.verb === "ticket.resume") offers.resume = true;
     if (action?.verb === "ticket.comment") offers.comment = true;
+    const subtask = (action?.params as { subtask?: unknown } | undefined)?.subtask;
+    if (action?.verb === "ticket.cancel-subtask" && typeof subtask === "string") (offers.cancelSubtasks ??= []).push(subtask);
   }
   return offers;
 }

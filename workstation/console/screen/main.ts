@@ -10550,6 +10550,7 @@ export default class Console extends View {
       .child(div().font_family("JetBrains Mono").child(ticket.key && ticket.key !== ticket.id ? `${ticket.id} · ${ticket.key}` : ticket.id))
       .child(div().flex_1())
       .when(fixTarget(ticket, plan.tickets) !== undefined, (el) => el.child(div().text_color("#F1C25B").child(`correctif de ${fixTarget(ticket, plan.tickets)}`)))
+      .when(ticket.repairsMerged !== undefined, (el) => el.child(div().text_color("#F1C25B").child(`répare ${ticket.repairsMerged!.repairs}, déjà fusionnée : posée sur ${ticket.repairsMerged!.branch}`)))
       .when(!fixTarget(ticket, plan.tickets) && ticket.after.length > 0, (el) => el.child(div().text_color("#6F7883").child(`après ${ticket.after.join(", ")}`)));
     const content = [
       div().text_size(15.5).font_semibold().text_color("#ffffff").child(ticket.title),
@@ -11610,10 +11611,12 @@ export default class Console extends View {
     const detail = this.detail;
     if (!detail || detail.issueKey !== key || !detail.plan) return [];
     const all = detail.plan.tickets;
+    // Only what the host offers (ticket.cancel-subtask, one action per sub-task): an older host that sends none shows no gesture.
+    const offered = detail.ticketOffers?.cancelSubtasks ?? [];
     // As the channel counts them (cancelSubtask in orchestrator/channel.ts): for an implementation, those after it in its
     // repository's stack (the plan lists them by position) and the fixes written on it; for a fix, none. Not the fixes of
     // the ones above it: the channel does not name them, so the yes would name more than it confirms.
-    return all.filter((t) => t.status === "ready" || t.status === "in-dev").map((t) => {
+    return all.filter((t) => offered.includes(t.id)).map((t) => {
       const index = all.indexOf(t);
       const stacked = t.kind === "fix" ? [] : [
         ...all.filter((x, i) => i > index && x.kind !== "fix" && x.repository === t.repository),
