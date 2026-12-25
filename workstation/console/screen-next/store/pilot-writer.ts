@@ -43,8 +43,10 @@ export class PilotWriter {
   private working = false;
   /** The conversation each host's Pilot last named. */
   private named = new Map<string, string>();
-  /** The conversation a typed text was written for (null: none was known then). */
-  private draftFor = new Map<string, string | null>();
+  /** The host and conversation the typed text was written for (conversation null: none was known then). One field serves every host. */
+  private draft: { host: string; conversation: string | null } | null = null;
+  /** The reading that names the conversation for a draft started before any was known. */
+  private binding: Promise<unknown> = Promise.resolve();
   /** A text waiting for the human's consent, and the conversation it would go to. */
   consent: { host: string; text: string; conversation: string } | null = null;
 
@@ -65,8 +67,14 @@ export class PilotWriter {
 
   /** The field changed: the first character of a draft binds it to the conversation known at that moment. */
   draftChanged(host: string, text: string): void {
-    if (sentText(text) === "") { this.draftFor.delete(host); this.consent = null; return; }
-    if (!this.draftFor.has(host)) this.draftFor.set(host, this.named.get(host) ?? null);
+    if (sentText(text) === "") { this.draft = null; this.consent = null; return; }
+    if (this.draft !== null) return;
+    const draft = { host, conversation: this.named.get(host) ?? null };
+    this.draft = draft;
+    // Not named yet: read it now, and a send waits for this reading, so the text is bound to the conversation it was typed under.
+    if (draft.conversation === null) {
+      this.binding = this.refresh(host).then((data) => { if (this.draft === draft && data?.conversation !== undefined) draft.conversation = data.conversation; });
+    }
   }
 
   /** A reading of the conversation, made on its own (not for a send): it keeps the name of the conversation current. */
@@ -85,6 +93,7 @@ export class PilotWriter {
     this.working = true;
     this.changed();
     try {
+      await this.binding;
       // An earlier send whose outcome is unknown: read back first; the new text goes on the next press.
       if (this.writes.pending) return this.told(await this.writes.send(NEVER), true);
       let reading: Reply;
@@ -93,9 +102,10 @@ export class PilotWriter {
       if (!verdict.send) return { kind: "refused", text: verdict.why, clear: false };
       if (verdict.conversation === null) return { kind: "refused", text: WORDS.pilotBox.conversationMissing, clear: false };
       if (verdict.truncated) return { kind: "refused", text: WORDS.pilotBox.cannot, clear: false };
-      const bound = this.draftFor.get(host) ?? null;
+      const draft = this.draft;
       this.named.set(host, verdict.conversation);
-      if (bound !== null && bound !== verdict.conversation && !consent) {
+      // Typed under another host, or for another conversation: nothing goes without the human's consent.
+      if (draft !== null && (draft.host !== host || (draft.conversation !== null && draft.conversation !== verdict.conversation)) && !consent) {
         this.consent = { host, text, conversation: verdict.conversation };
         return { kind: "consent", text: WORDS.pilotBox.consent };
       }
@@ -107,7 +117,7 @@ export class PilotWriter {
         settle: () => this.delivered(host, text, verdict.marker, sentAt),
       };
       const outcome = await this.writes.send(attempt);
-      if (outcome.kind === "done") this.draftFor.delete(host);
+      if (outcome.kind === "done") this.draft = null;
       return this.told(outcome, false);
     } finally {
       this.working = false;

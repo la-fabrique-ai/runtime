@@ -27,6 +27,8 @@ const baseOf = (folder: string): string => folder.replace(/\/+$/, "").split("/")
 export class BriefDeposit {
   state: BriefState = { phase: "idle" };
   private writes = new Writes();
+  /** The set the unsettled attempt was for: what a read-back tells is about it, not about the folder picked since. */
+  private unsettledSet: string | null = null;
 
   private read: Reader;
   private write: Reader;
@@ -87,8 +89,13 @@ export class BriefDeposit {
         this.set({ phase: "idle" });
         return this.say(WORDS.brief.refused(outcome.message), "warning");
       }
-      case "unknown": this.set({ phase: "idle" }); return this.say(again ? WORDS.brief.stillUnknown : WORDS.brief.unknown, "warning");
-      case "settled": this.set({ phase: "idle" }); return this.say(outcome.happened ? WORDS.brief.present(set) : WORDS.brief.absent, outcome.happened ? "info" : "warning");
+      case "unknown": if (!again) this.unsettledSet = set; this.set({ phase: "idle" }); return this.say(again ? WORDS.brief.stillUnknown : WORDS.brief.unknown, "warning");
+      case "settled": {
+        const readBack = this.unsettledSet ?? set;
+        this.unsettledSet = null;
+        this.set({ phase: "idle" });
+        return this.say(outcome.happened ? WORDS.brief.present(readBack) : WORDS.brief.absent, outcome.happened ? "info" : "warning");
+      }
       case "busy": return this.set(this.state);
     }
   }

@@ -28,6 +28,8 @@ function offered(kind: GestureKind, detail: IssueDetail | undefined): boolean {
 export function gesturesFor(info: ReasonInfo, detail: IssueDetail | undefined): Gesture[] {
   const shown = info.gestures.filter((kind) => offered(kind, detail));
   // « Lire et valider » is shown only while the host offers the approval; the others open a page and need nothing else.
+  // A row with nothing offered (no detail read, a failed read, a ticket beyond the bound) still opens the ticket.
+  if (shown.length === 0) return [{ kind: "open", where: WHERE.open, primary: true }];
   return shown.map((kind, index) => ({ kind, where: WHERE[kind], primary: index === 0 }));
 }
 

@@ -107,3 +107,21 @@ test("a refusal of pilot.send is told in the engine's words and keeps the text; 
   assert.ok("text" in r && r.text.includes("la conversation a changé"));
   assert.equal(t.w.pending, false);
 });
+
+test("a text typed under one host does not go to another host's Pilot without consent", async () => {
+  const t = writer({ "pilot.messages": (p) => conv({ host: p.host }), "pilot.send": () => null });
+  await t.w.refresh("a");
+  t.w.draftChanged("a", "x");
+  assert.equal((await t.w.send("b", "x")).kind, "consent");
+  assert.equal(t.count("pilot.send"), 0);
+});
+
+test("a text typed before the first reading is bound by a reading made at the first character, so a later conversation change asks consent", async () => {
+  let current = "11111111-1111-1111-1111-111111111111";
+  const t = writer({ "pilot.messages": () => conv({ conversation: current }), "pilot.send": () => null });
+  t.w.draftChanged("a", "x");
+  await new Promise((r) => setImmediate(r));
+  current = "22222222-2222-2222-2222-222222222222";
+  assert.equal((await t.w.send("a", "x")).kind, "consent");
+  assert.equal(t.count("pilot.send"), 0);
+});

@@ -10,12 +10,12 @@ const launchable = (version = 3) => detail("T-1", { offers: { approve: {}, chang
 const kinds = (code: string, d?: any) => gesturesFor(reasonInfo({ code }).info, d).map((g) => g.kind);
 
 test("a gesture the host does not offer is not shown; one that only opens a page needs no offer", () => {
-  assert.deepEqual(kinds("launch"), [], "no detail yet: neither « Donner le départ » nor a change is shown");
+  assert.deepEqual(kinds("launch"), ["open"], "no detail yet: neither « Donner le départ » nor a change is shown, but the row opens the ticket");
   assert.deepEqual(kinds("launch", launchable()), ["start"]);
   assert.deepEqual(kinds("launch", detail("T-1", { offers: { approve: {}, change: { split: 3 }, launch: true } })), ["start", "change"]);
   assert.deepEqual(kinds("paused"), ["open"], "« Reprendre » only when the host offers the resume");
   assert.deepEqual(kinds("paused", detail("T-1", { ticketOffers: { resume: true } })), ["resume", "open"]);
-  assert.deepEqual(kinds("spec-approval"), [], "no approval offered, none shown");
+  assert.deepEqual(kinds("spec-approval"), ["open"], "no approval offered, none shown; the row opens the ticket");
   assert.deepEqual(kinds("spec-approval", detail("T-1", { offers: { approve: { spec: 2 }, change: {} } })), ["validate"]);
   assert.deepEqual(kinds("review"), ["review"]);
   assert.deepEqual(kinds("merge"), ["pull-requests"]);
@@ -113,6 +113,6 @@ test("a row's gestures, version included, come from the detail read, so a detail
   const m = make({ "issues.list": () => [issue("T-1", "launch", 4)], "issues.show": () => new Error("slow"), "notebook.read": () => ({ pending: [] }) });
   await m.shell.refresh(); m.you.tick(); await new Promise((r) => setImmediate(r));
   const row = rowOf(m);
-  assert.deepEqual(row.gestures, []);
+  assert.deepEqual(row.gestures.map((g) => g.kind), ["open"], "nothing offered: the row still opens the ticket");
   assert.equal(row.version, null);
 });

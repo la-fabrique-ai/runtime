@@ -83,3 +83,14 @@ test("a refusal other than the name is told, and a name the host refuses again k
   assert.equal(other.d.state.phase, "idle");
   assert.ok(other.said.at(-1)!.text.includes("disque plein"));
 });
+
+test("a read-back after an unknown outcome names the set that was read back, not the folder picked since", async () => {
+  const e = engine({ "briefs.push": () => refused("outcome_unknown", "no ack"), "briefs.sets": () => ({ host: "a", sets: [{ set: "a" }] }) });
+  const said: string[] = [];
+  const folders = ["/x/a", "/x/b"];
+  const d = new BriefDeposit(e.reader, e.reader, async () => folders.shift() ?? null, () => "a", (text) => said.push(text), () => {});
+  await d.start("a");
+  await d.start("a");
+  assert.equal(e.count("briefs.push"), 1, "B was never sent");
+  assert.ok(said.at(-1)!.includes("a") && !said.at(-1)!.includes("« b »") && !/\bb\b/.test(said.at(-1)!), said.at(-1));
+});
