@@ -602,8 +602,8 @@ for the whole list.
 - **A session open**: the SSH session that runs the install should survive the
   reload: the packets of the SSH server, from a socket of root, pass, from the
   new port and from port 22 (the port of a session opened before the install
-  moved sshd). Established on a Lima VM and, from a private address, on the
-  Incus VM of `vm-test.sh` (see "Observed"); not tried on a host at a provider
+  moved sshd). Established, from a private address, on the Incus VM of
+  `vm-test.sh` (see "Observed"); not tried on a host at a provider
   or on a local network. A new session opens afterwards.
 - **A reboot**: `sudo reboot`, then time how long sshd takes to answer; on a
   cloud host, compare to the delays above. Read `systemd-analyze blame` and
