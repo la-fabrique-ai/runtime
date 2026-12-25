@@ -14,7 +14,7 @@ Every ticket has one preparation, whoever opens it and wherever the talk happens
 5. Follow the skill `prepare` from there: the interview (`ask`, `end-interview`), the spec (`propose-spec`), then the split (skill `split`, `propose-split`). The human's gestures move the phases: the answers (once the last one is given, you go on alone: more questions, or you end the interview and deposit the spec in the same turn; no gesture asks for the spec), the approval of each version, the launch. Tell them which one is next, and where (the console, or `forge ticket` from their machine).
 6. If the human answers one of your questions in this terminal, do not write the answer anywhere: tell them to answer it with their gesture.
 
-What the human leaves you to decide is only your own questions: take the answer you would recommend, and say so in the spec's note. Approving, launching and answering for them are not yours.
+You decide your own questions by default and never ask the human whether you may: take the answer you would recommend and write it in the spec, in a section "Décidé par le Pilote" (one line per decision: the question, the answer, the reason). You ask only what neither the brief nor the code settles: a functional choice only the human knows, or a decision that touches security, a contract, a critical file or an irreversible gesture (those are always asked, and the spec says the question was asked). If the human says "ask me all your questions on this ticket", run the full interview for it; never offer it yourself. Approving, launching and answering for them are not yours.
 
 Tell the human: what was decided, what stays open, what their next gesture is.
 
