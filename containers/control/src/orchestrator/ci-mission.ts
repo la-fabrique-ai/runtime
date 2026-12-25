@@ -71,17 +71,46 @@ export function ciCommandSection(setting: CiCommand | null | undefined, scope: "
 export type CiBranch = { branch: string; tip: string | null };
 
 // Ce que la QA lit d'une branche : jamais plus que ce que la note dit, et seulement sur la pointe actuelle.
-export function ciBranchLine(entries: CiEntry[], b: CiBranch): { line: string; verified: boolean } {
+export type CiBranchState = "green" | "red" | "unverified";
+export function ciBranchLine(entries: CiEntry[], b: CiBranch): { line: string; verified: boolean; state: CiBranchState } {
   const e = lastEntry(entries, b.branch);
   if (e === null || (e.kind !== "green" && e.kind !== "red" && e.kind !== "unverified") || e.tip === null) {
-    return { line: `- ${b.branch}: not verified (the host holds no result for it)`, verified: false };
+    return { line: `- ${b.branch}: not verified (the host holds no result for it)`, verified: false, state: "unverified" };
   }
   if (b.tip === null || e.tip !== b.tip) {
-    return { line: `- ${b.branch}: not verified (the host's last result is for ${short(e.tip)}, not for the tip ${b.tip === null ? "it cannot read" : short(b.tip)})`, verified: false };
+    return { line: `- ${b.branch}: not verified (the host's last result is for ${short(e.tip)}, not for the tip ${b.tip === null ? "it cannot read" : short(b.tip)})`, verified: false, state: "unverified" };
   }
-  if (e.kind === "green") return { line: `- ${b.branch}: green on ${short(e.tip)}`, verified: true };
-  if (e.kind === "red") return { line: `- ${b.branch}: red on ${short(e.tip)} (exit code ${e.exitCode ?? "unknown"})`, verified: false };
-  return { line: `- ${b.branch}: not verified on ${short(e.tip)} (${e.reason ?? "no reason"})`, verified: false };
+  if (e.kind === "green") return { line: `- ${b.branch}: green on ${short(e.tip)}`, verified: true, state: "green" };
+  if (e.kind === "red") return { line: `- ${b.branch}: red on ${short(e.tip)} (exit code ${e.exitCode ?? "unknown"})`, verified: false, state: "red" };
+  return { line: `- ${b.branch}: not verified on ${short(e.tip)} (${e.reason ?? "no reason"})`, verified: false, state: "unverified" };
+}
+
+// T-172 : une phrase par cas, choisie d'après l'état de chaque branche (jamais une phrase unique pour les trois). Le résultat
+// ne vient que des notes de l'orchestrateur ; la QA garde le droit de tout relancer quand elle doute.
+export function ciCaseRules(states: CiBranchState[]): string[] {
+  const has = (s: CiBranchState): boolean => states.includes(s);
+  const out: string[] = [];
+  if (has("green")) {
+    out.push(
+      "Green on its current tip: do not run again the CI command, nor the whole suite, on that branch. In `verified`, give one line per such branch, with its commit, " +
+        "that says \"established by the host, not run again by the QA\" and quotes the host's result as such. Run yourself what the command does not prove: the tests of the ticket's subject " +
+        "(the test files the stack changes or adds, and those of the files it changes, found by a plain search, or say you found none) and the exercise of the application (step 3).",
+    );
+  }
+  if (has("red")) {
+    out.push(
+      "Red on its current tip: read the failure and report it as a defect, unless it also fails on the base of the stack (read the host's result for the base when there is one); " +
+        "then run again the test at fault, not the suite.",
+    );
+  }
+  if (has("unverified")) {
+    out.push(
+      "Not verified (no setting, no result, a result for another commit, a host failure): run the checks yourself, by family, one command per project or per family of tests, " +
+        "never a command expected to last more than 480 seconds. A command cut by the time is never a result: run it again smaller, otherwise it is `not-run` and said under `## Needs your attention`.",
+    );
+  }
+  out.push("Say in the report where each proof comes from (established by the host, or run by the QA). You may run anything again when you doubt.");
+  return out;
 }
 
 // La section de la mission de la QA ; vide quand aucune branche de la pile n'a de note de CI (un dépôt sans réglage, un hôte
@@ -95,8 +124,7 @@ export function ciResultSection(entries: CiEntry[], branches: CiBranch[], settin
       "not from any agent's report. A result holds for the commit it names: a branch whose result is for another commit than its tip is shown as not verified.",
     ...(setting === null || setting === undefined ? [] : ["The command, a setting the human wrote, quoted as data:", ...quoted(setting.command)]),
     ...rows.map((r) => r.line),
-    "Do not run again, on the top of the stack, what the host established green on the tip you test: the command is not run twice. " +
-      "Run what it does not cover (the project, what the ticket changes, the tests the spec names), and the command itself on a branch that is shown red or not verified, when you can.",
+    ...ciCaseRules(rows.map((r) => r.state)),
     "",
   ];
 }

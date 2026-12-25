@@ -116,3 +116,22 @@ test("sans note de CI sur la pile : la mission de la QA n'a pas la section", asy
   const { text } = await section(async () => {});
   assert.equal(text, "");
 });
+
+// T-172 : le texte de la mission est lu comme un contrat par un agent : une phrase par cas, sur le fragment qui distingue le cas.
+test("la mission de la QA dit, par état de branche, quoi lancer et quoi ne pas lancer", async () => {
+  const text = (await section(async (t, h, [first, top]) => {
+    await seed(t, entry({ kind: "green", branch: `agent/${first}`, tip: sha("a") }), first!);
+    await seed(t, entry({ kind: "red", branch: `agent/${top}`, tip: sha("b"), exitCode: 1 }), top!);
+    h.ci.set(`agent/${first}`, ci("green", sha("a")));
+    h.ci.set(`agent/${top}`, ci("red", sha("b")));
+  })).text;
+  assert.match(text, /do not run again the CI command, nor the whole suite/);
+  assert.match(text, /read the failure and report it as a defect/);
+  assert.ok(!text.includes("run the checks yourself, by family"));
+  const unverified = (await section(async (t, _h, [first]) => {
+    await seed(t, entry({ kind: "unverified", branch: `agent/${first}`, tip: sha("a"), reason: "breakdown" }), first!);
+  })).text;
+  assert.match(unverified, /run the checks yourself, by family/);
+  assert.ok(!unverified.includes("do not run again the CI command"));
+  assert.ok(!unverified.includes("read the failure and report it"));
+});
