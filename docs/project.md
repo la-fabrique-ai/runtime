@@ -930,6 +930,13 @@ are put there, and before any agent. Only you write it.
   `prepare-remove`; the capability `project.prepare` announces them). The gesture is [`forge project prepare`](commands.md) and the
   [console](console.md) shows and removes the script. Sending the folder is your agreement: it applies at once, and
   the command says what became of each executor.
+- **Where to share it.** The host's folder is the one that counts, and it cannot be read back whole by a colleague. To share a
+  script between the people who run a forge for the same repository, keep it in that repository under `.runtime/prepare/`
+  (the place Runtime recommends for what a project shares, [as this repository does](../.runtime/README.md)): each person
+  sends it to their own forge. Forge never takes it from the repository by itself; a change of that folder is reviewed as a
+  critical file, since it becomes root's code in the executors once someone sends it: say so in the repository's own
+  instructions (nothing of forge marks the folder), and send it only from the merged base branch, never from a review
+  worktree or an agent's branch.
 - **What it plays on.** See [the preparation script of the executors](executors.md#the-preparation-script-t-169): the order, what
   the script can reach, a failure, and « redo » when it changes.
 - **Do not put a secret in it**: neither the script nor its files carry a token or a personal value, and **its output is readable
