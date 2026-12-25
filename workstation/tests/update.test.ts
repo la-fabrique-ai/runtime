@@ -267,6 +267,11 @@ test("a Pilot left on old instructions is an action of the final block, with its
   assert.equal(hits.length, 1, out.join("\n"));
   assert.ok(out.indexOf(hits[0]) > out.indexOf("To do next:"), out.join("\n"));
   assert.ok(!out.some((l) => l.startsWith("NOTE: the Pilot")));
+  // A host that restarts the Pilot by itself (it reports pilotRestart) asks for nothing.
+  const own = JSON.stringify({ members: [{ name: "agent-control", present: true }], pilotStale: true, pilotRestart: { pending: { reason: "instructions-changed", at: null } } });
+  const waits = fakeContext({ rules: [{ match: "'forge-host' 'team' 'status' '--json'", stdout: own }, ...rules()] });
+  await run(waits);
+  assert.ok(!waits.out_lines.some((l) => l.includes("forge pilot")));
   // Nothing stale: no pilot action.
   const fresh = fakeContext({ rules: rules() });
   await run(fresh);

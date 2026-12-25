@@ -82,8 +82,8 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
   }
   printTable(ctx, rows, ["NAME", "KIND", "STATUS", "SESSION", "MISSION"]);
   if (pilotStale) {
-    const p = pilotRestart?.pending;
-    const when = p?.since !== undefined ? `to restart since ${p.since}` : p?.at ? `to restart (noted ${p.at})` : "to restart (date unknown)";
+    const note = pilotRestart?.pending;
+    const when = note?.since !== undefined ? `to restart since ${note.since}` : note?.at ? `to restart (noted ${note.at})` : "to restart (date unknown)";
     ctx.out(`The Pilot's session keeps old instructions: ${when}. The host restarts it once it is at rest and nothing waits for it; forge pilot --fresh does it now.`);
   }
   if (pilotRestart?.last !== undefined) ctx.out(`The Pilot's last fresh start: ${pilotRestart.last}.`);
