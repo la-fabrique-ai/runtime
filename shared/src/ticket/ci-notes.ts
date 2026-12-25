@@ -118,11 +118,12 @@ export function ciBranchStates(comments: Comment[], branches: string[]): BranchC
 const short = (sha: string | null): string => (sha === null ? "a commit the note does not name" : sha.slice(0, 12));
 
 // Ce que le compte rendu de relecture dit de la vérification : `attention` pour ce que l'humain lit d'abord (la base
-// rouge, une retenue), `verified` pour chaque branche. Vide quand le ticket n'a aucune note de CI (un hôte qui ne sait
-// pas lancer la commande, ou une QA d'avant) : rien n'est dit, et le texte du compte rendu ne change pas.
-export function ciReviewOf(comments: Comment[]): { attention: string[]; verified: string[] } {
+// rouge, une retenue), `verified` pour chaque branche. T-174 : un ticket sans aucune note de CI (un hôte qui ne sait pas
+// lancer la commande, ou une QA d'avant) le dit en tête (`not-run`, la phrase de `forge ship`), jamais en silence : se taire
+// se lirait « tout va bien ». `stack` : les branches à livrer ; celles qu'aucune note ne nomme sont dites `not-run` aussi.
+export function ciReviewOf(comments: Comment[], stack: string[] = []): { attention: string[]; verified: string[] } {
   const entries = ciEntries(comments);
-  if (entries.length === 0) return { attention: [], verified: [] };
+  if (entries.length === 0) return { attention: [notVerifiedLine("not-run", stack)], verified: [] };
   const attention: string[] = [];
   const verified: string[] = [];
   // Une branche n'est vérifiée que sur une base verte (et la base verte ne laisse aucune note) : une note de branche
@@ -153,6 +154,10 @@ export function ciReviewOf(comments: Comment[]): { attention: string[]; verified
       verified.push(`- ${b}: not verified on ${short(asked.tip)} (${asked.reason ?? "no reason"}), no fix was opened.`);
       if (base?.kind !== "base-red" && base?.kind !== "base-unverified") notChecked.push({ branch: b, reason: asked.reason ?? "not-run" });
     }
+  }
+  // Une branche de la pile qu'aucune note ne nomme : l'hôte n'a rien dit d'elle (sauf base rouge ou non vérifiée, déjà dites).
+  if (base?.kind !== "base-red" && base?.kind !== "base-unverified" && !entries.every((e) => e.kind === "none")) {
+    for (const b of stack) if (lastEntry(entries, b) === null && !branches.includes(b)) notChecked.push({ branch: b, reason: "not-run" });
   }
   attention.push(...notVerifiedLines(notChecked));
   return { attention, verified };
