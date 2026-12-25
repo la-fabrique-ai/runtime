@@ -456,7 +456,7 @@ A stop asked twice is one stop. If the host or the orchestrator restarts during 
 |---|---|
 | An agent escapes its container | Unprivileged container, seccomp, capability drops, Incus' AppArmor profile. It lands in the host VM, not on your machine |
 | A container reaches your LAN, the cloud metadata service, the host or another container | A container is launched on its project's strict ACL (`forge-egress-strict`, or `forge-egress-strict-<project>`), which allows only the proxy on its port and DHCP and rejects everything else, in both directions: the LAN, the metadata service, the host and the other containers included. IPv6 is off on the bridge |
-| An account of the host without rights reaches your LAN, the local VM's gateway or the metadata service | The host's egress chain (`output` in the `forge_host` table of the firewall role) rejects new connections from the host to the private ranges, the metadata service and, in local mode, the VM's gateway. Every exception is named and carries its reason ([the role's README](../host/ansible/README.md#the-egress-chain)). It applies to every account of the host, and is checked on a Lima VM (gateway refused, public traffic and SSH kept); a host at a cloud provider has not been checked |
+| An account of the host without rights reaches your LAN, the local VM's gateway or the metadata service | The host's egress chain (`output` in the `forge_host` table of the firewall role) rejects new connections from the host to the private ranges, the metadata service and, in local mode, the VM's gateway. Every exception is named and carries its reason ([the role's README](../host/ansible/README.md#the-egress-chain)). It applies to every account of the host, and was run through the installation test on an Incus VM administered from a private address (the install session kept); a host at a cloud provider or on a local network has not been checked |
 | An agent sends code or tokens out | With the default list (every public name on 80 and 443) it can, through the proxy, and the proxy's journal records the name; `strict: true` limits egress to your allowlist. The DNS can carry data out in both lists |
 | An agent publishes to GitHub | No GitHub credential in containers, and `origin` is a read-only mirror; only `forge ship`, on your machine, pushes. An optional deploy key stays on the host, read-only, one repository per key |
 | An agent drives other agents' terminals | Each container has its own `hc` core; the host's `forge-host hc-exec` serves only the project's containers, from your SSH session, never from a container |
@@ -494,10 +494,11 @@ Known limits:
   your machine's localhost or your LAN through the VM's gateway or a private
   address (the egress chain rejects them; containers were already stopped by
   their own ACL). An agent that escaped its container into the VM as the forge
-  user could still remove the rule and reach them. The chain was verified on a
-  Lima VM only: on a host at a cloud provider, what the host needs on a private
-  address (the metadata service at boot, a private resolver or NTP) was **not
-  verified**; see the checks in the role's README.
+  user could still remove the rule and reach them. The chain was run on an
+  Incus VM administered from a private address; the Lima target was not run,
+  and on a host at a cloud provider or on a local network, what the host needs
+  on a private address (the metadata service at boot, a private resolver or
+  NTP) was **not verified**; see the checks in the role's README.
 - **DNS:** a container can still tunnel data through DNS queries to the
   bridge, in both modes.
 - **Strict mode** does not inspect TLS: an allowed domain that accepts uploads

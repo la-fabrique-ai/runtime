@@ -396,7 +396,7 @@ of waiting) towards:
 
 - the cloud metadata service, `169.254.169.254` and `fd00:ec2::254`, with no
   exception built into the role (an inventory exception is rendered before
-  the refusal and would win);
+  the refusal and would win; [why none is built in](#booting-a-cloud-host-with-the-metadata-service-refused));
 - in local mode, the VM's gateway (the host's default route, read from the
   facts, never written in the role: the Lima gateway reaches your machine);
 - the private ranges, `10.0.0.0/8`, `100.64.0.0/10`, `169.254.0.0/16`,
@@ -404,8 +404,21 @@ of waiting) towards:
   of the instances' access rules without multicast (`REJECTED_RANGES`,
   `host/src/services/incus/objects.ts`); a test keeps them equal.
 
+Each refusal carries an anonymous `counter` before its verdict, so a host that
+no longer reaches something is diagnosed by reading the table
+(`sudo nft list chain inet forge_host output`: the `counter packets … bytes …`
+of the rule that matches the destination grows). A counter keeps a packet and
+a byte count, never an address or a content, and nothing is logged. The
+counters start again at zero when the table is reloaded (`systemctl reload
+nftables`, `forge install`) and at each restart of the host. They are anonymous
+because nothing reads them by name and the table is replaced whole at each
+reload, which resets any counter, named or not.
+
 Replies (`established,related`) and the loopback pass first, so SSH from your
-machine, even from a private address, is unaffected. The rules apply to every
+machine is unaffected when conntrack tracks the session. A session from a
+private address that was opened before the table's first load, and whose
+source port is neither 22 nor the SSH port, is not (see "Observed"
+at the end of this section). The rules apply to every
 account of the host. They do not stop the forge user, who is root-equivalent
 through Incus and can remove the rule; they stop what runs under an account
 without rights. Nothing flushes the ruleset: the table is replaced in one
@@ -419,18 +432,33 @@ Exceptions in the template, each with its reason as a comment:
   without a lease, which SSH cannot repair. It relies on those source ports
   being privileged: a lowered `net.ipv4.ip_unprivileged_port_start`, or an
   account able to bind 68 or 546, could use them to reach a private address.
-- **The SSH server's own packets** (source port `forge_ssh_port`, new
-  connections, from a socket of root). Without it the first load of the table
+- **The SSH server's own packets** (source port `forge_ssh_port`, and 22 too
+  when sshd is moved off it, new connections, from a socket of root). Without it the first load of the table
   cut the SSH session that installs it (the first packet conntrack sees of a
-  session it never saw begin is the host's own answer, counted as new). The
-  mechanism is the best explanation of what was observed on a Lima VM, not
-  proven.
+  session it never saw begin is the host's own answer, counted as new). Port
+  22 is accepted as well because a session opened before the install moved
+  sshd keeps it as source port; the Incus VM of `vm-test.sh` stalled without
+  it and passed with it (see "Observed").
 - **The forge bridge** (`forgebr0`, by name): the host talks to all its
   instances. What stops an account of the host from abusing it is the
   instances' own ingress rules.
 - **DNS**, to the resolvers the host really uses, read at install time from
   `/run/systemd/resolve/resolv.conf` (never the loopback stub). A resolver
   that changes later is rejected until the next `forge install`.
+- **IPv6 neighbor discovery to `fc00::/7`**: `nd-neighbor-solicit` and
+  `nd-neighbor-advert`, nothing else (no echo, no router message, no error),
+  only towards the set the last refusal holds, and before every refusal. A
+  neighbor that reaches the host by a private IPv6 address asks who has it,
+  and the host's answer must get out. The input chain accepts eight ICMPv6
+  types; the output rule takes the two neighbor ones, which is what the brief
+  of the ticket names. It opens no connection and carries no data. Whether
+  conntrack already lets the advertisement through as the "reply" of a
+  solicitation is **not proven** (an advertisement is probably not tracked as
+  a reply, which is why the rule exists); the rule does not depend on it. The
+  rule also covers `fd00:ec2::254`, the metadata address, which is in
+  `fc00::/7`: a neighbor message to it hands out nothing. It is placed before
+  the gateway refusal too: a gateway on a private IPv6 address stays
+  refused for connections and open for neighbor discovery only.
 
 ### Adding an exception
 
@@ -451,6 +479,172 @@ The role refuses a range, a set, a port outside 1-65535, a protocol other than
 run `forge install`: `forge update` does not deploy this role; it says so in the
 summary and sends you to `forge install --host <name>`.
 
+### The time source of a cloud host
+
+The role enables time synchronization (`timedatectl set-ntp true`, and
+`makestep 1 -1` for chrony) and **chooses no source**: it comes from the
+image. A host whose source is a link-local or private address of its provider
+(many clouds give one, such as a link-local NTP server or a private mirror)
+loses it with the chain, and its clock drifts without a message. Read the
+source of the host first:
+
+```bash
+chronyc sources        # or: timedatectl timesync-status, for systemd-timesyncd
+```
+
+An address of `10/8`, `100.64/10`, `169.254/16`, `172.16/12`, `192.168/16` or
+`fc00::/7` in the list is refused. Declare it by `firewall_output_exceptions`,
+one address, one port and one protocol, with a one-line reason (the address
+below is a documentation address, not one of a host):
+
+```yaml
+firewall_output_exceptions:
+  - address: 192.0.2.123
+    port: 123
+    protocol: udp
+    comment: the time source of the host, read with `chronyc sources`
+```
+
+Then run `forge install`. A time source on a public address needs nothing.
+
+### Booting a cloud host with the metadata service refused
+
+The chain rejects the metadata service for every account, root and cloud-init
+included, and loads at boot. The role adds **no exception** for it: nothing
+read below establishes a lost state or a boot delayed so far that remote
+access is cut. This is a reading of cloud-init's code and unit files
+(`canonical/cloud-init`, `main` at `f8677636`, December 2026), **nothing was
+run** on a cloud host, and each claim gives its file. What is not established
+is said as such; the way to settle it is the try list below, on a real cloud
+host, **before** counting on it.
+
+Established by reading (paths relative to that checkout):
+
+- The chain rejects (ICMP error), so a request fails at once instead of
+  waiting for a timeout. This does not shorten cloud-init's own wait: it
+  retries until its limit (`cloudinit/url_helper.py`, `wait_for_url`: it
+  stops only when the time is up).
+- `ds-identify` adds `None` last to the list of data sources
+  (`tools/ds-identify`, "if None is not already in the list"). When no source
+  answers, cloud-init takes `DataSourceNone`, whose instance id is the fixed
+  `iid-datasource-none` (`cloudinit/sources/DataSourceNone.py`): a different
+  id from the cloud's own, so a **new instance** for cloud-init.
+- A new instance replays the per-instance modules (`frequency = PER_INSTANCE`
+  in `cc_ssh.py`, `cc_users_groups.py`, `cc_set_hostname.py`, `cc_ntp.py`,
+  `cc_scripts_user.py`); `scripts_per_boot` and `update_etc_hosts` run at each
+  boot anyway.
+- `ssh_deletekeys` defaults to `true` in cloud-init's `config/cloud.cfg.tmpl`,
+  and `cc_ssh.py` then deletes the SSH host keys on a new instance. The role's
+  `ssh_deletekeys: false` (`99-agent-forge-keep-host-keys.cfg`) keeps them: so
+  a new instance does **not** change the host keys, which was the one state
+  that would have cut remote access (clients refuse a changed key). It
+  changes nothing else.
+- The early stage (`cloud-init-local`, `cmd/main.py`, existing="check") reuses
+  the cache of the instance only if the source's `check_instance_id` accepts
+  it; the base class answers `False` (`cloudinit/sources/__init__.py`). The
+  sources that override it answer from the machine alone, without the network:
+  Azure, DigitalOcean, Hetzner, OpenStack, Oracle (DMI system uuid or serial
+  against the instance id), NoCloud (its seed files). **EC2 and GCE do not
+  override it**: their cache is judged invalid at each boot, the early stage
+  crawls the service again, and without an answer the instance link is
+  deleted (`cloudinit/stages.py`, `_get_data_source`; `check_if_fallback_is_allowed`
+  is `False` except in VMware's source). The network stage (existing="trust")
+  then crawls again and, failing, falls to `None`.
+- `cloud-init-network.service` is `Before=sshd.service`, `sshd-keygen.service`
+  and `systemd-user-sessions.service` (`systemd/cloud-init-network.service.tmpl`):
+  while it waits for the service, **sshd is not started**. A wait is
+  therefore a delay of the remote access, not a loss of it.
+
+By source (the defaults of the code read; a deployment can change them with
+`datasource` settings or a vendor `cloud.cfg`):
+
+| Source | Cache at a reboot without the service | Wait when it crawls | Source |
+| --- | --- | --- | --- |
+| EC2 | invalid (no `check_instance_id`); crawls | `url_max_wait = 240` s, `url_timeout = 50` s, in the early stage (Ec2Local, after DHCP) and again in the network stage, so up to 240 s each, before `None` | `DataSourceEc2.py` |
+| GCE | invalid; crawls | `metadata.google.internal` (resolved by the host's resolver, then refused); `url_retries = 5`, 1 s apart: seconds | `DataSourceGCE.py`, `sources/__init__.py` |
+| Azure | valid if the DMI uuid matches | IMDS `169.254.169.254` refused; its provisioning also uses the wire server `168.63.129.16`, outside the refused ranges. The retry windows of 5 and 20 minutes of `DataSourceAzure.py` are for provisioning (ephemeral network) and not shown to run at a reboot: **not established** | `DataSourceAzure.py`, `azure/imds.py` |
+| OpenStack | valid if the DMI uuid matches | a single try per URL (`url_max_wait` is `-1`); its first URL is the **IPv6 link-local** `fe80::a9fe:a9fe`, which the chain does not refuse | `DataSourceOpenStack.py` |
+| Hetzner | valid if the DMI serial matches | none when cached; a new instance would wait up to `max_wait = 120` s (60 tries, 2 s timeout) | `DataSourceHetzner.py` |
+| DigitalOcean | valid if the DMI serial matches | none when cached; a new instance would retry 30 times, 2 s timeout | `DataSourceDigitalOcean.py` |
+| Oracle | valid if the DMI uuid matches | none when cached; a new instance waits up to `url_max_wait = 30` s | `DataSourceOracle.py` |
+| NoCloud | valid by its seed files | none: it reads a seed disk, a seed directory or the kernel command line, not the metadata address (unless `seedfrom` is a URL to a private address, which this chain would refuse) | `DataSourceNoCloud.py` |
+
+What this gives, and what it leaves:
+
+- **Largest delay read: about 240 s, twice at worst, on EC2** (or any source
+  that crawls at every boot), with sshd held back, then the host comes up as
+  a new instance with its host keys kept. That is a boot slowed by minutes
+  with an uncertain end state, not a shown loss of access, so no exception is
+  added. If a try on a real host shows that the delay or the new instance
+  breaks something (an administrator's key written only by the metadata, a
+  hostname, a missed `authorized_keys`), the narrow exception to add is one
+  rule per address family, `tcp` port 80, `meta skuid 0` (root only, the model
+  of the SSH exception), before the metadata refusals, never for the forge
+  account, and it is a decision for the human: it reopens the provider's
+  credentials to root.
+- **Not established**: what a new instance does to the administrator's login
+  (`cc_users_groups.py` and `cc_ssh.py` with no metadata keys: whether an
+  `authorized_keys` already on disk is kept is read as yes, not run); what a
+  failed refresh does on GCE and Azure, whose `default_update_events` include
+  a refresh at each boot; the real delay on a real host (timeouts depend on
+  the provider's image and settings); the order of the units at that boot.
+  Cloud-init's documentation does not give these figures, the code does; this
+  page prefers the code.
+- A reject answered at once also makes **retries cheap for cloud-init**: it
+  does not wait 50 s per try, it loops until its limit.
+
+### The try list at install
+
+What to try once on a cloud host and once on a host on a local network, after
+`forge install`, before relying on the chain. Keep a second SSH session open
+for the whole list.
+
+- **A session open**: the SSH session that runs the install should survive the
+  reload: the packets of the SSH server, from a socket of root, pass, from the
+  new port and from port 22 (the port of a session opened before the install
+  moved sshd). Established, from a private address, on the Incus VM of
+  `vm-test.sh` (see "Observed"); not tried on a host at a provider
+  or on a local network. A new session opens afterwards.
+- **A reboot**: `sudo reboot`, then time how long sshd takes to answer; on a
+  cloud host, compare to the delays above. Read `systemd-analyze blame` and
+  `systemd-analyze critical-chain ssh.service`.
+- **The state of cloud-init** (a cloud host): `cloud-init status --long`,
+  `cloud-id`, `cat /run/cloud-init/instance-data.json | head`, and
+  `sudo journalctl -u cloud-init-local -u cloud-init-network`: which source
+  was used, whether it fell back to `None`, how long it waited. Then
+  `sudo nft list chain inet forge_host output`: the counter of the metadata
+  refusals shows what cloud-init asked for. Check the host keys did not
+  change (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` before and
+  after).
+- **The time source**: `chronyc sources` (or `timedatectl timesync-status`)
+  shows a source that answers (`^*`), not one at `0` replies; declare it by
+  `firewall_output_exceptions` if it is private (see above).
+- **Name resolution**: `resolvectl status` and `getent hosts example.org`;
+  the resolver in use is the one the install read, and a resolver that
+  changed since is refused until the next `forge install`.
+- **The renewal of the lease**: `sudo networkctl renew <interface>` (or the
+  client's own command), and see the lease renewed; the DHCP exception is by
+  ports alone. A real renewal is by unicast to the gateway, at half the
+  lease time: wait for one, or lower the lease on the server.
+- **An instance that goes out and calls the host**: from a container,
+  reach the host's bridge address on its API and DNS, and a public address;
+  the forward chain is unchanged by this chain.
+- **Neighbor discovery**: from a second machine on the same link, reach the
+  host by its private IPv6 address (`ping -6`, `ip -6 neigh`) and check it
+  answers and that the neighbor entry becomes `REACHABLE`; the counter of the
+  `fc00::/7` refusal must not grow for it.
+- **The refusals themselves**: from an account without rights, a connection to
+  a private address fails at once, and its counter grows.
+
+What the executors that build this role **cannot** try, and what is therefore
+still in this list: a cloud host (no provider, no metadata service, so the
+boot above, the provider's time source, a real lease renewal and a source
+with a private resolver); a host on a local network (no neighbor on the link,
+no gateway but the VM's own); a **private IPv6 address** (a Lima or an Incus
+test VM carries none unless the test gives one), hence neighbor discovery
+between two hosts with private addresses and the unproven conntrack
+behaviour. They are checked at install, by hand.
+
 ### What it does not cover, and what was not checked
 
 IPv6 link-local (`fe80::/10`) and multicast stay open; global IPv6 addresses of
@@ -458,17 +652,25 @@ a LAN are not listed (only `fc00::/7`); IPv4 ranges outside the list (for
 example Azure's `168.63.129.16`) stay open; DNS over TLS (port 853) to a private
 resolver is rejected.
 
-Verified: `vm-test.sh --lima` (a Lima VM, local mode), where the gateway is
-refused within 2 seconds, a public connection passes and the SSH session that
-loads the table survives. Incus images were also seen downloading through the
-chain in that run (the memory-watchdog test launches containers), but no check
-of the test asserts it. **Not
-verified**, for lack of a host at a provider: whether cloud-init needs the
-metadata service at each boot, a private resolver or NTP or apt mirror at the
-provider, a host joined by its private address, a VPN in `100.64.0.0/10`. On
-such a host, check `cloud-init status --long`, `resolvectl status`,
-`chronyc sources`, the apt sources and `sudo nft list chain inet forge_host
-output`, and declare what it needs as an exception.
+Observed on the default `vm-test.sh` target (an Incus VM, administered from
+the bridge gateway `10.63.182.1`, a private address; sshd moves from port 22
+to 2222). A first run, with the exception for the SSH server naming only the
+new port, did **not** pass: the session opened before the first load kept 22
+as source port, so its packets were neither `established` (conntrack had not
+seen it begin) nor the new-connection exception, and fell to the
+`@private_v4` refusal (the counter rose by 18 packets / 48 KB) and the run
+stalled at the firewall's reload handler. The cause is the port, not the
+address: any install from a private address that moves sshd off 22 met it.
+The exception now accepts port 22 as well as the new one (root's sockets, new
+connections only), and the same target then passed (`vm-test: PASS`, public
+exposure), the session surviving the load. The Lima target (the session
+comes through a loopback forward, sshd stays on 22) was not run: one target
+only. The counters, the neighbor rule and the `nft list` format were read on
+that VM and show as rendered. **Not verified**, for lack of a host at a provider or a local network:
+everything in the try list above that needs one (cloud-init's behaviour at a
+boot without the metadata service, a private resolver or NTP or apt mirror at
+the provider, a host joined by its private address, the conntrack handling of
+neighbor discovery, a VPN in `100.64.0.0/10`).
 
 ## Memory watchdog
 
