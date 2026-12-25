@@ -3,7 +3,7 @@
 export type Reply = { data: unknown } | { error: { code: string; message: string } };
 /** `settle`: reads what the write may have done back; true (it happened), false (it did not), null (still unknown). */
 export type Attempt = { send(): Promise<Reply>; settle(): Promise<boolean | null> };
-export type Outcome = { kind: "done"; reply: Reply } | { kind: "refused"; message: string } | { kind: "unknown" } | { kind: "busy" } | { kind: "settled"; happened: boolean };
+export type Outcome = { kind: "done"; reply: Reply } | { kind: "refused"; message: string; code: string } | { kind: "unknown" } | { kind: "busy" } | { kind: "settled"; happened: boolean };
 
 /** The outcome codes that say a write may have happened. */
 const UNKNOWN = new Set(["outcome_unknown"]);
@@ -30,7 +30,7 @@ export class Writes {
       try { reply = await attempt.send(); } catch { this.unsettled = attempt; return { kind: "unknown" }; }
       if ("error" in reply) {
         if (UNKNOWN.has(reply.error.code)) { this.unsettled = attempt; return { kind: "unknown" }; }
-        return { kind: "refused", message: reply.error.message };
+        return { kind: "refused", message: reply.error.message, code: reply.error.code };
       }
       return { kind: "done", reply };
     } finally {

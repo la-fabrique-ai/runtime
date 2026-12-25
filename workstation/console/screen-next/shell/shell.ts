@@ -8,7 +8,10 @@ import type { ShellWidths } from "../state/widths.ts";
 import { COLORS } from "../theme.ts";
 import { menu } from "./menu.ts";
 import { messageSlot, type ShownMessage } from "./message-slot.ts";
+import { button } from "./button.ts";
 import { pageArea } from "./page-area.ts";
+import type { YouView } from "./you-page.ts";
+import { WORDS } from "../words.ts";
 import { pageHeader } from "./page-header.ts";
 import { rail } from "./rail.ts";
 
@@ -18,6 +21,11 @@ export type ShellView = {
   menu: MenuModel;
   header: HeaderModel;
   page: PageModel;
+  /** What « À vous » draws besides its page model (the column, the gestures, the naming of a brief). */
+  you: Omit<YouView, "page">;
+  /** « Déposer un brief »: pressed, and whether a deposit is under way. */
+  onBrief(): void;
+  briefBusy: boolean;
   message: ShownMessage;
   onChoose(host: string): void;
   onHosts(): void;
@@ -32,7 +40,7 @@ export function shell(view: ShellView) {
     .child(rail(view.rail, widths.railPx, { onChoose: view.onChoose, onHosts: view.onHosts }))
     .child(menu(view.menu, widths.menuPx, widths.menuIcons, { onOpen: view.onMenu }))
     .child(v_flex().flex_1().min_w_0().h_full()
-      .child(pageHeader(view.header, [], !widths.sideBeside))
-      .child(pageArea(view.page))
+      .child(pageHeader(view.header, [button("brief-deposit", view.briefBusy ? WORDS.brief.picking : WORDS.brief.button, { disabled: view.briefBusy }, view.onBrief)], !widths.sideBeside))
+      .child(pageArea(view.page, view.you))
       .child(messageSlot(view.message)));
 }

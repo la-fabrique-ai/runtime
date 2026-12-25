@@ -1,21 +1,24 @@
-// What the page area holds. Until « À vous » arrives (the next piece) the page says so, and the page says the same thing a host could not
-// be read, or no host is known: the first launch sends the human to the old console for now.
+// What the page area holds. The first launch (no host) sends the human to the old console for now; a host that cannot be read is told on its
+// page without emptying the rest (the rail keeps the other hosts, the column keeps what it read).
+import { noRows, type YouRows } from "../you/rows.ts";
 import type { ShellStore } from "../store/shell-store.ts";
+import type { YouStore } from "../store/you-store.ts";
 
 export type PageModel =
   | { state: "reading" }
   | { state: "no-host" }
   | { state: "engine-unreadable"; error: string }
-  | { state: "host-unreadable"; error: string }
-  | { state: "not-yet" };
+  | { state: "you"; reading: boolean; unreadable: string | null; stale: string | null; rows: YouRows; empty: boolean };
 
-export function pageModel(store: ShellStore): PageModel {
+export function pageModel(store: ShellStore, you: YouStore): PageModel {
   const { projects } = store;
   if (projects.phase === "loading") return { state: "reading" };
   if (projects.phase === "failed") return { state: "engine-unreadable", error: projects.error };
   if (projects.value.length === 0) return { state: "no-host" };
   const host = store.host;
-  const you = host === null ? undefined : store.you.get(host);
-  if (you?.phase === "failed") return { state: "host-unreadable", error: you.error };
-  return { state: "not-yet" };
+  const issues = host === null ? undefined : store.issues.get(host);
+  if (issues === undefined || issues.phase === "loading") return { state: "you", reading: true, unreadable: null, stale: null, rows: noRows, empty: false };
+  if (issues.phase === "failed") return { state: "you", reading: false, unreadable: issues.error, stale: null, rows: noRows, empty: false };
+  const rows = you.rows();
+  return { state: "you", reading: false, unreadable: null, stale: issues.stale ? issues.error ?? "" : null, rows, empty: rows.asked.length + rows.held.length === 0 };
 }
