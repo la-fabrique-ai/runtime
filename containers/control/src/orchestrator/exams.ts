@@ -66,7 +66,6 @@ import {
   KO_LIMIT,
   koStreak,
   VERDICT_AUTHOR,
-  VERDICT_LINE,
   verdictsOf,
 } from "../../../../shared/src/ticket/verdicts.ts";
 import { noCommitsOf } from "../../../../shared/src/ticket/no-commit.ts";
