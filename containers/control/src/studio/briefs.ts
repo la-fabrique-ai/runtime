@@ -11,6 +11,15 @@
 // Décision 102 : un document du Studio ne passe qu'une fois posé (son
 // `updatedAt` a une minute), jamais vide. Décision 104 : changé des deux
 // côtés depuis la dernière passe, il n'est écrit d'aucun côté.
+//
+// Le fichier est le `document` que le Studio rend (spec
+// 2026-12-25-studio-exchange-format-design.md) : un en-tête de lignes `studio-`
+// entre deux `---`, puis le texte. L'en-tête est un reflet : le relevé reste la
+// source de l'identifiant et de la révision, un fichier se reconnaît par son
+// chemin, et un changement se juge sur le corps. Un en-tête effacé, abîmé ou
+// recopié d'un autre fichier est réécrit à la passe suivante, sans rien arrêter.
+// Un diagramme (`docType: "diagram"`, sans texte) ne reçoit jamais le format : il
+// n'est, comme avant, jamais écrit dans le jeu.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +27,8 @@ import type { HostApi } from "../orchestrator/host-client.ts";
 import { briefFile, isBriefPath, isSetName, writeAtomic } from "../../../../shared/src/ticket/brief-links.ts";
 import { object, readStudioCredential, StudioError, studioRequest, type Obj } from "../../../../shared/src/studio-http.ts";
 import { studioId, type BriefsStudio, type StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
+import { bodyOf, documentToSend, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
+import { StudioTooOld, tooOld } from "./format.ts";
 
 export const SETTLE_MS = 60_000;
 const PASS_MS = 60_000;
@@ -25,12 +36,22 @@ const DOC_MAX = 800_000;
 const TITLE_MAX = 200;
 const MAX_PROBLEMS = 64;
 
-type Pair = { id: string; path: string; revision: string; updatedAt: string; hash: string };
-type Pending = { path: string; hash: string; key: string; body: { kind: "document"; title: string; content: string; parentId: string | null } };
+// `hash` : le fichier tel que la synchro l'a écrit, en-tête compris (UNWRITTEN tant que l'en-tête rendu par le Studio
+// n'y est pas) ; `body` : le hash de son corps, sur lequel un changement se juge. Une paire d'avant le format n'a pas
+// de `body` : son fichier était le texte seul, son `hash` en tient lieu.
+type Pair = { id: string; path: string; revision: string; updatedAt: string; hash: string; body?: string };
+const UNWRITTEN = "";
+// Une création gardée avant le format porte `content` ; elle se rejoue telle quelle.
+type Created = { kind: "document"; title: string; parentId: string | null } & ({ content: string } | { docType: "brief"; document: string });
+type Pending = { path: string; hash: string; bodyHash?: string; key: string; body: Created };
 type State = { version: 1; scope: string; pairs: Pair[]; pending: Pending[] };
 type Node = { id: string; parentId: string | null; kind: "folder" | "document"; title: string; updatedAt: string };
 type Doc = { id: string; path: string; updatedAt: string };
-type Local = { hash: string; bytes: number };
+// Un fichier du jeu, lu une fois par passe : son texte, son hash entier, et le hash et la taille de son corps (le
+// fichier entier s'il n'a pas d'en-tête). Ce qui part au Studio et ce qui se compare viennent de cette seule lecture.
+type Local = { text: string; hash: string; body: string; bodyBytes: number };
+// Un document lu au Studio : `document` est le fichier à écrire, null pour un diagramme ; `body` son texte.
+type Read = { revision: string; updatedAt: string; document: string | null; body: string };
 
 export type BriefSyncDeps = {
   settings: StudioSettings & { briefs: BriefsStudio };
@@ -61,12 +82,23 @@ function parseNodes(raw: unknown): Node[] {
   });
 }
 
-function parseDocument(raw: Obj, id: string): { content: string; revision: string; updatedAt: string } {
+// Le JSON fait foi (identifiant, révision, type) ; `document` est le fichier prêt à écrire. Sans lui, le Studio est
+// trop ancien, sauf pour un diagramme, qui ne reçoit pas le format et garde son texte vide.
+function parseDocument(raw: Obj, id: string | null): Read {
   const n = object(raw.node);
-  if (n.id !== id || n.kind !== "document" || typeof n.content !== "string" || typeof n.revision !== "string" || typeof n.updatedAt !== "string") {
+  // Avec `document`, le Studio ne rend plus `content` (la réponse reste sous la limite de taille).
+  if ((id !== null && (n.id !== id || n.kind !== "document")) || typeof n.revision !== "string" || typeof n.updatedAt !== "string") {
     throw new StudioError("unreadable Studio document.");
   }
-  return { content: n.content, revision: n.revision, updatedAt: n.updatedAt };
+  if (n.docType === "diagram") return { revision: n.revision, updatedAt: n.updatedAt, document: null, body: typeof n.content === "string" ? n.content : "" };
+  if (typeof n.document !== "string") throw tooOld("no brief is synced");
+  // Le fichier est lu par des agents : son en-tête ne porte que des lignes `studio-`, bornées et sans caractère
+  // caché (studioHeaderOf). Tout autre en-tête n'est pas écrit : le document est dit, et laissé.
+  const read = studioHeaderOf(n.document);
+  if (read === null) {
+    throw new StudioError("the header the Studio returned is not a header of studio- lines (a foreign key, a hidden character, or a line too long): the document is not written.");
+  }
+  return { revision: n.revision, updatedAt: n.updatedAt, document: n.document, body: read.body };
 }
 
 // Le dossier par son chemin de titres : un titre exact l'emporte, sinon le seul
@@ -137,7 +169,11 @@ function listMarkdown(store: string, set: string): Map<string, Local> {
       if (s.isDirectory()) walk(path);
       else if (s.isFile() && name.endsWith(".md") && isBriefPath(path)) {
         const f = briefFile(store, `${set}/${path}`);
-        if (f !== null) files.set(path, { hash: createHash("sha256").update(readFileSync(f.file)).digest("hex"), bytes: f.bytes });
+        if (f === null) continue;
+        const bytes = readFileSync(f.file);
+        const text = bytes.toString("utf8");
+        const body = bodyOf(text);
+        files.set(path, { text, hash: createHash("sha256").update(bytes).digest("hex"), body: sha(body), bodyBytes: Buffer.byteLength(body, "utf8") });
       }
     }
   };
@@ -165,6 +201,8 @@ export function createBriefSync(d: BriefSyncDeps) {
   const now = d.now ?? Date.now;
   const scope = `${origin} ${backlog} ${folder} ${set}`;
   const label = `Studio briefs (${folder === "" ? "root" : folder} ↔ ${set})`;
+  // Le Studio a montré, depuis le démarrage, qu'il sert le format : rien ne lui est écrit avant.
+  let formatSeen = false;
 
   return async (signal?: AbortSignal): Promise<BriefSyncResult> => {
     const problems: string[] = [];
@@ -193,8 +231,35 @@ export function createBriefSync(d: BriefSyncDeps) {
         return studioRequest(new URL(`/api/v1/${path}`, origin), token, withKey, signal, write, "Brief sync");
       };
       const state = loadState(d.stateFile, scope);
-      const save = () => writeAtomic(d.stateFile, `${JSON.stringify(state, null, 2)}\n`);
-      const readDoc = async (id: string) => parseDocument(await api(`specs/${id}`), id);
+      // Le relevé n'est réécrit que s'il a changé : il est gardé après chaque document, pour qu'une passe coupée
+      // (un quota) ne refasse pas à la suivante ce qu'elle a déjà fait.
+      let saved: string | null = existsSync(d.stateFile) ? readFileSync(d.stateFile, "utf8") : null;
+      const save = () => {
+        const text = `${JSON.stringify(state, null, 2)}\n`;
+        if (text === saved) return;
+        writeAtomic(d.stateFile, text);
+        saved = text;
+      };
+      const readDoc = async (id: string) => {
+        const n = parseDocument(await api(`specs/${id}?format=document`), id);
+        if (n.document !== null) formatSeen = true;
+        return n;
+      };
+      // Avant la première écriture : un Studio d'avant le format prendrait un `document` pour un texte vide. Sans
+      // document déjà lu, la liste des epics du backlog (celui de la config en est un) le dit, par l'en-tête de sa ligne.
+      const ensureFormat = async () => {
+        if (formatSeen) return;
+        const { items } = await api(`items?${new URLSearchParams({ backlog, type: "epic", limit: "1", format: "document" })}`);
+        if (!Array.isArray(items)) throw new StudioError("unreadable Studio item list.");
+        // Un backlog sans epic ne dit rien : la réponse de l'écriture le dira (sans `document`, elle se relit par le format).
+        if (items.length === 0) return;
+        if (typeof object(items[0]).document !== "string") throw tooOld("no brief is synced");
+        formatSeen = true;
+      };
+      // La réponse d'une écriture porte le document à jour ; sinon il se relit, toujours par le format.
+      const written = async (raw: Obj, id: string) => typeof object(raw.node).document === "string" ? parseDocument(raw, null) : readDoc(id);
+      // Ce qui s'écrit dans le jeu : un document du format, jamais vide (décision 102), jamais un diagramme.
+      const writable = (n: Read): n is Read & { document: string } => n.document !== null && n.body.trim() !== "";
       // L'hôte écrit le jeu ; un fichier lié à des tickets les arrête. undefined : le fichier a bougé.
       const toSet = async (path: string, text: string | null, expect: string | null): Promise<string | null | undefined> => {
         const r = await d.host.syncBrief(set, path, text, expect);
@@ -202,8 +267,8 @@ export function createBriefSync(d: BriefSyncDeps) {
         for (const t of r.change?.tickets ?? []) await d.noteChange(t.ticket, r.change!.number, t.paths);
         return r.hash;
       };
-      const adopt = (pair: Pair, node: { revision: string; updatedAt: string }, hash: string, path = pair.path) =>
-        Object.assign(pair, { revision: node.revision, updatedAt: node.updatedAt, hash, path });
+      const adopt = (pair: Pair, node: Read, hash: string, path = pair.path) =>
+        Object.assign(pair, { revision: node.revision, updatedAt: node.updatedAt, hash, body: sha(node.body), path });
       const created = (raw: Obj) => {
         const r = object(raw.node);
         if (!studioId(r.id) || typeof r.revision !== "string" || typeof r.updatedAt !== "string") throw new StudioError("unreadable created document.");
@@ -213,8 +278,10 @@ export function createBriefSync(d: BriefSyncDeps) {
       // Les créations dont la réponse s'est perdue : la même clé, le même corps.
       for (const p of [...state.pending]) {
         try {
+          await ensureFormat();
           const r = created(await api(`backlogs/${backlog}/specs`, { method: "POST", data: p.body }, p.key));
-          state.pairs.push({ ...r, path: p.path, hash: p.hash });
+          // Sans en-tête encore : la passe des paires l'écrit.
+          state.pairs.push({ ...r, path: p.path, hash: UNWRITTEN, body: p.bodyHash ?? p.hash });
         } catch (e) {
           // Un refus définitif du Studio : la commande est oubliée, le fichier
           // redevient nouveau. Une coupure ou un quota : elle reste.
@@ -233,37 +300,63 @@ export function createBriefSync(d: BriefSyncDeps) {
       const settled = (doc: Doc) => clock() - Date.parse(doc.updatedAt) >= SETTLE_MS;
       const conflict = (path: string) => report(problems,
         `Studio brief ${set}/${path}: changed in the Studio and in the set since the last sync. Make both texts equal to sync it again.`);
-      const readLocal = (path: string) => readFileSync(briefFile(d.store, `${set}/${path}`)!.file, "utf8");
       const tooBig = (path: string, local: Local) => {
-        if (local.bytes <= DOC_MAX) return false;
+        if (local.bodyBytes <= DOC_MAX) return false;
         report(problems, `Studio brief ${set}/${path}: over 800 KB, the Studio cannot hold it.`);
         return true;
       };
+      // L'en-tête que le Studio rend pour ce document entre dans le fichier, dont le corps est déjà le sien : l'hôte
+      // n'y voit pas un changement du brief. Tant qu'il n'y est pas (le fichier a bougé), `hash` ne le dit pas écrit.
+      const rewrite = async (pair: Pair, local: Local, n: Read) => {
+        Object.assign(pair, { revision: n.revision, updatedAt: n.updatedAt, body: local.body });
+        if (!writable(n)) {
+          pair.hash = local.hash;
+          return;
+        }
+        const hash = await toSet(pair.path, n.document, local.hash);
+        if (hash) adopt(pair, n, hash);
+      };
+      // L'en-tête du fichier n'est plus celui qu'on a écrit, ou n'a jamais été écrit : il se relit au Studio.
+      const refresh = async (pair: Pair, local: Local) => {
+        const n = await readDoc(pair.id);
+        if (n.revision === pair.revision) await rewrite(pair, local, n);
+      };
+      // Le fichier part entier, avec la révision du relevé : le Studio n'en prend que le corps et rend le fichier à
+      // jour. Un en-tête abîmé, qu'il prendrait pour du texte, est remplacé à l'envoi (documentToSend).
       const patch = async (pair: Pair, local: Local) => {
         if (tooBig(pair.path, local)) return;
+        await ensureFormat();
         try {
-          const n = object((await api(`specs/${pair.id}`, { method: "PATCH", data: { content: readLocal(pair.path), revision: pair.revision } })).node);
+          const raw = await api(`specs/${pair.id}`, { method: "PATCH", data: { document: documentToSend(local.text), revision: pair.revision } });
+          const n = object(raw.node);
           if (typeof n.revision !== "string" || typeof n.updatedAt !== "string") throw new StudioError("unreadable changed document.");
-          adopt(pair, { revision: n.revision, updatedAt: n.updatedAt }, local.hash);
+          // Le Studio a pris le corps : le relevé le dit avant que l'en-tête rendu soit écrit.
+          Object.assign(pair, { revision: n.revision, updatedAt: n.updatedAt, body: local.body, hash: UNWRITTEN });
+          const now = await written(raw, pair.id);
+          if (now.revision === pair.revision) await rewrite(pair, local, now);
         } catch (e) {
           // Le Studio a changé sous la passe : la suivante le voit.
           if (!(e instanceof StudioError && e.status === 409)) throw e;
         }
       };
-      const fatal = (e: unknown) => e instanceof StudioError && [401, 429].includes(e.status);
+      const fatal = (e: unknown) => e instanceof StudioTooOld || (e instanceof StudioError && [401, 429].includes(e.status));
       const failed = (path: string, e: unknown) => report(problems, `Studio brief ${set}/${path}: ${e instanceof Error ? e.message : String(e)}`);
 
       // Les paires du relevé. Une paire qui n'est pas gardée est oubliée.
+      // Le relevé est gardé après chaque paire : celles qui sont faites, puis celles qui restent à voir.
       const keep: Pair[] = [];
-      for (const pair of state.pairs) {
+      const all = state.pairs;
+      for (const [i, pair] of all.entries()) {
         try {
           const doc = docs.get(pair.id);
           const local = files.get(pair.path);
-          const localChanged = (local?.hash ?? null) !== pair.hash;
+          // Un changement se juge sur le corps ; l'en-tête seul (effacé, abîmé, recopié, ou jamais écrit) se réécrit.
+          const localChanged = local === undefined || local.body !== (pair.body ?? pair.hash);
+          const headerStale = local !== undefined && !localChanged && (local.hash !== pair.hash || pair.body === undefined);
           if (doc === undefined) {
             // À la corbeille ou sorti du dossier : le fichier part, sauf s'il a
             // changé dans le jeu (il sera recréé au Studio, rien ne se perd).
-            if (local !== undefined && !localChanged && await toSet(pair.path, null, pair.hash) === undefined) keep.push(pair);
+            if (local !== undefined && !localChanged && await toSet(pair.path, null, local.hash) === undefined) keep.push(pair);
             continue;
           }
           const studioChanged = doc.updatedAt !== pair.updatedAt;
@@ -276,8 +369,8 @@ export function createBriefSync(d: BriefSyncDeps) {
             keep.push(pair);
             if (settled(doc)) {
               const n = await readDoc(pair.id);
-              if (n.content.trim() !== "") {
-                const hash = await toSet(doc.path, n.content, files.get(doc.path)?.hash ?? null);
+              if (writable(n)) {
+                const hash = await toSet(doc.path, n.document, files.get(doc.path)?.hash ?? null);
                 if (hash) adopt(pair, n, hash, doc.path);
               }
             }
@@ -286,6 +379,7 @@ export function createBriefSync(d: BriefSyncDeps) {
           keep.push(pair);
           if (!studioChanged && doc.path === pair.path) {
             if (localChanged) await patch(pair, local);
+            else if (headerStale) await refresh(pair, local);
             continue;
           }
           if (!settled(doc)) continue;
@@ -293,32 +387,35 @@ export function createBriefSync(d: BriefSyncDeps) {
           if (n.revision === pair.revision && doc.path === pair.path) {
             pair.updatedAt = n.updatedAt;
             if (localChanged) await patch(pair, local);
+            else if (headerStale) await rewrite(pair, local, n);
             continue;
           }
           if (localChanged) {
-            if (sha(n.content) === local.hash && doc.path === pair.path) adopt(pair, n, local.hash);
+            // Les deux textes rendus égaux : la paire reprend, et le fichier prend l'en-tête.
+            if (sha(n.body) === local.body && doc.path === pair.path) await rewrite(pair, local, n);
             else conflict(pair.path);
             continue;
           }
-          if (n.content.trim() === "") continue;
+          if (!writable(n)) continue;
           if (doc.path !== pair.path) {
             // Renommé ou déplacé au Studio : le fichier change de chemin.
-            const hash = await toSet(doc.path, n.content, files.get(doc.path)?.hash ?? null);
+            const hash = await toSet(doc.path, n.document, files.get(doc.path)?.hash ?? null);
             if (!hash) continue;
-            await toSet(pair.path, null, pair.hash);
+            await toSet(pair.path, null, local.hash);
             adopt(pair, n, hash, doc.path);
           } else {
-            const hash = await toSet(pair.path, n.content, pair.hash);
+            const hash = await toSet(pair.path, n.document, local.hash);
             if (hash) adopt(pair, n, hash);
           }
         } catch (e) {
-          if (fatal(e)) throw e;
           if (!keep.includes(pair)) keep.push(pair);
+          if (fatal(e)) throw e;
           failed(pair.path, e);
+        } finally {
+          state.pairs = [...keep, ...all.slice(i + 1)];
+          save();
         }
       }
-      state.pairs = keep;
-      save();
 
       const pairedIds = new Set(state.pairs.map((p) => p.id));
       const pairedPaths = new Set(state.pairs.map((p) => p.path));
@@ -334,19 +431,24 @@ export function createBriefSync(d: BriefSyncDeps) {
           const local = files.get(doc.path);
           if (local !== undefined) {
             // Des deux côtés sans relevé (la première passe) : jamais une copie.
+            // Le relevé perdu se retrouve par le chemin, jamais par le `studio-id` du fichier.
             const n = await readDoc(doc.id);
-            if (sha(n.content) === local.hash) state.pairs.push({ id: doc.id, path: doc.path, revision: n.revision, updatedAt: n.updatedAt, hash: local.hash });
-            else conflict(doc.path);
+            if (sha(n.body) === local.body) {
+              const pair: Pair = { id: doc.id, path: doc.path, revision: n.revision, updatedAt: n.updatedAt, hash: UNWRITTEN, body: local.body };
+              state.pairs.push(pair);
+              await rewrite(pair, local, n);
+            } else conflict(doc.path);
           } else if (settled(doc)) {
             const n = await readDoc(doc.id);
-            if (n.content.trim() === "") continue;
-            const hash = await toSet(doc.path, n.content, null);
-            if (hash) state.pairs.push({ id: doc.id, path: doc.path, revision: n.revision, updatedAt: n.updatedAt, hash });
+            if (!writable(n)) continue;
+            const hash = await toSet(doc.path, n.document, null);
+            if (hash) state.pairs.push({ id: doc.id, path: doc.path, revision: n.revision, updatedAt: n.updatedAt, hash, body: sha(n.body) });
           }
-          save();
         } catch (e) {
           if (fatal(e)) throw e;
           failed(doc.path, e);
+        } finally {
+          save();
         }
       }
 
@@ -377,18 +479,31 @@ export function createBriefSync(d: BriefSyncDeps) {
             report(problems, `Studio brief ${set}/${path}: its name cannot be a Studio title (1 to 200 characters).`);
             continue;
           }
+          await ensureFormat();
           const parentId = await folderOf(cut === -1 ? "" : path.slice(0, cut));
           // La commande est gardée avant l'envoi : une réponse perdue se rejoue.
-          const pending: Pending = { path, hash: local.hash, key: randomUUID(), body: { kind: "document", title, content: readLocal(path), parentId } };
+          // Le fichier part entier : sans en-tête, il est tout entier un corps ; un en-tête recopié d'un autre brief
+          // est ignoré par le Studio, qui crée un document neuf (un brief, où qu'il soit rangé).
+          const pending: Pending = {
+            path, hash: local.hash, bodyHash: local.body, key: randomUUID(),
+            body: { kind: "document", docType: "brief", title, document: documentToSend(local.text), parentId },
+          };
           state.pending.push(pending);
           save();
-          const r = created(await api(`backlogs/${backlog}/specs`, { method: "POST", data: pending.body }, pending.key));
+          const raw = await api(`backlogs/${backlog}/specs`, { method: "POST", data: pending.body }, pending.key);
+          const r = created(raw);
           state.pending = state.pending.filter((x) => x !== pending);
-          state.pairs.push({ ...r, path, hash: local.hash });
+          const pair: Pair = { ...r, path, hash: UNWRITTEN, body: local.body };
+          state.pairs.push(pair);
           save();
+          // Le fichier reçoit son en-tête en retour.
+          const now = await written(raw, r.id);
+          if (now.revision === pair.revision) await rewrite(pair, local, now);
         } catch (e) {
           if (fatal(e)) throw e;
           failed(path, e);
+        } finally {
+          save();
         }
       }
       return { problems, retryAfterMs: PASS_MS };

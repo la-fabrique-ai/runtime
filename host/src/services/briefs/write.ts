@@ -4,17 +4,20 @@
 // toutes les vérifications du canal, écrit, hache, tient les marques du Pilote
 // et les liens, et rend ce que le canal doit répondre.
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { recordChange } from "./changes.ts";
+import { followBriefOptions } from "./options.ts";
 import { bumpVersions, entryOf, readVersions, withBriefsLock } from "./versions.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { lineCount, linePath, lineSet } from "../sessions/pilot-lines.ts";
 import {
-  BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, splitStorePath, ticketsOf, writeAtomic, writeLinks,
+  BRIEF_PATH_BYTES, briefFile, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, splitStorePath, ticketsOf, writeAtomic, writeLinks,
   writePilotMarks, type BriefLink,
 } from "../../../../shared/src/ticket/brief-links.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { entryHash } from "../../../../shared/src/ticket/brief-options.ts";
+import { bodyOf, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
 
 export const BRIEF_TEXT_MAX = 1_048_576;
 const SET_FILES_MAX = 5000;
@@ -73,6 +76,8 @@ export function writeBriefOnHost(store: string, set: unknown, path: unknown, tex
   }));
 }
 
+// `same` : le brief n'a pas changé. Le fichier a déjà ce texte, ou seul son en-tête `studio-` a été réécrit
+// (le corps est le même) ; `hash` est alors celui du fichier tel qu'il est maintenant.
 export type Synced = {
   outcome: "written" | "moved" | "same"; hash: string | null;
   change: { number: number; tickets: { ticket: string; paths: string[] }[] } | null;
@@ -86,6 +91,24 @@ export type Synced = {
 // l'avant) ; prévenir l'orchestrateur est l'affaire de l'appelant. Le fichier
 // écrit est marqué comme ceux du Pilote : `forge briefs pull` le rapporte, un
 // dépôt ne l'écrase pas.
+//
+// Un texte qui ne change que l'en-tête du fichier (les lignes `studio-` que le
+// Studio rend, spec 2026-12-25-studio-exchange-format-design.md), le corps restant
+// le même (headerOnly), n'est pas un changement du brief : aucun changement n'est enregistré,
+// aucun ticket ne s'arrête, le numéro de version ne monte pas ; les liens et les
+// options du brief suivent le nouveau hash. La réponse est `same`.
+// Le nouveau texte ne change-t-il que l'en-tête ? Oui seulement quand il porte un en-tête du Studio (des lignes
+// `studio-` bornées, sans caractère caché : studioHeaderOf) sur le même corps, et que le fichier d'avant n'avait pas
+// d'en-tête ou en avait un de cette sorte. Un en-tête d'une autre sorte, avant ou après, peut porter un texte que
+// des agents liront : l'écriture est alors un changement comme un autre, enregistré.
+function headerOnly(before: string, after: string): boolean {
+  const next = studioHeaderOf(after);
+  if (next === null) return false;
+  const old = studioHeaderOf(before);
+  if (old === null && bodyOf(before) !== before) return false;
+  return (old === null ? before : old.body) === next.body;
+}
+
 export function syncBriefOnHost(store: string, set: unknown, path: unknown, text: unknown, expect: unknown): Synced {
   if (!isSetName(set)) throw new ForgeError("brief-sync: set must be a brief set name (lower-case words and dashes)");
   if (!isBriefPath(path) || !path.endsWith(".md")) {
@@ -119,6 +142,18 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
   return withBriefsLock(store, () => readable(() => {
     // Le fichier a pu changer entre la lecture et le verrou : le hash attendu se relit ici.
     if (hashBrief(store, storePath) !== current) return { outcome: "moved" as const, hash: hashBrief(store, storePath), change: null };
+    const held = briefFile(store, storePath);
+    if (held !== null && text !== null && headerOnly(readFileSync(held.file, "utf8"), text as string)) {
+      const options = entryHash(store, set, entryOf(path));
+      writeAtomic(target, text as string);
+      writePilotMarks(store, set, { ...readPilotMarks(store, set), [path]: next! });
+      // Un lien qui tenait ce fichier tel qu'il était le tient toujours ; un lien resté sur un texte d'avant ne bouge pas.
+      for (const t of ticketsOf(store, storePath)) {
+        writeLinks(store, t, readLinks(store, t).map((l) => (l.path === storePath && l.hash === current ? { ...l, hash: next! } : l)));
+      }
+      followBriefOptions(store, set, entryOf(path), options);
+      return { outcome: "same" as const, hash: next, change: null };
+    }
     // L'avant est gardé avant d'écrire : le dossier du jeu tel qu'il est encore.
     // Le numéro monte avant : les liens des tickets le prennent avec leur nouveau hash (T-41).
     const bumped = bumpVersions(store, set, [entryOf(path)]);
