@@ -30,7 +30,7 @@ function vmProject(executors: Record<string, unknown> = {}) {
 
 // Un hôte qui sait lancer des VM, l'image VM construite, et le contrôle déjà là.
 function vmHost(opts: { drivers?: string; image?: boolean } = {}): FakeIncus {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.drivers = opts.drivers ?? "lxc | qemu";
   fake.addProfile("agent-forge", "agent-forge-vm");
   if (opts.image !== false) fake.addImage("agent-forge", "agent-base-vm", { "user.forge.commit": "aaaa1111" });
@@ -338,7 +338,7 @@ test("a container executor and the control lose the old mode markers, and set no
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
     project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 } },
   }));
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
   assert.equal(await cmdTeam(ctx, ["converge"]), 0);
   assert.deepEqual(markerCalls(ctx), []);

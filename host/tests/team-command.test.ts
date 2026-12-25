@@ -55,7 +55,7 @@ test("converge of a fresh project creates both mirrors of each repository, then 
 });
 
 test("converge of a project converges the present members, never deletes a stray executor, and takes no team", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-orchestrator", { status: "Running", config: { "user.forge.role": "orchestrator", "limits.memory": "1GiB" } });
   for (const n of [1, 2, 3]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
@@ -67,7 +67,7 @@ test("converge of a project converges the present members, never deletes a stray
 // An installation of before T-75: the control still runs the orchestrator and holds the base. converge does not
 // create a second orchestrator on the same base (the migration is its own step), and says so.
 test("converge of a host whose control still runs the orchestrator creates no orchestrator container", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" },
     devices: { tickets: { type: "disk", source: "/x/tickets", path: "/var/lib/forge-orch/tickets" } } });
   for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
@@ -79,7 +79,7 @@ test("converge of a host whose control still runs the orchestrator creates no or
 
 // forge team pause : converge ne démarre pas un exécuteur en pause, ni ne le touche ; il converge une fois repris.
 test("converge leaves a paused executor stopped and untouched, and updates the others", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor" } });
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Stopped", config: {
@@ -96,7 +96,7 @@ test("converge leaves a paused executor stopped and untouched, and updates the o
 // Revue de sécurité : une marque d'attente seule (un Ctrl-C pendant forge team pause) ne retire pas de converge
 // un exécuteur qui tourne encore.
 test("converge updates an executor that runs and only waits for its pause", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor", "user.forge.drain": "2026-12-14T10:00:00.000Z" } });
   const { ctx } = project(fake);
@@ -115,7 +115,7 @@ const HELD = { kind: "dev", ticket: "T-1", subtask: "T-1.2", repository: "web", 
 // the control, or one that holds a mission (even with --force).
 test("remove: a stray executor goes on a yes only; one in the config, the control or one with a mission never", async () => {
   const strays = () => {
-    const fake = FakeIncus.withRuntime();
+    const fake = FakeIncus.withRuntime({ proxy: true });
     fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
     for (const n of [1, 2, 3]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
     fake.addInstance("agent-forge", "agent-executor-4", { status: "Running", config: { "user.forge.role": "executor", "user.forge.mission": JSON.stringify(HELD) } });
@@ -141,7 +141,7 @@ test("remove: a stray executor goes on a yes only; one in the config, the contro
 
 
 test("status --json of a project prints its members: kind, presence, the mission held and the session", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
   const { ctx } = project(fake, [LIVE_IDLE, ORCH_FAILED]);
@@ -156,7 +156,7 @@ test("status --json of a project prints its members: kind, presence, the mission
 
 // The kind of instance reaches the console's reading too (#347): vm, and what waits for a restart.
 test("status --json says a VM executor and what waits for its restart; a container has neither", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", vm: true, config: { "user.forge.mission": JSON.stringify(HELD), "user.forge.restart": "memory" } });
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: {} });
   const { ctx } = project(fake, [LIVE_IDLE]);
@@ -167,7 +167,7 @@ test("status --json says a VM executor and what waits for its restart; a contain
 });
 
 test("status prints the orchestrator's problems under the table; unreachable, it says unavailable and exits 0", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   const line = "T-2: assign T-2.1 to agent-executor-1: refused";
   const problems: ExecRule = { match: "forge-team problems --json", stdout: JSON.stringify([line]) };
@@ -185,7 +185,7 @@ test("status prints the orchestrator's problems under the table; unreachable, it
 
 // Règle 3 : un orchestrateur muet reste dit quand un problème de mémoire est aussi là.
 test("status --json keeps an unavailable orchestrator beside a memory problem", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", vm: true, config: { "limits.memory": "100000GiB" } });
   const { ctx } = project(fake, [LIVE_IDLE, { match: "forge-team problems --json", code: 2 }]);
@@ -196,7 +196,7 @@ test("status --json keeps an unavailable orchestrator beside a memory problem", 
 });
 
 test("status shows a blocked session, and warns of a mission whose agent waits on its screen", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
   const { ctx } = project(fake, [{ match: "-- hc get agent", stdout: '{"argv":["forge-agent"],"state":"live","status":{"state":"blocked"}}' }]);
   assert.equal(await cmdTeam(ctx, ["status"]), 0);
@@ -208,7 +208,7 @@ test("status shows a blocked session, and warns of a mission whose agent waits o
 });
 
 test("status: the orchestrator of a control that does not answer in time is unknown, with a deadline; a stopped control's is inactive", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   const { ctx } = project(fake, [{ match: "systemctl is-active forge-orchestrator", code: 124, timedOut: true }]);
   assert.equal(await cmdTeam(ctx, ["status"], { json: true }), 0);
@@ -225,7 +225,7 @@ test("status: the orchestrator of a control that does not answer in time is unkn
 test("status warns of a free executor whose clone has tracked changes, naming it and the clone; a busy one is not looked at", async () => {
   // Un état gardé par un test précédent pour le même exécuteur ne doit pas masquer la lecture de celui-ci.
   forgetCloneStates("agent-executor-1");
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running" });
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
   const { ctx } = project(fake, [{ match: "/workspace/api -c core.fsmonitor=false", stdout: " M a.ts\n" }]);
@@ -282,7 +282,7 @@ const GIB = 2 ** 30;
 
 test("converge warns, without refusing, when the containers' limits add up to more than the RAM minus the reserve", async () => {
   // Le contrôle et deux exécuteurs sans limite propre : 75 % de 4 GiB chacun, soit 9 GiB.
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   for (const n of ["agent-control", "agent-executor-1", "agent-executor-2"]) fake.addInstance("agent-forge", n, { status: "Running" });
   const { ctx } = project(fake, [{ match: "systemctl show -p MemoryMin --value", stdout: "0\n" }]);
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: PROJECT.project }));
@@ -296,7 +296,7 @@ test("converge counts the executors' own limit, the profile's for the control, a
     limits: { memory: "1GiB" }, project: { ...PROJECT.project, executors: { count: 2, memory: "512MiB" } },
   }));
   const reserve = { match: "systemctl show -p MemoryMin --value", stdout: `${GIB / 2}\n` };
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   for (const n of ["agent-control", "agent-executor-1", "agent-executor-2"]) fake.addInstance("agent-forge", n, { status: "Running" });
   // 2 GiB promis ; 4 GiB moins 2 × 0,5 GiB (system.slice, user.slice) = 3 GiB : rien à dire.
   const fits = fakeContext({ incus: fake, rules: [reserve, ...RULES] });
@@ -321,7 +321,7 @@ const FRESH: ExecRule[] = [
 const instruction = (text: string) => async () => text;
 
 test("assign: the human gives an executor a sub-task, its instruction from stdin, journaled as human with id 0", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running" });
   const { ctx } = project(fake, FRESH);
   recordBase("api", "main");
@@ -344,7 +344,7 @@ test("assign reads the repository and the base from the branch's record, and ref
   writeFileSync(join(home, ".local", "share", "agent-forge", "api", "branches.json"), JSON.stringify({ version: 1, records: [
     { branch: "agent/T-3.1", repository: "web", ticket: "T-3", subtask: "T-3.1", base: "origin/release", executor: "agent-executor-2" },
   ] }));
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running" });
   const { ctx } = project(fake, FRESH);
   assert.equal(await cmdTeam(ctx, ["assign", "agent-executor-1", "T-3.1"], { stdin: instruction("Reprends") }), 0);
@@ -371,7 +371,7 @@ test("assign to a busy executor is refused by the host and journaled refused; re
   // La base de chaque dépôt, retenue au converge.
   recordBase("web", "main");
   recordBase("api", "main");
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
   const { ctx } = project(fake, FRESH);
   await assert.rejects(() => cmdTeam(ctx, ["assign", "agent-executor-1", "T-3.1"], { repository: "web", stdin: instruction("x") }),
@@ -387,7 +387,7 @@ test("converge: a Pilot whose instructions changed restarts at rest, is never cu
   const before = process.env.XDG_DATA_HOME;
   process.env.XDG_DATA_HOME = data;
   try {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
   const startsOf = (c: { calls: string[][] }) => c.calls.filter((x) => x.includes("agent-control") && x.join(" ").includes("-- hc run "));
@@ -423,7 +423,7 @@ test("converge: a Pilot whose instructions changed restarts at rest, is never cu
 });
 
 test("status shows the kind of a mission that is not dev", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.mission": JSON.stringify({ ...HELD, kind: "qa" }) } });
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: { "user.forge.mission": JSON.stringify({ ...HELD, kind: "rebase" }) } });
@@ -442,7 +442,7 @@ test("status shows the kind of a mission that is not dev", async () => {
 });
 
 test("status prints the tickets under way, by priority, and says when one waits for an answer; unreachable, unavailable", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   const list = [
     { id: "T-2", title: "Spinner\u001b[31m", status: "human-review", priority: 1, waiting: 0 },
@@ -474,7 +474,7 @@ test("status prints the tickets under way, by priority, and says when one waits 
   const json = project(fake, [LIVE_IDLE, tickets, problems]).ctx;
   await cmdTeam(json, ["status"], { json: true });
   assert.deepEqual(JSON.parse(json.out_lines[0]).tickets, list);
-  const stopped = FakeIncus.withRuntime();
+  const stopped = FakeIncus.withRuntime({ proxy: true });
   stopped.addInstance("agent-forge", "agent-control", { status: "Stopped", config: { "user.forge.role": "control" } });
   const down = project(stopped, [LIVE_IDLE]).ctx;
   assert.equal(await cmdTeam(down, ["status"]), 0);
@@ -1179,7 +1179,7 @@ test("converge creates the origin mirror of a repository with a deploy key, and 
 
 // Relecture finale, 5 : forge team status dit aussi où en est un ticket face à sa base.
 test("status says when a ticket's base moved", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   project();
   recordBranch({ branch: "agent/T-5.1", repository: "web", ticket: "T-5", subtask: "T-5.1", base: "origin/main", executor: "agent-executor-1" });
@@ -1229,7 +1229,7 @@ test("converge with a remote it cannot read warns and goes on, keeping the base 
 
 // Relecture finale : la main de l'humain part de la base du dépôt, pas de `main`.
 test("assign without --base starts from the repository's base: master here; an empty repository is said", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running" });
   const { ctx } = project(fake, FRESH);
   recordBase("api", "master");
@@ -1289,7 +1289,7 @@ test("ticket.read says why a ticket is held: a ko without a named defect", async
 });
 
 test("converge says when the instructions of an executor that holds a mission change: its session keeps the old ones (#190, point 9)", async () => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor", "user.forge.mission": JSON.stringify(HELD) } });
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: { "user.forge.role": "executor" } });

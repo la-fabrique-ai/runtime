@@ -60,7 +60,7 @@ const rules = (freeKib = 8_000_000): ExecRule[] => [
 ];
 
 function host(): FakeIncus {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor" } });
   return fake;

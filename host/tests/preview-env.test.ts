@@ -50,7 +50,7 @@ const rules = (extra: ExecRule[] = []): ExecRule[] => [
   ...RULES,
 ];
 function host(): FakeIncus {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor" } });
   return fake;

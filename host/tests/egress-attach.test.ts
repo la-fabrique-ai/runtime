@@ -56,10 +56,12 @@ test("ensureRunning checks the gate even on a running container", async () => {
   await assert.rejects(() => ensureRunning(c, "agent-x"), /7\.0\.2/);
 });
 
-test("ensureRunning refuses a container whose marker and NIC disagree, naming forge egress", async () => {
-  const c = fakeContext({ incus: egressFake({ mode: "open", nic: "strict" }) });
-  await assert.rejects(() => ensureRunning(c, "agent-x"), /its eth0 is strict/);
-  assert.equal(started(c, "agent-x"), -1, lines(c).join("\n"));
+// The eth0 decides, never a label: a leftover marker on the instance changes nothing.
+test("ensureRunning follows the NIC, not a marker: a strict NIC under an open marker gets its proxy started", async () => {
+  const c = fakeContext({ incus: egressFake({ mode: "open", nic: "strict", proxy: "Stopped" }) });
+  await ensureRunning(c, "agent-x");
+  const proxy = started(c, "forge-proxy");
+  assert.ok(proxy >= 0 && proxy < started(c, "agent-x"), lines(c).join("\n"));
 });
 
 test("ensureRunning starts a strict container's stopped proxy first", async () => {
@@ -77,12 +79,13 @@ test("startSession applies the strict settings before running the agent", async 
   assert.ok(push >= 0 && push < l.findIndex(agentRun), l.join("\n"));
 });
 
-test("startSession removes forge's proxy files from an open container before running the agent", async () => {
+// A container made before every container went behind the proxy cannot reach it: it gets nothing pointing there,
+// and nothing is removed either (there is no way back to a direct rule).
+test("startSession leaves a container on the old direct rule as it is", async () => {
   const c = fakeContext({ incus: egressFake({ mode: "open", status: "Running" }), rules: AGENT_RULES });
   await startSession(c, MEMBER, "cli", "x");
-  const l = lines(c);
-  const rm = l.findIndex((x) => x.includes("rm -f"));
-  assert.ok(rm >= 0 && rm < l.findIndex(agentRun), l.join("\n"));
+  assert.ok(!lines(c).some((x) => proxyPush(x) || x.includes("rm -f")), lines(c).join("\n"));
+  assert.ok(lines(c).some(agentRun));
 });
 
 test("startSession leaves a container without an egress marker alone", async () => {

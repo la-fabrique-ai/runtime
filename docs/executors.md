@@ -49,12 +49,28 @@ ticket](preview.md)).
 
 ## Strict egress mode
 
-By default a container reaches the internet, but not private, link-local,
-CGNAT or multicast ranges (your LAN, the cloud metadata service, the host, the
-other containers). Strict mode is per container: it reaches only the domains
-on your allowlist, through a filtering proxy (`forge-proxy`) that
-`forge-host setup` manages, and it fails closed: a program that ignores the proxy
-reaches nothing.
+Every container of a project (the control, the orchestrator, the container
+executors and the preview) goes out through one filtering proxy
+(`forge-proxy`) that `forge-host setup` manages, and nothing else: its access
+rule lets through the proxy's port and DHCP, no other address, no other
+container, and the NAT is not a way out for a container. It fails closed: a
+program that ignores the proxy reaches nothing. No setting, option or command
+gives a container a direct way out; `project.executors.strict` only chooses
+the proxy's list. (VM executors keep their own rule: another brief.) A
+container made before this change keeps its old direct rule until it is moved
+behind the proxy: `forge-host egress <owner/repo>` shows it, and on the
+stopped container `forge-host egress <owner/repo> strict` moves it.
+
+What forge writes in every container so that the tools use the proxy: the
+variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, both letter cases, and
+`NODE_USE_ENV_PROXY=1` for Node), `/etc/profile.d`, apt, Docker's daemon, Maven
+(a global settings file under `/etc/forge`, read through `MAVEN_ARGS`), and,
+in the agent's own home, written by the agent's account and never as root,
+Docker's client file (`~/.docker/config.json`, for builds and containers),
+Gradle (`~/.gradle/gradle.properties`) and the proxy option of the browser tool
+for Claude Code, Codex and OpenCode. The orchestrator's systemd unit carries
+the proxy variables too (an instance's variables do not reach a unit). Chrome's
+proxy option and Gradle's file are not checked against a real tool here.
 
 - **The list the proxy serves** is chosen by `project.executors.strict`; the
   project has one proxy and one list. `true`: the closed list, below. `false`
@@ -88,10 +104,12 @@ reaches nothing.
   container sends changes any of the three. The orchestrator's external
   connector is a third-party executable whose domains forge does not know:
   with the closed list, add them to the project's list.
-- `"strict": true` on `project.executors` makes the executors strict from
-  their first boot.
-- `forge-host egress <owner/repo> strict` or `open` switches a stopped container
-  (`forge-host stop` first); `forge-host egress` alone shows it.
+- `"strict": true` on `project.executors` selects the closed list for the
+  whole project, from the next `forge-host setup`.
+- `forge-host egress <owner/repo>` shows what a container has (its eth0, never
+  a label). There is no `open`: the command refuses it. `strict` moves a
+  stopped container that still has the old direct rule behind the proxy
+  (`forge-host stop` first).
 - `forge-host egress log [<owner/repo>]` shows what was allowed and refused: use it to find the
   domain to add. The proxy's journal has one line per connection: the
   container's address (named by the host when it reads), the name asked, the
@@ -100,8 +118,10 @@ reaches nothing.
   size is bounded to that plus an hour's writing. The host reads it on
   request (the filter by container runs before the last 200 lines are kept);
   a container does not read it, and no screen shows it. The host reads the last 3 MiB of the current file only, not the rotated ones.
-- Docker in a strict container pulls through the proxy; builds and containers
-  get no proxy unless you pass `HTTPS_PROXY` to them.
+- Docker pulls through the proxy, and builds and containers get it from the
+  client file above. With the closed list, a build that needs a domain you did
+  not allow fails: read it in `forge-host egress log` and add it to the
+  project's list.
 - forge-proxy is created in every project, so every project needs Incus 7.0.2
   or newer on the 7.0 LTS line, or 7.5.0 or newer (older releases can leave a
   NIC unfiltered when a filter update fails). `forge-host setup` reads the
@@ -433,9 +453,9 @@ A stop asked twice is one stop. If the host or the orchestrator restarts during 
 | Threat | What stands in the way |
 |---|---|
 | An agent escapes its container | Unprivileged container, seccomp, capability drops, Incus' AppArmor profile. It lands in the host VM, not on your machine |
-| A container reaches your LAN, the cloud metadata service, the host or another container | The `forge-egress` network ACL rejects private, link-local, CGNAT and multicast ranges; IPv6 is off on the bridge |
+| A container reaches your LAN, the cloud metadata service, the host or another container | A container is launched on its project's strict ACL (`forge-egress-strict`, or `forge-egress-strict-<project>`), which allows only the proxy on its port and DHCP and rejects everything else, in both directions: the LAN, the metadata service, the host and the other containers included. IPv6 is off on the bridge |
 | An account of the host without rights reaches your LAN, the local VM's gateway or the metadata service | The host's egress chain (`output` in the `forge_host` table of the firewall role) rejects new connections from the host to the private ranges, the metadata service and, in local mode, the VM's gateway. Every exception is named and carries its reason ([the role's README](../host/ansible/README.md#the-egress-chain)). It applies to every account of the host, and is checked on a Lima VM (gateway refused, public traffic and SSH kept); a host at a cloud provider has not been checked |
-| An agent sends code or tokens out | Accepted in the default open mode. Strict mode limits egress to your allowlist |
+| An agent sends code or tokens out | With the default list (every public name on 80 and 443) it can, through the proxy, and the proxy's journal records the name; `strict: true` limits egress to your allowlist. The DNS can carry data out in both lists |
 | An agent publishes to GitHub | No GitHub credential in containers, and `origin` is a read-only mirror; only `forge ship`, on your machine, pushes. An optional deploy key stays on the host, read-only, one repository per key |
 | An agent drives other agents' terminals | Each container has its own `hc` core; the host's `forge-host hc-exec` serves only the project's containers, from your SSH session, never from a container |
 | An agent abuses the channel to the host | An executor's socket answers five verbs, `ask`, `done`, `no-object`, `interim` and `status` (the first three hand the mission back, nothing more, and only the one the executor holds; `interim` only gives the report of its own mission while forge stops it); only the orchestrator's container's, owned by the orchestrator's user, can assign or release; every request read field by field, a mission that holds the Claude token refused, every change in a journal |

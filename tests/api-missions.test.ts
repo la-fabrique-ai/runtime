@@ -277,7 +277,7 @@ test("a role set to OpenCode: without a login it runs a free model; with one, th
   assert.ok(run.includes("--forge-agent opencode --forge-model anthropic/claude-sonnet-5-5 --forge-mission --permission-mode bypassPermissions"), run);
 });
 
-test("strict executors: a Codex mission is refused until the allowlist reaches Codex's hosts", async (t) => {
+test("strict executors: a Codex mission is not refused for a list that lacks Codex's hosts: forge adds them", async (t) => {
   const xdg = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = join(home, ".config");
   cfg.project!.executors.strict = true;
@@ -287,11 +287,6 @@ test("strict executors: a Codex mission is refused until the allowlist reaches C
   });
   writeAgentSettings(applyChange(defaultSettings(), parseTarget("dev"), { agent: "codex", model: null, effort: null }), agentSettingsPath());
   writeFileSync(join(home, ".config", "agent-forge", "codex-auth.json"), JSON.stringify({ tokens: { access_token: "a".repeat(30) } }));
-  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
-  const refused = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
-  assert.match((refused as { error: string }).error, /chatgpt\.com, auth\.openai\.com/);
-  assert.ok(!joined().some((c) => c.includes("hc run")));
-  writeFileSync(join(home, ".config", "agent-forge", "egress-allowlist"), "api.anthropic.com\nchatgpt.com\n.openai.com\n");
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
 });

@@ -151,8 +151,8 @@ A project also has a preview container, `agent-preview`, built at the first
 preview: the launch list runs there instead of on your machine
 ([the design](superpowers/specs/2026-12-14-host-preview-design.md)). It takes
 `preview.memory` (`"preview": { "memory": "2GiB" }`, 2 GiB without it) only
-while a preview runs. It gets the executors' image, network rules (strict when
-they are), the repositories' mirrors
+while a preview runs. It gets the executors' image, the same network rule (the proxy
+and DHCP only), the repositories' mirrors
 read-only, and nothing else: no agent login, no git identity, no way to call
 the host. The preview no longer reads `executors.env` (that file is the
 executors'): a project that used it for its preview is told once, at the next preview or
@@ -382,8 +382,8 @@ The same settings, without the command:
 3. From your computer, run `forge team up --host "$host"`. The host needs a
    version of forge that includes the bridge. Converge installs the token
    in the orchestrator's container for `forge-orch` (file 0600, directory 0700).
-   The orchestrator's container must be able to reach the configured origin over HTTPS. The
-   project's strict egress setting applies to its executors.
+   The orchestrator's container reaches the configured origin through the proxy like every container: with
+   the closed list (`executors.strict`), forge adds the Studio's domain itself.
 
 4. Run `forge tickets --host "$host"` on your computer. Under normal network
    conditions a task added under `PLAN-2` appears within a minute. Its branch
@@ -767,10 +767,9 @@ mode 600) and converges the team. A host can run Codex only: answer
 Later, `forge add claude` adds or replaces the host's Claude token the same
 way (`claude setup-token`, run on your machine, or pasted), and converge copies
 it into each container. A mission set to Codex on a host without the login is
-refused before anything starts, and so is one on strict executors whose
-allowlist does not reach Codex (`chatgpt.com` and `auth.openai.com` for a
-ChatGPT login, `api.openai.com` for an API key: the default list has them
-commented out).
+refused before anything starts. With the closed list (`executors.strict`), forge adds
+Codex's hosts itself for the login the host holds (`chatgpt.com` and `auth.openai.com`
+for a ChatGPT login, `api.openai.com` for an API key).
 
 Every container gets the same login, and Codex refreshes it in place. A
 ChatGPT login's refresh token may be single-use: once one container has
@@ -820,13 +819,7 @@ chrome-devtools MCP server) and the reference kit's sub-agents as OpenCode
 sub-agents in `~/.config/opencode/agents`, their shell and write bounds set as
 OpenCode permissions; OpenCode reads the skills from
 `~/.claude/skills` itself. The Pilot's chat reads its conversation in
-OpenCode's database (`~/.local/share/opencode/opencode.db`). On strict
-executors, a mission set to OpenCode is refused until the allowlist reaches
-the providers of its login that forge knows, and `opencode.ai` without a
-login or for an `opencode/…` model (`api.anthropic.com`, the OpenAI
-hosts above, `api.mistral.ai`, `opencode.ai`, `openrouter.ai`,
-`api.githubcopilot.com`: all but
-the first commented out in the default list). This is experimental.
+OpenCode's database (`~/.local/share/opencode/opencode.db`). With the closed list, forge adds the providers of the OpenCode login the host holds, and `opencode.ai`, itself. This is experimental.
 
 ### The base branch
 

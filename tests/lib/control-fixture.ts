@@ -71,7 +71,7 @@ export const PROJECT = { limits: { memory: "1GiB" }, project: { repositories: { 
 const controlRules = new WeakMap<FakeIncus, ExecRule[]>();
 const CLIENT = "/opt/forge/containers/control/src/human-client.ts";
 
-export function project(fake = FakeIncus.withRuntime(), rules: ExecRule[] = [], answers?: (number | string | boolean | null)[]) {
+export function project(fake = FakeIncus.withRuntime({ proxy: true }), rules: ExecRule[] = [], answers?: (number | string | boolean | null)[]) {
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(PROJECT));
   const ctx = fakeContext({ incus: fake, rules: [...rules, ...(controlRules.get(fake) ?? []), ...RULES], answers });
   return {
@@ -88,7 +88,7 @@ export function project(fake = FakeIncus.withRuntime(), rules: ExecRule[] = [], 
 // makes typing in it fail.
 export type ControlOptions = { human?: Record<string, unknown>; humanExit?: number; hcSendFails?: boolean };
 export const inControl = (opts?: ControlOptions): FakeIncus => {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   if (opts !== undefined) {
     const refused = opts.human !== undefined && opts.human.ok === false;
