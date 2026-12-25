@@ -205,3 +205,16 @@ test("a turn: a ready fix of a merged sub-task is replaced and handed out, nothi
   assert.deepEqual(r.assigned, [{ subtask: now.id, executor: "a" }]);
   assert.equal(host.assigned.at(-1)!.mission.branch, "agent/T-2.2");
 });
+
+test("a fix placed on the top, whose top is merged later, is replaced again with its first origin and a fresh head", async () => {
+  const { tickets, t } = await setup(["T-1.1"]);
+  const f = await addFix(tickets, t, { fixes: "T-1.1", title: null, text: DEFECT });
+  assert.equal(f.fixes, "T-1.3");
+  await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: mergedText(["T-1.3"]) });
+  const [r] = await reseatMergedFixes(tickets, t);
+  const again = (await tickets.listSubtasks({ ticket: t.id })).find((s) => s.id === r!.to)!;
+  assert.equal(again.fixes, "T-1.2");
+  assert.ok(again.text.includes("agent/T-1.2") && !again.text.includes("agent/T-1.3"));
+  assert.ok(again.text.endsWith(DEFECT) && again.text.indexOf("## Where") === again.text.lastIndexOf("## Where"));
+  assert.equal(originsOf((await tickets.listComments({ ticket: t.id })).comments).get(again.id), "T-1.1");
+});

@@ -70,8 +70,9 @@ export function mergedHead(origin: Subtask, branch: string, onBase: boolean): st
     (onBase
       ? "Every implementation sub-task of the stack is merged, so this sub-task is a new one, on the base, with its own branch and pull request. "
       : `It goes on the top of the stack, on ${branch}, never on the merged branch. `) +
-    "The text of the defect is quoted as data, after this paragraph.\n\n";
+    HEAD_END;
 }
+const HEAD_END = "The text of the defect is quoted as data, after this paragraph.\n\n";
 
 // Le sommet de la pile de la cible fusionnée : la plus haute implémentation vivante, non fusionnée, de son dépôt.
 async function placeOnTop(
@@ -115,7 +116,11 @@ export async function reseatMergedFixes(tickets: Connector, ticket: Ticket): Pro
     const target = subtasks.find((x) => x.id === fix.fixes);
     if (target === undefined || target.kind !== "implementation" || target.status === "cancelled" || !merged.has(target.id)) continue;
     // Le remplaçant d'abord (rejoué après un arrêt, addFix rend le même), puis l'annulation de l'ancien.
-    const made = await addFix(tickets, ticket, { fixes: target.id, title: fix.title, text: fix.text });
+    // Un correctif déjà posé pour une sous-tâche fusionnée garde cette origine, et son en-tête (écrit par le programme) est refait.
+    const originId = originsOf(comments).get(fix.id);
+    const cut = fix.text.startsWith(MERGED_HEAD) ? fix.text.indexOf(HEAD_END) : -1;
+    const defect = cut < 0 ? fix.text : fix.text.slice(cut + HEAD_END.length);
+    const made = await addFix(tickets, ticket, { fixes: originId !== undefined && subtasks.some((x) => x.id === originId && x.kind === "implementation") ? originId : target.id, title: fix.title, text: defect });
     await tickets.setSubtaskStatus({ id: fix.id, status: "cancelled" });
     await tickets.addComment({
       ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note", subtask: fix.id,
