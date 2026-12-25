@@ -17,6 +17,9 @@
 #
 # A new version: change VERSION and the two fingerprints (https://releases.herdr.dev/app/latest.json
 # gives them), then send the folder again. The executors are redone.
+# The fingerprints protect against bytes that change after they were written here, not against the person
+# or the agent who wrote them: whoever reviews a change of VERSION, of a fingerprint or of the address
+# reads the fingerprints again from the vendor, on their own, before merging it.
 set -eu
 
 VERSION="0.1.21"
@@ -51,7 +54,9 @@ tmp="$(mktemp -d)"
 trap 'rm -r -f "$tmp"' EXIT
 
 echo "prepare: downloading Herdr App ${VERSION} (${arch})"
-curl -fsSL --retry 3 --max-time 300 -o "$tmp/app.tar.gz" "$url"
+# HTTPS only, redirects included, and a bound on the size (300 MiB).
+curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 --max-filesize 314572800 \
+  -o "$tmp/app.tar.gz" "$url"
 got="$(sha256sum "$tmp/app.tar.gz" | cut -d' ' -f1)"
 if [ "$got" != "$want" ]; then
   echo "prepare: unexpected fingerprint for $url" >&2
@@ -64,6 +69,10 @@ fi
 # or of its special rights: everything belongs to root, readable by all.
 mkdir "$tmp/out"
 tar -xzf "$tmp/app.tar.gz" -C "$tmp/out" --no-same-owner --no-same-permissions
+# A link in place of the folder or of the program would make the steps below act elsewhere: refused.
+if [ -L "$tmp/out/herdr-app" ] || [ ! -d "$tmp/out/herdr-app" ] || [ -L "$tmp/out/herdr-app/herdr-app" ]; then
+  echo "prepare: the archive does not have the expected shape (herdr-app/ is not a plain folder)" >&2; exit 1
+fi
 [ -f "$tmp/out/herdr-app/herdr-app" ] || { echo "prepare: the archive does not have the expected shape (herdr-app/herdr-app)" >&2; exit 1; }
 
 # The place is root's own (/opt): a previous install of this script is replaced whole.

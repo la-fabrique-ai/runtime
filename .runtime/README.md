@@ -9,7 +9,7 @@ What is here:
 
 | Path | What it is | How it reaches a forge |
 | --- | --- | --- |
-| `prepare/` | [The preparation script](../docs/executors.md#the-preparation-script-t-169) of the executors: `xvfb` and Herdr App at a fixed version, for [the capture of the console](../docs/executors.md#looking-at-the-console-from-a-vm-executor-t-168) | `forge project prepare send .runtime/prepare --host <name>`, by a person |
+| `prepare/` | [The preparation script](../docs/executors.md#the-preparation-script-t-169) of the executors: `xvfb` and Herdr App at a fixed version, for [the capture of the console](../docs/executors.md#looking-at-the-console-from-a-vm-executor-t-168) | `forge project prepare send .runtime/prepare --host <name>`, by a person, from the merged base branch (see the rules) |
 
 ## The rules of this folder
 
@@ -21,5 +21,15 @@ What is here:
 - **Every file here is a critical file.** The preparation script runs as root in the executors, and
   what it installs stays beside the agents. A change to this folder is said in the report of the
   change, is read by a person, and goes through the `security-reviewer` agent before it is published.
-- **Read before you send.** `forge project prepare show <file> --host <name>` gives the text the
-  host keeps: compare it with the file here before sending a new one.
+- **Send only what was merged.** `forge project prepare send` reads the folder as it is on your
+  disk, whatever branch is checked out, and shows fingerprints, not the text. Send from a checkout
+  of the merged base branch, up to date and without local change; never from a review worktree or
+  an `agent/*` branch, where the file may be an agent's. Before sending, `git status --short .runtime/`
+  and `git diff origin/main -- .runtime/` must both print nothing (an untracked file left in
+  `prepare/` would be sent along).
+- **Review a change as root's code.** The check that counts is the pull request that changes this
+  folder: read every line of it. A change of a version, of a fingerprint or of an address is checked
+  against the vendor by the reviewer, not taken from the change.
+- **Which forges.** The script of `prepare/` is written for VM executors with the open egress; in
+  strict mode the vendor's address and the apt mirrors must be on the allowlist, or the executors
+  stay out of service (it fails closed).

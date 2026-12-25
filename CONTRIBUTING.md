@@ -236,7 +236,8 @@ others are checked in review.
 9. **Files stay digestible.** A file that grows several commands or several
    subjects is cut. No line limit is enforced: checked in review.
 
-A change to a critical file (each project's README lists them) is said in the
+A change to a critical file (each project's README lists them; every file under
+`.runtime/` is one) is said in the
 pull request and needs a human review. Tests follow their code into
 `<project>/tests/`; the root `tests/` holds what checks two sides together, the
 integration tests and the test kit (`tests/lib/`). `pnpm test`, `test:unit`,
