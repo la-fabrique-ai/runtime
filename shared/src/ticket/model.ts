@@ -50,6 +50,9 @@ export type Ticket = {
   // un gestionnaire sans sprint ne les donne pas.
   sprint?: Sprint | null;
   rank?: string | null;
+  // Ce que le gestionnaire dit de la tâche d'où vient le ticket (le pont du Studio) : sa clé, et son titre, sa priorité
+  // et son statut là-bas, que la copie du runtime ne suit pas après l'import. Absent d'un ticket qui n'en vient pas.
+  studio?: StudioView;
   // Les tickets qu'il attend (T-12) : facultatif, un gestionnaire qui ne connaît pas
   // la donnée ne la donne pas, et aucun ticket n'y attend rien. Sans doublon, sans lui-même.
   dependsOn?: string[];
@@ -100,6 +103,7 @@ export type TicketOptions = Partial<Record<OptionName, OptionStamp>>;
 
 // `planned` ou `active` ; un autre état d'un gestionnaire plus récent est gardé tel quel.
 export type Sprint = { name: string; state: string };
+export type StudioView = { key: string; title: string | null; priority: number | null; status: { name: string; category: string } | null };
 
 export type Subtask = {
   id: string;
@@ -263,6 +267,17 @@ export const isSprint = (v: unknown): v is Sprint => typeof v === "object" && v 
   isTitle((v as Sprint).name) && !/[\u0000-\u001f\u007f-\u009f]/.test((v as Sprint).name) && Buffer.byteLength((v as Sprint).name, "utf8") <= 200 &&
   typeof (v as Sprint).state === "string" && /^[a-z][a-z_-]{0,31}$/.test((v as Sprint).state);
 // Un rang : des caractères ASCII visibles, 255 au plus (comparés octet par octet).
+// Le reflet d'une tâche du Studio : des lignes courtes sans caractère de contrôle, jamais un texte libre.
+const isShortLine = (v: unknown, max: number): v is string => isTitle(v) && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v) && Buffer.byteLength(v, "utf8") <= max;
+export const isStudioView = (v: unknown): v is StudioView => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const { key, title, priority, status } = v as StudioView;
+  return typeof key === "string" && /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,8}$/.test(key) && (title === null || isShortLine(title, 800)) &&
+    (priority === null || (Number.isInteger(priority) && priority >= 0 && priority <= 4)) &&
+    (status === null || (typeof status === "object" && !Array.isArray(status) && isShortLine(status.name, 200) &&
+      typeof status.category === "string" && /^[a-z][a-z_-]{0,31}$/.test(status.category)));
+};
+
 export const isRank = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{1,255}$/.test(v);
 
 // Les options : un objet dont chaque clé est une option connue, posée par `by` à `at`. Une clé d'un gestionnaire plus
@@ -297,7 +312,7 @@ export const isChangeStamp = (v: unknown): v is ChangeStamp => typeof v === "obj
 
 export function parseTicket(raw: unknown): Ticket {
   const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
-  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown; parked?: unknown; changing?: unknown; resumes?: unknown; options?: unknown };
+  const planning = raw as { sprint?: unknown; rank?: unknown; studio?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown; parked?: unknown; changing?: unknown; resumes?: unknown; options?: unknown };
   return {
     id: field(raw, "ticket", "id", isTicketId),
     title: field(raw, "ticket", "title", isString),
@@ -310,6 +325,7 @@ export function parseTicket(raw: unknown): Ticket {
     createdBy: field(raw, "ticket", "createdBy", nullOr(isLabel)),
     ...(planning.sprint !== undefined && { sprint: field(raw, "ticket", "sprint", nullOr(isSprint)) }),
     ...(planning.rank !== undefined && { rank: field(raw, "ticket", "rank", nullOr(isRank)) }),
+    ...(planning.studio !== undefined && { studio: field(raw, "ticket", "studio", isStudioView) }),
     ...(planning.dependsOn !== undefined && { dependsOn: field(raw, "ticket", "dependsOn", isDependsOn) }),
     ...(planning.chain !== undefined && { chain: field(raw, "ticket", "chain", isChainStamp) }),
     ...(planning.pass !== undefined && { pass: field(raw, "ticket", "pass", isPassStamp) }),

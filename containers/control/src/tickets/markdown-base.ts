@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, linkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, linkSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { checkDependsOn } from "../../../../shared/src/ticket/depends.ts";
@@ -19,6 +19,7 @@ import {
   isRepoName,
   isSeq,
   isSprint,
+  isStudioView,
   isSubtaskId,
   isTicketId,
   isTitle,
@@ -36,7 +37,7 @@ import {
   RUN_KINDS,
   RUN_OUTCOMES,
 } from "../../../../shared/src/ticket/model.ts";
-import type { Comment, MissionFile, Preparation, Problem, Repo, Request, Revision, RevisionFile, Run, SplitItem, Sprint, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
+import type { Comment, MissionFile, Preparation, Problem, Repo, Request, Revision, RevisionFile, Run, SplitItem, Sprint, StudioView, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 
 // Au-delà, un fichier n'est pas chargé : une base qui enfle ne doit pas
 // épuiser la mémoire de la forge.
@@ -61,6 +62,28 @@ function planningOf(fields: Record<string, string>): Pick<Ticket, "sprint" | "ra
   return out;
 }
 export type StudioPlanning = { sprint: Sprint | null; rank: string | null };
+// Une ligne `studio-` de l'en-tête qu'a rendu le Studio, copiée dans ticket.md.
+export type StudioLine = [key: string, value: string];
+const STUDIO_LINE = /^studio-[a-z-]+$/;
+
+// Ce que le Studio dit de la tâche (lignes `studio-key`, `studio-title`, `studio-priority`, `studio-status`), pour que
+// le Pilote voie l'écart avec la copie du runtime. Un reflet : une ligne illisible vaut null, jamais un ticket illisible.
+function studioViewOf(fields: Record<string, string>): Pick<Ticket, "studio"> {
+  const view = { key: fields["studio-key"], title: null, priority: null, status: null, ...studioStateOf(fields) };
+  return isStudioView(view) ? { studio: view } : {};
+}
+function studioStateOf(fields: Record<string, string>): Partial<StudioView> {
+  const out: Partial<StudioView> = {};
+  const title = fields["studio-title"];
+  if (title !== undefined && isStudioView({ key: "AA-1", title, priority: null, status: null })) out.title = title;
+  if (/^[0-4]$/.test(fields["studio-priority"] ?? "")) out.priority = Number(fields["studio-priority"]);
+  try {
+    const { name, category } = JSON.parse(fields["studio-status"] ?? "") as { name?: unknown; category?: unknown };
+    const status = { name, category } as StudioView["status"];
+    if (isStudioView({ key: "AA-1", title: null, priority: null, status })) out.status = status;
+  } catch { /* absente ou illisible : null */ }
+  return out;
+}
 // L'heure de modification d'un fichier, en ISO 8601.
 const mtimeOf = (path: string): string => new Date(statSync(path).mtimeMs).toISOString();
 
@@ -217,13 +240,17 @@ export interface MarkdownBase extends Connector {
   studioOutbox(ticket: string, source: StudioSource, token: string): StudioOutbox;
   assertStudioTarget(ticket: string, source: StudioSource): void;
   scanStudioImports(origin: string): { hasTicket(uuid: string): boolean; ticketOf(uuid: string): string | undefined; problems: string[] };
-  // Le sprint et le rang d'une tâche importée, tels que le Studio les dit à chaque
-  // lecture de l'epic : ticket.md ne change que s'ils ont changé.
-  setStudioPlanning(origin: string, ticket: string, uuid: string, planning: StudioPlanning): boolean;
+  // Les lignes `studio-` d'une tâche importée (son sprint, son rang, son état dans le
+  // Studio), telles que le Studio les rend à chaque lecture de l'epic : elles
+  // remplacent celles de ticket.md, `studio-origin` à part, qui reste celle de la
+  // configuration. ticket.md ne change que si elles ont changé, et garde alors sa
+  // date : ce n'est pas un changement du ticket.
+  setStudioHeader(origin: string, ticket: string, uuid: string, lines: readonly StudioLine[]): boolean;
   // L'UUID décide, la clé suit : une tâche déjà importée revue sous une autre clé
   // (backlog renommé) met à jour la clé et le backlog enregistrés, ticket et reçu.
   setStudioKey(origin: string, ticket: string, uuid: string, key: string, backlog: string): boolean;
-  importStudioTicket(source: StudioSource, draft: Draft): string;
+  // `lines` : l'en-tête reçu avec le détail de la tâche ; le ticket et son reçu le portent.
+  importStudioTicket(source: StudioSource, draft: Draft, lines?: readonly StudioLine[]): string;
   resumeStudioTicket(origin: string, uuid: string): string | null;
   recoverStudioImports(origin: string): string[];
   // L'autre sens : un ticket local (le Pilote, un écran, la main) devient une
@@ -298,6 +325,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       gesture: newer(fields.gesture), createdBy: newer(fields["created-by"]),
       // Ce que le pont du Studio sait de sa planification ; absents d'un ticket qui n'en vient pas.
       ...planningOf(fields),
+      ...studioViewOf(fields),
       // Les tickets attendus (T-12) : `depends-on: T-3,T-5` ; absent, aucun.
       ...(fields["depends-on"] ? { dependsOn: fields["depends-on"].split(",") } : {}),
       // « Enchaîner » (T-134) : `chain: {"by":"…","at":"…"}` ; absent, l'option n'est pas posée.
@@ -547,6 +575,23 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     return `${prefix}-${n}`;
   }
 
+  // Les lignes `studio-` reçues, vérifiées avant d'entrer dans un fichier : des clés `studio-`, jamais `studio-origin`,
+  // l'identité de la tâche, et un sprint et un rang que la lecture du ticket accepte.
+  function studioLines(lines: readonly StudioLine[], uuid: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const line of lines) {
+      const [key, value] = line;
+      if (!Array.isArray(line) || line.length !== 2 || typeof key !== "string" || typeof value !== "string" || !STUDIO_LINE.test(key) ||
+          key === "studio-origin" || /[\r\n]/.test(value) || Object.hasOwn(out, key)) throw new ConnectorError("invalid Studio header line");
+      out[key] = value;
+    }
+    if (out["studio-id"] !== uuid || !studioKey(out["studio-key"], out["studio-backlog"] ?? "")) throw new ConnectorError("invalid Studio header identity");
+    const sprint = out["studio-sprint"] ?? "", rank = out["studio-rank"] ?? "";
+    if (sprint !== "" && !isSprint({ name: sprint, state: out["studio-sprint-state"] ?? "" })) throw new ConnectorError("invalid Studio sprint");
+    if (rank !== "" && !isRank(rank)) throw new ConnectorError("invalid Studio rank");
+    return out;
+  }
+
   const receipts = (origin: string) => join(dir, ".studio-imports", createHash("sha256").update(origin).digest("hex"));
 
   function publishReceipt(folder: string, uuid: string, content: string) {
@@ -734,20 +779,30 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       return { hasTicket: imports.hasTicket, ticketOf: (uuid: string) => imports.known.get(uuid), problems: imports.recover() };
     },
     resumeStudioTicket: (origin, uuid) => studioImports(origin).resume(uuid),
-    setStudioPlanning(origin, ticket, uuid, { sprint, rank }) {
-      if (!isTicketId(ticket) || !studioId(uuid)) throw new ConnectorError("invalid Studio planning target");
-      if (sprint !== null && !isSprint(sprint)) throw new ConnectorError("invalid Studio sprint");
-      if (rank !== null && !isRank(rank)) throw new ConnectorError("invalid Studio rank");
+    setStudioHeader(origin, ticket, uuid, lines) {
+      if (!isTicketId(ticket) || !studioId(uuid)) throw new ConnectorError("invalid Studio header target");
+      const received = studioLines(lines, uuid);
       const path = join(ticketDir(ticket), "ticket.md");
       requireTicket(ticket);
       const current = readDocument(path);
-      // Le ticket doit être celui de cette tâche, sous cette origine.
-      if (current.fields["studio-id"] !== uuid || current.fields["studio-origin"] !== origin) {
-        throw new StudioBaseError("Studio planning: the ticket's provenance changed.");
+      // Le ticket doit être celui de cette tâche, sous cette origine et cette clé (setStudioKey tient la clé, reçu compris).
+      if (current.fields["studio-id"] !== uuid || current.fields["studio-origin"] !== origin ||
+          current.fields["studio-key"] !== received["studio-key"] || current.fields["studio-backlog"] !== received["studio-backlog"]) {
+        throw new StudioBaseError("Studio header: the ticket's provenance changed.");
       }
-      const next = { "studio-sprint": sprint?.name ?? "", "studio-sprint-state": sprint?.state ?? "", "studio-rank": rank ?? "" };
-      if (Object.entries(next).every(([k, v]) => current.fields[k] === v)) return false;
-      replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
+      // Les lignes du runtime et `studio-origin` restent à leur place ; une ligne `studio-` que le Studio ne rend plus part.
+      const next: Record<string, string> = {};
+      for (const [key, value] of Object.entries(current.fields)) {
+        if (!STUDIO_LINE.test(key) || key === "studio-origin") next[key] = value;
+        else if (Object.hasOwn(received, key)) next[key] = received[key]!;
+      }
+      Object.assign(next, received);
+      if (JSON.stringify(Object.entries(next)) === JSON.stringify(Object.entries(current.fields))) return false;
+      // La date d'un ticket est celle de ses fichiers (lastChange). Les lignes `studio-` sont un reflet du Studio : les
+      // recopier, à la première passe comme aux suivantes, n'est pas un changement du ticket, et le fichier garde sa date.
+      const { atimeMs, mtimeMs } = statSync(path);
+      replaceFile(path, formatDocument(next, current.body));
+      utimesSync(path, atimeMs / 1000, mtimeMs / 1000);
       return true;
     },
     setStudioKey(origin, ticket, uuid, key, backlog) {
@@ -849,14 +904,17 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
         if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       }
     },
-    importStudioTicket({ origin, id: uuid, backlog, key }, draft) {
+    importStudioTicket({ origin, id: uuid, backlog, key }, draft, lines = []) {
       if (!studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio source");
+      const received = lines.length === 0 ? {} : studioLines(lines, uuid);
+      if (lines.length > 0 && (received["studio-key"] !== key || received["studio-backlog"] !== backlog)) throw new ConnectorError("invalid Studio header identity");
       // La lecture du détail ou de la branche peut avoir laissé le temps de
       // restaurer des tickets. Refaire la vérification juste avant l’allocation.
       const imports = studioImports(origin);
       const old = imports.resume(uuid);
       if (old !== null) return old;
-      const doc = ticketDocument(draft, { "studio-id": uuid, "studio-origin": origin, "studio-backlog": backlog, "studio-key": key });
+      // L'origine vient de la configuration ; les autres lignes `studio-` sont celles du Studio, dans son ordre.
+      const doc = ticketDocument(draft, { "studio-origin": origin, ...received, "studio-id": uuid, "studio-backlog": backlog, "studio-key": key });
       const folder = receipts(origin);
       mkdirSync(folder, { recursive: true });
       const id = reserveId();
