@@ -16,6 +16,8 @@ for (const k of ["HERDR_ENV", "HERDR_BIN_PATH", "HERDR_PANE_ID", "HERDR_SOCKET_P
 export type ExecRule = {
   match: string; input?: string; code?: number; stdout?: string; stderr?: string; timedOut?: boolean;
   respond?: (opts: ExecOptions | undefined, argv: string[]) => void;
+  // La réponse calculée de l'appel (un nonce lu de l'argv, par exemple) ; elle l'emporte sur `code`, `stdout`, `stderr` et `timedOut`.
+  reply?: (argv: string[], opts: ExecOptions | undefined) => { code?: number; stdout?: string; stderr?: string; timedOut?: boolean };
 };
 
 export type FakeOptions = {
@@ -73,6 +75,10 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
     for (const rule of rules) {
       if (joined.includes(rule.match) && (rule.input === undefined || (callOpts?.input ?? "").includes(rule.input))) {
         rule.respond?.(callOpts, argv);
+        if (rule.reply !== undefined) {
+          const r = rule.reply(argv, callOpts);
+          return { code: r.code ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "", ...(r.timedOut ? { timedOut: true } : {}) };
+        }
         return { code: rule.code ?? 0, stdout: rule.stdout ?? "", stderr: rule.stderr ?? "", ...(rule.timedOut ? { timedOut: true } : {}) };
       }
     }

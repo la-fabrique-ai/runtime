@@ -95,6 +95,8 @@ export const VERBS = {
   // branche qui a bougé (`stale`). Irréversible : l'écran demande d'abord.
   "executor.branch": read(60_000, z.strictObject({ executor, repository: z.string().min(1).max(100), branch: subtaskBranch }),
     r.executorBranchResult, [...BASE, "not-found", "refused"]),
+  // La sortie entière du script de préparation d'un exécuteur (T-169, capacité `project.prepare`) : nettoyée, bornée à 1 Mio, une donnée.
+  "executor.prepare-output": read(30_000, z.strictObject({ executor }), r.executorPrepareOutputResult, [...BASE, "not-found"]),
   "executor.abandon": write(90_000, z.strictObject({ executor, repository: z.string().min(1).max(100), branch: subtaskBranch, tip: sha }),
     r.executorAbandonResult, [...BASE, "not-found", "stale", "refused"]),
   "ticket.new": write(30_000, z.strictObject({

@@ -254,6 +254,18 @@ one of those places, it is said in the report and a human reviews it.
     `shared/src/safe-text/`, `shared/src/ticket/notebook.ts`,
     `shared/src/ticket/subjects.ts`, `host/src/container-api/missions.ts`.
 
+16. **The preparation script is the human's code, run as root in an executor before any secret.** It is written by the
+    human alone (a folder of the host's configuration, sent by the workstation over SSH, 0700, in no mount): never read from a
+    repository, a branch, a brief or an agent's text, and no verb of an agent writes, removes or plays it. The host does not read
+    it as commands: it pushes each file by the one door that writes as root under four folders, and runs it by a fixed path, its
+    text in no argument, bounded in time, size and output. It runs before the token, the instructions and the clones are put
+    in the instance by forge, and a failure stops there. The workspace is already mounted, and on a redo it holds the clones of
+    earlier missions, which an agent wrote: a script must not read or run anything under `/workspace`. What it installs stays on the machine and sees what the agent sees: the page says so
+    without detour. Its output is an executor's text, cleaned and bounded, shown as a datum.
+    *Held by:* `host/src/services/project/prepare-script.ts`, `host/src/services/project/prepare-run.ts`,
+    `host/src/services/project/prepare-state.ts`, `host/src/services/project/prepare-redo.ts`,
+    `host/src/commands/team/prepare.ts`, `shared/src/workstation-api/briefs-archive.ts`.
+
 ## The question to ask of a change
 
 > What does an agent that wants to harm gain with this, that it did not

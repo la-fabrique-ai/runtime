@@ -140,6 +140,18 @@ test("remove: a stray executor goes on a yes only; one in the config, the contro
   }
 });
 
+// T-169 : l'exécuteur de la config dont le script de préparation a échoué se retire (seule voie pour rejouer le même script) ; un préparé, jamais.
+test("remove: an out-of-service executor of the config can be removed to be redone; a prepared one cannot", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  const mk = (state: string) => ({ "user.forge.role": "executor", "user.forge.prepare": JSON.stringify({ state, fingerprint: "a".repeat(64), at: "t", seconds: 1 }) });
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: mk("failed") });
+  fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: mk("prepared") });
+  const { ctx } = project(fake);
+  await assert.rejects(cmdTeam(ctx, ["remove", "agent-executor-2"], { force: true }), /in the config/);
+  assert.equal(await cmdTeam(ctx, ["remove", "agent-executor-1"], { force: true }), 0);
+  assert.ok(!fake.instances.get("agent-forge")!.has("agent-executor-1"));
+});
 
 test("status --json of a project prints its members: kind, presence, the mission held and the session", async () => {
   const fake = FakeIncus.withRuntime({ proxy: true });

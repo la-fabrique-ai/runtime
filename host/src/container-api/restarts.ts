@@ -26,6 +26,7 @@ import { pauseMarked } from "./pause-marks.ts";
 import { resumeOrphanedPauses } from "./pause.ts";
 import { Journal, journalPath } from "./journal.ts";
 import { createWaitingExecutors } from "../services/project/provision.ts";
+import { redoWhenFree } from "../services/project/prepare-redo.ts";
 import { projectMembers } from "../services/project/project.ts";
 import { vmFit } from "../services/project/team-memory.ts";
 import { ensureRunning } from "../services/incus/session.ts";
@@ -168,6 +169,8 @@ export async function retryWaitingExecutors(d: RetryDeps): Promise<void> {
     await startMissionVms(d).catch((e) => { first = e; });
     // Les exécuteurs qu'un preview mort a laissés en pause (T-30) : relancés au tour régulier aussi.
     await resumeOrphanedPauses(d.ctx, d.cfg, d.journal ?? Journal.open(journalPath()), { hostMemory: d.hostMemory, vmStartMs: d.vmStartMs, previewAlive: d.previewAlive }).catch((e) => { first ??= e; });
+    // Un exécuteur marqué à refaire (le script du projet a changé, T-169) qui est libre maintenant : refait ; jamais pendant une mission.
+    await redoWhenFree(d.ctx, d.cfg, d.hostMemory === undefined ? {} : { hostMemory: d.hostMemory }).catch((e) => { first ??= e; });
     await createWaitingExecutors(d.ctx, d.cfg, { ramBytes: d.hostMemory });
     if (first !== null) throw first;
     lastRetryFailure = "";

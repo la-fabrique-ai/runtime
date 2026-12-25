@@ -35,6 +35,7 @@ import { closedListFor } from "../services/egress/effective-list.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
 import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MAX, instanceCall, listInstancesOrFail, writeForgeFile, waitAgent } from "../services/incus/incus.ts";
 import { RESTART_KEY } from "../services/incus/containers.ts";
+import { prepareRefusal } from "../services/project/prepare-state.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
   Arrived, ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, Overlap, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
@@ -1559,6 +1560,9 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     throw new ForgeError(`${to} waits for a restart (${printableText(waits)}): the host restarts it when it is free, ` +
       `at the latest at an assign; if that failed, forge team converge restarts it`);
   }
+  // Un exécuteur dont la préparation a échoué, ou qui attend d'être refait (T-169), ne reçoit pas de nouvelle mission.
+  const unprepared = prepareRefusal(to, target.config);
+  if (mine === null && unprepared !== null) throw new ForgeError(unprepared);
   for (const other of executors(p)) {
     if (other.name === to) continue;
     const theirs = readHeld(instances.find((i) => i.name === other.name)?.config[MISSION_KEY]);

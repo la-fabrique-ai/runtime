@@ -57,9 +57,10 @@ export type AgentFiles = {
 // (avec les paquets du projet : installés dans cette VM, et en attente), ou le
 // contrôle, qui est toujours un container et apprend le genre des exécuteurs.
 // Sans `place`, un container d'exécuteur : le texte d'avant.
+// `prepared` (facultatif, T-169) : l'exécuteur a été préparé par le script du projet : l'empreinte qu'il a jouée et la date.
 export type Place =
-  | { role: "executor"; kind: "container" }
-  | { role: "executor"; kind: "vm"; installed: string[]; pending: string[] }
+  | { role: "executor"; kind: "container"; prepared?: { fingerprint: string; at: string } }
+  | { role: "executor"; kind: "vm"; installed: string[]; pending: string[]; prepared?: { fingerprint: string; at: string } }
   | { role: "control"; executors: "container" | "vm" };
 
 const readCommon = (file: string): string => readFileSync(join(repoRoot(), "containers", "common", file), "utf8");
@@ -75,12 +76,15 @@ export function placeSection(place: Place = { role: "executor", kind: "container
         ? " Une VM permet ce qu'un container ne permet pas : un Incus imbriqué, des machines virtuelles, un test qui demande KVM ; l'agent d'une VM y installe lui-même ce qui lui manque. Tu peux donc prévoir une sous-tâche dont la vérification ne tourne que dans une VM (la dire dans sa description) ; les paquets que le projet a fait installer sont dans les consignes de chaque exécuteur."
         : " Une vérification qui exige ce que seule une VM permet (un Incus imbriqué, des machines virtuelles, un test qui demande KVM) n'y tourne pas : ne la mets pas dans une sous-tâche d'exécuteur, dis-la à l'humain.") + "\n";
   }
-  if (place.kind === "container") return readCommon("agent-place-container.md");
+  const prepared = place.prepared === undefined ? "" :
+    `- **Préparé par le script du projet** : cet exécuteur a été préparé, en root, par le script que l'humain a déposé pour le projet (version \`${place.prepared.fingerprint.slice(0, 12)}\`, jouée le ${place.prepared.at}), avant que ton jeton, tes consignes et tes clones y soient posés. Ce qu'il a installé est sur la machine, et voit ce que tu vois.\n`;
+  if (place.kind === "container") return `${readCommon("agent-place-container.md")}${prepared === "" ? "" : `\n${prepared}`}`;
   const lines = [readCommon("agent-place-vm.md").trimEnd(),
     `- **Paquets installés par le projet dans cette VM** (\`executors.packages\`) : ${place.installed.length === 0 ? "aucun" : packageList(place.installed)}.`];
   if (place.pending.length > 0) {
     lines.push(`- **Pas encore installés** (en attente : l'hôte les installe quand la VM est libre) : ${packageList(place.pending)}.`);
   }
+  if (prepared !== "") lines.push(prepared.trimEnd());
   return `${lines.join("\n")}\n`;
 }
 

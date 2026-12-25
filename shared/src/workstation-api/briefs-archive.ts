@@ -23,6 +23,18 @@ const MIB = 1024 * 1024;
 // Un en-tête pax ou un nom GNU : quelques centaines d'octets suffisent.
 const META_MAX = 64 * 1024;
 
+// Ce que le lecteur applique : les bornes, la règle des chemins, les droits des dossiers et des fichiers créés.
+// Par défaut, ceux d'un jeu de briefs ; le script d'un projet (T-169) donne les siens, plus bas et plus stricts.
+export type ArchiveRules = {
+  bounds: { files: number; fileBytes: number; setBytes: number; pathBytes: number };
+  pathOk: (path: string) => boolean;
+  // Ce que dit le refus d'un chemin : « <nom> is not <pathWhat> ».
+  pathWhat: string;
+  dirMode: number;
+  fileMode: number;
+};
+const BRIEF_RULES: ArchiveRules = { bounds: BRIEF_BOUNDS, pathOk: isBriefPath, pathWhat: "a path of a brief set", dirMode: 0o755, fileMode: 0o644 };
+
 export type SetDiff = { added: string[]; changed: string[]; removed: string[] };
 export type SentFile = { path: string; hash: string };
 
@@ -75,7 +87,7 @@ function readAt(fd: number, length: number, position: number): Buffer {
 }
 
 // Les entrées de l'archive, toutes vérifiées : chemin, genre, taille, bornes.
-function entries(fd: number, total: number): Entry[] {
+function entries(fd: number, total: number, rules: ArchiveRules): Entry[] {
   const out: Entry[] = [];
   const seen = new Set<string>();
   const fileSet = new Set<string>();
@@ -111,7 +123,7 @@ function entries(fd: number, total: number): Entry[] {
     const isDir = type === "5";
     const path = isDir ? name.replace(/\/+$/, "") : name;
     if (type !== "0" && type !== "\0" && !isDir) throw refuse(`${name} is not a regular file or a folder`);
-    if (!isBriefPath(path)) throw refuse(`${name} is not a path of a brief set`);
+    if (Buffer.byteLength(path, "utf8") > rules.bounds.pathBytes || !rules.pathOk(path)) throw refuse(`${name} is not ${rules.pathWhat}`);
     if (seen.has(path)) throw refuse(`${path} is in the archive twice`);
     seen.add(path);
     // Un chemin est un fichier ou un dossier, jamais les deux.
@@ -123,11 +135,11 @@ function entries(fd: number, total: number): Entry[] {
     if (isDir) dirSet.add(path);
     else fileSet.add(path);
     if (!isDir) {
-      if (size > BRIEF_BOUNDS.fileBytes) throw refuse(`${path} is larger than ${BRIEF_BOUNDS.fileBytes / MIB} MiB`);
+      if (size > rules.bounds.fileBytes) throw refuse(`${path} is larger than ${rules.bounds.fileBytes / MIB} MiB`);
       files += 1;
       bytes += size;
-      if (files > BRIEF_BOUNDS.files) throw refuse(`the set has more than ${BRIEF_BOUNDS.files} files`);
-      if (bytes > BRIEF_BOUNDS.setBytes) throw refuse(`the set is larger than ${BRIEF_BOUNDS.setBytes / MIB} MiB`);
+      if (files > rules.bounds.files) throw refuse(`the set has more than ${rules.bounds.files} files`);
+      if (bytes > rules.bounds.setBytes) throw refuse(`the set is larger than ${rules.bounds.setBytes / MIB} MiB`);
     }
     out.push({ path, kind: isDir ? "dir" : "file", size, offset: at });
     at += padded;
@@ -137,15 +149,15 @@ function entries(fd: number, total: number): Entry[] {
 // Déballe les entrées vérifiées dans `dest` : des dossiers 0755, des fichiers
 // 0644 créés en exclusif (O_EXCL ne suit aucun lien). L'hôte est le seul à
 // écrire dans le dossier des briefs ; le contrôle le lit.
-function unpack(fd: number, list: Entry[], dest: string): void {
+function unpack(fd: number, list: Entry[], dest: string, rules: ArchiveRules): void {
   for (const e of list) {
     const target = join(dest, e.path);
     if (e.kind === "dir") {
-      mkdirSync(target, { recursive: true, mode: 0o755 });
+      mkdirSync(target, { recursive: true, mode: rules.dirMode });
       continue;
     }
-    mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
-    const out = openSync(target, "wx", 0o644);
+    mkdirSync(dirname(target), { recursive: true, mode: rules.dirMode });
+    const out = openSync(target, "wx", rules.fileMode);
     try {
       for (let done = 0; done < e.size;) {
         const chunk = readAt(fd, Math.min(MIB, e.size - done), e.offset + done);
@@ -169,12 +181,12 @@ function walkCheck(dir: string): void {
 
 // Déballe l'archive `archive` dans `dest`, qui n'existe pas encore : chaque entrée
 // vérifiée avant que rien ne soit écrit, puis le dossier revérifié.
-export function unpackArchive(archive: string, dest: string): void {
+export function unpackArchive(archive: string, dest: string, rules: ArchiveRules = BRIEF_RULES): void {
   const fd = openSync(archive, "r");
   try {
-    const list = entries(fd, statSync(archive).size);
-    mkdirSync(dest, { mode: 0o755 });
-    unpack(fd, list, dest);
+    const list = entries(fd, statSync(archive).size, rules);
+    mkdirSync(dest, { mode: rules.dirMode });
+    unpack(fd, list, dest, rules);
     walkCheck(dest);
   } finally {
     closeSync(fd);

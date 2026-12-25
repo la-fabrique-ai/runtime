@@ -20,6 +20,9 @@ import { executorsEnvNotice, convergeControl, convergeOrchestrator, convergeExec
 import { hostReserveBytes, memoryInputs, memoryWarning, planMemory, waitingLines } from "../../services/project/team-memory.ts";
 import { runPassage } from "../../services/egress/passage.ts";
 import { requireHostLfs } from "../../services/project/provision-parts.ts";
+import { applyPrepareChange } from "../../services/project/prepare-redo.ts";
+import { PrepareFailure } from "../../services/project/prepare-run.ts";
+import { readPrepareScript } from "../../services/project/prepare-script.ts";
 
 // La mission que tient un exécuteur (MISSION_KEY), lue comme l'API la lit ;
 // "unreadable" pour une valeur abîmée, qui n'est ni libre ni lisible.
@@ -56,6 +59,17 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   }
   if (p.executors.kind === "vm" && wanted.some((m) => m.kind === "executor" && !existing.has(m.name))) await requireVmRuntime(ctx, opts.kvm);
   await ensureRepoMirrors(ctx, p);
+  // Le script de préparation du projet (T-169) : un exécuteur libre qui n'a pas joué celui-ci est retiré (son dossier de travail
+  // reste) et recréé plus bas, avec le script, par cette même convergence ; un occupé ou en pause est marqué, et refait par l'hôte
+  // dès qu'il est libre. Avant la règle de la mémoire : ce qui est retiré compte comme absent.
+  const redo = await applyPrepareChange(ctx, cfg, p, readPrepareScript(), { create: false, kvm: opts.kvm, before: () => (p.executors.kind === "vm" ? requireVmRuntime(ctx, opts.kvm) : Promise.resolve()) });
+  for (const r of redo) {
+    if (r.effect === "redone") ctx.out(`${r.executor}: the project's preparation script is not the one it played: removed, created again below (its workspace stays).`);
+    if (r.effect === "marked") ctx.out(`NOTE: ${r.executor} holds a mission, a CI check or a pause: it is marked to be redone with the project's preparation script, takes no new mission, and the host redoes it once it is free.`);
+  }
+  const existing2 = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
+  existing.clear();
+  for (const [k, v] of existing2) existing.set(k, v);
 
   // Le passage d'une forge en place (T-158.4) : chaque container qui a encore l'ancienne règle directe passe derrière le
   // proxy, vérifié avant chaque changement ; un en mission attend la fin de sa mission, et la commande dit ce qui reste.
@@ -81,6 +95,7 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
 
   // Le contrôle, prêt pour la session du Pilote ; ses instructions ont-elles changé ?
   let control: { changed: boolean } | null = null;
+  let failedPreparations = redo.filter((r) => r.effect === "failed").length;
   for (const m of plan.order.map((n) => byName.get(n)!)) {
     const decision = plan.decisions.get(m.name)!;
     // Un instance qui tourne et dont l'agrandissement attend : le reste converge, pas sa limite.
@@ -89,7 +104,16 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
     if (decision.wait && !growWaits) continue;
     if (!existing.has(m.name)) {
       if (m.kind === "control") await provisionControl(ctx, cfg, m);
-      else await provisionExecutor(ctx, cfg, m, { kvm: opts.kvm });
+      else {
+        // Un exécuteur dont la préparation échoue est hors service : dit, et la convergence continue avec les autres (T-169).
+        try {
+          await provisionExecutor(ctx, cfg, m, { kvm: opts.kvm });
+        } catch (e) {
+          if (!(e instanceof PrepareFailure)) throw e;
+          ctx.err(`WARNING: ${printableText(e.message).slice(0, 300)}`);
+          failedPreparations++;
+        }
+      }
       if (m.kind === "control") control = { changed: false };
       continue;
     }
@@ -138,7 +162,8 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   // Les limites voulues, pas celles en place : un avertissement, jamais un refus.
   const overbooked = memoryWarning(cfg, await hostReserveBytes(ctx), opts.hostMemory);
   if (overbooked !== null) ctx.err(overbooked);
-  return 0;
+  // Un exécuteur hors service ne retient pas les autres, mais la convergence ne se dit pas réussie.
+  return failedPreparations > 0 ? 1 : 0;
 }
 
 // La session du Pilote : lancée si elle ne tourne pas ; si ses consignes ont changé, elle repart sur une
