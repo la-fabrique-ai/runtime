@@ -22,11 +22,13 @@ Herdr App écrit son manuel dans son dossier d'installation à chaque démarrage
 ## Vérifier : `herdr-app check`
 `pnpm run check:module` (`check-module.sh`) installe l'écran et la barre dans un dossier jetable et lance `herdr-app check` sur chaque mod. Il charge le module une fois, sans fenêtre, et lance `init()` pour de bon : `init()` de l'écran commence par `if (checking()) return;`, **garde cette ligne** (et ne mets aucun effet de bord dans un initialiseur de champ ni au niveau du module).
 - **Sans `herdr-app`** il écrit « non lancée : herdr-app est absent » et sort avec 0 : ce n'est **pas** un succès, dis « non lancée » dans ton compte rendu. Un échec sort avec 1 et reprend la cause de l'app.
-- **Ne prouve pas** : la mise en page, les états suivants (après un clic, une réponse du moteur), l'aspect, un poste ou un thème autre.
+- **Ne prouve pas** : la mise en page, les états suivants (après un clic, une réponse du moteur), l'aspect, un poste ou un thème autre. L'app dessine le module une fois **sans propriétés** : un `props()` non nul supposé dans `render()` échoue ici (la barre de `screen/bar/` s'en protège).
 
 ## Regarder : `herdr-app shot`
-`herdr-app shot <fichier.png>` enregistre la fenêtre de l'app **qui tourne** (même couverte). Il faut donc une app lancée avec ton écran installé, sur des données d'exemple, jamais sur la console de l'humain. Aucune commande du dépôt ne le fait encore (T-168, sous-tâche 2).
-- **Ne prouve pas** : un état autre que celui affiché, un autre poste, un autre thème ; une image n'est pas un test.
+`herdr-app shot <fichier.png>` enregistre la fenêtre de l'app **qui tourne** (même couverte). La commande du dépôt :
+
+`sh workstation/console/shot.sh console <état> [dossier]` lance une **console de test** (dossier d'installation jetable, écran du clone, moteur d'exemple `sample/`, tickets d'exemple : ni forge, ni hôte, ni jeton, jamais ta console ni ton `HOME`), sur un écran virtuel (`xvfb-run`), prend la capture et **écrit le chemin du PNG sur sa dernière ligne** (≈ 7 s, 1280×820, ≈ 250 Ko). États : `sample/states.ts` (`issues`, `start`), ceux que `shared.json` fixe sans clic. Un état qui demande un clic (un ticket ouvert, une autre page, une boîte de dialogue) n'est pas atteignable : dis-le, ne le contourne pas. Sans `herdr-app` ou sans écran virtuel elle écrit « non prise : … » et sort avec 2 : pas d'image, pas de chemin. Les écrans que la console de test montre sont ceux d'**exemple** ; une capture n'est jamais de la console de l'humain.
+- **Ne prouve pas** : un état autre que celui affiché, un autre poste, un autre thème (rendu logiciel sans GPU ici) ; une image n'est pas un test.
 
 ## Ce que ton compte rendu dit d'un changement d'écran
-Dans « What was verified » : `check:module` **lancé ou non lancée** (et pourquoi : app absente), sur quel commit ; la **capture jointe ou non** et pourquoi (pas d'app, pas de chemin pour une image) ; ce que tu n'as pas pu voir (aspect, états suivants), dans « Needs your attention ». Ne dis jamais « vérifié » d'un aspect que personne n'a vu.
+Dans « What was verified » : `check:module` **lancé ou non lancée** (et pourquoi : app absente), sur quel commit ; la **capture prise ou non** (écran et état) et **jointe ou non** (le chemin d'une image jusqu'à l'humain n'existe pas encore : dis qu'elle n'est pas jointe) ; ce que tu n'as pas pu voir (aspect, états suivants), dans « Needs your attention ». Ne dis jamais « vérifié » d'un aspect que personne n'a vu.

@@ -756,6 +756,43 @@ every module passed, **and 0 when `herdr-app` is absent**, in which case it
 says `non lancée : herdr-app est absent` and nothing was checked; 1 when the
 install or a check failed. It is not part of `pnpm test`.
 
+### The test console and the capture
+
+`sh workstation/console/shot.sh console <state> [folder]` shows the screen of the
+clone on sample data and takes a capture of it with `herdr-app shot`, without a
+physical screen. It prints the path of the PNG on its last line. It runs a test
+console of its own, never the person's:
+
+- a throwaway `HERDR_APP_HOME` marked with `.mission-control`, with the screen
+  and the bar of the clone installed by `install.ts` (its optional third
+  parameter, `engine`, is the script the layout names as the engine; the default
+  stays `engine.sh`);
+- the sample engine (`workstation/console/sample/`): it answers the reads the
+  page makes at its start (`projects.list`, `issues.list`, `issues.show`,
+  `missions.list`, `missions.show`, `team.list`, `host.size`, `agents.read`,
+  `notebook.read`, `pilot.messages`) from invented tickets (`data.ts`), built by
+  the pure functions of `engine/from-runtime.ts` and served by `serve()` of
+  `engine/daemon.ts`. It imports neither `engine.ts`, `forge.ts` nor `rpc.ts`, so
+  no SSH, no `hosts.json`, no token and no host is reachable from it, and every
+  other action gets one fixed refusal; nothing is written;
+- `HOME`, `FORGE_CONSOLE_HOME` and `MISSION_CONTROL_HOME` point to an empty
+  folder, the environment is built from nothing (`env -i`: no model token, no
+  SSH agent), and the app's terminal core runs in a runtime folder of its own, not
+  the machine's;
+- a virtual display (`xvfb-run`), or the session's `DISPLAY` or `WAYLAND_DISPLAY`
+  when `xvfb-run` is absent.
+
+The states are the ones `shared.json` fixes before the app starts, so no click
+is needed (`sample/states.ts`): `issues` (the Issues page, the three sample
+tickets) and `start` (the page the real console opens on, waiting for a Pilot
+terminal the test console does not have). A state that needs a gesture (a ticket
+open, another page of the side menu, a dialog) cannot be reached: `herdr-app do`
+has no command that clicks inside a mod. Without `herdr-app` or without a display
+the command says `non prise : …` and exits 2: no image, no path. The capture is
+a picture of sample data, software-rendered (Mesa lavapipe), 1280×820; it proves
+what the screen draws for that state in this rendering, not the look on another
+machine or theme.
+
 ## Pilot conversation
 
 `pilot.messages { host? }` reads the current conversation independently of a
