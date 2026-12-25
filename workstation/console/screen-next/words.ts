@@ -1,8 +1,27 @@
 // The words of the new console, at one place (a component imports what it says from here).
 export const WORDS = {
   name: "Nouvelle console",
-  shellEmpty: "La coquille est posée ; les pages arrivent avec les tranches suivantes.",
+  appName: "La Console",
+  mark: "LC",
+  hosts: "Hôtes",
+  project: "PROJET",
   toOld: "Ancienne console",
+  inOld: "ouvre l’ancienne console",
+  menu: { you: "À vous", tickets: "Tickets", team: "Équipe", notebook: "Carnet", briefs: "Briefs", pilot: "Pilote", project: "Projet" },
+  pageTitle: { you: "À vous" },
+  reading: "lecture de la forge…",
+  noHostSummary: "aucun hôte",
+  unreadableSummary: "hôte illisible",
+  youPageNotYet: "« À vous » n’est pas encore là : elle arrive avec la tranche suivante.",
+  noHost: "Aucun hôte n’est connu. Le premier lancement se fait pour l’instant dans l’ancienne console.",
+  engineUnreadable: "La forge n’a pas pu être lue.",
+  hostUnreadable: "Cet hôte n’a pas pu être lu ; les autres restent affichés.",
   codeOlder: "Le code de la nouvelle console est plus ancien que celui du clone. Relancez la console : elle recharge ses écrans.",
+  hostsStale: "La liste des hôtes n’a pas pu être relue : elle date de la dernière lecture réussie.",
   engineDown: "Le moteur de la console ne répond pas.",
+  summary: {
+    waiting: (n: number) => (n === 0 ? "rien ne vous attend" : n === 1 ? "1 chose vous attend" : `${n} choses vous attendent`),
+    split: (asked: number, held: number) => `${asked} demandée${asked > 1 ? "s" : ""} par la forge, ${held} que vous retenez`,
+    oldest: (age: string) => `la plus ancienne depuis ${age}`,
+  },
 } as const;

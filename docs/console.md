@@ -93,6 +93,32 @@ from) and both layouts; what the old console installs is unchanged.
   and the delays of the two, and runs both over one folder. Change one, change the other. When its code is older
   than the clone's (`mods/console-next/code.json`), the new console says so.
 
+### The shell of the new console
+
+The new console is **one block** of its layout (no fixed width), so the width of the window decides everything. From
+left to right: the **rail of the hosts** (a mark, one item per host with its initials, a pastille with what waits for
+you on it, its name, the one shown lit, and the **Hôtes** button at the bottom, which opens the old console); the
+**project's menu** (À vous with its count, Tickets, Équipe, Carnet, Briefs, Pilote, Projet); the page column (the
+shared header, the page, a band for messages). Only « À vous » will be a page of the new console: the page itself is
+not there yet (the shell says so), and **every other entry opens its page of the old console**, marked by a small
+arrow (the same closed list as the switch: the key `next.openOld`, which the old console does not read yet).
+
+- **What the counts are.** The count of a host, of « À vous » and of the header is the number of tickets whose
+  computed state is « à vous » (`ticketState`), read with `issues.list` for each host; the header also says how
+  many of them the human holds back (`paused`, `launch`) and since when the oldest waits. The Carnet shows the
+  **observations waiting for a consolidation** (`pending` of `notebook.read`, read at most every 30 s); the
+  « entrées à lire » of the mockup has no source and is not shown. The lists are read again every 6 s (a tick of
+  3 s, every second tick). Nothing needed a new engine datum.
+- **Nothing jumps.** A block that waits keeps its place and size (grey shapes, a pastille that holds its size); a
+  refresh keeps what is shown until the new data arrive, and a read that fails keeps it, marked old; a host that
+  cannot be read says so and leaves the others as they are; a host that arrives is added after the ones shown.
+- **Widths.** Exact at 1440 px and at 960 px, a blend between. From 1200 px the page's right column is beside the
+  list; under it, below it, and a row's gestures go below its text. Under 960 px the menu keeps its icons. The
+  first drawing asks the window (`viewport_size()`), then `on_size_change` keeps the width.
+- **The band of messages** (T-167 puts « console ancienne » and « Pilote à relancer » there): a band of fixed height
+  at the bottom of the page column, always there. A message is set with `store.setMessage(id, text)` and removed with
+  `store.clearMessage(id)`; the band shows the first one set. The only message today is « code older than the clone's ».
+
 ## Settings and hosts
 
 The engine reads `~/.config/agent-forge/console/settings.json` on your
