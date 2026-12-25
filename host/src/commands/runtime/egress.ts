@@ -10,14 +10,14 @@
 // stricter, never looser: the ACL goes on first, then the environment. The files inside the container
 // follow when it next starts. A container's state is its eth0, never a label: no marker is written.
 import type { Context } from "../../../../shared/src/system/context.ts";
-import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
 import { readAllowlist } from "../../services/egress/allowlist.ts";
 import { allowlistPath } from "../../services/config/paths.ts";
 import { requireContainerForRepo } from "../../services/incus/containers.ts";
-import { configSetMany, deviceOverride, deviceSet, forgeProject, listInstances } from "../../services/incus/incus.ts";
+import { forgeProject, listInstances } from "../../services/incus/incus.ts";
 import { effectiveEgress, egressNames } from "../../services/incus/objects.ts";
-import { ENV_KEYS, instanceEnv, requireStrictRuntime } from "../../services/egress/strict.ts";
+import { moveBehindProxy } from "../../services/egress/strict.ts";
 import { resolveRepo } from "./resolve.ts";
 import { cmdLog } from "./egress-log.ts";
 
@@ -72,28 +72,8 @@ export async function cmdEgress(ctx: Context, a?: string, b?: string): Promise<n
   if (instance.status !== "Stopped") {
     throw new ForgeError(`${container} is running: stop it first: forge stop ${repo}`);
   }
-  const changes = await toStrict(ctx, container, instance.devices.eth0 !== undefined);
+  const changes = await moveBehindProxy(ctx, container, instance.devices.eth0 !== undefined);
   for (const change of changes) ctx.out(`changed: ${change}`);
   ctx.out(`${repo}: now behind the proxy. The settings inside the container follow when it next starts (forge team converge).`);
   return 0;
-}
-
-// Order: the NIC filter, then the environment. Returns one line per step applied.
-async function toStrict(ctx: Context, container: string, hasLocalNic: boolean): Promise<string[]> {
-  const plan = await requireStrictRuntime(ctx);
-  const names = egressNames(forgeProject());
-  const nic = {
-    "security.acls": names.strictAcl,
-    "security.acls.default.egress.action": "reject",
-    "security.acls.default.ingress.action": "reject",
-  };
-  await mustSucceed(`restricting the eth0 of ${container}`,
-    hasLocalNic ? deviceSet(ctx, container, "eth0", nic) : deviceOverride(ctx, container, "eth0", nic));
-  const proxy = instanceEnv(plan);
-  const env = Object.fromEntries(Object.entries(proxy).map(([k, v]) => [`environment.${k}`, v]));
-  await mustSucceed(`setting the proxy environment of ${container}`, configSetMany(ctx, container, env));
-  return [
-    `eth0 filtered by ${names.strictAcl}, default egress and ingress reject`,
-    `proxy environment set (${ENV_KEYS.length} keys, ${proxy.HTTPS_PROXY})`,
-  ];
 }

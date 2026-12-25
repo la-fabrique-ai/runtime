@@ -10,7 +10,7 @@ import { ForgeError, answerText, mustSucceed, type Context } from "../../../../s
 import { loadConfig } from "../config/config.ts";
 import { requireStrictIncus } from "../incus/host-contract.ts";
 import {
-  configSetMany, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, listInstancesOrFail, listObjects, pullForgeText, writeForgeFile,
+  configSetMany, deviceOverride, deviceSet, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, listInstancesOrFail, listObjects, pullForgeText, writeForgeFile,
   INSTANCE_CALL_MS, startInstance,
 } from "../incus/incus.ts";
 import { proxyPlan, type ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
@@ -101,6 +101,30 @@ export function strictLaunchArgs(plan: ProxyPlan, names: EgressNames): string[] 
   ].flatMap((p) => ["-d", `eth0,${p}`]);
   const env = Object.entries(instanceEnv(plan)).flatMap(([k, v]) => ["-c", `environment.${k}=${v}`]);
   return [...nic, ...env];
+}
+
+// Moves a STOPPED container with the old direct rule behind the proxy: the NIC filter first, then the
+// environment, so that an interruption leaves it stricter, never looser. Conntrack keeps connections opened
+// before an ACL change alive, hence the stopped container. The files inside follow when it runs
+// (applyStrictSettings). Returns one line per step. `forge egress <repo> strict` and the passage of a forge in
+// place both go through here, and nothing else changes a container's rule.
+export async function moveBehindProxy(ctx: Context, container: string, hasLocalNic: boolean): Promise<string[]> {
+  const plan = await requireStrictRuntime(ctx);
+  const names = egressNames(forgeProject());
+  const nic = {
+    "security.acls": names.strictAcl,
+    "security.acls.default.egress.action": "reject",
+    "security.acls.default.ingress.action": "reject",
+  };
+  await mustSucceed(`restricting the eth0 of ${container}`,
+    hasLocalNic ? deviceSet(ctx, container, "eth0", nic) : deviceOverride(ctx, container, "eth0", nic));
+  const proxy = instanceEnv(plan);
+  const env = Object.fromEntries(Object.entries(proxy).map(([k, v]) => [`environment.${k}`, v]));
+  await mustSucceed(`setting the proxy environment of ${container}`, configSetMany(ctx, container, env));
+  return [
+    `eth0 filtered by ${names.strictAcl}, default egress and ingress reject`,
+    `proxy environment set (${ENV_KEYS.length} keys, ${proxy.HTTPS_PROXY})`,
+  ];
 }
 
 // The strict ACL and a completed forge-proxy must exist; both come from
@@ -250,6 +274,8 @@ export async function egressBeforeStart(ctx: Context, container: string): Promis
   }
   const instance = instances.find((i) => i.name === container);
   if (!instance) return null;
+  // A VM executor keeps its own rule (another brief): it is neither moved nor warned about.
+  if (instance.type === "virtual-machine") return null;
   const effective = effectiveEgress(instance.expandedDevices, egressNames(forgeProject()));
   if (effective !== "strict") {
     // Not moved yet: said at every start, so that a container left on the old direct rule is never silent.

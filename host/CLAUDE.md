@@ -36,8 +36,9 @@ strict), `docs/superpowers/specs/2026-10-17-v2-orchestration-herdr-design.md`
 - Sortie réseau : tout container du projet (contrôle, orchestrateur, exécuteurs en container, aperçu) est lancé avec sa
   propre règle, le proxy et le DHCP (`strictLaunchArgs`, ACL `forge-egress-strict`) ; aucun réglage, aucune option, aucune
   commande ne rend une sortie directe (`forge egress … open` n'existe plus). `strict` dans `project.executors` ne choisit que
-  la liste du proxy (fermée, ou tout nom public). Un container d'avant garde la carte ouverte du profil `agent-forge`, que ce
-  ticket ne change pas, jusqu'à son passage.
+  la liste du proxy (fermée, ou tout nom public). Un container d'avant garde la carte ouverte du profil `agent-forge` jusqu'à son
+  passage : `forge update` (la convergence, `services/egress/passage.ts`) les passe un par un, après une vérification
+  par une sonde (`passage-reach.ts`), jamais pendant une mission ; le profil change en dernier (`agent-profile.ts`).
 
 - **Conteneur relais** (mode contributeur) : `forge-relay`, créé par `forge setup` seulement sur un hôte qui a un dépôt en mode contributeur (ou avec `--relay`), puis convergé par lui sans jamais être retiré (jamais par Ansible), seul à tenir la clé de l'App GitHub ; son ACL ne joint que le port relais de `forge-proxy` (3129), ouvert à sa seule adresse, où une règle fixe laisse passer `github.com` et `api.github.com`. Le service « prêt ? » y est poussé par l'hôte (son Node et trois fichiers de `shared/src/contributor/`) et tourne dans le conteneur : le jeton de l'App n'en sort pas, l'hôte ne lit qu'une réponse de forme fermée. Sans `forge-proxy` (Incus trop ancien), aucun conteneur relais et aucun repli ouvert.
 

@@ -58,10 +58,14 @@ function readLogin(path: string): unknown {
 // The closed list of the project the host serves, from the host's files and config only. `base` is the host's file
 // (already validated); `project` is the project's setting, absent: none.
 export function closedListFor(base: string[], project: ProjectConfig | null | undefined): EffectiveList {
-  const forge = forgeNeeds({
+  return effectiveList({ base, forge: forgeNeedsOf(project), project: project?.egress?.allowlist ?? [] });
+}
+
+// What forge adds for a project (entry -> why), from the host's logins and the project's Studio.
+export function forgeNeedsOf(project: ProjectConfig | null | undefined): Record<string, string> {
+  return forgeNeeds({
     codexAuth: hostHasCredential("codex") ? (readLogin(requireCodexAuth()) ?? {}) : null,
     opencodeAuth: hostHasCredential("opencode") ? (readLogin(requireOpencodeAuth()) ?? {}) : null,
     studioOrigin: project?.tickets.studio?.origin ?? null,
   });
-  return effectiveList({ base, forge, project: project?.egress?.allowlist ?? [] });
 }

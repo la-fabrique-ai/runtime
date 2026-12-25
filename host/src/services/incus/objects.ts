@@ -84,7 +84,9 @@ export function desiredAcl(): DesiredAcl {
 // profil, la plage s'applique à chaud aux containers qui tournent (vérifié) :
 // le contrôle, les exécuteurs container et l'instance de construction d'image
 // la reçoivent d'une fois. Un `limits.cpu` posé sur l'instance l'emporte.
-export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boolean }, hostCpus: number = cpus().length): DesiredProfile {
+// `names` : la carte du profil est celle du proxy (sa règle, le proxy et le DHCP) ; sans, c'est l'ancienne carte
+// ouverte, que le profil garde tant qu'un container en hérite (le passage la change en dernier, egress/agent-profile.ts).
+export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boolean; names?: EgressNames }, hostCpus: number = cpus().length): DesiredProfile {
   const config: Record<string, string> = {
     "environment.HOME": "/home/aiuser",
     "security.privileged": "false",
@@ -118,9 +120,9 @@ export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boo
         network: BRIDGE,
         // At NIC level, the ACL also covers container → host and container →
         // container traffic (spike, point 5).
-        "security.acls": ACL,
-        "security.acls.default.egress.action": "allow",
-        "security.acls.default.ingress.action": "reject",
+        ...(opts.names === undefined
+          ? { "security.acls": ACL, "security.acls.default.egress.action": "allow", "security.acls.default.ingress.action": "reject" }
+          : { "security.acls": opts.names.strictAcl, "security.acls.default.egress.action": "reject", "security.acls.default.ingress.action": "reject" }),
       },
       root: { type: "disk", path: "/", pool: cfg.storagePool, size: cfg.limits.rootDisk },
     },
@@ -205,6 +207,9 @@ export function proxyInstance(project: string = forgeProject()): string {
 export type EgressNames = { slot: number; proxyAcl: string; strictAcl: string; relayAcl: string };
 
 // The relay container of `project`, named like the proxy and for the same reason.
+// The instance `forge image build` launches, with a card of its own (never the profile's); a failed build keeps it.
+export const BUILD_INSTANCE = "forge-image-build";
+
 export function relayInstance(project: string = forgeProject()): string {
   return project === DEFAULT_PROJECT ? RELAY_INSTANCE : `${RELAY_INSTANCE}-${project}`;
 }
