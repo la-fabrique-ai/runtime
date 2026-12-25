@@ -2,7 +2,7 @@
 // types stripped, one layout that shows the Console window and tells
 // it how to run the engine. The layout is then the one the app opens on.
 // Run as a script (launch.sh runs it before each start), or called by forge init.
-import { copyFileSync, cpSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,26 +19,48 @@ export function isConsoleHome(home: string | undefined): home is string {
   return !!home && lstatSync(join(home, MARKER), { throwIfNoEntry: false })?.isFile() === true;
 }
 
+// A relative specifier written `./x.ts` in the source (Node and tsc resolve it so) is `./x.js` once installed:
+// the app loads no TypeScript. Only relative specifiers change; types are stripped before, and keep no path.
+export function rewriteRelativeImports(js: string): string {
+  return js.replace(/((?:^|\n)\s*(?:import|export)\s+(?:[^;'"]*?\sfrom\s+)?)(["'])(\.{1,2}\/[^"']*)\.ts\2/g, "$1$2$3.js$2");
+}
+
+// Installs a screen folder as one mod: every .ts under it becomes a .js at the same relative place, types
+// stripped and relative imports rewritten; the other files (mod.json) are copied as they are. `bar/` (a mod of its
+// own) and `icons/` (copied whole by the caller) are not screen files.
+export function installScreenFolder(source: string, mod: string): void {
+  const walk = (dir: string, rel: string): void => {
+    for (const entry of readdirSync(join(source, dir), { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (rel === "" && (entry.name === "bar" || entry.name === "icons")) continue;
+      if (entry.isDirectory()) { mkdirSync(join(mod, path), { recursive: true }); walk(path, path); continue; }
+      if (!entry.isFile()) continue;
+      if (entry.name.endsWith(".ts")) writeFileSync(join(mod, path.replace(/\.ts$/, ".js")), rewriteRelativeImports(stripTypeScriptTypes(readFileSync(join(source, path), "utf8"))));
+      else copyFileSync(join(source, path), join(mod, path));
+    }
+  };
+  walk("", "");
+}
+
 /**
  * `reload` (T-167, the console's "Relancer la console"): the screens only, for the running app to reload them. The layout the app
  * opens on and `console.start` are left as they are: the app is open, and a started app writes shared.json over what is written here.
+ * `source`: a screen folder other than the clone's own (the module check's tests); the layout and the stamp stay the clone's.
  */
-export function installScreens(home: string, options: { reload?: boolean } = {}): void {
+export function installScreens(home: string, options: { reload?: boolean; source?: string } = {}): void {
+  const source = options.source ?? join(import.meta.dirname, "screen");
   if (!isConsoleHome(home)) throw new Error(`${home} holds no ${MARKER} file: it is not the console's separate installation`);
-  const source = join(import.meta.dirname, "screen");
   const mod = join(home, "mods", "console");
   mkdirSync(mod, { recursive: true });
   mkdirSync(join(home, "layouts"), { recursive: true }); // before the first copy: an install is whole or says why
-  writeFileSync(join(mod, "main.js"), stripTypeScriptTypes(readFileSync(join(source, "main.ts"), "utf8")));
-  copyFileSync(join(source, "mod.json"), join(mod, "mod.json"));
+  installScreenFolder(source, mod);
   // The code these screens were made from: the screen compares it with the clone's, which the engine reads (code-stamp.ts).
   writeFileSync(join(mod, "code.json"), JSON.stringify({ stamp: codeStamp(cloneRoot(join(import.meta.dirname, "engine"))) }) + "\n");
   cpSync(join(source, "icons"), join(mod, "icons"), { recursive: true }); // the side menu's pictos
   // The bar of the window in which the console shows a terminal (Pilot's, the one that delivers).
   const bar = join(home, "mods", "console-bar");
   mkdirSync(bar, { recursive: true });
-  writeFileSync(join(bar, "main.js"), stripTypeScriptTypes(readFileSync(join(source, "bar", "main.ts"), "utf8")));
-  copyFileSync(join(source, "bar", "mod.json"), join(bar, "mod.json"));
+  installScreenFolder(join(source, "bar"), bar);
 
   // The servers' rail, the side menu, the tab strip and the page area, each a copy of the console (`part`). The page area is a stack: the
   // console's page, and Pilot's terminal, added by the console itself when the operator opens Pilot's tab. Keep these
@@ -86,6 +108,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     console.error(`HERDR_APP_HOME must name the separate installation (the home that holds a ${MARKER} file). Source its env.sh first.`);
     process.exit(1);
   }
-  installScreens(home, { reload: process.argv.includes("--reload") });
+  const given = process.argv.slice(2).find((a) => !a.startsWith("--"));
+  installScreens(home, { reload: process.argv.includes("--reload"), source: given === undefined ? undefined : resolve(given) });
   console.log(`Screens installed in ${home}`);
 }

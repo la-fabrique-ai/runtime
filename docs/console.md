@@ -734,6 +734,28 @@ The engine tests use a stand-in host: a fake `ssh` that answers `forge-host rpc`
 and records each request. The screen tests cover its conversation,
 navigation and terminal helpers.
 
+### Work on the screen
+
+The screen is a Herdr App module (`workstation/console/screen/`), written in
+TypeScript and installed as `.js` by `install.ts`: every `.ts` file under
+`screen/` (except `bar/`, a mod of its own, and `icons/`, copied as they are)
+is installed at the same relative place, types stripped, and its relative
+imports written `./x.ts` are rewritten to `./x.js`. Today's screen is one file.
+The rules for an agent or a person who changes it (the app's manual, what it
+forbids, how a screen is split, what to put in a report) are in
+[`workstation/console/CLAUDE.md`](../workstation/console/CLAUDE.md).
+`tests/console-screen-imports.test.ts` refuses a value import out of the folder
+of a mod.
+
+`pnpm run check:module` installs the screen and the bar of the clone in a
+throwaway home and runs `herdr-app check` on each mod: the module loads once,
+without a window, and `init()` runs (the screen's starts with `if (checking())
+return;`). It fails on a broken import or a throw at load, with the app's cause.
+It does not check the layout, the later states or the look. Exit code: 0 when
+every module passed, **and 0 when `herdr-app` is absent**, in which case it
+says `non lancée : herdr-app est absent` and nothing was checked; 1 when the
+install or a check failed. It is not part of `pnpm test`.
+
 ## Pilot conversation
 
 `pilot.messages { host? }` reads the current conversation independently of a
