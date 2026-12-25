@@ -9,17 +9,26 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
 import { readAllowlist } from "../../services/egress/allowlist.ts";
-import { allowlistPath } from "../../services/config/paths.ts";
+import { allowlistPath, configPath } from "../../services/config/paths.ts";
 import { requireContainerForRepo } from "../../services/incus/containers.ts";
 import { configSet, configSetMany, configUnset, deviceOverride, deviceRemove, deviceSet, forgeProject, listInstances, type Instance } from "../../services/incus/incus.ts";
 import { effectiveEgress, egressNames, type EgressMode } from "../../services/incus/objects.ts";
 import { ENV_KEYS, currentPlan, egressMismatch, proxyEnv, requireStrictRuntime } from "../../services/egress/strict.ts";
 import { resolveRepo } from "./resolve.ts";
+import { loadConfig } from "../../services/config/config.ts";
 import { cmdLog } from "./egress-log.ts";
 
 const USAGE = "Usage: forge egress [<owner/repo>] [strict|open] | forge egress log [<owner/repo>]\n" +
   "Old lines of the log may name the wrong container: addresses are reused.";
 const MARKER = "user.forge.egress";
+
+// The proxy serves one list for the whole project (executors.strict): with the default, "every public name",
+// a container switched to strict by hand goes through the proxy but not through the closed list.
+function warnOpenList(ctx: Context): void {
+  if (loadConfig(configPath()).project?.executors.strict === true) return;
+  ctx.err("WARNING: this project's proxy serves every public name on ports 80 and 443 (project.executors.strict is not true), " +
+    "so a strict container does not reach only the allowlist. Set project.executors.strict to true and run forge setup for the closed list.");
+}
 
 function switchComplete(instance: Instance, mode: EgressMode): boolean {
   const marker = instance.config[MARKER];
@@ -47,6 +56,7 @@ export async function cmdEgress(ctx: Context, a?: string, b?: string): Promise<n
   if (b === undefined) {
     ctx.out(`${repo}: ${current}`);
     if (current === "strict") {
+      warnOpenList(ctx);
       // Display only: the file is created by `forge setup`, never here.
       const path = allowlistPath();
       const entries = readAllowlist(path);
@@ -79,6 +89,7 @@ export async function cmdEgress(ctx: Context, a?: string, b?: string): Promise<n
   }
 
   const mode: EgressMode = b;
+  if (mode === "strict") warnOpenList(ctx);
   const changes = mode === "strict"
     ? await toStrict(ctx, container, instance.devices.eth0 !== undefined)
     : await toOpen(ctx, container, instance.config, instance.devices.eth0 !== undefined);

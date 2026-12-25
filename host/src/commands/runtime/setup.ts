@@ -21,6 +21,7 @@ import {
   VM_ACL, VM_PROFILE, desiredVmAcl, desiredVmProfile,
 } from "../../services/incus/objects.ts";
 import { allowlistPath, configPath, herdrConfigPath, repoRoot } from "../../services/config/paths.ts";
+import { closedListFor } from "../../services/egress/effective-list.ts";
 import { convergeProxy } from "../../services/egress/proxy.ts";
 import { asideName, convergeRelay } from "../../services/relay/relay.ts";
 
@@ -113,10 +114,14 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
     report("profile", PROXY_PROFILE, (await converge(ctx, "profile", PROXY_PROFILE, proxyProfile)).outcome);
 
     // The allowlist is validated before anything touches the proxy.
-    const { entries, created } = loadAllowlist(allowlistPath());
-    if (created) ctx.out(`allowlist: created (default list, ${entries.length} entries)`);
-    else if (entries.length === 0) ctx.out("allowlist: empty (strict containers reach nothing)");
-    else ctx.out(`allowlist: ${entries.length} entries`);
+    const base = loadAllowlist(allowlistPath());
+    // One list per proxy, and the proxy is the project's: `executors.strict` chooses which. True: the closed
+    // list (the host's file, what forge needs, the project's own domains). False, the default: every public name.
+    const anyPublicName = config.project?.executors.strict !== true;
+    const closed = anyPublicName ? { entries: [], why: {} } : closedListFor(base.entries, config.project);
+    if (anyPublicName) ctx.out("allowlist: every public name on ports 80 and 443 (executors.strict is false)");
+    else if (base.created) ctx.out(`allowlist: created (default list, ${base.entries.length} entries), ${closed.entries.length} in all`);
+    else ctx.out(`allowlist: ${closed.entries.length} entries (${base.entries.length} from the host's file)`);
 
     // Another container sitting on the proxy's fixed address would shadow it.
     const instances = await listInstances(ctx);
@@ -127,7 +132,7 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
     }
 
     const nic = { ...proxyProfile.devices.eth0, "ipv4.address": plan.proxyAddress };
-    const proxy = await convergeProxy(ctx, { plan, entries, nic },
+    const proxy = await convergeProxy(ctx, { plan, entries: closed.entries, why: closed.why, anyPublicName, nic },
       { aptAttempts: opts.aptAttempts, aptDelayMs: opts.aptDelayMs, waitDelayMs: opts.waitDelayMs });
     report("instance", proxyInstance(), proxy.outcome);
 

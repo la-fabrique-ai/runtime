@@ -5,6 +5,7 @@ import { bool, configHelpers, envPath, memory, plugins } from "./config-fields.t
 import { ForgeError } from "../system/context.ts";
 import { parseBriefsStudio, parseStudioSettings, type BriefsStudio, type StudioSettings } from "../ticket/studio-source.ts";
 import { validateRepo } from "../safe-text/validate.ts";
+import { domainCovers, domainEntryProblem } from "../egress/domain-entry.ts";
 import { isGitRef, isTicketId, REPO_NAME } from "../ticket/model.ts";
 
 // Le clone d'un dépôt dans un container (le Pilote, un exécuteur) : la machine de dev le nomme aussi.
@@ -49,6 +50,9 @@ export type ProjectConfig = {
   // mémoire ; absent ou null, 2 GiB (DEFAULT_PREVIEW_MEMORY de l'hôte).
   preview?: { memory: string | null };
   gitIdentity: { name: string; email: string } | null;
+  // Les domaines que le projet ajoute à la liste fermée (`executors.strict` vrai), écrits par l'humain
+  // seul (forge project) : s'ajoutent au fichier de l'hôte, qui reste la base. Absent : aucun.
+  egress?: { allowlist: string[] };
 };
 
 // Le nom d'un dépôt du projet : des mots [a-z0-9] séparés d'un tiret, le
@@ -82,7 +86,7 @@ export function isSpecDir(v: unknown): v is string {
 export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   if (raw === undefined || raw === null) return null;
   const { invalid, fields } = configHelpers(path);
-  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "control", "preview", "gitIdentity"]);
+  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "control", "preview", "gitIdentity", "egress"]);
 
   const reposRaw = fields(p.repositories ?? {}, "project.repositories", Object.keys((p.repositories as object) ?? {}));
   const repositories: ProjectConfig["repositories"] = {};
@@ -208,10 +212,37 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
       throw new ForgeError((error as Error).message);
     }
   }
+  const egress = parseEgress(invalid, fields, p.egress);
   return {
     repositories, executors, tickets: { base, prefix, adapter, ...(studio && { studio }) },
     briefs: { dir, ...(briefsStudio && { studio: briefsStudio }) }, control, preview, gitIdentity,
+    ...(egress && { egress }),
   };
+}
+
+export const MAX_EGRESS_ENTRIES = 200;
+
+// `egress.allowlist` : des entrées de domaine (« example.com », « .example.com »), les mêmes règles que le
+// fichier de l'hôte ; ni doublon ni entrée couverte par une autre. [] ou absent : rien.
+function parseEgress(
+  invalid: ReturnType<typeof configHelpers>["invalid"], fields: ReturnType<typeof configHelpers>["fields"], raw: unknown,
+): { allowlist: string[] } | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const g = fields(raw, "project.egress", ["allowlist"]);
+  const list = g.allowlist ?? [];
+  if (!Array.isArray(list) || list.length > MAX_EGRESS_ENTRIES) {
+    throw invalid("project.egress.allowlist", `a list of at most ${MAX_EGRESS_ENTRIES} domains such as example.com or .example.com`, g.allowlist);
+  }
+  list.forEach((entry, i) => {
+    const bad = typeof entry === "string" ? domainEntryProblem(entry) : "a string";
+    if (bad !== null) throw invalid(`project.egress.allowlist[${i}]`, bad, entry);
+    for (const earlier of list.slice(0, i) as string[]) {
+      if (domainCovers(earlier, entry) || domainCovers(entry, earlier)) {
+        throw invalid(`project.egress.allowlist[${i}]`, `a domain not already covered (${earlier} overlaps)`, entry);
+      }
+    }
+  });
+  return list.length === 0 ? undefined : { allowlist: list as string[] };
 }
 
 // `kind`, `packages` et `disk` des exécuteurs : un fichier sans eux est un
