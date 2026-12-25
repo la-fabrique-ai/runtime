@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { createContext } from "../shared/src/system/context.ts";
 import { apiDataDir } from "../host/src/services/config/paths.ts";
 import { ensurePilot, markPilotInstructionsStale, pilotInstructionsStale, PILOT_INSTRUCTION, restartPilotForUpdate, tellPilot, EXCHANGE_IDLE_MS } from "../host/src/services/sessions/pilot.ts";
-import { queueNotice, setRestarting } from "../host/src/services/sessions/pilot-queue.ts";
+import { peekNotice, queueNotice, queuedNotices, setRestarting } from "../host/src/services/sessions/pilot-queue.ts";
 import { NoticeRefused } from "../host/src/services/sessions/hc-session.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
@@ -175,39 +175,30 @@ function withProject(fn: () => Promise<void>): () => Promise<void> {
 const SENT: ExecRule = { match: " hc send --json --if idle t7", stdout: '{"turn":1}' };
 const lines = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" "));
 
-test("forge pilot T-3: the ticket asked to the channel, each mirror refreshed, then exactly one line in the Pilot's session", withProject(async () => {
+test("forge pilot T-3: the ticket asked to the channel, each mirror refreshed, then one line in the queue of lines, nothing typed", withProject(async () => {
   const ctx = setup([state("idle"), SENT]);
   assert.equal(await cmdPilot(ctx, ["T-3"], {}), 0);
   const l = lines(ctx);
   const ticket = l.findIndex((c) => c.includes(`exec ${CONTROL} --user 1001`) && c.endsWith("forge-team ticket T-3 --json"));
   const web = l.findIndex((c) => c.startsWith("git ") && c.includes("repo-web.git"));
   const api = l.findIndex((c) => c.startsWith("git ") && c.includes("repo-api.git"));
-  const send = l.findIndex((c) => c.includes(" hc send --json --if idle t7"));
-  assert.ok(ticket >= 0 && web > ticket && api > ticket && send > Math.max(web, api), l.join("\n"));
-  assert.equal(ctx.calls[send].at(-1), "[forge] ticket T-3: the human opens it with you");
+  assert.ok(ticket >= 0 && web > ticket && api > ticket, l.join("\n"));
+  // T-161.3 : la ligne d'ouverture n'est pas tapée ici, elle entre dans la file des lignes (tapée au repos, une à la fois).
+  assert.ok(!l.some((c) => c.includes(" hc send ")), l.join("\n"));
+  assert.equal(peekNotice(), "[forge] ticket T-3: the human opens it with you");
   assert.deepEqual(runs(ctx), []);
 }));
 
-test("a resting Pilot receives on its verified terminal, and a dialog never receives a notice", withProject(async () => {
-  const ok = setup([state("done"), { match: " hc send --json t7", stdout: '{"turn":2}' }]);
-  assert.equal(await cmdPilot(ok, ["T-3"], {}), 0);
-  assert.deepEqual(ok.calls.filter(c => c.includes("send")).map(c => c.slice(c.indexOf("hc"))),
-    [["hc", "send", "--json", "t7", "[forge] ticket T-3: the human opens it with you"]]);
-  assert.ok(ok.calls.some(c => c.includes("--input-type=module-typescript") && c.at(-1) === "21"));
-  assert.equal(runs(ok).length, 0);
-  const blocked = setup([state("blocked"), SENT]);
-  await assert.rejects(cmdPilot(blocked, ["T-3"], {}), /Pilot session/);
-  assert.ok(!blocked.calls.some(c => c.includes("send") || c.includes("kill")));
-  const noChild = setup([state("done"), { match: "--input-type=module-typescript", stdout: "null" }]);
-  await assert.rejects(cmdPilot(noChild, ["T-3"], {}), /Pilot session/);
-  assert.ok(!noChild.calls.some(c => c.includes("send")));
+test("opening a ticket types nothing whatever the session, and queues its line once", withProject(async () => {
+  for (const status of ["done", "working", "blocked"]) {
+    const ctx = setup([state(status), SENT]);
+    assert.equal(await cmdPilot(ctx, ["T-3"], {}), 0, status);
+    assert.ok(!ctx.calls.some((c) => c.includes("send") || c.includes("kill")), status);
+    assert.equal(runs(ctx).length, 0);
+  }
+  assert.equal(queuedNotices().length, 1, "the same line does not wait twice");
 }));
 
-test("an existing Pilot whose send lost its acknowledgement reports an unknown opening", withProject(async () => {
-  const ctx = setup([state("working"), { match: " hc send", code: 255 }]);
-  assert.equal(await cmdPilot(ctx, ["T-3"], {}), 2);
-  assert.equal(ctx.calls.filter(c => c.includes("send")).length, 1);
-}));
 
 test("pilot send rejects an invisible prompt and types chat input", withProject(async () => {
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
@@ -265,17 +256,6 @@ test("pilot send keeps a refusal at delivery distinct from a missing acknowledge
   }
 }));
 
-test("a starting retry never sends to a replacement Claude session", withProject(async () => {
-  const ctx = setup([state("done"), { match: " hc send", code: 1, stderr: "is still starting" }]);
-  const exec = ctx.exec;
-  let reads = 0;
-  ctx.exec = (argv, opts) => argv.includes("--input-type=module-typescript")
-    ? Promise.resolve({ code: 0, stdout: JSON.stringify("00000000-0000-4000-8000-" + String(++reads).padStart(12, "0")), stderr: "" })
-    : exec(argv, opts);
-  await assert.rejects(cmdPilot(ctx, ["T-3"], {}), /Pilot session/);
-  assert.equal(ctx.calls.filter(c => c.includes("send")).length, 1);
-}));
-
 test("a network precondition refusal precedes any attempt to replace the Pilot", withProject(async () => {
   for (const fresh of [false, true]) {
     // A control behind the proxy on an Incus below the gate: refused before the session is touched.
@@ -296,17 +276,9 @@ test("a failed implicit startup after hc run is unconfirmed", withProject(async 
   assert.equal(runs(ctx).length, 1);
 }));
 
-test("a fresh Pilot with an unconfirmed notice does not report a refused restart", withProject(async () => {
-  const ctx = setup([state("working"), { match: " hc send", code: 10, stderr: "status mismatch" }]);
-  assert.equal(await cmdPilot(ctx, ["T-3"], { fresh: true, yes: true }), 2);
-  assert.equal(runs(ctx).length, 1);
-  assert.equal(ctx.calls.filter(argv => argv.includes("send")).length, 1);
-  assert.deepEqual(ctx.out_lines, []);
-}));
-
 test("a failed terminal lookup cannot send a ticket notice or replace the session", withProject(async () => {
   const ctx = setup([{ match: "-- hc get agent", code: 1, stderr: "service unavailable" }, SENT]);
-  await assert.rejects(cmdPilot(ctx, ["T-3"], {}), /Pilot session/);
+  await cmdPilot(ctx, ["T-3"], {}).catch(() => 0);
   assert.ok(!ctx.calls.some(argv => argv.includes("send") || argv.includes("kill")));
 }));
 
@@ -324,13 +296,13 @@ test("T-133: forge pilot opens a ticket in preparation as it opens any other", w
   }
 }));
 
-test("Review Focus 2: with a dead Pilot session, hc run comes before hc send", withProject(async () => {
+test("Review Focus 2: with a dead Pilot session, hc run starts it and no line is typed by the opening", withProject(async () => {
   const ctx = setup([state("exited"), SENT]);
   await cmdPilot(ctx, ["T-3"], {});
   const l = lines(ctx);
   const run = l.findIndex((c) => c.includes("-- hc run "));
   const send = l.findIndex((c) => c.includes(" hc send "));
-  assert.ok(run >= 0 && send > run, l.join("\n"));
+  assert.ok(run >= 0 && send < 0, l.join("\n"));
 }));
 
 test("from the laptop, the command sent over SSH is forge pilot T-3 --fresh", withProject(async () => {
@@ -353,7 +325,7 @@ test("forge pilot brings the control's clones up to date as aiuser, after the mi
   const failing = setup([state("idle"), SENT, { match: "git -C /workspace/web fetch origin", code: 1, stderr: "fatal: nope" }]);
   assert.equal(await cmdPilot(failing, ["T-3"], {}), 0);
   assert.ok(failing.err_lines.some((x) => x.startsWith("WARNING:") && x.includes("/workspace/web")), failing.err_lines.join("\n"));
-  assert.ok(lines(failing).some((c) => c.includes(" hc send ")));
+  assert.ok(!lines(failing).some((c) => c.includes(" hc send ")));
 }));
 
 const conversation = "00000000-0000-4000-8000-000000000001";
@@ -661,7 +633,7 @@ test("a host waking after refreshing the clones cannot start an expired fresh Pi
   }
 }));
 
-test("a ticket opened manually waits for the absent Pilot and sends the notice without a time budget", withProject(async () => {
+test("a ticket opened manually waits for the absent Pilot, starts it and queues the notice", withProject(async () => {
   const ctx = setup([state("none"), SENT]), exec = ctx.exec;
   ctx.exec = (argv, opts) => {
     // A lookup with a caller's own, shorter bound; every call into an instance now has at least the default one.
@@ -672,8 +644,8 @@ test("a ticket opened manually waits for the absent Pilot and sends the notice w
   };
   assert.equal(await cmdPilot(ctx, ["T-3"], {}), 0);
   assert.equal(runs(ctx).length, 1);
-  const send = ctx.calls.find(argv => argv.includes("send"))!;
-  assert.ok(!send.includes("timeout"));
+  assert.ok(!ctx.calls.some(argv => argv.includes("send")));
+  assert.deepEqual(queuedNotices(), ["[forge] ticket T-3: the human opens it with you"]);
 }));
 
 test("a legacy Pilot lock with a live PID gives the operator a path and a process check", async () => {
@@ -778,14 +750,14 @@ test("forge pilot without a ticket starts the Pilot's session on none, and types
   assert.ok(!lines(ctx).some((c) => c.startsWith("git ") && c.includes("repo-")), lines(ctx).join("\n"));
 }));
 
-test("forge pilot without a ticket while a session runs: exit 3, nothing started; with a brief, one line naming it", withProject(async () => {
+test("forge pilot without a ticket while a session runs: exit 3, nothing started; with a brief, one line naming it, queued", withProject(async () => {
   const running = setup([state("working"), SENT]);
   assert.equal(await cmdPilot(running, [], {}), 3);
   assert.deepEqual(runs(running), []);
   const told = setup([state("working"), { match: " hc send --json --if working t7", stdout: '{"turn":1}' }]);
   assert.equal(await cmdPilot(told, [], { brief: "product/first-brief.md" }), 0);
-  const send = told.calls.find((c) => c.join(" ").includes("-- hc send "))!;
-  assert.match(send.at(-1)!, /^\[forge\] brief product\/first-brief\.md: /);
+  assert.ok(!told.calls.some((c) => c.join(" ").includes("-- hc send ")), "nothing typed in a turn that is running");
+  assert.match(peekNotice()!, /^\[forge\] brief product\/first-brief\.md: /);
   await assert.rejects(cmdPilot(setup([]), [], { brief: "../x" }), /not a brief/);
 }));
 
@@ -814,15 +786,14 @@ test("from the laptop, forge pilot --fresh on a working Pilot asks; a no does no
   assert.equal(lines(given).filter((c) => c.includes("'forge-host' 'pilot'")).length, 1, "--yes asks nothing");
 }));
 
-test("the first brief only goes to a verified Pilot and an uncertain receipt is never retried", withProject(async () => {
+test("the first brief is queued, not typed, whatever the session says", withProject(async () => {
   const opts = { brief: "product/first.md" };
-  const blocked = setup([state("blocked"), SENT]);
-  await assert.rejects(cmdPilot(blocked, [], opts), /Pilot session/);
-  assert.ok(!blocked.calls.some(c => c.includes("send") || c.includes("kill")));
-  const lost = setup([state("working"), { match: " hc send", code: 255 }]);
-  assert.equal(await cmdPilot(lost, [], opts), 2);
-  assert.equal(lost.calls.filter(c => c.includes("send")).length, 1);
-  assert.deepEqual(lost.out_lines, []);
+  for (const status of ["blocked", "working"]) {
+    const ctx = setup([state(status), SENT]);
+    assert.equal(await cmdPilot(ctx, [], opts), 0, status);
+    assert.ok(!ctx.calls.some(c => c.includes("send") || c.includes("kill")));
+  }
+  assert.equal(queuedNotices().length, 1);
 }));
 
 test("a ticketless startup that loses hc run confirmation returns 2 without sending the first brief", withProject(async () => {

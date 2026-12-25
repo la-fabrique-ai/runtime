@@ -72,7 +72,7 @@ export type PilotAsked = {
   state: "rest" | "working" | "blocked" | "unknown" | "absent" | "failed";
   restMs: number | null; stuckMs: number | null;
 };
-export type PilotAskRequest = { ticket: string | null; type: boolean; minRestMs: number; resetStuck?: boolean };
+export type PilotAskRequest = { ticket: string | null; type: boolean; minRestMs: number; resetStuck?: boolean; drain?: boolean };
 const PILOT_STATES: readonly string[] = ["rest", "working", "blocked", "unknown", "absent", "failed"];
 function parsePilotAsked(r: Obj): PilotAsked {
   const ms = (v: unknown): number | null => (v === null || v === undefined ? null : Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : (() => { throw new Error("durée invalide"); })());
@@ -681,6 +681,6 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     syncBrief: (set, path, text, expect) => run({ op: "brief-sync", set, path, text, expect }, parseSynced),
     notify: (to, what, ticket, subtasks = []) => run({ op: "tell", to, what, ticket, subtasks }, (r) => r.told === true),
     usage: (executor, since) => run({ op: "usage", executor, since }, (r) => parseUsage(r.usage)),
-    askPilot: (req) => run({ op: "tell", to: "pilot", what: "pilot-request", ticket: req.ticket, type: req.type, minRestMs: req.minRestMs, ...(req.resetStuck && { resetStuck: true }), subtasks: [] }, parsePilotAsked),
+    askPilot: (req) => run({ op: "tell", to: "pilot", what: "pilot-request", ticket: req.ticket, type: req.type, minRestMs: req.minRestMs, ...(req.resetStuck && { resetStuck: true }), ...(req.drain && { drain: true }), subtasks: [] }, parsePilotAsked),
   };
 }

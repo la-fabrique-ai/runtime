@@ -5,6 +5,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { ForgeError, type Context } from "../../../shared/src/system/context.ts";
 import { SessionStartUnconfirmed, sessionInfo } from "../services/sessions/hc-session.ts";
 import { execAsAgentArgv, instanceStatus } from "../services/incus/incus.ts";
+import { lineBrief, lineTicket } from "../services/sessions/pilot-lines.ts";
+import { queuePilotLine } from "../services/sessions/pilot-notice.ts";
 import { ensurePilot, PilotAgentCredential, PilotAgentSettings, PilotDeadlineExpired, pilotRunning, PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
 import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
@@ -112,6 +114,10 @@ async function probe<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+// Les deux lignes d'ouverture du Pilote : un identifiant de ticket, ou le nom d'un brief (`<jeu>/<chemin>`), vérifiés.
+export const openTicketNotice = (id: string): string => `[forge] ticket ${lineTicket(id)}: the human opens it with you`;
+export const openBriefNotice = (brief: string): string => `[forge] brief ${lineBrief(brief)}: the human wrote what they want to build; read it and start with them`;
+
 export type PilotOpening = { id?: string; brief?: string; fresh?: boolean; cut?: boolean; bypassPermissions?: boolean };
 
 // Le cœur de forge pilot : la session du Pilote sur un ticket, sur un brief, ou sur
@@ -141,24 +147,12 @@ export async function openPilot(
   // Un Pilote relancé repart de zéro : le compte des lignes sans dépôt de chaque ticket aussi (T-161.2). Au mieux : la file le dit seule.
   if (session === "started") await humanCall(ctx, { op: "pilot-relaunched" }).catch(() => undefined);
   if (onlyStart && session === "running") return { running: true };
-  const notice = o.id ? `[forge] ticket ${o.id}: the human opens it with you`
-    : o.brief ? `[forge] brief ${o.brief}: the human wrote what they want to build; read it and start with them` : undefined;
-  if (notice !== undefined) {
-    let delivery;
-    try {
-      delivery = await tellPilot(ctx, notice, undefined, expiresAt);
-    } catch (error) {
-      if (!(error instanceof PilotRefusal)) throw error;
-      delivery = "not told" as const;
-    }
-    if (delivery !== "told") {
-      if (session === "running" && delivery !== "unconfirmed") {
-        const code: ErrorCode = delivery === "not running" ? "pilot-session-absent" : delivery === "blocked" ? "pilot-session-blocked" : "pilot-session-unavailable";
-        throw new RpcError(code, `could not confirm the Pilot session to receive the ${o.id ? "ticket" : "brief"}`);
-      }
-      throw new RpcError(unconfirmed, o.id ? "Ticket opening unconfirmed. Check the Pilot terminal before opening the ticket again."
-        : "Brief delivery unconfirmed. Check the Pilot terminal before sending it again.");
-    }
+  // La ligne d'ouverture n'est plus tapée ici (T-161.3) : elle entre dans la file des lignes, tapée quand la session est au repos.
+  // Un Pilote qui vient de démarrer la reçoit à la fin de son premier tour.
+  const notice = o.id ? openTicketNotice(o.id) : o.brief ? openBriefNotice(o.brief) : undefined;
+  if (notice !== undefined && queuePilotLine(notice) !== "told") {
+    throw new RpcError(unconfirmed, o.id ? "Ticket opening unconfirmed. Check the Pilot terminal before opening the ticket again."
+      : "Brief delivery unconfirmed. Check the Pilot terminal before sending it again.");
   }
   return { running: false, session };
 }

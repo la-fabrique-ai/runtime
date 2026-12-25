@@ -16,6 +16,8 @@ When several tickets wait for a deposit of the Pilot (questions, the spec, the s
 
 Forge types the line that wakes the Pilot only when its session is at rest, for one ticket at a time (the head of the queue), so that no request interrupts a turn and none is lost: your gesture is applied at once and its line waits its turn. A request that stays without a deposit is given again after 10 minutes of rest, twice at most; then the ticket is **to you** with the reason `pilot-silent`. A session blocked or unreadable for 30 minutes gives the head back with `pilot-stuck`, one ticket per delay. The rule, its delays and its notes are in [when a line is typed to the Pilot](reading.md#when-a-line-is-typed-to-the-pilot-t-1612).
 
+The other lines forge has for the Pilot (a ticket back in review, fixes created or refused, a change from the Studio, peer comments, a changed brief, the opening of the Pilot, a memory kill, the pause and resume of a ticket) follow the same rule through **one queue of lines**: none is typed into a turn in progress, one is typed at a time when the Pilot is at rest, and only once no ticket waits for a deposit. The queue is bounded and never keeps the same line twice; each line carries only values checked by a fixed schema, never a text of an agent, of a brief or of a ticket ([the other lines of forge](reading.md#the-other-lines-of-forge-t-1613)). One line is one ticket: the Pilot finishes its turn with its verb before it takes anything else.
+
 ## The three gestures
 
 Three gestures of yours, distinct, each at a version it names:

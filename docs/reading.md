@@ -642,6 +642,47 @@ as fast as before when the session is at rest and nothing is ahead; otherwise it
   typed or the Pilot started, `null` when the line waits its turn (not a warning), and `not told` with the warning
   `pilot-not-told` only when the pass itself failed.
 
+#### The other lines of forge (T-161.3)
+
+Every other line forge types to the Pilot follows the same rule: **none is typed into a turn in progress**. They all go
+through **one queue of lines**, a file of the host (`pilot-pending-notices`, the one that already held a line kept during a
+restart; no queue more), and the host types **one line at a time**, only when the session is at rest (the same definition
+as above, with the 60-second guard between two lines), and **only after the request lines**: a request that waits for a
+deposit holds you back, a notice does not. The orchestrator therefore lets a notice through only when no ticket waits for
+the Pilot: its pass then asks the host with `drain: true` (the request of `tell` with `what: "pilot-request"`, `ticket: null`,
+`type: false`; a pass with no line waiting costs the host no read of the session). An absent session is never started for a
+notice (a Pilot that returns reads its inbox); only the opening of the Pilot (`forge pilot`, `forge init`) starts it.
+
+| Line | Who asks for it | What it carries |
+|---|---|---|
+| `[forge] review <ticket>: the ticket is back in human-review…` | the orchestrator, `tell` `returned` | a ticket id |
+| `[forge] review <ticket>: forge created the fixes…` | `tell` `fixes-created` | a ticket id, sub-task ids |
+| `[forge] review <ticket>: forge refused a review…` | `tell` `fixes-refused` | a ticket id |
+| `[forge] briefs <set>: <path> arrived from the Studio` (or changed, removed) | `brief-sync` of the Studio | a set name (`isSetName`), a brief path (`isBriefPath`), two numbers |
+| `[forge] ticket <id>: <n> new peer comments…` | `forge comments` (`forge team peer-comments`) | a ticket id, a number |
+| `[forge] briefs <set>: <n> tickets touched by a change (…/changes/<n>/)` | `forge briefs push` | a set name, two numbers |
+| `[forge] ticket <id>: the human opens it with you`, `[forge] brief <set>/<path>: the human wrote…` | `forge pilot`, `forge init` | a ticket id, or a brief name (`isSetName`, `isBriefPath`) |
+| `[forge] memory: killed pid <n> (<size>)…`, `…the kernel killed <n> processes…` | `forge notify` for the control | numbers and sizes only: the name of the killed process, which comes from the container, is **not** in the line for the Pilot (an executor still gets it, cleaned and cut) |
+| `[forge] <id>: the human paused this ticket…`, `…resumed this ticket…` | `forge team pause-ticket`, `ticket.pause`, `ticket.resume` | a ticket id |
+
+Each line is a fixed text written in the host, and the only values that enter it are checked by a fixed schema before it
+is written (`pilot-lines.ts`): a ticket id or a sub-task id, a whole number, a set name, a brief path. A value that is not
+one is refused and the line is not written. No text of an agent, of a brief or of a ticket is ever part of a line.
+
+The queue is **bounded and deduplicated**: at most 20 lines wait (the oldest gives way to the newest), each of at most 600
+characters on one line, and the same line never waits twice. A line is taken out of the queue only once it is typed (or its
+typing was not confirmed, and it is not typed again). What you type by hand in the terminal, and the line forge keeps during
+a restart of the Pilot, are never delayed by it.
+
+`pilot.open` (and `forge pilot`, `forge init`) no longer confirm that the Pilot can receive its opening line: the session is started
+if it is absent, then the line is queued, so the refusals `pilot-session-absent` and `pilot-session-blocked` are no longer raised for
+a Pilot that already runs.
+
+The receipts do not change: a line accepted by the queue is `told` (it will be typed once, as a line kept during a restart
+is), `not running` when the session is absent (nothing is kept), `not told` only when the queue refuses a line. The
+answer of `tell` for `returned`, `fixes-created` and `fixes-refused` carries `told: false` and `queued: true` when the line was accepted; an older
+orchestrator reads `told` alone and ignores `queued`.
+
 ### The preparation
 
 `preparation` in `forge ticket <id> --json`: `null` for a ticket prepared in

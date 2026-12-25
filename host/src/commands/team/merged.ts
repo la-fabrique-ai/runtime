@@ -4,7 +4,8 @@ import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { RELAUNCH_MAX } from "../../../../shared/src/ticket/relaunch.ts";
 import { humanClient, humanGesture, requireTicketId } from "../../workstation-api/control.ts";
 import { PILOT_DOWN, pausedLine, resumedLine } from "../../workstation-api/ticket-workflow.ts";
-import { sessionState, typeNotice } from "../../services/sessions/hc-session.ts";
+import { queuePilotLine } from "../../services/sessions/pilot-notice.ts";
+import { sessionState } from "../../services/sessions/hc-session.ts";
 import { CONTROL } from "../../services/project/project.ts";
 
 export async function mergedCommand(ctx: Context, a: string | undefined): Promise<number> {
@@ -30,8 +31,7 @@ export async function pauseTicketCommand(ctx: Context, a: string | undefined, pa
   if (reply.already === false) {
     try {
       if (!PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
-        await typeNotice(ctx, CONTROL, pause ? pausedLine(id) : resumedLine(id));
-        pilot = "told";
+        pilot = queuePilotLine(pause ? pausedLine(id) : resumedLine(id)) === "told" ? "told" : "not told";
       }
     } catch {
       pilot = "not told";

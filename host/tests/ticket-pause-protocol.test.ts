@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { actionsOf } from "../src/workstation-api/actions.ts";
 import { HANDLERS } from "../src/workstation-api/handlers.ts";
+import { queuedNotices } from "../src/services/sessions/pilot-queue.ts";
 import { pausedLine, resumedLine } from "../src/workstation-api/ticket-workflow.ts";
 import { VERBS } from "../../shared/src/workstation-api/verbs.ts";
 import { inControl, project, useHome } from "../../tests/lib/control-fixture.ts";
@@ -16,7 +17,9 @@ const reading = (status: string, parked: unknown = null) =>
   ({ ticket: { status }, parked, subtasks: [], requests: [], comments: [], problems: [], preparation: null }) as unknown as Parameters<typeof actionsOf>[0];
 const offered = (status: string, parked: unknown = null) => actionsOf(reading(status, parked)).map((a) => a.verb).filter((v) => v === "ticket.pause" || v === "ticket.resume");
 const cfg = { repositories: { web: {} } } as unknown as ProjectConfig;
-const sent = (ctx: { calls: string[][] }) => ctx.calls.filter((c) => c.join(" ").includes("-- hc send --json agent")).map((c) => c[c.length - 1]);
+// T-161.3 : la ligne n'est plus tapée par le geste, elle entre dans la file des lignes ; `typed` : ce qui est parti vers hc.
+const typed = (ctx: { calls: string[][] }) => ctx.calls.filter((c) => c.join(" ").includes("-- hc send --json agent")).map((c) => c[c.length - 1]);
+const sent = (_ctx: unknown) => queuedNotices();
 const STAMP = { by: "alice", at: "2026-12-23T10:00:00.000Z" };
 
 test("the two verbs take an id only, as writes, and the host has a handler for each", () => {
@@ -43,10 +46,11 @@ test("the verbs reach the human channel with its two ops, and the running Pilot 
   const resume = await HANDLERS["ticket.resume"]!(f.ctx, cfg, { id: "T-2" } as never, "Ada", Date.now() + 60_000) as Record<string, unknown>;
   assert.deepEqual(f.humanRequests.map((r) => r.op), ["pause-ticket", "resume-ticket"]);
   assert.deepEqual(sent(f.ctx), [pausedLine("T-2"), resumedLine("T-2")]);
+  assert.deepEqual(typed(f.ctx), [], "the gesture types nothing itself");
   assert.deepEqual([pause.pilot, resume.pilot], ["told", "told"]);
 });
 
-test("a replayed gesture tells nobody; a Pilot that cannot be told leaves the gesture done, with no warning", async () => {
+test("a replayed gesture tells nobody; a session that cannot receive a line leaves the gesture done, with no warning", async () => {
   const again = project(inControl({ human: { ok: true, already: true, parked: null, stopped: [], phase: null, wake: false } }));
   const r = await HANDLERS["ticket.pause"]!(again.ctx, cfg, { id: "T-2" } as never, null, Date.now() + 60_000) as Record<string, unknown>;
   assert.deepEqual(sent(again.ctx), []);
@@ -55,7 +59,8 @@ test("a replayed gesture tells nobody; a Pilot that cannot be told leaves the ge
   const down = project(inControl({ human: { ok: true, already: false, parked: STAMP, stopped: [], phase: null, wake: false }, hcSendFails: true }));
   const d = await HANDLERS["ticket.pause"]!(down.ctx, cfg, { id: "T-2" } as never, null, Date.now() + 60_000) as Record<string, unknown>;
   assert.equal(d.already, false);
-  assert.equal(d.pilot, "not told");
+  // La ligne attend dans la file : une session qui n'accepte rien n'y change rien, la ligne est tapée à son retour au repos.
+  assert.equal(d.pilot, "told");
   assert.equal(d.warnings, undefined);
 });
 

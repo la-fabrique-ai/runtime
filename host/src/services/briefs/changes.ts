@@ -14,7 +14,8 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { noticeReceipt } from "../sessions/pilot-notice.ts";
 import type { PilotDelivery } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
-import { tellPilot } from "../sessions/pilot.ts";
+import { lineCount, lineSet } from "../sessions/pilot-lines.ts";
+import { queueLiveLine } from "../sessions/pilot-notice.ts";
 import { readable } from "./write.ts";
 import { humanClient } from "../../workstation-api/control.ts";
 
@@ -87,9 +88,13 @@ export function recordChange(
   return { change: n, tickets: tickets.map((t) => ({ ticket: t.ticket, paths: t.paths.map((x) => x.path) })) };
 }
 
+// La ligne d'un changement de brief : le nom du jeu et deux nombres, jamais un chemin ni un texte du brief.
+export const briefsChangedNotice = (set: string, touched: number, n: number): string =>
+  `[forge] briefs ${lineSet(set)}: ${lineCount(touched)} tickets touched by a change (/workspace/briefs/.forge/changes/${lineCount(n)}/)`;
+
 // Un changement des briefs d'un ticket (briefs-changes.ts), dit à
 // l'orchestrateur ticket par ticket par le canal réservé, puis au Pilote par
-// une ligne : le jeu et un nombre, jamais un chemin ni un texte.
+// une ligne (dans la file des lignes) : le jeu et un nombre, jamais un chemin ni un texte.
 export async function tellChange(ctx: Context, store: string, n: number): Promise<{ tickets: { ticket: string; outcome: string }[]; pilot: string; pilotDelivery?: PilotDelivery }> {
   const file = join(store, ".forge", "changes", String(n), "change.json");
   let record: { set: string; tickets: { ticket: string; paths: { path: string }[] }[] };
@@ -114,6 +119,6 @@ export async function tellChange(ctx: Context, store: string, n: number): Promis
   if (untold.length > 0) ctx.err(`the orchestrator was not told of ${untold.join(", ")}: forge team briefs-changed ${n} sends it again`);
   const touched = tickets.filter((t) => t.outcome === "stopped" || t.outcome === "noted" || t.outcome === "held").length;
   if (touched === 0) return { tickets, pilot: "nothing" };
-  const delivery = await tellPilot(ctx, `[forge] briefs ${record.set}: ${touched} tickets touched by a change (/workspace/briefs/.forge/changes/${n}/)`);
+  const delivery = await queueLiveLine(ctx, briefsChangedNotice(record.set, touched, n));
   return { tickets, ...noticeReceipt(delivery) };
 }

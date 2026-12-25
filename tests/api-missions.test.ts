@@ -2412,7 +2412,7 @@ for (const what of ["fixes-created", "returned"] as const) {
     const added = d.journal.entries().slice(before);
     assert.equal(added.length, 1);
     assert.equal(added[0].outcome, "refused");
-    assert.match(added[0].error ?? "", /Pilot was not told/);
+    assert.match(added[0].error ?? "", /session is not running/);
     assert.equal(joined().some((c) => c.includes("send --json")), false);
   });
 }
