@@ -3729,6 +3729,8 @@ export default class Console extends View {
   launchError = "";
   /** « Demander la spec » (T-150): asked once more before it goes (the answers are then fixed); one at a time. */
   specAsking: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
+  /** The approval of a changed plan (T-164.2) waiting for « Oui » : the ticket, its host and the version it was asked at. */
+  planApproving: { key: string; host: string | undefined; version: number } | null = null;
   specError = "";
   /** The ticket of a new conversation waiting for the operator's confirmation in the "+" menu, and the host it was chosen on. */
   confirmFresh = "";
@@ -4755,6 +4757,7 @@ export default class Console extends View {
     this.launching = null;
     this.launchError = "";
     this.specAsking = null;
+    this.planApproving = null;
     this.specError = "";
     this.replacing = null;
     this.replaceError = "";
@@ -9223,6 +9226,41 @@ export default class Console extends View {
     });
   }
 
+  /**
+   * The changed plan of a launched ticket, before its approval (T-164.2): each item with its sub-task and its fate on its own
+   * line, what approving does, and the button (`ticket.approve` at the version shown, the existing gesture). The words come
+   * from the engine, which took them from forge's own table. When approving stops a mission or removes a sub-task, a first
+   * press asks « Oui / Non » with the summary: a no sends nothing. Nothing is drawn without `planChange`.
+   */
+  planChangeCard(detail: MissionDetail): NativeElement[] {
+    const change = detail.planChange;
+    if (change === undefined) return [];
+    const asking = this.planApproving !== null && this.planApproving.key === detail.issueKey && this.planApproving.host === detail.host && this.planApproving.version === change.version;
+    const free = this.prepSending === null;
+    const send = (cx: Context) => { this.planApproving = null; this.prepare(detail, "split", "approve", change.version, cx); };
+    const control = asking
+      ? h_flex().flex_none().items_center().gap(8)
+        .child(div().text_size(13).text_color("#C0C6CF").child(`Approuver le plan, version ${change.version} ? ${change.summary.join(" ; ")}`))
+        .child(this.prepButton("plan-change-yes", "Oui, approuver", true, free, send))
+        .child(this.prepButton("plan-change-no", "Non", false, true, (cx) => { this.planApproving = null; cx.notify(); }))
+      : this.prepButton("plan-change-approve", "✓  Approuver le plan changé", true, free, (cx) => {
+        if (!change.confirm) return send(cx);
+        this.planApproving = { key: detail.issueKey, host: detail.host, version: change.version };
+        this.requestError = "";
+        cx.notify();
+      });
+    return [v_flex().id("plan-change").flex_none().gap(6).px(22).py(14).rounded(12).border_1().border_color("#6B6CF5").bg("#1C2029")
+      .child(div().text_size(12).font_semibold().text_color("#B7B8FF").child(`PLAN CHANGÉ · VERSION ${change.version} · À APPROUVER`))
+      .children(change.items.map((item, index) => h_flex().id(`plan-change-item-${index + 1}`).gap(10).items_baseline()
+        .child(div().flex_none().text_size(13.5).font_semibold().text_color("#EAEDF1").child(item.fate))
+        .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color("#C0C6CF").child(item.title))))
+      .child(div().mt(6).text_size(12).font_semibold().text_color("#9AA2AD").child("CE QUE FAIT L’APPROBATION"))
+      .children(change.summary.map((line) => div().text_size(13.5).text_color("#C0C6CF").child(line)))
+      .child(h_flex().mt(8).items_center().gap(12)
+        .child(control)
+        .when(this.requestError !== "", (el) => el.child(div().text_size(13).text_color("#F1C25B").child(this.requestError))))];
+  }
+
   /** The confirmed request: spec.request, then the mission it gives back is shown when the ticket is still on screen. */
   requestSpec(key: string, host: string | undefined, cx: Context) {
     if (this.specAsking?.key !== key || this.specAsking.host !== host || this.specAsking.phase !== "confirm") return void cx.notify();
@@ -10996,6 +11034,7 @@ export default class Console extends View {
       : page === "test" ? testColumn() : page === "validate" ? validateColumn() : side();
 
     return v_flex().flex_1().min_h_0().gap(14).child(banner())
+      .children(this.planChangeCard(detail))
       .children(this.retryWayOut())
       // The answers the ledger keeps for this ticket, out of any prompt here: never out of reach.
       .children(this.answerHolds(requests, undefined))

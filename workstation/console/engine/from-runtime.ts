@@ -11,7 +11,9 @@ import { stageFieldsOk, type NotebookReply } from "../../src/services/host/readi
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isCommentId, OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
-import type { Development, IssueSummary, TicketOption, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
+import { itemFateLine, summaryLines } from "../../../shared/src/ticket/plan-summary.ts";
+import { planView } from "../../src/services/host/plan-view.ts";
+import type { Development, PlanChange, IssueSummary, TicketOption, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
 import { replacementsOf } from "../../../shared/src/ticket/replacement.ts";
 import type { PrLine } from "../../src/services/git/sync-notes.ts";
@@ -313,6 +315,32 @@ function threadOf(comments: TicketWhole["comments"]): NonNullable<MissionDetail[
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || 0).slice(-THREAD_MAX)
     .map((c) => ({ id: String(c.id), author: stripHidden(String(c.author).replace(/\s+/g, " ")).trim().slice(0, 80), at: String(c.at).slice(0, 40),
       text: printableText(String(c.text).replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, THREAD_TEXT) }));
+}
+
+const approvalOfSplit = (whole: TicketWhole) => (whole.actions ?? []).find((a) => a?.verb === "ticket.approve" && (a.params as { file?: unknown })?.file === "split");
+/** The host offers the approval of a version of the split now (before `hello` is asked for the capability). */
+export const offersSplitApproval = (whole: TicketWhole): boolean => approvalOfSplit(whole) !== undefined;
+
+/**
+ * The pending version of the plan of a launched ticket that changes (T-164.2): the one `ticket.approve` is offered at, read
+ * from the host's `actions`, with the sub-task and the fate of each item and the summary of what approving does. Only numbers,
+ * identifiers and the words of shared/ come from the calculation; the titles are the Pilot's and are cleaned here. Undefined
+ * when the host does not announce `ticket.plan-fates` (`capable`), or offers no approval of the split, or says no fate.
+ */
+export function planChangeOf(whole: TicketWhole, capable: boolean): PlanChange | undefined {
+  if (!capable) return undefined;
+  const offered = approvalOfSplit(whole);
+  const revision = (offered?.params as { revision?: unknown } | undefined)?.revision;
+  const last = whole.preparation?.split.revisions.at(-1);
+  const items = whole.preparation?.split.items;
+  if (offered === undefined || last === undefined || last.revision !== revision || last.approvedAt !== null || !items) return undefined;
+  const view = planView(whole, items, true);
+  if (!view.fates || view.summary === null) return undefined;
+  return {
+    version: last.revision,
+    items: items.map((it) => ({ title: stripHidden(it.title).replace(/\s+/g, " ").trim().slice(0, 300), fate: itemFateLine("console", it, view.changeOpen) ?? "" })),
+    summary: summaryLines("console", view.summary), confirm: view.summary.needsConfirmation,
+  };
 }
 
 export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Member[], host?: string): MissionDetail {

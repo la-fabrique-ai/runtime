@@ -4,6 +4,9 @@
 import { carriesFates, isStarted, summarizePlan, type PlanItem, type PlanSummary } from "../../../../shared/src/ticket/plan-summary.ts";
 import type { SplitItemLine, TicketWhole } from "./reading.ts";
 
+/** What the calculation reads of a ticket: the status, the open change and the sub-tasks (the console's reading has the same). */
+export type PlanViewWhole = Pick<TicketWhole, "changing"> & { ticket: Pick<TicketWhole["ticket"], "status"> } & { subtasks: readonly (Omit<TicketWhole["subtasks"][number], "runs"> & { runs?: { endedAt: string | null }[] })[] };
+
 export type PlanView = {
   /** Un changement est ouvert sur un ticket lancé : un item sans sous-tâche est alors « nouvelle ». */
   changeOpen: boolean;
@@ -14,7 +17,7 @@ export type PlanView = {
 };
 
 /** `pending`: la version est celle qu'on offre d'approuver. */
-export function planView(whole: TicketWhole, items: readonly SplitItemLine[] | null, pending: boolean): PlanView {
+export function planView(whole: PlanViewWhole, items: readonly SplitItemLine[] | null, pending: boolean): PlanView {
   const list: PlanItem[] = (items ?? []).map((i) => ({ ...(i.subtask !== undefined && { subtask: i.subtask }), ...(i.fate !== undefined && { fate: i.fate }) }));
   const changeOpen = isStarted(whole.ticket.status) && whole.changing != null;
   const fates = carriesFates(list);
