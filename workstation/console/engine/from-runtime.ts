@@ -13,7 +13,7 @@ import { isCommentId, OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
 import { itemFateLine, summaryLines } from "../../../shared/src/ticket/plan-summary.ts";
 import { planView } from "../../src/services/host/plan-view.ts";
-import type { Development, PlanChange, IssueSummary, TicketOption, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
+import type { Development, PlanChange, IssueSummary, TicketOption, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, RoundView, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
 import { replacementsOf } from "../../../shared/src/ticket/replacement.ts";
 import type { PrLine } from "../../src/services/git/sync-notes.ts";
@@ -195,6 +195,25 @@ function runOf(subtask: LiveSubtask, seen: Seen, team: Member[]): TicketRun | un
   return { id: subtask.id, branch: subtask.branch ?? "", steps: [work], executor, ...(url && number ? { pr: { number, url } } : {}) };
 }
 
+// The last round of a held ticket (T-173): the host's reading, copied; its texts are agents', cleaned here (the screen cleans nothing)
+// and bounded again, whatever the host did. "unread": a held ticket whose host sends no field. Nothing recomputed.
+const ROUND_TEXT = 1_000, ROUND_DEFECTS = 30, ROUND_FIXES = 10, ROUND_EARLIER = 20;
+const roundText = (t: unknown, max: number): string => printableText(String(t)).replace(INVISIBLE, "").replace(/\r\n?/g, "\n").trim().slice(0, max);
+const roundOf = (r: NonNullable<TicketWhole["lastRound"]>["last"]): RoundView => ({
+  event: r.event, commit: r.commit === null ? null : roundText(r.commit, 64), omitted: r.omitted + Math.max(0, r.defects.length - ROUND_DEFECTS),
+  defects: r.defects.slice(0, ROUND_DEFECTS).map((d) => ({
+    subtask: d.subtask === null ? null : roundText(d.subtask, 40), text: roundText(d.text, ROUND_TEXT),
+    ...(d.security ? { security: true as const } : {}),
+    ...(d.fixDelivered && d.fixDelivered.length > 0 ? { fixDelivered: d.fixDelivered.slice(0, ROUND_FIXES).map((id) => roundText(id, 40)) } : {}),
+  })),
+});
+export function lastRoundOf(whole: Pick<TicketWhole, "lastRound">, held: boolean): MissionDetail["lastRound"] {
+  if (!held) return undefined;
+  if (whole.lastRound === undefined) return "unread";
+  if (whole.lastRound === null) return undefined;
+  return { last: roundOf(whole.lastRound.last), earlier: whole.lastRound.earlier.slice(0, ROUND_EARLIER).map(roundOf) };
+}
+
 function qaRunsOf({ ticket, comments, qa }: TicketWhole): QaRun[] {
   const reportIds = new Map<number, string | null>();
   for (const pass of qa ?? []) {
@@ -357,6 +376,7 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   detail.ticketOffers = ticketOffersOf(whole.actions);
   detail.comments = threadOf(whole.comments);
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
+  if (detail.delivery === "held") detail.lastRound = lastRoundOf(whole, true);
   if (ticket.status === "pr-review") detail.delivery = "pr-review";
   if (detail.delivery !== undefined && whole.reviewReport != null) detail.reviewReport = whole.reviewReport.text;
   if (detail.delivery !== undefined && (whole.prProposals ?? []).length > 0) {

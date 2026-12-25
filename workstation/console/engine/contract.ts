@@ -334,6 +334,13 @@ export interface QaRun {
   note?: string;
 }
 
+/** A defect of a QA round (T-173): texts of agents, cleaned and bounded by the engine; `fixDelivered`: the fixes created for it that are done (the only fate the program knows). */
+export type RoundDefectView = { subtask: string | null; text: string; security?: true; fixDelivered?: string[] };
+/** One QA round as the host reads it: the verdict's event, the commit the QA tested (null: not noted), its defects. */
+export type RoundView = { event: number; commit: string | null; defects: RoundDefectView[]; omitted: number };
+/** What the last QA round reproaches a held ticket, its earlier rounds apart (T-173); read from the host, never recomputed by the screen. */
+export type LastRoundView = { last: RoundView; earlier: RoundView[] };
+
 /** One item of a changed plan: its title (cleaned) and the line that says its sub-task and its fate. */
 export type PlanChangeItem = { title: string; fate: string };
 export type PlanChange = {
@@ -363,6 +370,8 @@ export interface MissionDetail extends Mission {
   replacement?: StackReplacement;
   /** Oldest first, as recorded on the ticket. */
   qaRuns?: QaRun[];
+  /** A held ticket (T-173): what the last QA round reproaches it, the earlier rounds apart. `"unread"`: the host does not send the field (an older host). Absent when the ticket is not held, or the host says there is nothing to show. */
+  lastRound?: LastRoundView | "unread";
   /** How the stack was put back on its base (T-42), oldest first: by the host's program, or by an agent, and the ticket's own line saying why. Absent from an older host. */
   replacements?: import("../../../shared/src/ticket/replacement.ts").Replacement[];
   delivery?: "human-review" | "held" | "pr-review";
