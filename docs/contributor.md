@@ -219,7 +219,7 @@ T-156 adds one block after the checks: the summary of the ticket's walkthrough, 
 link stays clickable. This ticket adds nothing to the relay, which still publishes nothing. The day the publisher publishes, it
 runs the same checks and composes the block only with the same function of the program (`tourBlock`,
 `shared/src/safe-text/pr-tour-block.ts`), from the walkthrough kept on the ticket and the published commit, never from a
-string it received.
+string it received. A step title enters it as a literal text, in a code span (`shared/src/safe-text/inert-title.ts`).
 
 ## What comes next
 

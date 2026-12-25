@@ -3,8 +3,8 @@
 // proposal stays {title, body}, and the block is composed here, field by field, from structured data (the walkthrough kept in
 // the ticket, the address of the repository, the published commit), by this function and no other. No string that was
 // received enters it as is:
-//   - a step title first goes through the four checks as the body of a pull request (a link, a mention, a closing word,
-//     a remote image become inert), then is written after a fixed prefix;
+//   - a step title goes through the four checks as the body of a pull request (which refuse a secret), then is written whole
+//     as a literal text, in a code span, after a fixed prefix (inert-title.ts): no scheme, tag, reference or mention acts;
 //   - the sensitivity is a value of the closed list;
 //   - a link is made only of the address of the repository (`ownerRepo`, checked), a published commit (hex, checked) and a
 //     path that was checked against the repository when the walkthrough was kept, encoded segment by segment; the text of
@@ -14,7 +14,7 @@
 // `forge ship` shows the block before the question, with a placeholder where the commit goes (what signing makes known),
 // and the publisher composes it again and compares the two values (`tourBlock`): a different block is not published.
 // The contributor mode's relay publishes nothing today; the day it does, it composes the block with this function.
-import { checkPrText } from "./pr-check.ts";
+import { inertStepTitle } from "./inert-title.ts";
 import { codeWrap } from "./pr-links.ts";
 import { printable } from "./printable.ts";
 import { AUTHOR_LINE, GITHUB_BODY_MAX, prLength } from "./pr-text.ts";
@@ -62,20 +62,6 @@ export function pathAddress(ownerRepo: string, commit: string, path: string): st
   return `https://github.com/${ownerRepo}/blob/${commit}/${encodePath(path)}`;
 }
 
-// What GitHub renders as a link without a Markdown link: an address with a scheme, one that starts with www., an e-mail address.
-const BARE_ADDRESS = /(?:https?:\/\/|www\.)[^\s<>]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/gi;
-// Each bare address outside a `<code>` the checks wrote becomes code, which GitHub never links.
-const inertAddresses = (text: string): string =>
-  text.split(/(<code>.*?<\/code>)/g).map((part, i) => (i % 2 === 1 ? part : part.replace(BARE_ADDRESS, (a) => codeWrap(a)))).join("");
-
-// A step title as a pull request text, made inert; one line.
-function inertTitle(title: string): string {
-  const one = title.replace(/\s+/g, " ").trim();
-  const r = checkPrText({ title: "step", body: one });
-  const body = r.ok ? inertAddresses(r.text.body.replace(/\s+/g, " ").trim()) : "";
-  return body === "" ? "(no title)" : body;
-}
-
 type Link = { commit: string; linkable: (path: string) => boolean } | null;
 
 // Every line of the block, bottom to top: the fixed head, then one line per step and one per file.
@@ -83,7 +69,7 @@ function bodyLines(input: TourBlockInput, link: Link): string[] {
   const out: string[] = [];
   for (const step of input.steps) {
     const level = levelOf(step.sensitivity);
-    out.push(`- **${level}** — ${inertTitle(step.title)}`);
+    out.push(`- **${level}** — ${inertStepTitle(step.title)}`);
     const paths = [...new Set(step.files)];
     for (const p of paths.slice(0, TOUR_FILES_SHOWN)) {
       const address = link !== null && link.linkable(p) ? pathAddress(input.ownerRepo, link.commit, p) : null;
