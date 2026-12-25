@@ -911,8 +911,8 @@ are put there, and before any agent. Only you write it.
   sha256 of its sorted paths and contents.
 - **How it is sent.** The workstation sends the folder as an archive over SSH, read by the same strict reader as `forge briefs
   push` with the lower bounds above: `forge-host team prepare-push` (read it with `prepare-read`, remove it with
-  `prepare-remove`; the capability `project.prepare` announces them). The `forge project` gesture and the console's follow the next
-  sub-task of the same ticket (see [commands](commands.md)). Sending the folder is your agreement: it applies at once, and
+  `prepare-remove`; the capability `project.prepare` announces them). The gesture is [`forge project prepare`](commands.md) and the
+  [console](console.md) shows and removes the script. Sending the folder is your agreement: it applies at once, and
   the command says what became of each executor.
 - **What it plays on.** See [the preparation script of the executors](executors.md#the-preparation-script-t-169): the order, what
   the script can reach, a failure, and « redo » when it changes.

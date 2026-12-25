@@ -63,6 +63,10 @@ Start
   project contributor <repository> on|off [--app-id <number>]
                                     Contributor mode: set it for a repository of the project (on only when it is ready)
   project app-remove [--yes]        Contributor mode: erase the App's key from the host and put every repository back to delivery by you
+  project prepare send <folder>     Send the script that prepares each executor (prepare.sh and its files), played in root before any secret; says its effect first
+  project prepare show [<file>]     Read the script and the state of each executor, or one file of it
+  project prepare output <executor> The whole output of the script on one executor, shown as data
+  project prepare remove [--yes]    Remove the script (asks first); the executors that played it are redone
   connect studio [--host <name>]    Import a Studio epic's tasks as tickets: its URL and an API token, then
                                     pick the epic; run again to change the token, or to disconnect
   add codex [--host <name>]         Store this machine's Codex login (codex login) on the host, then converge

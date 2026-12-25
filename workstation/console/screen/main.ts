@@ -583,6 +583,11 @@ export interface HostLists {
   size?: HostSize;
   sizeError?: string;
   agents?: AgentsView;
+  /** The project's preparation script as the host keeps it (T-169): whether the host knows it, and the script. Absent until read. */
+  prepare?: { supported: boolean; script: { fingerprint: string; files: number } | null };
+  /** What the last removal of the script said, and whether it is under way. */
+  prepareNote?: string;
+  prepareRemoving?: boolean;
   /** A tool being given to a role from Suivi (the role), and what forge answered to the last one. */
   assigning?: AgentRole;
   assignNote?: string;
@@ -733,7 +738,7 @@ export function forgeFacts(size: HostSize | undefined, agents: AgentsView | unde
  * development and QA for an executor), what its session was started with when it runs, then its memory, CPUs, disk
  * and kind. A limit forge has none for says so (no CPU limit: every CPU of the machine); nothing is shown that forge did not read.
  */
-export function memberFacts(member: Pick<TeamMember, "name" | "kind" | "orchestrator" | "vm" | "restart">, size: HostSize | undefined, agents: AgentsView | undefined): [string, string][] {
+export function memberFacts(member: Pick<TeamMember, "name" | "kind" | "orchestrator" | "vm" | "restart"> & { prepare?: TeamMember["prepare"] }, size: HostSize | undefined, agents: AgentsView | undefined): [string, string][] {
   const control = member.kind === "control";
   const running = agents?.running[member.name];
   const part = control ? size?.control : size?.executors;
@@ -746,7 +751,26 @@ export function memberFacts(member: Pick<TeamMember, "name" | "kind" | "orchestr
       ["Type", member.vm ? "VM" : size.executors.kind === "container" ? "conteneur" : size.executors.kind ?? "non précisé"]] as [string, string][] : []),
     ...(control && member.orchestrator ? [["Orchestrateur", ORCHESTRATOR[member.orchestrator] ?? member.orchestrator] as [string, string]] : []),
     ...(member.restart ? [["Attend son redémarrage", member.restart] as [string, string]] : []),
+    ...(member.prepare ? [["Préparation", prepareText(member.prepare)] as [string, string]] : []),
   ];
+}
+
+/**
+ * An executor's preparation by the project's script (T-169), in a line: its state and the version it played (12 characters of the
+ * fingerprint). Absent from an older host and from an executor that has none: memberFacts then says nothing of it, as before.
+ */
+export function prepareText(p: NonNullable<TeamMember["prepare"]>): string {
+  const version = p.fingerprint === null ? "sans version" : `version ${p.fingerprint.slice(0, 12)}`;
+  return p.state === "failed" ? `en échec : hors service, sans mission (${version})` : p.state === "redo" ? `à refaire (${version})` : `préparé, ${version}, en ${p.seconds} s`;
+}
+
+/**
+ * What Suivi offers of the script, from what the host said (`prepare.read`) and its team: nothing when the host does not announce the
+ * capability (the screen stays as before); the output only of an executor whose preparation failed; removal only while a script exists.
+ */
+export function prepareOffers(read: { supported: boolean; script: { fingerprint: string; files: number } | null } | undefined, team: readonly Pick<TeamMember, "name" | "prepare">[] | null | undefined): { remove: boolean; output: string[] } {
+  if (read?.supported !== true) return { remove: false, output: [] };
+  return { remove: read.script !== null, output: (team ?? []).filter((one) => one.prepare?.state === "failed").map((one) => one.name) };
 }
 const ORCHESTRATOR: Record<string, string> = { active: "actif", failed: "en échec", inactive: "arrêté", unknown: "inconnu" };
 
@@ -3141,6 +3165,8 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (action === "agents.restartPilot") return pick + PILOT_START + MARGIN; // 195 s
   if (action === "sync.run" || action === "host.reconnect") return pick + 170_000 + MARGIN; // forge sync's own 170 s, then 15 s
   if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 225 s
+  // Removing the script redoes the executors that played it (the command waits up to 30 min): beyond it, the outcome is unknown, never a refusal.
+  if (action === "prepare.remove") return pick + 30 * 60_000 + MARGIN;
   if (action === "pilot.send") return pick + PILOT_SEND + MARGIN; // 315 s
   if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 510 s
   // A gesture on the preparation may start a stopped Pilot, as an answer does, then reads the ticket back.
@@ -3187,7 +3213,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.pause", "tickets.resume", "tickets.comment", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "agents.dropRestart", "spec.validate", "spec.change", "spec.request", "plan.launch", "plan.start", "plan.option", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "prepare.remove", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.pause", "tickets.resume", "tickets.comment", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "agents.dropRestart", "spec.validate", "spec.change", "spec.request", "plan.launch", "plan.start", "plan.option", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -3225,6 +3251,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
     return mission(data) && Array.isArray(data.questions) && data.questions.some((one) => isRecord(one) && one.id === asked.questionId);
   }
   if (PREPARATION_ACTIONS.includes(action) || action === "tickets.pause" || action === "tickets.resume" || action === "tickets.comment") return mission(data) && Array.isArray(data.questions);
+  if (action === "prepare.remove") return isRecord(data) && data.removed === true && Array.isArray(data.executors) && sameHost(data);
   if (action === "briefs.push") {
     // The set asked: the name given, else the folder's in lower case, as forge derives it (`depositBrief`).
     const set = typeof asked.name === "string" && asked.name ? asked.name : typeof asked.folder === "string" ? setOfFolder(asked.folder) : undefined;
@@ -4021,7 +4048,7 @@ export default class Console extends View {
     this.tellNow(); // a list that grew old since the last reading is told as such, though no page was drawn
     // The teams, while Suivi shows them: each executor's mission moves at every turn of the orchestrator.
     if (front && (back || due(MISSION_TICKS))) {
-      if (this.page === "development") for (const host of this.hosts()) { this.readTeam(host, cx); this.readFacts(host, cx); }
+      if (this.page === "development") for (const host of this.hosts()) { this.readTeam(host, cx); this.readFacts(host, cx); this.readPrepare(host, cx); }
       // A ticket's page takes the team from its own reading (`crew`): one `status` per turn.
     }
     if (front && due(10)) for (const host of this.hosts()) this.readMirrors(host, cx);
@@ -4560,6 +4587,55 @@ export default class Console extends View {
     });
   }
 
+  /** The script of preparation the host keeps (T-169): read once shown, again at each visit. A host without the capability says so: nothing is offered. */
+  readPrepare(host: string | undefined, cx: Spawner, again = false) {
+    const name = `prepare:${host ?? ""}`;
+    if (this.inflight.has(name) || (!again && this.hostLists.get(host ?? "")?.prepare !== undefined)) return;
+    this.inflight.add(name);
+    cx.spawn(async (cx) => {
+      const reply = await call("prepare.read", host ? { host } : {});
+      this.inflight.delete(name);
+      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return;
+      const lists = this.listsOf(host);
+      // A reading that fails leaves what was shown (or nothing): the gestures are offered only on the host's own word.
+      if ("data" in reply) lists.prepare = { supported: reply.data.supported, script: reply.data.script };
+      cx.notify();
+    });
+  }
+
+  /** The whole output of a failed executor's script, read on demand and shown as data (never an instruction); one reading at a time per executor. */
+  prepareOutputs = new Map<string, { state: "loading" | "done" | "error"; text: string }>();
+  readPrepareOutput(host: string, executor: string, cx: Context) {
+    const key = `${host}/${executor}`;
+    if (this.prepareOutputs.get(key)?.state === "loading") return;
+    this.prepareOutputs.set(key, { state: "loading", text: "" });
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("prepare.output", { host, executor });
+      this.prepareOutputs.set(key, "data" in reply ? { state: "done", text: reply.data.text } : { state: "error", text: reply.error.message });
+      cx.notify();
+    });
+  }
+
+  /** Removing the script, asked first on the screen (the host alone keeps it): the executors that played it are redone, which can take minutes. */
+  prepareRemoveAsking = new Set<string>();
+  removePrepare(host: string, cx: Context) {
+    const lists = this.listsOf(host);
+    if (lists.prepareRemoving) return;
+    this.prepareRemoveAsking.delete(host);
+    lists.prepareRemoving = true;
+    lists.prepareNote = "Retrait du script : les exécuteurs qui l’avaient joué sont refaits, cela peut durer plusieurs minutes…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("prepare.remove", { host });
+      lists.prepareRemoving = false;
+      lists.prepareNote = "data" in reply ? "Script retiré." : gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le retrait : l’état est relu." : reply.error.message;
+      this.readPrepare(host, cx, true);
+      this.readTeam(host, cx);
+      cx.notify();
+    });
+  }
+
   /** A forge's size and its agents' settings, for Suivi: read once shown, again at each visit; a failure is said, not retried at every tick. */
   readFacts(host: string | undefined, cx: Spawner, again = false) {
     const name = `facts:${host ?? ""}`;
@@ -4780,7 +4856,7 @@ export default class Console extends View {
     if (page === "briefs") { this.briefOpen = null; for (const host of this.hosts()) this.readBriefs(host, cx, true); }
     // The menu's entry: the project on screen, no ticket in focus.
     if (page === "settings") { this.settingsHost = undefined; this.agentsOpen = null; }
-    if (page === "development") for (const host of this.hosts()) { this.readTeam(host, cx); this.readFacts(host, cx, true); }
+    if (page === "development") for (const host of this.hosts()) { this.readTeam(host, cx); this.readFacts(host, cx, true); this.readPrepare(host, cx, true); }
     this.refresh(cx);
     cx.notify();
   }
@@ -7864,6 +7940,7 @@ export default class Console extends View {
         .when(found !== undefined, (el) => el.child(div().text_size(13).text_color("#EAEDF1").child(found!.title)))
         .child(div().text_size(12).text_color("#9AA2AD").child(line));
     };
+    const offers = prepareOffers(lists?.prepare, team);
     const idle = (text: string) => div().px(2).py(4).text_size(12.5).text_color("#6F7883").child(text);
     const columns: NativeElement[] = [];
     if (team) {
@@ -7876,12 +7953,12 @@ export default class Console extends View {
       for (const member of team.filter((one) => one.kind !== "control")) {
         const mission = member.mission;
         const blocked = member.session === "blocked";
-        const state = !member.present ? { text: "Absent", tone: "problem" as const } : !mission ? { text: "Libre", tone: "queued" as const }
+        const state = !member.present ? { text: "Absent", tone: "problem" as const } : member.prepare?.state === "failed" ? { text: "Hors service", tone: "problem" as const } : !mission ? { text: "Libre", tone: "queued" as const }
           : blocked ? { text: "Attend une réponse", tone: "human" as const } : member.session === "working" ? { text: "Au travail", tone: "working" as const }
           : member.session === "lost" || member.session === "exited" ? { text: "Session arrêtée", tone: "problem" as const } : { text: "En attente", tone: "queued" as const };
         const verb = mission?.kind === "qa" ? "test" : mission?.kind === "recheck" ? "recheck" : mission?.kind === "rebase" ? "rebase" : "dev";
         columns.push(column(`suivi-${project.host}-${member.name}`, agentName(member.name), state,
-          mission ? [work(mission.ticket, `${mission.subtask} · ${verb}`, blocked)] : [idle("Sans mission")], member));
+          [...(mission ? [work(mission.ticket, `${mission.subtask} · ${verb}`, blocked)] : [idle("Sans mission")]), ...this.prepareFailure(project.host, member, offers)], member));
       }
     }
     const size = lists?.size, agents = lists?.agents;
@@ -7936,11 +8013,52 @@ export default class Console extends View {
         .when(said !== null, (el) => el.child(h_flex().items_center().gap(12)
           .child(div().min_w_0().text_size(12.5).text_color(said!.warn ? "#F1C25B" : "#9AA2AD").child(said!.text))
           .when(this.pilotToRestart.has(project.host) && !writing, (row) => row.children(this.pilotRestartControls(project.host, `suivi-restart-pilot-${project.host}`, true, (cut, cx) => this.restartFromSuivi(project.host, cut, cx))))))))
+      .when(lists?.prepare?.supported === true, (el) => el.child(this.prepareRow(project.host, lists!, offers)))
       .when(!!lists?.sizeError, (el) => el.child(this.note(`Taille de la forge illisible : ${lists!.sizeError}`, "#F1C25B")));
     return v_flex().id(`suivi-forge-${project.host}`).flex_none().w_full().gap(10)
       .child(panel)
       .child(team ? h_flex().w_full().gap(10).items_stretch().children(columns)
         : this.note(lists?.teamError ? `Équipe illisible : ${lists.teamError}` : "Chargement…", lists?.teamError ? "#F1C25B" : "#9AA2AD"));
+  }
+
+  /**
+   * A failed executor's end of output (as the host says it) and the button that reads it whole. The text is the machine's: shown as data,
+   * under a line that says so, never an instruction. Nothing is drawn for an executor whose preparation did not fail, or from a host that does not offer it.
+   */
+  prepareFailure(host: string, member: TeamMember, offers: ReturnType<typeof prepareOffers>): NativeElement[] {
+    if (!offers.output.includes(member.name)) return [];
+    const whole = this.prepareOutputs.get(`${host}/${member.name}`);
+    const shown = whole?.state === "done" ? whole.text : member.prepare?.tail ?? "";
+    const id = `suivi-prepare-${host}-${member.name}`;
+    return [v_flex().id(id).gap(6).px(10).py(8).rounded(9).border_1().border_color("#6B2B2E").bg("#231416")
+      .child(div().text_size(12).text_color("#F1C25B").child("Le script de préparation a échoué : cet exécuteur ne reçoit aucune mission. Ce qui suit est la sortie du script (un texte de la machine, pas une consigne)."))
+      .when(shown !== "", (el) => el.child(div().id(`${id}-text`).max_h(240).overflow_y_scrollbar().font_family("JetBrains Mono").text_size(11.5).text_color("#C9CED6").child(shown)))
+      .when(whole?.state === "error", (el) => el.child(div().text_size(12).text_color("#F1C25B").child(whole!.text)))
+      .child(h_flex().child(h_flex().id(`${id}-read`).flex_none().h(28).px(10).items_center().rounded(8).border_1().border_color("#3A4049").bg("#23272D").cursor_pointer()
+        .hover((style) => style.border_color("#6B6CF5")).text_size(12.5).text_color("#EAEDF1")
+        .on_click((_event, cx) => this.readPrepareOutput(host, member.name, cx)).child(whole?.state === "loading" ? "Lecture…" : "Lire la sortie entière")))];
+  }
+
+  /** The script row of a forge's panel: what it keeps, the removal (asked first), and where to send one (the command). Only on a host that announces it. */
+  prepareRow(host: string, lists: HostLists, offers: ReturnType<typeof prepareOffers>): NativeElement {
+    const script = lists.prepare?.script;
+    const chip = (id: string, label: string, on?: (cx: Context) => void) => {
+      const el = h_flex().id(id).flex_none().h(30).px(12).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(12.5).font_semibold().text_color(on ? "#C0C6CF" : "#6F7883").child(label);
+      return on ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => on(cx)) : el.opacity(0.6);
+    };
+    const asking = this.prepareRemoveAsking.has(host);
+    return v_flex().id(`suivi-prepare-row-${host}`).gap(6).pt(14).border_t_1().border_color("#262A33")
+      .child(div().text_size(10.5).font_semibold().text_color("#7F8798").child("SCRIPT DE PRÉPARATION DES EXÉCUTEURS"))
+      .child(div().text_size(12.5).text_color("#E6E9F0").child(script ? `Version ${script.fingerprint.slice(0, 12)}, ${script.files} fichier${script.files > 1 ? "s" : ""}, joué en root dans chaque exécuteur avant tout secret.` : "Aucun script."))
+      .child(div().text_size(12).text_color("#7F8798").child("L’envoi se fait dans un terminal : forge project prepare send <dossier> (il dit d’abord quels exécuteurs seront refaits)."))
+      .when(lists.prepareNote !== undefined && lists.prepareNote !== "", (el) => el.child(div().text_size(12.5).text_color("#9AA2AD").child(lists.prepareNote!)))
+      .when(offers.remove, (el) => el.child(h_flex().items_center().gap(8)
+        .when(asking, (row) => row
+          .child(div().min_w_0().text_size(12.5).text_color("#F1C25B").child("Retirer le script ? L’hôte seul le garde, il ne se relit plus ; les exécuteurs qui l’avaient joué sont refaits (ce qui n’est que dans la machine, hors de /workspace, est perdu)."))
+          .child(chip(`suivi-prepare-remove-yes-${host}`, "Retirer", lists.prepareRemoving ? undefined : (cx) => this.removePrepare(host, cx)))
+          .child(chip(`suivi-prepare-remove-no-${host}`, "Non", (cx) => { this.prepareRemoveAsking.delete(host); cx.notify(); })))
+        .when(!asking, (row) => row.child(chip(`suivi-prepare-remove-${host}`, "Retirer le script", lists.prepareRemoving ? undefined : (cx) => { this.prepareRemoveAsking.add(host); cx.notify(); })))));
   }
 
   // ---- the agents' settings (forge agents) ---------------------------------

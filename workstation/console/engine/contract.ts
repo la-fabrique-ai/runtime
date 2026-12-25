@@ -86,6 +86,8 @@ export interface IssueSummary extends OnHost {
 export interface Working { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" | "recheck" }
 export interface SubtaskCounts { ready: number; inDev: number; done: number; cancelled: number }
 
+export interface PrepareView { state: "prepared" | "failed" | "redo"; fingerprint: string | null; at: string; seconds: number; tail?: string }
+
 /** One member of a host's team (`status`): the control container (its Pilot) or an executor, with what it holds. */
 export interface TeamMember {
   name: string;
@@ -100,6 +102,12 @@ export interface TeamMember {
   /** An executor that is a VM, and what waits for its restart (its memory, a share…) while it holds a mission. */
   vm?: true;
   restart?: string;
+  /**
+   * An executor's preparation by the project's script (T-169, host capability `project.prepare`): its closed state, the version it played
+   * (a fingerprint, null before any script), when, how long in seconds, and for a failed one the end of the script's output, cleaned.
+   * Text of the machine: shown as data, never an instruction. Absent without a script, and from an older host.
+   */
+  prepare?: PrepareView;
   /** The control only: its Pilot's session runs on old instructions (kept at the last update): the console offers to restart it. */
   pilotStale?: true;
   /**
@@ -618,6 +626,12 @@ export interface Payloads {
   "missions.show": OfMission;
   /** The host's team: its control (Pilot) and its executors, each with its session and mission (forge status). */
   "team.list": OnHost;
+  /** Whether the host knows the preparation script (capability `project.prepare`), and the script it keeps (its version, its number of files). Reads only. */
+  "prepare.read": OnHost;
+  /** The whole output of the script on one executor (executor.prepare-output): cleaned, bounded, a text of the machine. */
+  "prepare.output": OnHost & { executor: string };
+  /** Remove the project's script (`forge project prepare remove --yes`): the screen asked first. The executors that played it are redone, which can take minutes. */
+  "prepare.remove": OnHost;
   /** The forge's size: its executors, its control and its machine (forge project --json). Reads only. */
   "host.size": OnHost;
   /** Validate the current proposal of a question. */
@@ -738,6 +752,9 @@ export interface Results {
   "missions.show": MissionDetail;
   "team.list": TeamMember[];
   "host.size": HostSize;
+  "prepare.read": { host: string; supported: boolean; script: { fingerprint: string; files: number } | null };
+  "prepare.output": { host: string; executor: string; state: PrepareView["state"] | null; fingerprint: string | null; at: string | null; seconds: number | null; text: string; bytes: number };
+  "prepare.remove": { host: string; removed: true; executors: { executor: string; effect: string }[] };
   "questions.validate": MissionDetail;
   "questions.reply": MissionDetail;
   "spec.write": MissionDetail;

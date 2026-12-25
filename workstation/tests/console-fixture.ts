@@ -106,6 +106,8 @@ const home = ${JSON.stringify(home)};
 const args = process.argv.slice(2);
 fs.appendFileSync(home + "/forge-calls", JSON.stringify(args) + "\\n");
 if (args[0] === "sync") { console.log(JSON.stringify({ version: 1, repositories: [{ name: "web", refreshed: true, by: "agent", error: null }, { name: "api", refreshed: null, by: "deploy-key", error: null }] })); process.exit(0); }
+// A scripted answer of the command for project prepare (T-169): { stdout, code }.
+if (args[0] === "project" && fs.existsSync(home + "/forge-project.json")) { const a = JSON.parse(fs.readFileSync(home + "/forge-project.json", "utf8")); console.log(a.stdout); process.exit(a.code ?? 0); }
 if (fs.existsSync(home + "/push-error.json")) { console.error(JSON.parse(fs.readFileSync(home + "/push-error.json", "utf8")).message); process.exit(1); }
 if (fs.existsSync(home + "/missed-notice.json")) console.error("pilot_notice_unconfirmed: tell the Pilot about the change.");
 console.log("Briefs sent.");
