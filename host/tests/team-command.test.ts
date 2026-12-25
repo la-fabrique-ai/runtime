@@ -913,7 +913,7 @@ test("ticket.read holds the ticket, its briefs with whether they are present, su
   ]);
   assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["stage", "state", "stateReason", "stateSince", "ticket", "held", "heldReason", "heldCause", "offered", "awaiting", "accepted", "pendingFixes", "refusedFixes", "lastQa", "awaits", "waitingSince", "parked", "changing", "dependsOn", "retained", "startsFrom", "resumes", "resumedBy", "chain", "pass", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "dossier", "tour", "tourState", "record", "prProposals", "preparation", "actions"]);
+  assert.deepEqual(Object.keys(out), ["stage", "state", "stateReason", "stateSince", "ticket", "held", "heldReason", "heldCause", "offered", "awaiting", "accepted", "pendingFixes", "refusedFixes", "lastQa", "awaits", "waitingSince", "parked", "changing", "dependsOn", "retained", "startsFrom", "resumes", "resumedBy", "chain", "pass", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "lastRound", "reviewReport", "dossier", "tour", "tourState", "record", "prProposals", "preparation", "actions"]);
   // Le nom donné par l'écran qui l'a créé (décision 96) ; null pour un contrôle d'avant.
   assert.equal(out.ticket.createdBy, null);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);
@@ -1257,9 +1257,9 @@ test("ticket.read lists each QA pass, from the new verdict lines and from an old
   assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
   assert.deepEqual(out.qa, [
-    { verdict: "ko", event: 3, outcome: "fixes", at: "2026-12-02T10:01:00Z", subtask: null, ran: [], defects: [], fixes: [], reportId: null },
+    { verdict: "ko", event: 3, outcome: "fixes", at: "2026-12-02T10:01:00Z", subtask: null, ran: [], defects: [], fixes: [], reportId: null, commit: null },
     { verdict: "ko", event: 7, outcome: "fixes", at: "2026-12-02T10:02:00Z", subtask: "T-1.2", ran: ["npm test", "the page"],
-      defects: [{ subtask: "T-1.1", text: "empty\non two lines" }, { subtask: null, text: "slow" }], fixes: ["T-1.3"], reportId: null },
+      defects: [{ subtask: "T-1.1", text: "empty\non two lines" }, { subtask: null, text: "slow" }], fixes: ["T-1.3"], reportId: null, commit: null },
   ]);
   // Le dernier verdict n'a pas retenu le ticket.
   assert.equal(out.heldReason, null);
