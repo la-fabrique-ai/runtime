@@ -474,7 +474,8 @@ export function replacementQaInstruction(q: QaCandidate, extra: { handed: Handed
     "## What to do, and nothing more",
     "1. Read each changed commit, and each commit to re-read in its files in common, against what it was before (its old id is above; the mirror of the team has it after git fetch team): " +
       "the resolution keeps what the sub-task did and what the base brought. An added or removed commit is read as a whole.",
-    "2. Run the type check, and the tests of the changed files and of the files in common. Do not run the whole suite, do not redo the whole exercise of the ticket, do not read the whole stack.",
+    "2. Run the type check, and the tests of the changed files and of the files in common. Do not run the whole suite, do not redo the whole exercise of the ticket, do not read the whole stack. " +
+      "This rule wins over what the host section above says of a branch: on a replacement, neither the CI command nor a family of the suite is run, whatever the state of the branch.",
     "3. Try the ticket where what arrived touches what it changes, and only there.",
     "4. The reviews the repository requires (a security reviewer, for example) run again only if a critical file of the repository (its own lists name them; you decide, the program does not) is among the changed commits or the files in common, and on those commits; " +
       "otherwise the verdict of the earlier QA stands, and you say so. If you cannot tell, the verdict is `full QA`.",

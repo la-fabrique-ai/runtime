@@ -654,6 +654,8 @@ its [CI command](project.md#the-ci-command) (`forge project`) therefore has it r
 any QA, see [the CI check](executors.md#the-ci-check-t-127). Without the setting nothing changes: the QA starts as before,
 and the review report says the branches were not checked one by one.
 
+The QA mission carries, per branch, what the host established (green, red or not verified, on which commit): on a branch green on its current tip, the QA runs neither the command nor the whole suite and cites the host's result in its report; it runs what the command does not prove (the tests of the ticket's subject, the exercise of the application). A red branch is read and reported as a defect unless it also fails on the base; a branch not verified is run by the QA by family, one command per project, and a command cut by the time is never a result.
+
 When every sub-task is `done` and the host knows the check (capability `project.ci`), the orchestrator asks for it, one
 executor at a time:
 
