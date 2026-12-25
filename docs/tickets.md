@@ -359,19 +359,25 @@ the code.
 nothing of you and the base holds no ticket), it says hello, explains the flow
 in a few lines (a brief says what you want; it makes tickets from it with you;
 for each ticket a spec and a split, written together; the executors develop;
-a QA tests; you review, then ship from your machine), says what can be
-skipped, and asks what you want to do. `forge init` starts it on no ticket
+a QA tests; you review, then ship from your machine), says that it
+decides its own questions and notes them in the spec (you can ask to be consulted on
+all of them), and asks what you want to do. `forge init` starts it on no ticket
 (`forge pilot` without a ticket does the same when its session is not running);
 when you typed what you want to build, the Pilot reads that first brief and
 starts from it.
 
-**Leave it to the Pilot.** When a ticket opens, the Pilot asks whether you
-leave it to decide its own questions (it takes the answer it would
-recommend); once for a ticket, or for a group ("all the tickets of this
-brief"). Each decision it took in your place is in the spec's note, with its
-reason. A doubt neither the brief nor the code settles is still asked. The
-approval of a version, the launch, the answer to a request, your review and the
-shipping stay yours: the Pilot has no verb that does them. A request with no
+**The Pilot decides its own questions.** By default the Pilot does not ask
+whether it may: it takes the answer it would recommend and writes it in the
+spec, in a section "Décidé par le Pilote" (one line per decision: the question,
+the answer, the reason), after what is built and before the tests. It asks only
+what neither the brief nor the code settles: a functional choice only you know,
+or a decision that touches security, a contract, a critical file or an
+irreversible gesture; the spec says those were asked. The exception is yours:
+say "ask me all your questions on this ticket" (or on a group of tickets) and
+the Pilot runs the full interview for it; it never offers it. The approval of a
+version, the launch, the answer to a request, your review and the shipping stay
+yours: the Pilot has no verb that does them, and the automatic approval you
+ticked is neither touched nor extended. A request with no
 brief gets one, a few lines the Pilot writes from your words.
 
 Forge types its line (the one that tells the Pilot to read a ticket) only when the Pilot's session is at rest, for one ticket at a time, and repeats a request that stays without a deposit twice at most ([the rule](reading.md#when-a-line-is-typed-to-the-pilot-t-1612)); what you type by hand is never delayed.
