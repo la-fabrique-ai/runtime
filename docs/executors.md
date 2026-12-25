@@ -494,10 +494,11 @@ Known limits:
   your machine's localhost or your LAN through the VM's gateway or a private
   address (the egress chain rejects them; containers were already stopped by
   their own ACL). An agent that escaped its container into the VM as the forge
-  user could still remove the rule and reach them. The chain was verified on a
-  Lima VM only: on a host at a cloud provider, what the host needs on a private
-  address (the metadata service at boot, a private resolver or NTP) was **not
-  verified**; see the checks in the role's README.
+  user could still remove the rule and reach them. The chain was run on an
+  Incus VM administered from a private address; the Lima target was not run,
+  and on a host at a cloud provider or on a local network, what the host needs
+  on a private address (the metadata service at boot, a private resolver or
+  NTP) was **not verified**; see the checks in the role's README.
 - **DNS:** a container can still tunnel data through DNS queries to the
   bridge, in both modes.
 - **Strict mode** does not inspect TLS: an allowed domain that accepts uploads
