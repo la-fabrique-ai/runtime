@@ -18,7 +18,7 @@ Esc or Ctrl-C goes back one level; at the home, it quits:
 
 A ticket's menu reads the ticket, then offers what the host says the ticket
 accepts now (answer a request or a question, review the spec or the split
-and approve it or ask for a change, ask for the spec, comment on the ticket (tell the Pilot something and add a note, for a host that does not know the comment),
+and approve it or ask for a change, comment on the ticket (tell the Pilot something and add a note, for a host that does not know the comment),
 retry what is stuck, cancel the ticket, **Cancel sub-task** for a ticket in development…), then what runs on this machine
 (fetch, preview, ship for a ticket in `human-review`, and **Review the diff**
 when you set a review command, **Set up a review command** otherwise; the pull requests'
@@ -285,7 +285,7 @@ names the sub-tasks stacked on it; they go on without it. A delivered sub-task (
 `forge ship` also delivers what is missing of a half-delivered ticket (the bottom merged, a branch never pushed) that the replacement sent back to `dev` or `qa`, as long as what the review saw has not changed: the ticket's last verdict is an ok that sent it to the review, no sub-task is under way, the number of sub-tasks done is the one that verdict noted, and no agent has touched a branch since the verdict (a branch sent to an agent to be replaced, or a development or rebase mission started after it; a branch the host's program replayed without conflict changes its tip, not what the review saw). The host reads this in the ticket (`forge team ticket`, field `review`), and the reserved channel reads it again when `forge ship` reports the pull requests. Otherwise it refuses, saying what changed.
 
 Answering, cancelling, retrying and the gestures of a screen (preparing a
-ticket, a comment at any stage (or the older note and message to the Pilot), asking for the spec, a change or an
+ticket, a comment at any stage (or the older note and message to the Pilot), a change or an
 approval, a new ticket, writing to the Pilot or reading it) are entries of
 the loop: no command of their own. A script sends them with `forge call
 <verb>`, `--by <name>` naming who acted.
