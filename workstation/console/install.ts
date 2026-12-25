@@ -1,6 +1,6 @@
 // Copies the screens into the Herdr App home of the separate installation:
-// types stripped, one layout that shows the Console window and tells
-// it how to run the engine. The layout is then the one the app opens on.
+// types stripped, a layout for each of the console's two screens (the old one, `console`, and the new one, `console-next`)
+// that tells it how to run the engine. The layout the app opens on is the last one chosen of the two (see `chooseLayout`).
 // Run as a script (launch.sh runs it before each start), or called by forge init.
 import { copyFileSync, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -10,6 +10,12 @@ import { cloneRoot, codeStamp } from "./engine/code-stamp.ts";
 
 export const MARKER = ".mission-control";
 export const LAYOUT = "console";
+/** The new console (screen-next/): its module and its layout carry this name, which is neither of the old console's. */
+export const NEXT_LAYOUT = "console-next";
+export const NEXT_MOD = "console-next";
+export const LAYOUTS: readonly string[] = [LAYOUT, NEXT_LAYOUT];
+/** The setting that changes the layout a new installation opens on: a file of the home that holds one layout name. Absent or unknown: the old console. */
+export const DEFAULT_LAYOUT_FILE = "default-layout";
 // The console's theme, as CONSOLE_THEME in screen/main.ts (the screen does not load in Node).
 const CONSOLE_THEME = "graphite";
 
@@ -59,6 +65,13 @@ export function installScreens(home: string, options: { reload?: boolean; source
   // The code these screens were made from: the screen compares it with the clone's, which the engine reads (code-stamp.ts).
   writeFileSync(join(mod, "code.json"), JSON.stringify({ stamp: codeStamp(cloneRoot(join(import.meta.dirname, "engine"))) }) + "\n");
   cpSync(join(source, "icons"), join(mod, "icons"), { recursive: true }); // the side menu's pictos
+  // The new console: a module of its own (its code, its stamp, its icons), beside the old one and sharing nothing with it but the engine.
+  const next = join(import.meta.dirname, "screen-next");
+  const nextMod = join(home, "mods", NEXT_MOD);
+  mkdirSync(nextMod, { recursive: true });
+  installScreenFolder(next, nextMod);
+  writeFileSync(join(nextMod, "code.json"), JSON.stringify({ stamp: codeStamp(cloneRoot(join(import.meta.dirname, "engine"))) }) + "\n");
+  cpSync(join(next, "icons"), join(nextMod, "icons"), { recursive: true });
   // The bar of the window in which the console shows a terminal (Pilot's, the one that delivers).
   const bar = join(home, "mods", "console-bar");
   mkdirSync(bar, { recursive: true });
@@ -80,26 +93,55 @@ export function installScreens(home: string, options: { reload?: boolean; source
     ],
   };
   writeFileSync(join(home, "layouts", `${LAYOUT}.json`), JSON.stringify(layout, null, 2) + "\n");
+  // The new console is one block: the width of the window decides what the page draws (no fixed-width part).
+  const nextLayout = {
+    id: "root", type: "row", theme: CONSOLE_THEME, background: "#0F1115", resizable: false, children: [
+      { id: "console-next-page", type: "block", content: { mod: NEXT_MOD, props: { engine } } },
+    ],
+  };
+  writeFileSync(join(home, "layouts", `${NEXT_LAYOUT}.json`), JSON.stringify(nextLayout, null, 2) + "\n");
   selectConsoleLayout(home);
+}
+
+// The layout the console opens on: the last one chosen of its two (the `layout` Herdr keeps in shared.json, whichever way it was
+// chosen: the switch of either console, or by hand); a new installation, or a value that is neither, gets the default: the old console,
+// unless the home's `default-layout` file names the other.
+export function chooseLayout(home: string, shared: Record<string, unknown>): string {
+  if (typeof shared.layout === "string" && LAYOUTS.includes(shared.layout)) return shared.layout;
+  try {
+    const named = readFileSync(join(home, DEFAULT_LAYOUT_FILE), "utf8").trim();
+    if (LAYOUTS.includes(named)) return named;
+  } catch { /* no setting: the old console */ }
+  return LAYOUT;
+}
+
+function readShared(home: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(home, "shared.json"), "utf8"));
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? {} : null;
+  }
+}
+
+/** The layout the console opens on for this home (nothing is written); null when shared.json does not parse. */
+export function layoutToOpen(home: string): string | null {
+  const shared = readShared(home);
+  return shared === null ? null : chooseLayout(home, shared);
 }
 
 // The layout shown is shared("layout"), which Herdr keeps in shared.json and
 // reads at its start: written while the app is closed, the app opens on the
-// console, and `console.start` asks the console to open on Pilot's page (the
-// page clears it once done). The other keys (the mods' state) are kept; a
+// chosen layout, and for the old console `console.start` asks it to open on Pilot's page (the
+// page clears it once done). The new console is not asked for it: a start left set would make the old console jump to Pilot
+// when it is opened after the new one, so it is cleared. The other keys (the mods' state) are kept; a
 // shared.json that does not parse is left as it is, for Herdr to set aside (it
 // keeps it as shared.json.corrupt-<time>), and the console is then chosen by hand.
 export function selectConsoleLayout(home: string): boolean {
-  const file = join(home, "shared.json");
-  let shared: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
-    shared = parsed as Record<string, unknown>;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return false;
-  }
-  writeFileSync(file, JSON.stringify({ ...shared, layout: LAYOUT, "console.start": "pilot" }));
+  const shared = readShared(home);
+  if (shared === null) return false;
+  const layout = chooseLayout(home, shared);
+  writeFileSync(join(home, "shared.json"), JSON.stringify({ ...shared, layout, ...(layout === LAYOUT ? { "console.start": "pilot" } : shared["console.start"] === "pilot" ? { "console.start": "" } : {}) }));
   return true;
 }
 
@@ -108,6 +150,13 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   if (!isConsoleHome(home)) {
     console.error(`HERDR_APP_HOME must name the separate installation (the home that holds a ${MARKER} file). Source its env.sh first.`);
     process.exit(1);
+  }
+  // `--layout`: the name of the layout the console opens on, for launch.sh (nothing is installed).
+  if (process.argv.includes("--layout")) {
+    const name = layoutToOpen(home);
+    if (name === null) process.exit(1);
+    console.log(name);
+    process.exit(0);
   }
   const given = process.argv.slice(2).find((a) => !a.startsWith("--"));
   installScreens(home, { reload: process.argv.includes("--reload"), source: given === undefined ? undefined : resolve(given) });

@@ -44,12 +44,12 @@ test("without herdr-app: says it did not run, never says ok, exits 0", () => {
   } finally { rmSync(r.dir, { recursive: true, force: true }); }
 });
 
-test("with herdr-app: checks the screen and the bar of the clone in a throwaway home, never the person's", () => {
+test("with herdr-app: checks the screen, the bar and the new console of the clone in a throwaway home, never the person's", () => {
   const r = run({ fake: true });
   try {
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.calls.length, 2);
-    assert.deepEqual(r.calls.map((c) => c.split("|")[1]!.replace(/\/$/, "").split("/").pop()).sort(), ["console", "console-bar"]);
+    assert.equal(r.calls.length, 3);
+    assert.deepEqual(r.calls.map((c) => c.split("|")[1]!.replace(/\/$/, "").split("/").pop()).sort(), ["console", "console-bar", "console-next"]);
     for (const c of r.calls) assert.ok(!c.startsWith(join(r.dir, "someones-own-home")), c);
   } finally { rmSync(r.dir, { recursive: true, force: true }); }
 });
