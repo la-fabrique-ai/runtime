@@ -127,7 +127,6 @@ export function ciReviewOf(comments: Comment[]): { attention: string[]; verified
   const verified: string[] = [];
   // Une branche n'est vérifiée que sur une base verte (et la base verte ne laisse aucune note) : une note de branche
   // plus récente que la dernière note de base rouge ou non vérifiée prouve que cette base-là n'est plus celle du ticket.
-  const isBase = isBaseEntry;
   const base = currentBase(entries);
   const notChecked: { branch: string; reason: NotVerifiedReason }[] = [];
   if (base?.kind === "base-red") {
@@ -141,7 +140,7 @@ export function ciReviewOf(comments: Comment[]): { attention: string[]; verified
     // T-174 : dite aussi en tête, au moment de décider ; une ligne par revue.
     attention.push(notVerifiedLine("no-setting", []));
   }
-  const branches = [...new Set(entries.flatMap((e) => (e.branch !== null && !isBase(e) ? [e.branch] : [])))];
+  const branches = [...new Set(entries.flatMap((e) => (e.branch !== null && !isBaseEntry(e) ? [e.branch] : [])))];
   for (const b of branches) {
     const last = entries.filter((e) => e.branch === b).at(-1)!;
     const asked = lastEntry(entries, b)!;
