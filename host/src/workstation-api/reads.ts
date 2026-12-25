@@ -14,6 +14,7 @@ import { readProject } from "../services/project/write.ts";
 import { configPath } from "../services/config/paths.ts";
 import { sessionState } from "../services/sessions/hc-session.ts";
 import { pilotInstructionsStale } from "../services/sessions/pilot.ts";
+import { pilotRestartReading } from "../services/sessions/pilot-stale.ts";
 import { listInstances, type Instance } from "../services/incus/incus.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
@@ -186,7 +187,8 @@ export function pauseText(p: PauseState): string {
 // `status` : celui de `forge team status --json --quick`.
 export async function readStatus(ctx: Context, p: ProjectConfig): Promise<Result<"status">> {
   const { members } = await memberStatuses(ctx, p, null);
-  return { members, problems: null, tickets: null, ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}) };
+  const pilotRestart = pilotRestartReading();
+  return { members, problems: null, tickets: null, ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}) };
 }
 
 // `tickets.list` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.

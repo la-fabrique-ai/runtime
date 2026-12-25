@@ -49,7 +49,7 @@ import { REPO_NAME, type ProjectConfig } from "../../../shared/src/config/projec
 import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
 import { spendBriefOptions } from "../services/briefs/options.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
-import { ensurePilot, PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
+import { ensurePilot, PilotRefusal, restartPilotIfDue, tellPilot } from "../services/sessions/pilot.ts";
 import { pilotRequest } from "../services/sessions/pilot-request.ts";
 import { refreshPilotClones } from "../workstation-api/pilot.ts";
 import { lineSubtask, lineTicket } from "../services/sessions/pilot-lines.ts";
@@ -1248,6 +1248,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
             await refreshPilotClones(d.ctx, Object.keys(p.repositories));
             await ensurePilot(d.ctx);
           }),
+          restart: () => restartPilotIfDue(d.ctx, () => d.now().getTime()),
           tell: async (line) => {
             try {
               return await tell(d.ctx, line, undefined, hostUptimeMs() + (d.tellPilotMs ?? TELL_PILOT_MS));

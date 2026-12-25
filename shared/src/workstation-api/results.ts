@@ -33,6 +33,12 @@ export const statusResult = z.looseObject({
   tickets: z.array(loose).nullable(),
   // Le Pilote tourne avec d'anciennes instructions (le marqueur de converge) : absent sinon, et d'un hôte plus ancien.
   pilotStale: z.literal(true).optional(),
+  // T-167 : l'état de la relance du Pilote, optionnel (capacité `pilot.restart-note`) ; `pilotStale: true` reste lu tel quel d'un poste ancien.
+  // `pending` : la note (une raison d'un mot fixe, sa date, null d'un hôte d'avant ; `since` passé le délai) ; `last` : le dernier démarrage frais.
+  pilotRestart: z.looseObject({
+    pending: z.looseObject({ reason: str, at: str.nullable(), since: str.optional() }).optional(),
+    last: str.optional(),
+  }).optional(),
 });
 
 export const ticketsListResult = z.looseObject({
@@ -178,6 +184,8 @@ export const executorAbandonResult = z.looseObject({ executor: str, repository: 
 
 // `working` : le Pilote travaillait, `fresh` n'a rien coupé (T-31) ; l'appelant demande, puis redit avec `cut`.
 export const pilotStartResult = z.looseObject({ running: z.boolean(), working: z.boolean().optional(), warnings });
+// « Ne pas relancer » (T-167) : `dropped` dit si une note y était.
+export const pilotRestartDropResult = z.looseObject({ dropped: z.boolean() });
 export const pilotSendResult = z.looseObject({ warnings });
 export const pilotOpenResult = z.looseObject({ working: z.boolean().optional(), warnings });
 
@@ -254,7 +262,7 @@ export type StatusTicketLine = {
 };
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
 // `contributor` : les dépôts en mode contributeur (leurs noms) ; absent sans aucun, et d'un hôte plus ancien.
-export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean; contributor?: string[] };
+export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean; pilotRestart?: { pending?: { reason: string; at: string | null; since?: string }; last?: string }; contributor?: string[] };
 
 // Ce que rendent launch.read et launch.write : la liste de lancement d'un dépôt, null quand il n'en a pas.
 export const launchResult = z.looseObject({ repository: repositoryName, launch: launchSchema.nullable() });

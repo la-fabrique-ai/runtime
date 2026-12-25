@@ -6,6 +6,7 @@ import { CONTROL, missionLabel, printTable } from "../../services/project/projec
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import type { PauseLine, ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
 import { pilotInstructionsStale } from "../../services/sessions/pilot.ts";
+import { pilotRestartReading } from "../../services/sessions/pilot-stale.ts";
 import { baseState, memberStatuses, pauseLines, pauseProblems } from "../../workstation-api/reads.ts";
 import { currentDiskProblems } from "../../services/project/disk-state.ts";
 import { currentMemoryProblems } from "../../services/project/memory-state.ts";
@@ -68,6 +69,7 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
   const { members, rows, controlUp } = await memberStatuses(ctx, p, (line) => ctx.err(line), missionLabel);
   const problems = quick ? null : await orchestratorProblems(ctx, controlUp);
   const pilotStale = pilotInstructionsStale();
+  const pilotRestart = pilotRestartReading();
   const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp, pauseLines(members));
   // Un état déjà en dépassement (T-18.2) est un problème de l'hôte, que le contrôle ne voit pas.
   const memory = quick ? [] : [...await currentMemoryProblems(ctx), ...await currentDiskProblems(ctx), ...pauseProblems(members)];
@@ -75,11 +77,16 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
   const all = problems === null ? (memory.length > 0 ? [...memory, ORCHESTRATOR_UNAVAILABLE] : null) : [...memory, ...problems];
   const contributor = Object.entries(p.repositories).filter(([, r]) => r.contributor).map(([name]) => name);
   if (json) {
-    ctx.out(JSON.stringify({ members, problems: all, tickets, ...(pilotStale ? { pilotStale: true } : {}), ...(contributor.length > 0 ? { contributor } : {}) } satisfies ProjectStatus));
+    ctx.out(JSON.stringify({ members, problems: all, tickets, ...(pilotStale ? { pilotStale: true } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}), ...(contributor.length > 0 ? { contributor } : {}) } satisfies ProjectStatus));
     return 0;
   }
   printTable(ctx, rows, ["NAME", "KIND", "STATUS", "SESSION", "MISSION"]);
-  if (pilotStale) ctx.out("The Pilot's session keeps old instructions: forge pilot --fresh (or the console's \"Relancer le Pilote\") gives it a new one.");
+  if (pilotStale) {
+    const p = pilotRestart?.pending;
+    const when = p?.since !== undefined ? `to restart since ${p.since}` : p?.at ? `to restart (noted ${p.at})` : "to restart (date unknown)";
+    ctx.out(`The Pilot's session keeps old instructions: ${when}. The host restarts it once it is at rest and nothing waits for it; forge pilot --fresh does it now.`);
+  }
+  if (pilotRestart?.last !== undefined) ctx.out(`The Pilot's last fresh start: ${pilotRestart.last}.`);
   if (contributor.length > 0) ctx.out(printableText(`contributor mode: ${contributor.join(", ")} (the team publishes its own pull requests)`));
   if (quick) return 0;
   if (tickets === null) {
