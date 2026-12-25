@@ -497,7 +497,7 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   // Un exécuteur dont la préparation a échoué (T-169) est hors service : il ne reçoit ni jeton, ni consignes, ni clone, et la
   // convergence continue avec les autres. Il se refait quand le script change (forge project), ou forge team remove.
   const closed = prepareMark((await listInstancesOrFail(ctx)).find((i) => i.name === m.name)?.config);
-  if (closed !== null && closed !== "unreadable" && closed.state === "failed") {
+  if (closed === "unreadable" || (closed !== null && closed.state === "failed")) {
     ctx.out(`NOTE: ${m.name} is out of service: the project's preparation script failed on it, so it holds no token, no instructions and no clone. Fix the script (forge project), or forge team remove ${m.name}, then converge again.`);
     return { instructionsChanged: false };
   }
@@ -774,7 +774,7 @@ export async function applyExecutorChange(ctx: Context, cfg: ForgeConfig, m: Pro
   if (found === undefined) throw new ForgeError(`${m.name} is gone: run forge team converge again`);
   // Hors service (T-169) : ni paquets ni consignes ne s'y posent ; le script changé, ou forge team remove, le refait.
   const closed = prepareMark(found.config);
-  if (closed !== null && closed !== "unreadable" && closed.state === "failed") {
+  if (closed === "unreadable" || (closed !== null && closed.state === "failed")) {
     ctx.out(`NOTE: ${m.name} is out of service (the project's preparation script failed on it): nothing is applied to it.`);
     return true;
   }

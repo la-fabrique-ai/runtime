@@ -25,7 +25,8 @@ export async function removeCommand(ctx: Context, p: ProjectConfig, name: string
   // Une exception : un exécuteur hors service (le script de préparation du projet a échoué sur lui) se retire même dans la config ;
   // le converge suivant le recrée et rejoue le script. C'est la seule voie pour refaire un échec dont le script n'a pas changé.
   const mark = instance === undefined ? null : prepareMark(instance.config);
-  const outOfService = mark !== null && mark !== "unreadable" && mark.state === "failed";
+  // Une marque illisible vaut hors service : prepareRefusal conseille remove, puis converge.
+  const outOfService = mark === "unreadable" || (mark !== null && mark.state === "failed");
   if (inConfig && !outOfService && (instance === undefined || instance.type === kind)) {
     throw new ForgeError(`${shown} is in the config: lower executors.count first (forge project, « change the size »), then forge team up.`);
   }
