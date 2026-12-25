@@ -14,6 +14,8 @@ import { cmdPreview } from "../git/preview.ts";
 import { cmdReview } from "../git/review.ts";
 import { cmdReviewSetup } from "../git/review-setup.ts";
 import { cmdShip } from "../git/ship.ts";
+import { confirmText, itemFateLine, summaryLines } from "../../../../shared/src/ticket/plan-summary.ts";
+import { planView } from "../../services/host/plan-view.ts";
 import { printTicket } from "../ticket/show.ts";
 import { runAction } from "./run-action.ts";
 
@@ -91,16 +93,28 @@ async function reviewEntry(ctx: Context, host: LaptopHost, id: string, file: Rev
   ctx.out(`The ${file}, version ${v.revision}${v.approvedAt === null ? "" : " (approved)"}:`);
   if (v.note.trim() !== "") ctx.out(`  (the Pilot's note: ${p(v.note)})`);
   if (v.text !== null) for (const l of p(v.text).replace(/\n$/, "").split("\n")) ctx.out(`  ${l}`);
+  // T-164: after the launch, each item says its sub-task and its fate on a line of its own, apart from its text, and the
+  // summary of what approving does comes before the menu. A host without the fates shows the version as before.
+  const approving = offered.some((a) => a.verb === "ticket.approve");
+  const view = file === "split" ? planView(whole, v.items, approving && v.approvedAt === null) : { changeOpen: false, fates: false, summary: null };
   for (const [i, it] of (v.items ?? []).entries()) {
     ctx.out("");
     ctx.out(`  ${i + 1}. ${p(it.title)}  (repository ${p(it.repository)})`);
+    const fate = view.fates ? itemFateLine("loop", it, view.changeOpen) : null;
+    if (fate !== null) ctx.out(`     ${fate}`);
     if (it.covers.length > 0) ctx.out(`     covers: ${it.covers.map(p).join("; ")}`);
     for (const l of p(it.text).replace(/\n$/, "").split("\n")) ctx.out(`     ${l}`);
   }
   ctx.out("");
+  if (view.summary !== null) {
+    ctx.out("Approving this version:");
+    for (const l of summaryLines("loop", view.summary)) ctx.out(`  ${l}`);
+    ctx.out("");
+  }
+  const confirm = view.summary?.needsConfirmation === true ? confirmText("loop", view.summary, v.revision) : undefined;
   const shown = offered.map((a) => ({ ...a, params: { ...a.params, revision: v.revision } }));
   const choices = [
-    ...shown.filter((a) => a.verb === "ticket.approve").map((a) => ({ label: "Approve", run: () => runAction(ctx, host, id, a, whole) })),
+    ...shown.filter((a) => a.verb === "ticket.approve").map((a) => ({ label: "Approve", run: () => runAction(ctx, host, id, a, whole, confirm === undefined ? {} : { confirm }) })),
     ...shown.filter((a) => a.verb === "ticket.request-change").map((a) => ({ label: "Ask for a change", run: () => runAction(ctx, host, id, a, whole) })),
     { label: "Back", run: undefined },
   ];
@@ -139,7 +153,12 @@ async function readEntry(ctx: Context, host: LaptopHost, whole: TicketWhole): Pr
     ctx.out("");
     ctx.out(`The ${file}, version ${v.revision}${v.approvedAt === null ? "" : " (approved)"}:`);
     if (v.text !== null) for (const l of p(v.text).replace(/\n$/, "").split("\n")) ctx.out(`  ${l}`);
-    for (const [i, it] of (v.items ?? []).entries()) ctx.out(`  ${i + 1}. ${p(it.title)} (${p(it.repository)})`);
+    const view = file === "split" ? planView(whole, v.items, false) : null;
+    for (const [i, it] of (v.items ?? []).entries()) {
+      ctx.out(`  ${i + 1}. ${p(it.title)} (${p(it.repository)})`);
+      const fate = view?.fates ? itemFateLine("loop", it, view.changeOpen) : null;
+      if (fate !== null) ctx.out(`     ${fate}`);
+    }
   }
   for (const q of prep?.questions.filter((x) => x.answer === null) ?? []) {
     ctx.out("");

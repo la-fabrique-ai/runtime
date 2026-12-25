@@ -59,3 +59,8 @@ test("nothing is waited for when the ticket already waits for the human, and a k
   await waitForChange(key, HOST, "T-1", "ticket.spec-request", {});
   assert.equal(count(key), 1);
 });
+
+test("approving the spec of a ticket that has started does not wait for the Pilot; before the launch it does", () => {
+  assert.equal(handsOver("ticket.approve", { file: "spec", revision: 2 }, true), false);
+  assert.equal(handsOver("ticket.approve", { file: "spec", revision: 2 }, false), true);
+});
