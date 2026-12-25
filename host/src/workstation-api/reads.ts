@@ -21,6 +21,7 @@ import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts
 import { prepareMark, readPrepareOutput } from "../services/project/prepare-state.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
+import { originsOf, repairOf } from "../../../shared/src/ticket/fix-origin.ts";
 import { fixesWait, pendingReviews, refusedReviews } from "../../../shared/src/ticket/deposit.ts";
 import { optionsList } from "../../../shared/src/ticket/approval.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
@@ -319,6 +320,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const questions = reply.questions ?? [];
   const revisions = reply.revisions ?? [];
   const comments = ticketComments(id, t);
+  const origins = originsOf(comments);
   const store = briefsDir(p);
   const tk = reply.ticket;
   // Où en est sa pile face à sa base (#240, lot 2), comme dans la liste : le bas
@@ -402,6 +404,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
       kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, title: s.title ?? null, text: s.text,
       // T-154 : la sous-tâche de résolution d'un replacement dit laquelle elle a replacée ; absent des autres (et d'un hôte d'avant).
       ...(resolutionOf(s) === null ? {} : { resolves: resolutionOf(s)!.replaced }),
+      // T-176 : un correctif posé pour une sous-tâche fusionnée dit laquelle, et sur quelle branche il est posé ; calculé par le programme.
+      ...(repairOf(s, origins) === undefined ? {} : { repairsMerged: repairOf(s, origins) }),
       // Ses passages, du plus ancien au plus récent : qui y a travaillé, quand, et comment ça a fini.
       runs: runs.filter((r) => r.subtask === s.id).map((r) => ({ id: r.id, executor: r.executor, kind: r.kind, startedAt: r.startedAt, endedAt: r.endedAt, outcome: r.outcome })) })),
     requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, type: r.type ?? null, recommended: r.recommended, answer: r.answer })),

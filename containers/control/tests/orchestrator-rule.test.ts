@@ -283,7 +283,9 @@ test("a fix of a cancelled sub-task is not handed out and is no problem: it goes
 });
 
 // Conflits et rafraîchissement, tâche 3 (décision 50) : une sous-tâche fusionnée sort de la pile.
-test("with T-1.1 merged, the stack of T-1 starts at T-1.2 on origin/main; a fix of the merged sub-task is a problem", () => {
+// T-176 : la règle seule refuse toujours un correctif posé sur une cible fusionnée (on n'écrit pas sur une branche fusionnée) ; le tour
+// ne la lui présente plus, il le replace avant (orchestrator-merged-fix.test.ts : le correctif `ready` repart seul).
+test("with T-1.1 merged, the stack of T-1 starts at T-1.2 on origin/main; the rule alone still refuses a fix written on the merged sub-task", () => {
   const t = ticket("T-1");
   const subs = [sub("T-1", 1, { status: "done", pr: "https://github.com/o/web/pull/1" }), sub("T-1", 2, { status: "done" }), sub("T-1", 3)];
   const merged = new Set(["T-1.1"]);

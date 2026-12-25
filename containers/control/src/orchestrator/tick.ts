@@ -21,7 +21,7 @@ import { passedTickets, type Passed } from "../../../../shared/src/ticket/pass.t
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { askedByLive, candidates, qaCandidates, queueOrder, RANK, RuleError, finished, passedOrder, type Candidate, type Rank } from "./rule.ts";
 import { verdictsOf, wasReviewed } from "../../../../shared/src/ticket/verdicts.ts";
-import { applyReview } from "./fixes.ts";
+import { applyReview, reseatMergedFixes } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { replayPending } from "./advance.ts";
@@ -1139,6 +1139,18 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // attente n'est pas `done`, ni avant que le miroir ait été rafraîchi depuis. Un ticket commencé
   // (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu.
   const retained = await retainedByWaits(d, picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), begun, report);
+  // T-176 : un correctif `ready` dont la cible est fusionnée repart seul, posé au sommet de la pile (fixes.ts), avant que la règle le refuse.
+  for (const entry of picture) {
+    if (entry.ticket.status !== "dev" || touched.has(entry.ticket.id) || retained.has(entry.ticket.id) || onHold.has(entry.ticket.id)) continue;
+    if (!entry.subtasks.some((s) => s.kind === "fix" && s.status === "ready" && s.fixes !== null && entry.merged.has(s.fixes))) continue;
+    try {
+      for (const r of await reseatMergedFixes(tickets, entry.ticket)) say(report, "notice", `${entry.ticket.id}: ${r.from} fixed a merged sub-task: replaced by ${r.to}`);
+      entry.subtasks = await tickets.listSubtasks({ ticket: entry.ticket.id });
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${entry.ticket.id}: fix of a merged sub-task: ${message(e)}`);
+    }
+  }
   const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), held, onHold);
   say(report, "ticket-invalid", ...found.problems);
   // Le rang de chaque candidat : un replacement confié à un agent, un ticket commencé, un développement neuf.
