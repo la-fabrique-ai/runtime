@@ -93,9 +93,11 @@ export type LastRoundLoose = {
 
 const one = (t: string): string => printableText(t).replace(/\s*\n\s*/g, " ").trim();
 const commitWord = (c: string | null): string => (c === null ? "commit not noted" : `commit ${c.slice(0, 12)}`);
+// Le sort et les étiquettes se posent avant le texte, qui est entre guillemets (JSON) : le texte d'un agent ne peut ni les imiter ni fermer ses guillemets.
 const defectLine = (d: LastRoundLoose["last"]["defects"][number]): string =>
-  `    - ${d.security ? "[security] " : ""}${d.subtask === null ? "(transverse)" : d.subtask}: ${one(d.text)}` +
-  (d.fixDelivered !== undefined && d.fixDelivered.length > 0 ? ` (a fix was delivered: ${d.fixDelivered.join(", ")})` : "");
+  `    - ${d.security ? "[security] " : ""}${d.subtask === null ? "(transverse)" : d.subtask}` +
+  (d.fixDelivered !== undefined && d.fixDelivered.length > 0 ? ` [a fix was delivered: ${d.fixDelivered.join(", ")}]` : "") +
+  `: ${JSON.stringify(one(d.text))}`;
 
 // Le texte des trois lectures : le dernier tour d'abord, puis les tours d'avant à part.
 export function lastRoundLines(r: LastRoundLoose): string[] {
