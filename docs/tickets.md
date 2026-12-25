@@ -703,6 +703,20 @@ which no executor can write: an executor cannot declare itself green. The review
 one line per branch: green on a commit, not verified and why, or the base red. The check proves what the CI would prove,
 no more; the QA and your review judge the substance.
 
+### Every branch passes alone (T-174)
+
+A stack ships one pull request per sub-task, and GitHub's CI runs on each: a branch is meant to be green on its own tip, not
+only the top. A defect found in a branch below is repaired on that branch, never by a commit placed higher. A developer who
+finds one says it under "Needs your attention" of their report, with the branch and the file, instead of repairing it at home.
+
+Forge cannot always prove it. When a branch was not checked alone, you are told before you decide and before you ship, with
+the reason, one line for the branches that share it: the repository declares no CI command, the base is red, the command ran
+out of time, the check broke down, or the host did not run it. The review report says it first, under "Needs your attention"
+(`forge ticket` and the console show that report as it is). `forge ship` says it after the delay "nothing to do" and before
+its questions, also names any red branch, and says "not verified on the current tip" when the host's result is for another
+commit than the branch's tip now; it refuses nothing more and asks nothing more. The state comes only from the host, on a
+commit; no agent's report gives it.
+
 ### A reviewed ticket is replaced only when what arrived asks for it (T-56)
 
 A ticket that passed its QA (`human-review`, `pr-review`) is not replaced and sent back to the QA each time the base

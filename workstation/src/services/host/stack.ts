@@ -4,6 +4,7 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { isTaskName } from "../../../../shared/src/safe-text/validate.ts";
+import { isNotVerifiedReason, type BranchCi } from "../../../../shared/src/ticket/ci-unverified.ts";
 import { readTour } from "../../../../shared/src/ticket/tour.ts";
 import type { QaTour } from "../../../../shared/src/container-api/qa-tour.ts";
 import { remoteExec } from "./remote.ts";
@@ -40,6 +41,9 @@ export type TicketStack = {
   // T-156: the walkthrough the host keeps (steps, sensitivity, the mark "not complete"), null from a host that does not say or a
   // ticket without one. Only read: a walkthrough that cannot be read is none, never a reason to refuse the ticket.
   tour: QaTour | null;
+  // T-174: the CI state the host established for each branch of the stack, on a commit; null from a host that does not say.
+  // Only shown (forge ship names what was not checked alone), never a reason to refuse the ticket.
+  ci: BranchCi[] | null;
 };
 
 const TICKET_ID = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
@@ -57,6 +61,18 @@ const nullableStr = (v: unknown): v is string | null => v === null || typeof v =
 function tourOfReading(v: unknown): QaTour | null {
   if (!isObj(v)) return null;
   return readTour({ commit: v.commit, steps: v.steps, ...(v.complete === false ? { complete: false } : {}) });
+}
+
+// The CI state of each branch in the host's reading; null when absent or of a form this side does not know.
+function ciOfReading(v: unknown, branches: Set<string>): BranchCi[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: BranchCi[] = [];
+  for (const x of v) {
+    if (!isObj(x) || !isStr(x.branch) || (x.state !== "green" && x.state !== "red" && x.state !== "unverified")) return null;
+    if (!(x.tip === null || (isStr(x.tip) && /^[0-9a-f]{40,64}$/.test(x.tip))) || !(x.reason === null || isNotVerifiedReason(x.reason))) return null;
+    if (branches.has(x.branch)) out.push({ branch: x.branch, state: x.state, tip: x.tip, reason: x.reason });
+  }
+  return out;
 }
 
 // The stack of `repository` in the host's reply, or why not.
@@ -130,6 +146,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
     lastQa: raw.lastQa as "ok" | "ko" | null, accepted, review: { unchanged: review.unchanged, changed: review.changed as string[] }, previewed: mine.previewed, launch: mine.launch,
     behind: mine.behind,
     tour: tourOfReading(raw.tour),
+    ci: ciOfReading(raw.ci, new Set(mine.subtasks.map((t) => t.branch))),
     nothingToDo: !Array.isArray(raw.nothingToDo) ? [] : raw.nothingToDo.flatMap((n: unknown) => (isObj(n) && isStr(n.tip) && isStr(n.reason) ? [{ tip: n.tip, reason: n.reason }] : [])),
   };
 }

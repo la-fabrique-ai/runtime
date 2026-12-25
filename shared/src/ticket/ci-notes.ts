@@ -12,6 +12,7 @@
 // `Reason: <timeout|breakdown>.`.
 import { VERDICT_AUTHOR } from "./verdicts.ts";
 import type { Comment } from "./model.ts";
+import { notVerifiedLine, notVerifiedLines, type BranchCi, type NotVerifiedReason } from "./ci-unverified.ts";
 
 export const CI_MARK = "[forge ci]";
 // `green`, `red`, `unverified` : le résultat d'une branche ; `base-red`, `base-unverified`, `base-green` : celui de la base du ticket (le vert n'est écrit que pour effacer un rouge ou un non-vérifié
@@ -86,6 +87,34 @@ export function lastEntry(entries: CiEntry[], branch: string): CiEntry | null {
   return entries.filter((e) => e.branch === branch && e.kind !== "held").at(-1) ?? null;
 }
 
+// Une note de la base du ticket (et non d'une branche).
+const isBaseEntry = (e: CiEntry): boolean => e.kind === "base-red" || e.kind === "base-unverified" || e.kind === "base-green";
+
+// La base que les notes tiennent encore pour celle du ticket : la dernière note de base, sauf si une note de branche plus
+// récente prouve que cette base-là n'est plus la sienne.
+function currentBase(entries: CiEntry[]): CiEntry | undefined {
+  const lastBase = entries.findLastIndex(isBaseEntry);
+  return entries.slice(lastBase + 1).some((e) => e.branch !== null && !isBaseEntry(e)) ? undefined : entries[lastBase];
+}
+
+// T-174 : l'état de chaque branche donnée, tel que l'hôte l'a établi (`forge ship` le lit). Un ticket sans note de CI : l'hôte
+// n'a lancé la commande sur aucune branche (`not-run`).
+export function ciBranchStates(comments: Comment[], branches: string[]): BranchCi[] {
+  const entries = ciEntries(comments);
+  const base = currentBase(entries);
+  const all = (reason: NotVerifiedReason): BranchCi[] => branches.map((branch) => ({ branch, state: "unverified", tip: null, reason }));
+  if (entries.length > 0 && entries.every((e) => e.kind === "none")) return all("no-setting");
+  if (base?.kind === "base-red") return all("base-red");
+  if (base?.kind === "base-unverified") return all("base-unverified");
+  return branches.map((branch): BranchCi => {
+    const e = lastEntry(entries, branch);
+    if (e === null || (e.kind !== "green" && e.kind !== "red" && e.kind !== "unverified")) return { branch, state: "unverified", tip: null, reason: "not-run" };
+    if (e.kind === "green") return { branch, state: "green", tip: e.tip, reason: null };
+    if (e.kind === "red") return { branch, state: "red", tip: e.tip, reason: "red" };
+    return { branch, state: "unverified", tip: e.tip, reason: e.reason ?? "not-run" };
+  });
+}
+
 const short = (sha: string | null): string => (sha === null ? "a commit the note does not name" : sha.slice(0, 12));
 
 // Ce que le compte rendu de relecture dit de la vérification : `attention` pour ce que l'humain lit d'abord (la base
@@ -98,9 +127,9 @@ export function ciReviewOf(comments: Comment[]): { attention: string[]; verified
   const verified: string[] = [];
   // Une branche n'est vérifiée que sur une base verte (et la base verte ne laisse aucune note) : une note de branche
   // plus récente que la dernière note de base rouge ou non vérifiée prouve que cette base-là n'est plus celle du ticket.
-  const isBase = (e: CiEntry): boolean => e.kind === "base-red" || e.kind === "base-unverified" || e.kind === "base-green";
-  const lastBase = entries.findLastIndex(isBase);
-  const base = entries.slice(lastBase + 1).some((e) => e.branch !== null && !isBase(e)) ? undefined : entries[lastBase];
+  const isBase = isBaseEntry;
+  const base = currentBase(entries);
+  const notChecked: { branch: string; reason: NotVerifiedReason }[] = [];
   if (base?.kind === "base-red") {
     attention.push(`The repository's CI command is red on the ticket's base (${base.branch} at ${short(base.tip)}): nothing proves a branch broke it, so no fix was opened for it and the branches were not checked one by one.`);
     verified.push(`- Every branch: not checked, the base is red.`);
@@ -109,6 +138,8 @@ export function ciReviewOf(comments: Comment[]): { attention: string[]; verified
     verified.push(`- Every branch: not checked, the base could not be verified.`);
   } else if (entries.every((e) => e.kind === "none")) {
     verified.push("- The repository declares no CI command (`forge project`): the branches were not checked one by one.");
+    // T-174 : dite aussi en tête, au moment de décider ; une ligne par revue.
+    attention.push(notVerifiedLine("no-setting", []));
   }
   const branches = [...new Set(entries.flatMap((e) => (e.branch !== null && !isBase(e) ? [e.branch] : [])))];
   for (const b of branches) {
@@ -119,7 +150,11 @@ export function ciReviewOf(comments: Comment[]): { attention: string[]; verified
       attention.push(`The repository's CI command was red ${CI_RED_LIMIT} times in a row on ${b}: no more fix was created, the human decides with the Pilot.`);
     } else if (asked.kind === "green") verified.push(`- ${b}: green on ${short(asked.tip)}.`);
     else if (asked.kind === "red") verified.push(`- ${b}: red on ${short(asked.tip)} (exit code ${asked.exitCode ?? "unknown"}), a fix was opened.`);
-    else verified.push(`- ${b}: not verified on ${short(asked.tip)} (${asked.reason ?? "no reason"}), no fix was opened.`);
+    else {
+      verified.push(`- ${b}: not verified on ${short(asked.tip)} (${asked.reason ?? "no reason"}), no fix was opened.`);
+      if (base === undefined) notChecked.push({ branch: b, reason: asked.reason ?? "not-run" });
+    }
   }
+  attention.push(...notVerifiedLines(notChecked));
   return { attention, verified };
 }

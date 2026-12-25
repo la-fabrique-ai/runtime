@@ -19,6 +19,7 @@ import { tourInputFor, tourLinks } from "../../services/git/pr-tour.ts";
 import { withoutTourBlock } from "../../../../shared/src/safe-text/pr-tour-block.ts";
 import { confirmTexts, type TextChoice, type TextItem } from "./ship-texts.ts";
 import type { TourPublication } from "../../services/git/pr.ts";
+import { notVerifiedLines, type NotVerifiedReason } from "../../../../shared/src/ticket/ci-unverified.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
@@ -40,6 +41,24 @@ const SPEC_MAX = 1_048_576;
 const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 
 type Step = { plan: TaskPlan; merged: boolean; open?: string; subtask: TicketStack["subtasks"][number]; n: number };
+
+// T-174: the branches the host does not hold as green on their current tip, and why, said before anything is asked. A message
+// only: nothing is refused and nothing more is asked. A host that does not say (`t.ci` null) leaves this silent.
+async function sayNotVerifiedAlone(ctx: Context, root: string, remote: string, t: TicketStack): Promise<void> {
+  if (t.ci === null) return;
+  const items: { branch: string; reason: NotVerifiedReason }[] = [];
+  for (const s of t.subtasks) {
+    const c = t.ci.find((x) => x.branch === s.branch);
+    if (c === undefined) continue;
+    if (c.state === "green") {
+      const now = await resolveRef(ctx, root, agentRef(remote, s.branch.slice("agent/".length)));
+      if (c.tip === null || now === null || c.tip !== now) items.push({ branch: s.branch, reason: "other-tip" });
+    } else items.push({ branch: s.branch, reason: c.reason ?? (c.state === "red" ? "red" : "not-run") });
+  }
+  if (items.length === 0) return;
+  ctx.out(`Not every branch of ${t.id} was checked alone by the repository's CI command (GitHub runs its CI on each pull request):`);
+  for (const l of notVerifiedLines(items)) ctx.out(`  ${l}`);
+}
 
 // What is shipped is what the human saw (spec of the host preview, §6.3): the top of the stack, as the agents
 // pushed it, against the last commit previewed. Another one, or none while the project can preview, asks; a no
@@ -126,6 +145,7 @@ export async function cmdShip(
       throw new ForgeError(`${s.branch} is not in the team mirror: nothing shipped (forge fetch ${t.id})`);
     }
   }
+  await sayNotVerifiedAlone(ctx, root, remote, t);
   // T-23: a ticket that starts from another ticket's branch ships after it, whatever the order of the clicks.
   const from = await startingPoint(ctx, root, remote, ownerRepo, host, team, t);
   await confirmPreviewed(ctx, root, remote, t);
