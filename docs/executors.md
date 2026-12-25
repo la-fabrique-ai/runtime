@@ -446,7 +446,9 @@ packages only. What the trial in a VM executor (x86_64, Ubuntu) needed:
 
 Neither is installed by the repository: arriving in the executors is the work of
 [the preparation script](#the-preparation-script-t-169) of a project. Without them the capture command
-says `non prise` and takes nothing.
+says `non prise` and takes nothing. This repository keeps such a script, [`.runtime/prepare/`](../.runtime/README.md): it
+installs both (Herdr App at a fixed version, checked against its SHA-256, under `/opt`), and a person sends it with
+`forge project prepare send .runtime/prepare`.
 
 ## The CI check (T-127)
 
