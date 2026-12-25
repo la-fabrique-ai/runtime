@@ -14,6 +14,8 @@ export interface Project {
   error?: string;
   /** The commit and date of this machine's forge and of the host's, as `hello` says them; `host` is null when the host does not say. */
   forge?: { workstation: string; host: string | null };
+  /** T-167: the host's commit is later than this machine's clone (both dates known, the commits differ): the host was updated, this clone was not. */
+  hostNewer?: true;
   /**
    * What the connection to the host is (T-130): `connected` (it answered), `unreachable` (it does not answer: no signature was
    * asked), `awaiting-human` (a signature was asked and not given: forge asks no more until the human's gesture, the button
@@ -100,6 +102,12 @@ export interface TeamMember {
   restart?: string;
   /** The control only: its Pilot's session runs on old instructions (kept at the last update): the console offers to restart it. */
   pilotStale?: true;
+  /**
+   * The control only, T-167 (a host that announces `pilot.restart-note`): the Pilot's restart owed (`pending`: a closed reason, its date,
+   * null from a host of before; `since` once the bound passed), the last fresh start (`last`, ISO), and whether the host takes
+   * "do not restart" (`canDrop`: the capability is announced).
+   */
+  pilotRestart?: { pending?: { reason: string; at: string | null; since?: string }; last?: string; canDrop?: true };
 }
 
 /**
@@ -554,6 +562,8 @@ export interface Payloads {
   /** Start the Pilot's session anew (a "clear"): it takes its setting and its current instructions, its conversation
    * starts over. When it works the host cuts nothing and answers `working: true`; `cut: true` is the operator's yes. */
   "agents.restartPilot": OnHost & { cut?: boolean };
+  /** T-167: "do not restart": the human drops the Pilot's restart note (`pilot.restart-drop`); the session and its instructions stay. */
+  "agents.dropRestart": OnHost;
   /** A repository's launch list (launch.read; the project's first without `repository`): null when it has none, and Voir is then greyed. */
   "launch.read": OnHost & { repository?: string };
   /** Write a repository's launch list (launch.write), checked by the host's schema first; null removes it. */
@@ -686,6 +696,7 @@ export interface Results {
   /** The settings after the change, without the models. */
   "agents.set": AgentsView;
   "agents.restartPilot": { working: boolean };
+  "agents.dropRestart": { dropped: boolean };
   /** The list of a repository as the host keeps it after the read or the write (`repository`: whose it is). */
   "launch.read": { repository: string; launch: LaunchList | null };
   "launch.write": { repository: string; launch: LaunchList | null };

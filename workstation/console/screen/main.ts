@@ -1325,7 +1325,7 @@ function icon(name: Picto, color: `#${string}`, size = 17): NativeElement {
  * page, and Pilot's live terminal once known (a layout terminal block: a mod cannot draw a terminal in its own view).
  * Each copy keeps its mod and props across a change of the tree, so the page keeps its state (same ticket, same drafts).
  */
-export function consoleLayout(engine: string, pilot: string | undefined, active: ConsoleTab, mode: PilotMode = "terminal", fallback = false, host?: string, browsers: readonly string[] = [], current?: string): Record<string, unknown> {
+export function consoleLayout(engine: string, pilot: string | undefined, active: ConsoleTab, mode: PilotMode = "terminal", fallback = false, host?: string, browsers: readonly string[] = [], current?: string, noteRow: boolean = pilotNoteRow(host)): Record<string, unknown> {
   const block = (id: string, part: Exclude<Part, undefined>, size?: number, more: Record<string, unknown> = {}) =>
     ({ id, type: "block", ...(size ? { size: { px: size } } : {}), content: { mod: "console", props: { engine, part, ...more } } });
   // Chat is a conversation drawn by the console, without the terminal; when the conversation cannot be read
@@ -1346,7 +1346,8 @@ export function consoleLayout(engine: string, pilot: string | undefined, active:
           // terminal in a card. A terminal block has no pane frame (that is for tab blocks): the layout's own paint
           // (background, border, radius, padding) draws the card around it, at the page's margins.
           ...(pilot ? [{ id: "console-pilot", type: "column", background: "#0F1115", resizable: false, children: [
-            block("console-pilot-head", "pilot-head", 72),
+            // One more row under the header while the page says something of the Pilot's restart (T-167: `console.pilotNote`).
+            block("console-pilot-head", "pilot-head", 72 + (noteRow ? PILOT_NOTE_ROW : 0)),
             { id: "console-pilot-frame", type: "column", padding: [10, 24], resizable: false, children: [
               { id: "console-pilot-card", type: "column", background: "#1C2029", border: { width: 1, color: "#262A33" }, radius: 12, padding: 8, resizable: false, children: [
                 // One copy per host (`host` in its props): a draft, its sending and its error never cross projects.
@@ -2937,6 +2938,12 @@ export function pageLine(project: string, counts: readonly string[]): string {
 }
 
 /** Whether a project's Chat shows the terminal and the prompt because its conversation cannot be read (shared). */
+/** The height of the row of Pilot's page that says the restart owed or done (T-167). */
+const PILOT_NOTE_ROW = 44;
+/** Whether Pilot's page of a host draws that row now (`console.pilotNote`, told by the head's copy): the layout leaves it room. */
+function pilotNoteRow(host: string | undefined): boolean {
+  try { return (shared("console.pilotNote") as Record<string, boolean> | undefined)?.[host ?? ""] === true; } catch { return false; }
+}
 function pilotFallback(host: string | undefined): boolean {
   return (shared("console.pilotFallback") as Record<string, boolean> | undefined)?.[host ?? ""] === true;
 }
@@ -3180,7 +3187,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.pause", "tickets.resume", "tickets.comment", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "spec.request", "plan.launch", "plan.start", "plan.option", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.pause", "tickets.resume", "tickets.comment", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "agents.dropRestart", "spec.validate", "spec.change", "spec.request", "plan.launch", "plan.start", "plan.option", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -3203,6 +3210,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
   if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority") return data === null;
   if (action === "agents.restartPilot") return isRecord(data) && typeof data.working === "boolean";
+  if (action === "agents.dropRestart") return isRecord(data) && typeof data.dropped === "boolean";
   if (action === "notebook.consolidate") return isRecord(data) && typeof data.pending === "number" && typeof data.running === "boolean" && typeof data.already === "boolean" && sameHost(data);
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
@@ -3330,6 +3338,19 @@ export const ENGINE_LOST_READ = "Le moteur s’est arrêté avant de répondre. 
 export const ONE_BY_ONE = "Le moteur de la console n’a pas pu rester ouvert : chaque lecture lance un programme, et sera plus lente.";
 
 export const CODE_SCREEN = (launch: string) => `Le code de la console est plus ancien que celui du clone. Relancez ${launch} : elle recharge ses écrans, sans tout quitter, et le moteur repart avec elle.`;
+/** The common strip's notes (T-167): two distinct sentences, and what "Relancer la console" says once done or failed. */
+export const CODE_OLDER = "Le code de la console est plus ancien que celui du clone.";
+export const HOST_NEWER = "L’hôte est plus récent que le clone de ce poste : forge update, depuis cette machine, le met à jour.";
+export const CONSOLE_RELOADED = "Les écrans sont réinstallés : l’application les recharge d’elle-même, sans quitter ; le moteur plus ancien se retire seul et repart à la requête suivante. La console ne se rouvre pas à la même page : celle où vous étiez reste en place.";
+export const CONSOLE_NOT_RELOADED = "La réinstallation des écrans a échoué : l’application garde ceux déjà installés (la dernière version valide). Relancez launch.sh dans un terminal pour la raison.";
+/** What Pilot's page says after "Ne pas relancer". */
+export const PILOT_NOTE_DROPPED = "Le Pilote garde ses anciennes consignes : rien ne le relancera, jusqu’à une mise à jour qui change ses consignes. Pour le relancer à la main : forge pilot --fresh.";
+/** The row of Pilot's page about its restart (T-167): owed (and since when, past the host's bound), or done. */
+export function pilotNoteText(view: PilotRestartView, now: number): string {
+  if (view.kind === "done") return `Le Pilote est reparti sur ses consignes neuves (${receivedText(view.at, now)}).`;
+  if (view.since !== null) return `À relancer depuis ${receivedText(view.since, now)} : le Pilote n’a pas été au repos depuis. Rien n’est forcé.`;
+  return "À relancer pour appliquer la mise à jour, dès qu’il aura fini.";
+}
 export const CODE_ENGINE = "Le moteur de la console est plus ancien que le clone : il se relance seul dès qu’il n’a plus de demande en cours.";
 
 /**
@@ -3342,6 +3363,33 @@ export function codeVerdict(screen: string | null, alive: { code?: unknown; now?
   const screenOld = screen !== null && screen !== alive.now;
   const engineOld = typeof alive.code === "string" && alive.code !== alive.now;
   return screenOld && engineOld ? "both" : screenOld ? "screen" : engineOld ? "engine" : "current";
+}
+
+/** What the host dates (T-167): an ISO instant, or nothing; any other text from a host is never drawn. */
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const instantOf = (value: unknown): string | null => typeof value === "string" && ISO_INSTANT.test(value) && Number.isFinite(Date.parse(value)) ? value : null;
+
+/** How long the page keeps saying that the Pilot started again on its new instructions. */
+export const RESTART_DONE_SHOWN_MS = 24 * 3_600_000;
+
+/**
+ * What Pilot's page says of the restart the host owes (T-167): `pending` (the note: its date, null when the host does not know it;
+ * `since` once the host's bound passed; `canDrop` when the host announces "do not restart"), or `done` (the host's time of the last
+ * fresh start, kept a day). A host or an engine that says nothing gives null: the page stays as it was.
+ */
+export type PilotRestartView = { kind: "pending"; at: string | null; since: string | null; canDrop: boolean } | { kind: "done"; at: string };
+export function pilotRestartView(member: Pick<TeamMember, "pilotRestart"> | undefined, now: number): PilotRestartView | null {
+  const state = member?.pilotRestart;
+  if (!state) return null;
+  if (state.pending) return { kind: "pending", at: instantOf(state.pending.at), since: instantOf(state.pending.since), canDrop: state.canDrop === true };
+  const last = instantOf(state.last);
+  return last !== null && now - Date.parse(last) < RESTART_DONE_SHOWN_MS ? { kind: "done", at: last } : null;
+}
+
+/** The two things the common bar can say about the console's code (T-167); distinct, and the gesture goes with the first only. */
+export type CodeNote = "console-older" | "host-newer";
+export function codeNotes(verdict: "current" | "screen" | "engine" | "both" | undefined, projects: readonly Pick<Project, "hostNewer">[] | null | undefined): CodeNote[] {
+  return [...(verdict !== undefined && verdict !== "current" ? ["console-older" as const] : []), ...(projects?.some((one) => one.hostNewer === true) ? ["host-newer" as const] : [])];
 }
 
 const jsonOf = (text: string | null): Record<string, unknown> | null => {
@@ -3417,6 +3465,18 @@ export class EngineLink {
       this.say(CODE_SCREEN(this.code.launch));
     } else if (verdict === "engine" && this.toldEngine !== token) this.say(CODE_ENGINE);
     if (verdict === "engine" || verdict === "both") { this.toldEngine = token; this.retiring = true; }
+  }
+
+  /**
+   * Which of the console's codes is older than the clone, as it stands (the common bar draws it, as long as it holds): read without
+   * saying anything and without touching the engine. null: no stamp to compare (no engine up, an older one, no code stamp).
+   */
+  async codeStatus(): Promise<"current" | "screen" | "engine" | "both" | null> {
+    if (this.code === null) return null;
+    const alive = jsonOf(await this.io.read(this.file("engine.alive")).catch(() => null));
+    if (alive === null || typeof alive.at !== "number" || this.io.now() - alive.at > LINK.aliveStaleMs) return null;
+    if (this.stamp === undefined) this.stamp = (jsonOf(await this.io.read(this.code.stampFile).catch(() => null))?.stamp as string | undefined) ?? null;
+    return codeVerdict(this.stamp, alive);
   }
 
   /** The engine is up (started if it was not): false when it could not be, and is not tried again for a while. */
@@ -3888,6 +3948,9 @@ export default class Console extends View {
       // The strip is on screen under every page, and a command reaches only the copies on screen: it alone owns the
       // browser (its start, its end, its error), whether asked by a click or from a shell (`console.browser`).
       cx.timer.every(2000, (cx) => this.watchBrowser(cx));
+      // T-167: the console's code against the clone's, drawn in the strip as long as it differs.
+      cx.timer.every(5000, (cx) => this.watchCode(cx));
+      this.watchCode(cx);
       cx.spawn(async (cx) => {
         for (;;) {
           const command = await nextCommand();
@@ -3896,7 +3959,13 @@ export default class Console extends View {
       });
       return;
     }
-    if (this.part === "nav" || this.part === "rail" || this.part === "pilot-head") return;
+    if (this.part === "pilot-head") {
+      // T-167: the head reads the Pilot's restart itself (the side menu and the strip read nothing): at once, then while Pilot's page is on screen.
+      this.readPilotNote(cx);
+      cx.timer.every(15_000, (cx) => { if (shared("console.tab") === "pilot") this.readPilotNote(cx); });
+      return;
+    }
+    if (this.part === "nav" || this.part === "rail") return;
     this.handled = lastCommand(); // never replay an older gesture
     cx.spawn(async (cx) => {
       for (;;) {
@@ -4550,7 +4619,7 @@ export default class Console extends View {
   pilotCutAsking = new Set<string>();
 
   /** The restart's controls, the same in Suivi and in Paramètres: the button, or the question when the Pilot works. */
-  pilotRestartControls(host: string, idPrefix: string, enabled: boolean, act: (cut: boolean, cx: Context) => void): NativeElement[] {
+  pilotRestartControls(host: string, idPrefix: string, enabled: boolean, act: (cut: boolean, cx: Context) => void, label = "Relancer le Pilote"): NativeElement[] {
     const chip = (id: string, label: string, on?: (cx: Context) => void) => {
       const el = h_flex().id(id).flex_none().h(30).px(12).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
         .text_size(12.5).font_semibold().text_color(on ? "#C0C6CF" : "#6F7883").child(label);
@@ -4563,7 +4632,7 @@ export default class Console extends View {
         chip(`${idPrefix}-cut-no`, "Non", (cx) => { this.pilotCutAsking.delete(host); cx.notify(); }),
       ];
     }
-    return [chip(idPrefix, "Relancer le Pilote", enabled ? (cx) => act(false, cx) : undefined)];
+    return [chip(idPrefix, label, enabled ? (cx) => act(false, cx) : undefined)];
   }
 
   /** What a restart says once forge answered: the question when the Pilot works (nothing cut), else the result. */
@@ -6007,6 +6076,143 @@ export default class Console extends View {
     }
   }
 
+  // ── T-167: the Pilot's restart on Pilot's page, and the console's code in the common strip ──
+
+  /** The head of Pilot's page: what the host says of the restart (null: nothing to say, or a host that does not say it). */
+  pilotNote: PilotRestartView | null = null;
+  /** What the last gesture of the page said (a "do not restart", a refusal), kept a few minutes. */
+  pilotNoteSaid: { text: string; warn: boolean; at: number } | null = null;
+  pilotNoteBusy = false;
+  /** The strip's reading of the console's code, and what "Relancer la console" last said. */
+  codeNow: "current" | "screen" | "engine" | "both" | null = null;
+  reloadSaid: string | null = null;
+  reloading = false;
+
+  /** Reads the control's restart state (`team.list`): the head's own reading. A failed reading keeps what was said. */
+  readPilotNote(cx: Spawner) {
+    const host = this.pilotHostOf();
+    cx.spawn(async (cx) => {
+      const reply = await call("team.list", host ? { host } : {});
+      if (this.pilotHostOf() !== host) return;
+      if ("data" in reply) this.pilotNote = pilotRestartView(reply.data.find((one) => one.kind === "control"), Date.now());
+      if (this.pilotNoteSaid && Date.now() - this.pilotNoteSaid.at > 300_000) this.pilotNoteSaid = null;
+      this.shareNoteRow(host);
+      cx.notify();
+    });
+  }
+
+  /** Tells the layout whether the head has a row to draw: the head's block is taller by that row (drawn again when it changes). */
+  shareNoteRow(host: string | undefined) {
+    const shown = this.pilotNote !== null || this.pilotNoteSaid !== null;
+    if (shown === pilotNoteRow(host)) return;
+    setShared("console.pilotNote", { ...((shared("console.pilotNote") as Record<string, boolean> | undefined) ?? {}), [host ?? ""]: shown });
+    if (this.layoutOutOfDate(host)) return;
+    const address = pilotInLayout(layout()) ? pilotAddress(terminals(), pilotOfHost(host)) ?? (hostInLayout(layout()) === (host ?? "") ? pilotInLayout(layout()) : undefined) : undefined;
+    if (!address || !this.part) return;
+    const mode = pilotMode(shared("console.pilotModes") as PilotModes | undefined, host);
+    run("layout.set", { layout: consoleLayout((props() as { engine: string }).engine, address, tabOf(shared("console.tab")), mode, pilotFallback(host), host, browsersInLayout(layout()), currentBrowser(), shown) });
+  }
+
+  /** "Relancer maintenant": the button of Suivi and Paramètres, with its question when the Pilot works (nothing is cut by a no). */
+  restartFromHead(host: string | undefined, cut: boolean, cx: Context) {
+    if (this.pilotNoteBusy) return;
+    this.pilotNoteBusy = true;
+    this.pilotNoteSaid = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("agents.restartPilot", { host, ...(cut ? { cut: true } : {}) });
+      this.pilotNoteBusy = false;
+      if ("data" in reply && reply.data.working) this.pilotCutAsking.add(host ?? "");
+      else if (!("data" in reply)) this.pilotNoteSaid = { text: gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, warn: true, at: Date.now() };
+      this.readPilotNote(cx);
+      cx.notify();
+    });
+  }
+
+  /** "Ne pas relancer": the host drops its note; the session keeps its instructions, and the page says so. */
+  dropFromHead(host: string | undefined, cx: Context) {
+    if (this.pilotNoteBusy) return;
+    this.pilotNoteBusy = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("agents.dropRestart", { host });
+      this.pilotNoteBusy = false;
+      this.pilotNoteSaid = "data" in reply
+        ? { text: PILOT_NOTE_DROPPED, warn: false, at: Date.now() }
+        : { text: gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le retrait : la page le relit." : reply.error.message, warn: true, at: Date.now() };
+      this.readPilotNote(cx);
+      cx.notify();
+    });
+  }
+
+  /** The row under Pilot's header: the restart owed with its two gestures, or the restart done, or what the last gesture said. */
+  pilotNoteRowView(host: string | undefined): NativeElement[] {
+    const view = this.pilotNote;
+    const said = this.pilotNoteSaid;
+    if (view === null && said === null) return [];
+    const now = Date.now();
+    const key = host ?? "";
+    const text = (label: string, warn: boolean) => div().min_w_0().flex_1().truncate().text_size(12.5).text_color(warn ? "#F1C25B" : "#9AA2AD").child(label);
+    const chip = (id: string, label: string, on?: (cx: Context) => void) => {
+      const el = h_flex().id(id).flex_none().h(30).px(12).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(12.5).font_semibold().text_color(on ? "#C0C6CF" : "#6F7883").child(label);
+      return on ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => on(cx)) : el.opacity(0.6);
+    };
+    const row = h_flex().id("pilot-note-row").h(PILOT_NOTE_ROW).flex_none().items_center().gap(10);
+    if (view?.kind === "pending") {
+      const free = !this.pilotNoteBusy;
+      return [row.child(text(pilotNoteText(view, now), view.since !== null))
+        .children(this.pilotRestartControls(key, "pilot-note-restart", free, (cut, cx) => this.restartFromHead(host, cut, cx), "Relancer maintenant"))
+        .when(view.canDrop && !this.pilotCutAsking.has(key), (el) => el.child(chip("pilot-note-drop", "Ne pas relancer", free ? (cx) => this.dropFromHead(host, cx) : undefined)))];
+    }
+    if (said !== null) return [row.child(text(said.text, said.warn))];
+    return [row.child(text(pilotNoteText(view!, now), false))];
+  }
+
+  /** The strip's reading of the console's code: every few seconds, and drawn only when it changes. */
+  watchCode(cx: Spawner) {
+    cx.spawn(async (cx) => {
+      const verdict = await engineLink().codeStatus().catch(() => null);
+      if (verdict === this.codeNow) return;
+      this.codeNow = verdict;
+      cx.notify();
+    });
+  }
+
+  /**
+   * "Relancer la console" (T-167): the screens are installed again (the app reloads an installed module by itself, and keeps the last
+   * valid version of one that does not load), and the older engine leaves by itself. Nothing quits or restarts the application. Acts
+   * on this machine only. Said in the strip, and in a notification that outlives the reload.
+   */
+  reloadConsole(cx: Context) {
+    if (this.reloading) return;
+    this.reloading = true;
+    this.reloadSaid = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const installer = `${(props() as { engine: string }).engine.replace(/[^/]*$/, "")}install.ts`;
+      let ok = false;
+      try { ok = (await exec("env", ["NODE_NO_WARNINGS=1", `HERDR_APP_HOME=${appHome()}`, "node", installer, "--reload"], { timeout: 60_000 })).code === 0; } catch { /* said below */ }
+      this.reloading = false;
+      this.reloadSaid = ok ? CONSOLE_RELOADED : CONSOLE_NOT_RELOADED;
+      notify({ title: "Console", body: this.reloadSaid, level: ok ? "info" : "warning" });
+      cx.notify();
+    });
+  }
+
+  /** The notes the strip draws (T-167): the console's code older than the clone's, and the host newer than this machine's clone. */
+  codeBand(): NativeElement[] {
+    const projects = this.part ? (shared("console.state") as ConsoleState | undefined)?.projects : this.projects;
+    const pill = (id: string, text: string, ...more: NativeElement[]) => h_flex().id(id).flex_none().max_w(560).h(30).px(12).gap(10).items_center().rounded(8).border_1().border_color("#6B5218").bg("#2A2112")
+      .text_size(12).text_color("#F1C25B").child(div().min_w_0().truncate().child(text)).children(more);
+    return codeNotes(this.codeNow ?? undefined, projects).map((note) => note === "console-older"
+      ? pill("code-older", this.reloadSaid ?? CODE_OLDER,
+        ...(this.reloadSaid === null ? [h_flex().id("code-reload").flex_none().h(24).px(10).items_center().rounded(6).border_1().border_color("#6B5218").text_size(12).font_semibold()
+          .text_color(this.reloading ? "#6F7883" : "#F1C25B").child(this.reloading ? "Relance…" : "Relancer la console")
+          .when(!this.reloading, (el) => el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click((_event, cx) => this.reloadConsole(cx)))] : []))
+      : pill("host-newer", HOST_NEWER));
+  }
+
   /**
    * The tab strip (`.ftabs`), as in the mockups: PILOT, then "+" drawn inert. PILOT shows Pilot's page and, clicked again
    * while selected, the console's page; the side menu also brings the console's page back.
@@ -6104,7 +6310,9 @@ export default class Console extends View {
           this.openPilot(address!, `Pilot · ${name || host || ""}`);
         })
         : pilot.opacity(0.55))
-      .when(this.part === "tabs", (el) => el.child(h_flex().h_full().min_w_0().items_stretch().children(pinTabs).children(browserTabs)).child(plus));
+      .when(this.part === "tabs", (el) => el.child(h_flex().h_full().min_w_0().items_stretch().children(pinTabs).children(browserTabs)).child(plus))
+      // The notes about the console's code: in sight of every page, as long as they hold.
+      .child(h_flex().h_full().flex_1().min_w_0().items_center().justify_end().gap(8).px(12).children(this.codeBand()));
   }
 
   /** Pilot's terminal for a mission: the one the engine names, else the one of its host. */
@@ -11532,7 +11740,8 @@ export default class Console extends View {
       // The header of Pilot's page, as the Issues page's: the square icon, "Pilote", the project and its control machine.
       const state = shared("console.state") as ConsoleState | undefined;
       return v_flex().id("console-pilot-head").size_full().pt(16).px(24).bg("#0F1115").text_color("#EAEDF1").text_size(14)
-        .child(this.header("pilot", "Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
+        .child(this.header("pilot", "Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)))
+        .children(this.pilotNoteRowView(state?.pilotHost));
     }
     const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage()
       : this.page === "settings" ? this.settingsPage() : this.page === "briefs" ? this.briefsPage() : this.page === "notebook" ? this.notebookPage() : this.suiviPage();
