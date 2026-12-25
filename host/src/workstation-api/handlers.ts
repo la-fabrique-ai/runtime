@@ -83,6 +83,7 @@ export const HANDLERS: Handlers = {
   "pilot.messages": async (ctx) => (await pilot()).pilotMessages(ctx),
   "pilot.send": async (ctx, _p, params, _by, deadline) => (await pilot()).pilotSend(ctx, params, await expiresAt(deadline)),
   "pilot.start": async (ctx, p, params, _by, deadline) => (await pilot()).pilotStart(ctx, p, params, await expiresAt(deadline)),
+  "pilot.restart-drop": async () => (await pilot()).pilotRestartDrop(),
   "pilot.open": async (ctx, p, params, _by, deadline) => (await pilot()).pilotOpen(ctx, p, params, await expiresAt(deadline)),
   // Les réglages des agents.
   "agents.read": async (ctx, _p, params) => (await agents()).readAgents(ctx, params),

@@ -44,7 +44,7 @@ verbs and their parameters are in [Reading from your machine](reading.md)).
 
 ```bash
 forge team status --watch  # the same reading, drawn again in place every few seconds until Ctrl-C (see `forge tickets` in the table below)
-forge team status          # each container: its mission (dev, rebase or qa), its session; the orchestrator's state; the repositories in contributor mode; the tickets (--json for a program; it adds `pilotStale: true` when the Pilot's session runs on old instructions, see [Updating](updating.md))
+forge team status          # each container: its mission (dev, rebase or qa), its session; the orchestrator's state; the repositories in contributor mode; the tickets (--json for a program; it adds `pilotStale: true` when the Pilot's session runs on old instructions, and `pilotRestart` with the note's reason, date and, past an hour, `since`, plus the last fresh start; the text form says "to restart since …"; see [Updating](updating.md))
 ```
 
 Under the table, `TICKETS` lists the tickets under way (from `spec` to

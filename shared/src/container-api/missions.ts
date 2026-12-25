@@ -12,9 +12,9 @@ import type { ConsolidationFrame, ConsolidationResult } from "../ticket/subjects
 // correctif et `branch` la branche de la sous-tâche qu'il corrige) ;
 // `rebase` : rejouer la sous-tâche `subtask` sur `base` ; `qa` : tester le haut
 // de la pile (`subtask` en est la sous-tâche du haut), sans rien commiter ;
-// `recheck` (T-56) : l'examen en lecture seule d'un ticket relu dont la base a avancé sur des fichiers
-// de sa pile, sans conflit de texte (`subtask` en est la sous-tâche du haut) : il rend un verdict dans
-// son compte rendu, ne commite rien et ne copie rien dans le miroir d'équipe ;
+// `recheck` (T-56, retiré par T-154) : l'examen en lecture seule d'un ticket relu. Plus aucune mission de ce genre ne s'écrit (l'hôte refuse
+// son `assign`, la base qui touche des fichiers de la pile va à une mission `rebase`) ; le mot reste LU, pour une clé de mission ou un état
+// stocké d'avant : une lecture plus ancienne ne casse pas ;
 // `consolidate` (T-128) : la consolidation du carnet, la seule mission SANS ticket (voir CONSOLIDATE_SUBTASK) : son clone
 // de chaque dépôt est détaché sur la branche par défaut, elle ne commite ni ne copie rien, ne pose aucune question, et n'a
 // que deux issues : rendre son résultat (`done`, forme dans ticket/subjects.ts) ou dire qu'elle n'a pas pu (`no-object`).

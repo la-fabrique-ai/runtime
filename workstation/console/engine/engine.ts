@@ -11,7 +11,7 @@ import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.t
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
-import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
+import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { call, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
 import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
@@ -405,10 +405,14 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       },
       "missions.show": async ({ issueKey }) => ({ data: await show(issueKey) }),
       "team.list": async () => {
-        const { members: team, pilotStale } = await teamStatus(forge);
+        const { members: team, pilotStale, pilotRestart } = await teamStatus(forge);
         const crew = crewOf(team);
-        return { data: pilotStale ? crew.map((one) => one.kind === "control" ? { ...one, pilotStale: true as const } : one) : crew };
+        // T-167: the restart owed and the last fresh start, as the host says them (a host of before says none); "do not restart" is offered only when announced.
+        const restart = pilotRestart ? { ...(pilotRestart.pending ? { pending: { reason: pilotRestart.pending.reason, at: pilotRestart.pending.at, ...(pilotRestart.pending.since ? { since: pilotRestart.pending.since } : {}) } } : {}), ...(pilotRestart.last ? { last: pilotRestart.last } : {}), ...(await hostAnnounces(forge, home, "pilot.restart-note") ? { canDrop: true as const } : {}) } : undefined;
+        return { data: pilotStale || restart ? crew.map((one) => one.kind === "control" ? { ...one, ...(pilotStale ? { pilotStale: true as const } : {}), ...(restart ? { pilotRestart: restart } : {}) } : one) : crew };
       },
+      // T-167: "do not restart" (the human's verb): the note goes, the session keeps its instructions.
+      "agents.dropRestart": async () => ({ data: await dropPilotRestart(forge) }),
       "host.size": async () => ({ data: await readSize(forge) }),
       "missions.create": async ({ issueKey, details = [], fresh = false }) => {
         // The runtime has no command that adds a detail to a ticket: saying it beats losing it silently.

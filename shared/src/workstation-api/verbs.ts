@@ -175,6 +175,9 @@ export const VERBS = {
   // Quand le Pilote travaille, l'hôte ne coupe rien et répond `working` ; `cut` : l'humain a dit oui.
   "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional(), fresh: z.boolean().optional(), cut: z.boolean().optional() }), r.pilotStartResult,
     [...CONTROL, ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-start-unconfirmed"]),
+  // T-167 : « ne pas relancer » : retire la note « à relancer » du Pilote (il garde ses anciennes consignes) ; annoncé par la capacité
+  // `pilot.restart-note`. Le canal de l'humain seul le porte : aucun verbe du contrôle ni d'un exécuteur n'écrit cette note.
+  "pilot.restart-drop": write(30_000, z.strictObject({}), r.pilotRestartDropResult, BASE),
   "pilot.open": {
     ...write(180_000, z.strictObject({ id: ticketId, fresh: z.boolean().optional(), cut: z.boolean().optional() }), r.pilotOpenResult,
       [...CONTROL, "not-found", "refused", "connector", ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-open-unconfirmed"]),

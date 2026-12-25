@@ -116,10 +116,12 @@ export function restartActions(host: LaptopHost, rows: readonly StatusRow[]): Ne
   }));
 }
 
-// The host's status says the Pilot's session runs on old instructions.
+// The host's status says the Pilot's session runs on old instructions and the host will not restart it by itself: a host that
+// reports `pilotRestart` (T-167) restarts it as soon as it is at rest, so nothing is asked of the human; an older one still is.
 function pilotIsStale(stdout: string): boolean {
   try {
-    return (JSON.parse(stdout) as { pilotStale?: unknown }).pilotStale === true;
+    const status = JSON.parse(stdout) as { pilotStale?: unknown; pilotRestart?: unknown };
+    return status.pilotStale === true && status.pilotRestart === undefined;
   } catch {
     return false;
   }

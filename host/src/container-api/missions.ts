@@ -49,7 +49,7 @@ import { REPO_NAME, type ProjectConfig } from "../../../shared/src/config/projec
 import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
 import { spendBriefOptions } from "../services/briefs/options.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
-import { ensurePilot, PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
+import { ensurePilot, PilotRefusal, restartPilotIfDue, tellPilot } from "../services/sessions/pilot.ts";
 import { pilotRequest } from "../services/sessions/pilot-request.ts";
 import { refreshPilotClones } from "../workstation-api/pilot.ts";
 import { lineSubtask, lineTicket } from "../services/sessions/pilot-lines.ts";
@@ -329,6 +329,8 @@ function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   // Un secret n'a rien à faire dans un nom de branche ni dans une consigne.
   if (HELD_FIELDS.some((k) => hasSecret(m[k], secrets))) throw new ForgeError("assign: the mission holds a secret forge handed out: remove it");
   if (!(KINDS as readonly string[]).includes(m.kind)) throw new ForgeError('assign: mission.kind must be "dev", "rebase", "qa", "recheck" or "consolidate"');
+  // T-154 : la mission `recheck` n'existe plus. Le genre reste lu (la clé d'une mission d'avant, ses évènements), jamais écrit.
+  if (m.kind === "recheck") throw new ForgeError('assign: mission.kind "recheck" is retired: a base that touched files of the stack goes to a "rebase" mission');
   if (m.kind === "consolidate") return parseConsolidate(v, m, secrets);
   if (v.consolidation !== undefined) throw new ForgeError("assign: mission.consolidation goes with a consolidate mission only");
   if (!isTicketId(m.ticket)) throw new ForgeError("assign: mission.ticket is not a ticket id");
@@ -1246,6 +1248,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
             await refreshPilotClones(d.ctx, Object.keys(p.repositories));
             await ensurePilot(d.ctx);
           }),
+          restart: () => restartPilotIfDue(d.ctx, () => d.now().getTime()),
           tell: async (line) => {
             try {
               return await tell(d.ctx, line, undefined, hostUptimeMs() + (d.tellPilotMs ?? TELL_PILOT_MS));

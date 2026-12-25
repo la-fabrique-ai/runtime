@@ -5,6 +5,7 @@
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { pilotSessionAbsent } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
+import { pilotInstructionsStale } from "./pilot-stale.ts";
 import { sessionInfo } from "./hc-session.ts";
 import { CONTROL } from "../project/project.ts";
 import { dropNotice, noteTold, peekNotice, restartStuckWatch, toldRecently, watchSession, type WatchKind } from "./pilot-queue.ts";
@@ -29,6 +30,8 @@ export type PilotRequestDeps = {
   start: () => Promise<void>;
   // Tape la ligne : « told », ou « blocked » ; tout autre résultat : rien n'est confirmé.
   tell: (line: string) => Promise<string>;
+  // T-167 : la relance du Pilote dont la note attend son tour ; appelée seulement par un passage sans demande ni avis en attente.
+  restart?: () => Promise<unknown>;
 };
 
 let chain: Promise<unknown> = Promise.resolve();
@@ -44,6 +47,8 @@ async function request(ctx: Context, req: PilotRequest, deps: PilotRequestDeps):
   const notice = req.drain === true && req.ticket === null ? peekNotice() : null;
   // Rien à taper, rien à regarder : un passage sans avis en attente ne lit pas la session.
   if (req.drain === true && req.ticket === null && notice === null && !req.resetStuck) {
+    // Le seul endroit où l'hôte relance un Pilote dont la note attend : après toutes les demandes et la file des lignes. Au mieux.
+    if (deps.restart !== undefined && pilotInstructionsStale()) await deps.restart().catch(() => undefined);
     return { told: false, started: false, settling: false, state: "unknown", restMs: null, stuckMs: null };
   }
   if (req.resetStuck) restartStuckWatch(now);
