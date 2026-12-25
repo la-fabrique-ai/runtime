@@ -151,7 +151,7 @@ export function ciReviewOf(comments: Comment[]): { attention: string[]; verified
     else if (asked.kind === "red") verified.push(`- ${b}: red on ${short(asked.tip)} (exit code ${asked.exitCode ?? "unknown"}), a fix was opened.`);
     else {
       verified.push(`- ${b}: not verified on ${short(asked.tip)} (${asked.reason ?? "no reason"}), no fix was opened.`);
-      if (base === undefined) notChecked.push({ branch: b, reason: asked.reason ?? "not-run" });
+      if (base?.kind !== "base-red" && base?.kind !== "base-unverified") notChecked.push({ branch: b, reason: asked.reason ?? "not-run" });
     }
   }
   attention.push(...notVerifiedLines(notChecked));
