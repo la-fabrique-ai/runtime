@@ -267,6 +267,14 @@ export function createBriefSync(d: BriefSyncDeps) {
         for (const t of r.change?.tickets ?? []) await d.noteChange(t.ticket, r.change!.number, t.paths);
         return r.hash;
       };
+      // Ce que la passe retire elle-même sort de ce qu'elle a lu en commençant (`files`, `docs`) : sans cela, le
+      // fichier qu'elle vient de retirer ou de renommer compterait plus bas pour un fichier nouveau du jeu, et serait
+      // créé une seconde fois au Studio ; le document qu'elle vient de mettre à la corbeille, pour un document nouveau.
+      const removeFile = async (path: string, expect: string) => {
+        const r = await toSet(path, null, expect);
+        if (r !== undefined) files.delete(path);
+        return r;
+      };
       const adopt = (pair: Pair, node: Read, hash: string, path = pair.path) =>
         Object.assign(pair, { revision: node.revision, updatedAt: node.updatedAt, hash, body: sha(node.body), path });
       const created = (raw: Obj) => {
@@ -356,13 +364,14 @@ export function createBriefSync(d: BriefSyncDeps) {
           if (doc === undefined) {
             // À la corbeille ou sorti du dossier : le fichier part, sauf s'il a
             // changé dans le jeu (il sera recréé au Studio, rien ne se perd).
-            if (local !== undefined && !localChanged && await toSet(pair.path, null, local.hash) === undefined) keep.push(pair);
+            if (local !== undefined && !localChanged && await removeFile(pair.path, local.hash) === undefined) keep.push(pair);
             continue;
           }
           const studioChanged = doc.updatedAt !== pair.updatedAt;
           if (local === undefined) {
             if (!studioChanged) {
               await api(`specs/${pair.id}`, { method: "DELETE" });
+              docs.delete(pair.id);
               continue;
             }
             // Retiré du jeu mais changé au Studio : le Studio l'emporte.
@@ -401,7 +410,7 @@ export function createBriefSync(d: BriefSyncDeps) {
             // Renommé ou déplacé au Studio : le fichier change de chemin.
             const hash = await toSet(doc.path, n.document, files.get(doc.path)?.hash ?? null);
             if (!hash) continue;
-            await toSet(pair.path, null, local.hash);
+            await removeFile(pair.path, local.hash);
             adopt(pair, n, hash, doc.path);
           } else {
             const hash = await toSet(pair.path, n.document, local.hash);

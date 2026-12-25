@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -75,6 +75,72 @@ test("a new file of the set is created in a Studio folder, replayed after a lost
   unlinkSync(file("Notes/Quotas.md"));
   await run();
   assert.equal(studio.doc("Quotas"), undefined);
+});
+
+// Essai réel du 25 décembre 2026 : un brief renommé au Studio y était créé une seconde fois, sous son ancien titre,
+// par la passe même qui renommait son fichier, puis mis à la corbeille par la suivante.
+test("a brief renamed in the Studio moves its file in one pass and is never created again under its old title", async (t) => {
+  const { studio, brief, run, read, body, stateFile } = fixture(t);
+  const prd = studio.add("document", "PRD", brief.id, "# PRD\n\nv1\n");
+  studio.clock += SETTLE_MS;
+  await run();
+  // Dans la même passe que le renommage, un fichier écrit à la main : lui seul est nouveau.
+  writeFileSync(join(stateFile, "..", "briefs", "checkout", "Notes.md"), "# Notes\n");
+  prd.title = "Cadrage";
+  studio.clock += 1000;
+  studio.stamp(prd);
+  studio.clock += SETTLE_MS;
+  studio.writes.length = 0;
+  assert.deepEqual((await run()).problems, []);
+  assert.deepEqual(studio.writes, ["POST Notes"], "the old file is not a new file of the set");
+  assert.equal(read("PRD.md"), null);
+  assert.equal(read("Cadrage.md"), studio.document(prd));
+  assert.equal(body("Cadrage.md"), "# PRD\n\nv1\n");
+  const pairs = () => (JSON.parse(readFileSync(stateFile, "utf8")) as { pairs: { id: string; path: string }[]; pending: unknown[] });
+  assert.deepEqual(pairs().pairs.map((p) => p.path).sort(), ["Cadrage.md", "Notes.md"]);
+  assert.equal(pairs().pairs.find((p) => p.path === "Cadrage.md")!.id, prd.id);
+  assert.deepEqual(pairs().pending, []);
+  // Les passes suivantes n'écrivent rien : ni corbeille, ni création.
+  studio.writes.length = 0;
+  studio.clock += SETTLE_MS;
+  assert.deepEqual((await run()).problems, []);
+  assert.deepEqual((await run()).problems, []);
+  assert.deepEqual(studio.writes, []);
+  assert.deepEqual(studio.nodes.filter((n) => n.kind === "document" && !n.trashed).map((n) => n.title).sort(), ["Cadrage", "Notes"]);
+  assert.equal(studio.nodes.filter((n) => n.kind === "document").length, 2, "no document was ever created and trashed");
+});
+
+test("a brief trashed in the Studio takes its file away and is not created again from it", async (t) => {
+  const { studio, brief, run, read, stateFile } = fixture(t);
+  const prd = studio.add("document", "PRD", brief.id, "# PRD\n\nv1\n");
+  studio.clock += SETTLE_MS;
+  await run();
+  prd.trashed = true;
+  studio.writes.length = 0;
+  assert.deepEqual((await run()).problems, []);
+  assert.deepEqual((await run()).problems, []);
+  assert.equal(read("PRD.md"), null);
+  assert.deepEqual(studio.writes, []);
+  assert.deepEqual((JSON.parse(readFileSync(stateFile, "utf8")) as { pairs: unknown[] }).pairs, []);
+});
+
+test("a file renamed in the set is, for the Studio, one brief removed and one created: a single document under the new title", async (t) => {
+  const { studio, brief, run, file, read, body } = fixture(t);
+  studio.add("document", "PRD", brief.id, "# PRD\n\nv1\n");
+  studio.clock += SETTLE_MS;
+  await run();
+  renameSync(file("PRD.md"), file("Cadrage.md"));
+  studio.writes.length = 0;
+  assert.deepEqual((await run()).problems, []);
+  assert.deepEqual(studio.writes.sort(), ["DELETE PRD", "POST Cadrage"]);
+  studio.writes.length = 0;
+  studio.clock += SETTLE_MS;
+  assert.deepEqual((await run()).problems, []);
+  assert.deepEqual(studio.writes, []);
+  assert.deepEqual(studio.nodes.filter((n) => n.kind === "document" && !n.trashed).map((n) => n.title), ["Cadrage"]);
+  assert.equal(read("PRD.md"), null);
+  assert.equal(body("Cadrage.md"), "# PRD\n\nv1\n");
+  assert.equal(read("Cadrage.md"), studio.document(studio.doc("Cadrage")!));
 });
 
 test("brief-sync writes only over the hash the caller read", (t) => {
