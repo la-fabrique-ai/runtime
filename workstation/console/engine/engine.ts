@@ -450,24 +450,6 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "spec.validate": ({ issueKey, revision }) => prepared(issueKey, "spec", revision),
       "spec.change": ({ issueKey, revision, text }) => prepared(issueKey, "spec", revision, text ?? ""),
       "plan.launch": ({ issueKey, revision }) => prepared(issueKey, "split", revision),
-      // Demander la spec (T-133) : les réponses sont figées et Pilot écrit la spec. Une issue inconnue se relit une fois :
-      // une phase qui n'est plus « interview » est un succès. L'hôte répond sans erreur quand la phase a déjà avancé.
-      "spec.request": async ({ issueKey }) => {
-        const ticketKey = id(issueKey);
-        try {
-          await gesture(forge, "ticket.spec-request", { id: ticketKey });
-        } catch (error) {
-          // A refusal keeps the host's own reason (a question reopened meanwhile, an interview taken up again).
-          const code = protocolCode(error), said = hostMessage(error);
-          if ((code === "refused" || code === "usage") && said) throw new CommandError(said);
-          if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
-          const raw = await ticket(forge, ticketKey).catch(() => undefined);
-          if (raw?.preparation === undefined || raw.preparation === null || raw.preparation.phase === "interview") throw new CommandError(UNKNOWN, "outcome_unknown");
-        }
-        const after = await show(ticketKey).catch(() => undefined);
-        if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
-        return { data: after };
-      },
       // Lancer (T-133), le troisième geste : la pile est créée et le ticket part. Une issue inconnue se relit une fois :
       // la phase `launched` est un succès.
       "plan.start": async ({ issueKey }) => {
