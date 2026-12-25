@@ -47,15 +47,51 @@ TypeScript from the screen and its terminal bar. It writes `main.js` and
 `mod.json` into each of `mods/console/` and `mods/console-bar/` under the app
 home. It also writes `layouts/console.json`, whose theme is set (dark,
 whatever the system's appearance), and points to `workstation/console/engine.sh` in
-this checkout: keep the checkout in place. It then makes `console` the layout
-Herdr opens on (`layout` in the home's `shared.json`, the other keys kept) and
-asks the console to open on the Pilot's page (`console.start`, cleared once the
+this checkout: keep the checkout in place. It then makes the console's layout
+the one Herdr opens on (`layout` in the home's `shared.json`, the other keys kept: see
+[The two consoles](#the-two-consoles) for which) and, for the old console, asks it to open on the Pilot's page
+(`console.start`, cleared once the
 Pilot's terminal is known): until then the page says it is opening the Pilot,
 and gives the project's page back after 30 seconds without its terminal. When the
 console is already open, the launcher tells it through its socket instead
-(`layout.switch`, then the command `console.pilot`), since the running app
+(`layout.switch`, then, for the old console, the command `console.pilot`), since the running app
 writes its own state over the installer's. The standard `forge install` command installs the
 forge status bar.
+
+## The two consoles
+
+The installation holds two consoles, side by side, on **the same engine** (one engine folder, one engine
+process, one path to the forge): the **old console** (`workstation/console/screen/`, module and layout
+`console`), the tool of every day, and the **new console** (`workstation/console/screen-next/`, module and layout
+`console-next`), rebuilt page by page from the maintainer's mockups. The new one answers « qu'est-ce qui
+m'attend ? » first; when it has replaced the old one, the old one will be removed whole. The installer writes both
+modules (`mods/console/`, `mods/console-next/`, each with its own `code.json`, the stamp of the code it was made
+from) and both layouts; what the old console installs is unchanged.
+
+- **Which opens.** The layout the app opens on is **the last one chosen** of the two: Herdr keeps it as `layout` in
+  `shared.json`, however it was chosen (the switch of either console, or by hand), and neither the installer nor
+  `launch.sh` replaces it any more. A new installation, or a value that is neither of the two, gets **the old
+  console**.
+- **Changing the default.** The home of the installation (`~/.mc1` by default) may hold a file `default-layout`
+  whose only content is `console-next`: a new installation then opens on the new console. It changes nothing for
+  an installation that already has a chosen layout, and any other content gives the old console.
+- **The Pilot's page at start.** `console.start: pilot` is written only when the old console is the one opened:
+  written for the new console, it would make the old one jump to the Pilot when it is opened after the new one, so
+  an installer that opens the new console clears it. `launch.sh` on a console that is already open switches to the
+  chosen layout and sends `console.pilot` for the old one only; `install.ts --layout` prints that layout (nothing is
+  installed).
+- **The switch.** The new console has an entry **Ancienne console**, which asks the app for `layout.switch` on
+  `console`. Before it, the new console may write the shared key `next.openOld` (the keys of the new console all
+  start with `next.`; it never reads or writes a `console.*` key, which are the old console's): a page of the old
+  console (`pilot`, `issues`, `team`, `notebook`, `briefs`, `project`) or a ticket (`{host, ticket}`), from a closed
+  list, never a text an agent wrote. The old console does not read this key yet. The entry that switches the other
+  way (**Nouvelle console**, in the old console) and that reading come with the page « À vous ».
+- **The engine is shared, and started once.** Only the copy of the new console that draws the page asks the engine
+  to start; a second start is harmless (the engine that finds another alive leaves). The new console has its own
+  client of the engine's file protocol (`screen-next/engine/`), a second copy of `engine/spool.ts` since a module
+  imports nothing from outside its folder; `tests/console-next-engine-link.test.ts` compares the names, the token
+  and the delays of the two, and runs both over one folder. Change one, change the other. When its code is older
+  than the clone's (`mods/console-next/code.json`), the new console says so.
 
 ## Settings and hosts
 
@@ -736,7 +772,11 @@ navigation and terminal helpers.
 
 ### Work on the screen
 
-The screen is a Herdr App module (`workstation/console/screen/`), written in
+The new console (`workstation/console/screen-next/`, see [The two consoles](#the-two-consoles)) is a module
+of its own, written the same way and in components; `pnpm run check` and the imports test cover its folder, and
+`pnpm run check:module` checks its module too.
+
+The old screen is a Herdr App module (`workstation/console/screen/`), written in
 TypeScript and installed as `.js` by `install.ts`: every `.ts` file under
 `screen/` (except `bar/`, a mod of its own, and `icons/`, copied as they are)
 is installed at the same relative place, types stripped, and its relative
