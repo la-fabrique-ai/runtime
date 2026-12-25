@@ -86,7 +86,9 @@ export type WaitLine = { id: string; status: string; satisfied: boolean; parked?
 export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string; queued?: true; rank?: number };
 // `approval` (T-133, absent from an older host): by a gesture (who, when) or by an option (the reserved name, who ticked it).
 export type ApprovalLine = { kind: "gesture"; by: string | null; at: string } | { kind: "automatic"; by: string; at: string; optionBy: string | null };
-export type VersionLine = { revision: number; writtenAt: string; note: string; approvedAt: string | null; approvedBy: string | null; approval?: ApprovalLine | null };
+export type VersionLine = { revision: number; writtenAt: string; note: string; approvedAt: string | null; approvedBy: string | null; approval?: ApprovalLine | null;
+  // T-162: `true` when the Pilot deposited this version during the review (a note of forge); absent otherwise and from an older host.
+  depositedInReview?: true };
 // `subtask` et `fate` (T-146, capacité `ticket.plan-fates`) : le sort d'une sous-tâche dans une version du plan d'un ticket parti ; absents, l'item est neuf.
 export type SplitItemLine = { repository: string; title: string; text: string; covers: string[]; subtask?: string; fate?: "keep" | "redo" | "remove" };
 export type PreparationLine = {
@@ -295,7 +297,8 @@ const approvalOk = (a: unknown): boolean => a === undefined || a === null ||
 // A question's type: absent (an older host), null or one of the closed list; anything else is a bad reading.
 const typeOk = (t: unknown): boolean => t === undefined || t === null || isQuestionType(t);
 const versionLine = (r: unknown): r is VersionLine => isObj(r) && int(r.revision) && isIsoDate(r.writtenAt) && str(r.note) &&
-  (r.approvedAt === null || isIsoDate(r.approvedAt)) && strOrNull(r.approvedBy) && approvalOk(r.approval);
+  (r.approvedAt === null || isIsoDate(r.approvedAt)) && strOrNull(r.approvedBy) && approvalOk(r.approval) &&
+  (r.depositedInReview === undefined || r.depositedInReview === true);
 const splitItem = (x: unknown): x is SplitItemLine => isObj(x) && str(x.repository) && str(x.title) && str(x.text) && list(x.covers, str) && (x.fate === undefined) === (x.subtask === undefined) && (x.fate === undefined || x.fate === "keep" || x.fate === "redo" || x.fate === "remove") && (x.subtask === undefined || isSubtaskId(x.subtask));
 const preparationOk = (p: unknown): boolean => p === undefined || p === null || (isObj(p) && str(p.phase) && PHASE.test(p.phase) &&
   isIsoDate(p.since) && strOrNull(p.openedBy) && typeof p.interviewEnded === "boolean" && pilotOk(p.pilot) &&

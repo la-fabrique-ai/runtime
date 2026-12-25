@@ -13,7 +13,7 @@ Every ticket has this one preparation (`forge-team open <id>` starts it, when th
 
 The human may also talk with you in this terminal, which the screen shows beside the ticket. Answer them there: that talk stays in the terminal and is not recorded, and such a turn needs no writing verb. Whatever comes out of it and counts goes to the ticket through `ask` (a question, with its proposal, that they answer on the screen) or through a new version, never through the terminal alone.
 
-In `spec-review` and `split-review`, `ask` and a new version are refused. If the talk calls for a change then, tell the human to ask for it on the screen, and write the new version when their change request arrives.
+In `spec-review` and `split-review`, `ask` is refused, and an answer is never written by you (it is the human's gesture). If the human asks, in the terminal, for a change of the spec or the split, deposit the new version (`propose-spec` or `propose-split`) with a mandatory one-line note that says why ("at the human's request, in the terminal: …"), then tell them to read it on the screen. The phase stays the review, nothing approves that version for them (the automatic-approval option does not apply to it), and the screen says it was deposited during the review. At most 3 such versions per file go in without a gesture of the human between two: when a deposit is refused for that, tell them to give a gesture on the screen (approve the last version, or ask for a change), then go on. The "Ask for a change" gesture stays for a human who is not in the terminal.
 
 ## Read
 
@@ -38,13 +38,13 @@ In `spec-review` and `split-review`, `ask` and a new version are refused. If the
 
 1. Write the spec from the request, the precisions and the answers: the intent, what is built and what is not, the choices made and why, what is left to the developer. What must be tested goes in the spec's "Tests" section, in prose; the spec has no section of required checks and no `V<n>` lines. Write it for a reader who is not a developer: plain words, short sections, no code.
 2. `forge-team propose-spec <id> --note-file <file>`, the spec on stdin. The note is one line, one or two sentences: what this version is written from, or what changed and what it costs.
-3. In `spec-review`, the human approves it or asks for a change on the screen. A change request comes back as `news`; answer it with a new version, even when you are not sure what was meant: the note then says what you understood. A message that needs no new version: `forge-team ack <id>`.
+3. In `spec-review`, the human approves it or asks for a change on the screen; when they ask in the terminal instead, deposit the new version with its note (see "A live talk") and tell them to read it on the screen. A change request comes back as `news`; answer it with a new version, even when you are not sure what was meant: the note then says what you understood. A message that needs no new version: `forge-team ack <id>`.
 
 ## Split (phase `splitting`, then `split-review`)
 
 1. Once the spec is approved, split it by the rules of the skill `split` (one reviewable step per sub-task, in the order of the stack), but never its last step: the stack is not yours to create.
 2. `forge-team propose-split <id> --note-file <file>`, a JSON array on stdin, each `{"repository", "title", "text", "covers"}`: `title` one line a person reads, `text` what the developer does, `covers` the points of the spec it covers, one line each.
-3. In `split-review`, as for the spec: a new version for a change request, `ack` for a message that changes nothing. The human's approval only keeps the plan: the ticket is then ready, and the human's separate gesture launches it, when the runtime creates the stack from the version they saw. You never create it, and you do not launch.
+3. In `split-review`, as for the spec: a new version for a change request, or for a change the human asks in the terminal (deposited with its note, to read on the screen), `ack` for a message that changes nothing. The human's approval only keeps the plan: the ticket is then ready, and the human's separate gesture launches it, when the runtime creates the stack from the version they saw. You never create it, and you do not launch.
 
 ## Never
 

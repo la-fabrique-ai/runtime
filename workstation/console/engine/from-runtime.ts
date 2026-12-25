@@ -261,7 +261,8 @@ function versionOf(prep: Preparation, file: PreparedFile, comments: TicketWhole[
   const last = prep[file].revisions.at(-1);
   if (last === undefined) return undefined;
   const asked = last.approvedAt === null ? changeAsked(comments, file, last.revision) : undefined;
-  return { version: last.revision, note: last.note, validated: last.approvedAt !== null, ...(asked !== undefined ? { changeAsked: asked } : {}) };
+  return { version: last.revision, note: last.note, validated: last.approvedAt !== null, ...(asked !== undefined ? { changeAsked: asked } : {}),
+    ...(last.depositedInReview === true ? { depositedInReview: true } : {}) };
 }
 
 /** The split under review as the plan of the screen: an item per sub-task to be, each after the one before it in its repository. */
@@ -270,6 +271,7 @@ function splitPlan(items: NonNullable<Preparation["split"]["items"]>, version: N
   return {
     found: [], testMinutes: 0, validationMinutes: 0, advice: "", team: ["claude"], launched: false,
     version: version.version, validated: version.validated, ...(version.changeAsked !== undefined ? { changeAsked: version.changeAsked } : {}),
+    ...(version.depositedInReview === true ? { depositedInReview: true, note: version.note } : {}),
     tickets: items.map((item, index) => {
       const id = String(index + 1);
       const before = last.get(item.repository);
@@ -373,7 +375,8 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
       // T-152 : la ligne de forge (jamais celle du Pilote) dit que la spec est venue sans question ni demande.
       const withoutQuestion = preparing.spec.withoutQuestion === true ? "Écrite sans aucune question et sans votre demande (note de forge). " : "";
       detail.spec = { version: spec.version, note: `${withoutQuestion}${spec.note}`, sections: sections(preparing.spec.text, "Pilot"), requests: [],
-        ...(spec.validated ? { validated: true } : {}), ...(spec.changeAsked !== undefined ? { changeAsked: spec.changeAsked } : {}) };
+        ...(spec.validated ? { validated: true } : {}), ...(spec.changeAsked !== undefined ? { changeAsked: spec.changeAsked } : {}),
+        ...(spec.depositedInReview === true ? { depositedInReview: true } : {}) };
     }
     const split = versionOf(preparing, "split", whole.comments);
     if (split !== undefined && preparing.split.items !== null) detail.plan = splitPlan(preparing.split.items, split);

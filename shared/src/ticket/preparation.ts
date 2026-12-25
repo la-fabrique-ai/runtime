@@ -2,6 +2,7 @@
 // de l'état du ticket, sans rien écrire. Qui doit l'étape suivante (décision
 // 92), la dernière version d'un fichier, et les fichiers de mission écrits des
 // questions répondues et de la version approuvée.
+import { reviewDepositedRevisions } from "./review-deposits.ts";
 import type { ChangeStamp, Comment, Preparation, Request, Revision, RevisionFile, SplitItem } from "./model.ts";
 import { approvalOf, AUTO_APPROVAL_NOTICE } from "./approval.ts";
 import { pilotAsks } from "./pilot-asks.ts";
@@ -168,12 +169,17 @@ export const pilotWithRank = (state: PilotState, rank: number | null): PilotStat
 // les questions du Pilote (décision 95), chaque version de chaque fichier, le
 // texte et les sous-tâches de la dernière, et qui doit l'étape suivante.
 export function preparationReading(prep: Preparation, questions: Request[], revisions: Revision[], comments: Comment[], extra: { changing?: ChangeStamp | null; rank?: number | null } = {}) {
-  const versions = (file: RevisionFile) => revisions.filter((r) => r.file === file).sort((a, b) => a.revision - b.revision)
+  const versions = (file: RevisionFile) => {
+    const inReview = reviewDepositedRevisions(file, comments);
+    return revisions.filter((r) => r.file === file).sort((a, b) => a.revision - b.revision)
     .map((r) => ({
       revision: r.revision, writtenAt: r.at, note: r.note, approvedAt: r.approvedAt, approvedBy: r.approvedBy,
+      // T-162 : le Pilote a déposé cette version pendant la relecture (note de forge) ; absent sinon, et d'un hôte plus ancien.
+      ...(inReview.has(r.revision) ? { depositedInReview: true as const } : {}),
       // Comment elle a été approuvée (T-133) : par un geste (qui, quand) ou par une option (le nom réservé, qui l'avait cochée).
       approval: approvalOf(r), ...(approvalOf(r)?.kind === "automatic" ? { notice: AUTO_APPROVAL_NOTICE } : {}),
     }));
+  };
   return {
     phase: prep.phase, since: prep.at, openedBy: prep.openedBy, interviewEnded: prep.interviewEndedAt !== null,
     pilot: pilotWithRank(pilotState(prep, questions, comments, { changing: extra.changing, revisions }), extra.rank ?? null),

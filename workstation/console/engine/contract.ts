@@ -181,6 +181,8 @@ export interface Spec {
   validated?: boolean;
   /** The change the human asked on the version shown, while the Pilot rewrites it (a ticket prepared on a screen). */
   changeAsked?: string;
+  /** The Pilot deposited this version during the review (T-162): it is not an answer to a gesture, and nothing approved it. */
+  depositedInReview?: boolean;
 }
 
 export type Tool = "claude" | "codex" | "opencode";
@@ -260,6 +262,9 @@ export interface Plan {
   version?: number;
   validated?: boolean;
   changeAsked?: string;
+  /** The Pilot deposited this version during the review (T-162), with this note: an agent's text, shown as data. */
+  depositedInReview?: boolean;
+  note?: string;
 }
 
 /** Locally observed work on one sub-task. Read PlanTicket.status for its runtime state. */

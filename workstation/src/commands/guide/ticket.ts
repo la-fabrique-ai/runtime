@@ -91,6 +91,10 @@ async function reviewEntry(ctx: Context, host: LaptopHost, id: string, file: Rev
   const v = (await readRevision(ctx, host, id, file, String(revision))).reply;
   ctx.out("");
   ctx.out(`The ${file}, version ${v.revision}${v.approvedAt === null ? "" : " (approved)"}:`);
+  // T-162: the Pilot deposited this version while the human was reviewing; a note of forge says so, the Pilot's note is data.
+  if (whole.preparation?.[file].revisions.find((r) => r.revision === v.revision)?.depositedInReview === true) {
+    ctx.out("  (deposited by the Pilot during the review, not as an answer to your gesture: read it before you approve)");
+  }
   if (v.note.trim() !== "") ctx.out(`  (the Pilot's note: ${p(v.note)})`);
   if (v.text !== null) for (const l of p(v.text).replace(/\n$/, "").split("\n")) ctx.out(`  ${l}`);
   // T-164: after the launch, each item says its sub-task and its fate on a line of its own, apart from its text, and the

@@ -32,3 +32,18 @@ export function reviewDepositsSince(file: RevisionFile, questions: Request[], re
     c.author === FORGE_NOTE_AUTHOR && c.kind === "note" && c.subtask == null && c.text.split("\n", 1)[0]!.startsWith(head) && (since === null || ms(c.at) > ms(since)),
   ).length;
 }
+
+// Les numéros des versions d'un fichier que le Pilote a déposées pendant la relecture : ce que disent les notes de forge de `reviewDepositLine`
+// (auteur de l'orchestrateur, jamais celui du Pilote). La lecture de la préparation en tire `depositedInReview` (docs/reading.md).
+export function reviewDepositedRevisions(file: RevisionFile, comments: Comment[]): Set<number> {
+  const head = `${REVIEW_DEPOSIT_MARK} ${file} `;
+  const out = new Set<number>();
+  for (const c of comments) {
+    if (c.author !== FORGE_NOTE_AUTHOR || c.kind !== "note" || c.subtask != null) continue;
+    const first = c.text.split("\n", 1)[0]!;
+    if (!first.startsWith(head)) continue;
+    const n = first.slice(head.length);
+    if (/^[1-9][0-9]{0,8}$/.test(n)) out.add(Number(n));
+  }
+  return out;
+}
