@@ -40,7 +40,10 @@ function host(o: Partial<LaptopHost> = {}): LaptopHost {
 const ROWS = JSON.stringify({ members: [{ name: "agent-control", present: true }] });
 // Un hôte qui répond à hello sans commit (une forge plus ancienne) : le poste se rabat sur ce qu'il a déployé.
 const HELLO_NO_COMMIT: ExecRule = { match: "'forge-host' 'rpc'", stdout: `${JSON.stringify({ v: 1, ok: true, data: { protocol: 1, commit: null, verbs: [] } })}\n` };
+const incusAt = (version: string): ExecRule =>
+  ({ match: "'incus' 'query' '/1.0'", stdout: JSON.stringify({ environment: { server_version: version } }) });
 const rules = (head = NEW, ancestor = 1): ExecRule[] => [
+  incusAt("7.0.2"),
   HELLO_NO_COMMIT,
   { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${head}\n` },
   { match: `merge-base --is-ancestor ${OLD} ${head}`, code: ancestor === 0 ? 1 : 0 },
@@ -69,6 +72,34 @@ test("update deploys with the forge-deploy tag only, then runs setup, then conve
   const converge = a.findIndex((c) => c.endsWith("'forge-host' 'team' 'converge'"));
   assert.ok(play >= 0 && play < setup && setup < converge, a.join("\n"));
   assert.equal(loadHosts()[0].deployed, NEW);
+});
+
+// Rule 4: nothing is half done. The version is read before the playbook, so a refusal deploys nothing.
+for (const version of ["7.0.1", "7.2.0"]) {
+  test(`update refuses an Incus ${version} before it deploys anything`, async () => {
+    host();
+    const ctx = fakeContext({ rules: [incusAt(version), ...rules()] });
+    await assert.rejects(run(ctx), (e: Error) => e.message.includes(version) && e.message.includes("Nothing was deployed"));
+    assert.deepEqual(ctx.attachCalls, []);
+    assert.equal(loadHosts()[0].deployed, OLD);
+  });
+}
+
+test("update does not promise forge install for an Incus 7.1 to 7.4, and does for 7.0.1", async () => {
+  const say = async (version: string): Promise<string> => {
+    host();
+    try { await run(fakeContext({ rules: [incusAt(version), ...rules()] })); } catch (e) { return (e as Error).message; }
+    return "";
+  };
+  assert.ok(!/run forge install/.test(await say("7.4.0")));
+  assert.ok(/run forge install/.test(await say("7.0.1")));
+});
+
+test("update refuses when the Incus version cannot be read, deploying nothing", async () => {
+  host();
+  const ctx = fakeContext({ rules: [{ match: "'incus' 'query' '/1.0'", code: 1, stderr: "denied" }, ...rules()] });
+  await assert.rejects(run(ctx), /could not be read/);
+  assert.deepEqual(ctx.attachCalls, []);
 });
 
 test("a host whose install is not finished is refused before any call", async () => {
@@ -152,6 +183,7 @@ test("a host that stops answering after the converge exits 2", async () => {
   host();
   let status = 0;
   const ctx = fakeContext({ rules: [
+    incusAt("7.0.2"),
     HELLO_NO_COMMIT,
     { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${NEW}\n` },
     { match: `merge-base --is-ancestor ${OLD} ${NEW}`, code: 0 },
@@ -282,15 +314,16 @@ test("a clone behind the host is an action of the block, and a clone ahead of it
 test("a host that does not answer hello is not guessed from what this machine deployed: refused, --force after a yes", async () => {
   host({ deployed: OLD });
   const silent: ExecRule = { match: "'forge-host' 'rpc'", code: 255, stderr: "ssh: connect timed out" };
-  const refused = fakeContext({ rules: [silent, ...rules(NEW).slice(1)] });
+  const incus = incusAt("7.0.2");
+  const refused = fakeContext({ rules: [incus, silent, ...rules(NEW).slice(2)] });
   assert.equal(await run(refused), 1);
   assert.deepEqual(refused.attachCalls, []);
 
-  const no = fakeContext({ rules: [silent, ...rules(NEW).slice(1)], answers: [false] });
+  const no = fakeContext({ rules: [incus, silent, ...rules(NEW).slice(2)], answers: [false] });
   assert.equal(await cmdUpdate(no, { checkout: CHECKOUT, now: () => NOW, force: true }), 1);
   assert.deepEqual(no.attachCalls, []);
 
-  const yes = fakeContext({ rules: [silent, ...rules(NEW).slice(1)], answers: [true] });
+  const yes = fakeContext({ rules: [incus, silent, ...rules(NEW).slice(2)], answers: [true] });
   assert.equal(await cmdUpdate(yes, { checkout: CHECKOUT, now: () => NOW, force: true }), 0);
   assert.ok(attached(yes).some((c) => c.startsWith("ansible-playbook")));
 });

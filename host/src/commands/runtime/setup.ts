@@ -10,10 +10,10 @@ import { converge, ensureProject, type Outcome } from "../../services/incus/conv
 import { loadAllowlist } from "../../services/egress/allowlist.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import {
-  checkHost, checkIpForward, checkStoragePool, detectVirt, exposedHostAddresses, gateOverrideWarning,
-  runsOnBareMetalOutsideAnsible, strictGateOverridden, strictModeSupported, type ProcPaths,
+  checkHost, checkIpForward, checkStoragePool, detectVirt, exposedHostAddresses,
+  requireStrictIncus, runsOnBareMetalOutsideAnsible, type ProcPaths,
 } from "../../services/incus/host-contract.ts";
-import { forgeProject, listInstances, serverInfo, vmSupport } from "../../services/incus/incus.ts";
+import { forgeProject, listInstances, vmSupport } from "../../services/incus/incus.ts";
 import { parseCidr, formatAddress, proxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import {
   ACL, BRIDGE, PROFILE, PROXY_PROFILE, desiredAcl, desiredBridge, desiredProfile, desiredProject,
@@ -62,6 +62,10 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
   const config = loadConfig(file);
   await checkStoragePool(ctx, config.storagePool, file);
 
+  // 2b. forge-proxy is made in every project and a container's only way out is through it: an Incus too old
+  // for it is refused here, before the project, the bridge, the ACLs or the profile exist or change.
+  await requireStrictIncus(ctx);
+
   // 3. The objects, in order: the profile uses the bridge and the ACL.
   const projectState = await ensureProject(ctx, project, desiredProject());
   report("project", project, projectState.outcome);
@@ -98,21 +102,9 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
   // 4. IPv4 forwarding, now that the bridge exists.
   checkIpForward(opts.proc);
 
-  // 4b. Strict mode: the two ACLs, the proxy profile, the allowlist and the
-  // proxy itself. Older Incus releases can leave a NIC unfiltered when a filter
-  // update fails, so they get the open mode only.
-  const server = await serverInfo(ctx);
-  const version = server.ok ? server.info.environment?.server_version ?? "unknown" : "unknown";
-  const lifted = !strictModeSupported(version) && strictGateOverridden();
-  if (lifted) ctx.err(gateOverrideWarning(version));
-  if (!strictModeSupported(version) && !lifted) {
-    // Said with its effect and the way out: a host provisioned before Zabbly
-    // published 7.0.2 in lts-7.0 (October 2026) and not updated since.
-    ctx.err(`NOTICE: Incus ${version} is too old for strict mode, which needs 7.0.2 or later on the 7.0 LTS line ` +
-      "(or 7.5.0 or later). Nothing to fix now: containers get the default open egress (private ranges stay " +
-      "blocked), forge-proxy is not created and a strict role (or `forge egress … strict`) is refused. To update Incus, re-run " +
-      "the host playbook (host/ansible/site.yml) from your machine, then `forge setup`.");
-  } else {
+  // 4b. The proxy: the two ACLs, the proxy profile, the allowlist and the proxy itself, in every project
+  // (the Incus version was checked before anything was created).
+  {
     const names = egressNames(project);
     const plan = proxyPlan(config.network.ipv4Address, names.slot);
     report("network acl", names.proxyAcl, (await converge(ctx, "network acl", names.proxyAcl, desiredProxyAcl(plan))).outcome);
@@ -140,7 +132,7 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
     report("instance", proxyInstance(), proxy.outcome);
 
     // The relay container (contributor mode): its ACL and profile, then the instance, after the proxy
-    // whose relay port it needs. A host too old for the proxy gets none (see the notice above).
+    // whose relay port it needs.
     report("network acl", names.relayAcl, (await converge(ctx, "network acl", names.relayAcl, desiredRelayAcl(plan))).outcome);
     const relayProfile = desiredRelayProfile(config, names, { lowLevel });
     report("profile", RELAY_PROFILE, (await converge(ctx, "profile", RELAY_PROFILE, relayProfile)).outcome);

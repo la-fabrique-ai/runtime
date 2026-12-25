@@ -147,18 +147,26 @@ test("the proxy is created after IPv4 forwarding is checked", async () => {
   assert.ok(!fake.calls.some((c) => c.argv.includes("launch")));
 });
 
-test("an Incus below the version gate skips the strict objects with a notice, and still sets the DHCP range", async () => {
-  const fake = new FakeIncus();
-  fake.serverVersion = "7.0.1";
-  const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
-  assert.equal(await cmdSetup(c, opts()), 0);
-  assert.equal(c.out_lines.length, 4, c.out_lines.join("\n"));
-  assert.ok(c.err_lines.some((l) => /NOTICE: .*7\.0\.1.*strict mode/.test(l)), c.err_lines.join("\n"));
-  assert.equal(fake.acls.has("forge-proxy"), false);
-  assert.equal(fake.acls.has("forge-egress-strict"), false);
-  assert.equal(fake.profiles.get("agent-forge")!.has("forge-proxy"), false);
-  assert.equal(fake.instances.get("agent-forge")!.has("forge-proxy"), false);
-  assert.ok(fake.networks.get("forgebr0")!.config["ipv4.dhcp.ranges"]);
+// Rule 4 (an irreversible-ish gesture): the version is read before anything exists, so a refusal leaves nothing behind.
+for (const version of ["7.0.1", "7.3.0", "6.0.5"]) {
+  test(`an Incus ${version} is refused before any object is created or changed`, async () => {
+    const fake = new FakeIncus();
+    fake.serverVersion = version;
+    const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
+    await assert.rejects(() => cmdSetup(c, opts()), (e: Error) => e.message.includes(version));
+    assert.deepEqual(writes(fake), []);
+  });
+}
+
+test("an Incus 7.1 to 7.4 is not sent to forge install, which cannot give the right version; 7.0.1 is", async () => {
+  const say = async (version: string) => {
+    const fake = new FakeIncus();
+    fake.serverVersion = version;
+    try { await cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts()); } catch (e) { return (e as Error).message; }
+    return "";
+  };
+  assert.ok(!/run forge install/.test(await say("7.2.0")));
+  assert.ok(/forge install/.test(await say("7.0.1")));
 });
 
 test("the test override creates the strict objects on a 7.0.1 Incus, with a WARNING", async () => {
@@ -197,16 +205,13 @@ test("a test project's proxy gets its own name, next to the real one on the same
   }
 });
 
-test("the override set for the default project still gives the notice and no strict objects", async () => {
+test("the override set for the default project still refuses an Incus below the gate, creating nothing", async () => {
   process.env.FORGE_TEST_ALLOW_INCUS_BELOW_GATE = "1";
   try {
     const fake = new FakeIncus();
     fake.serverVersion = "7.0.1";
-    const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
-    assert.equal(await cmdSetup(c, opts()), 0);
-    assert.ok(c.err_lines.some((l) => /NOTICE: .*7\.0\.1.*strict mode/.test(l)), c.err_lines.join("\n"));
-    assert.equal(fake.acls.has("forge-proxy"), false);
-    assert.equal(fake.instances.get("agent-forge")!.has("forge-proxy"), false);
+    await assert.rejects(() => cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts()), /7\.0\.1/);
+    assert.deepEqual(writes(fake), []);
   } finally {
     delete process.env.FORGE_TEST_ALLOW_INCUS_BELOW_GATE;
   }

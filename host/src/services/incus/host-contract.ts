@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import type { NetworkInterfaceInfo } from "node:os";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { incusRefusal, incusSupported } from "../../../../shared/src/system/incus-version.ts";
 import { forgeProject, serverInfo, storagePoolExists } from "./incus.ts";
 import { REJECTED_RANGES, addressIn, parseAddress } from "../../../../shared/src/system/ipv4.ts";
 import { BRIDGE } from "./objects.ts";
@@ -109,16 +110,9 @@ export function exposedHostAddresses(interfaces: NodeJS.Dict<NetworkInterfaceInf
   return exposed;
 }
 
-// Strict mode needs the Incus releases where a failed NIC filter update can no
-// longer leave the NIC unfiltered: 7.0.2+ on the 7.0 LTS line, or 7.5.0+.
-export function strictModeSupported(version: string): boolean {
-  const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(version);
-  if (!m) return false;
-  const [major, minor, patch] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
-  if (major > 7) return true;
-  if (major < 7) return false;
-  return minor >= 5 || (minor === 0 && patch >= 2);
-}
+// forge-proxy needs the Incus releases where a failed NIC filter update can no longer leave the NIC
+// unfiltered (shared/src/system/incus-version.ts): the same bar for every project.
+export const strictModeSupported = incusSupported;
 
 // Test-only lift of the version gate, so the integration suite can exercise
 // strict mode on an Incus below the gate. It needs both the
@@ -142,14 +136,11 @@ export async function requireStrictIncus(ctx: Context): Promise<string> {
       "in the incus-admin group (log in again after being added to it).");
   }
   const version = server.info.environment?.server_version ?? "unknown";
-  if (!strictModeSupported(version) && strictGateOverridden()) {
+  if (!incusSupported(version) && strictGateOverridden()) {
     ctx.err(gateOverrideWarning(version));
-  } else if (!strictModeSupported(version)) {
-    throw new ForgeError(
-      "strict mode needs Incus 7.0.2 or later on the 7.0 LTS line, or 7.5.0 or later " +
-      `(this host runs ${version}): earlier releases can leave a NIC unfiltered when a filter update fails. ` +
-      "On an agent-forge VM, re-run the host playbook (host/ansible/site.yml); in local Linux mode, install Incus " +
-      "from Zabbly (lts-7.0 or the feature channel).");
+  } else {
+    const refusal = incusRefusal(version);
+    if (refusal !== null) throw new ForgeError(refusal);
   }
   return version;
 }
