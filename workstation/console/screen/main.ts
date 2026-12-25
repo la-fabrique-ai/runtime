@@ -3345,6 +3345,11 @@ export const CONSOLE_RELOADED = "Les écrans sont réinstallés : l’applicatio
 export const CONSOLE_NOT_RELOADED = "La réinstallation des écrans a échoué : l’application garde ceux déjà installés (la dernière version valide). Relancez launch.sh dans un terminal pour la raison.";
 /** What Pilot's page says after "Ne pas relancer". */
 export const PILOT_NOTE_DROPPED = "Le Pilote garde ses anciennes consignes : rien ne le relancera, jusqu’à une mise à jour qui change ses consignes. Pour le relancer à la main : forge pilot --fresh.";
+/** What the pending row says: the last gesture's outcome while it lasts (a refusal must show), else the note itself. */
+export function pilotPendingLine(view: PilotRestartView, said: { text: string; warn: boolean } | null, now: number): { text: string; warn: boolean } {
+  if (said !== null) return { text: said.text, warn: said.warn };
+  return { text: pilotNoteText(view, now), warn: view.kind === "pending" && view.since !== null };
+}
 /** The row of Pilot's page about its restart (T-167): owed (and since when, past the host's bound), or done. */
 export function pilotNoteText(view: PilotRestartView, now: number): string {
   if (view.kind === "done") return `Le Pilote est reparti sur ses consignes neuves (${receivedText(view.at, now)}).`;
@@ -6161,7 +6166,8 @@ export default class Console extends View {
     const row = h_flex().id("pilot-note-row").h(PILOT_NOTE_ROW).flex_none().items_center().gap(10);
     if (view?.kind === "pending") {
       const free = !this.pilotNoteBusy;
-      return [row.child(text(pilotNoteText(view, now), view.since !== null))
+      const line = pilotPendingLine(view, said, now);
+      return [row.child(text(line.text, line.warn))
         .children(this.pilotRestartControls(key, "pilot-note-restart", free, (cut, cx) => this.restartFromHead(host, cut, cx), "Relancer maintenant"))
         .when(view.canDrop && !this.pilotCutAsking.has(key), (el) => el.child(chip("pilot-note-drop", "Ne pas relancer", free ? (cx) => this.dropFromHead(host, cx) : undefined)))];
     }

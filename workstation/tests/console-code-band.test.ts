@@ -101,3 +101,12 @@ test("reinstalling the screens for a running app leaves its layout and its start
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("a refused or unconfirmed gesture is shown on the pending row until it expires, in warning", () => {
+  const view = screen.pilotRestartView(member({ pending: { reason: "instructions-changed", at: "2026-12-25T11:30:00.000Z" } }), NOW);
+  const said = { text: "refusé par l’hôte", warn: true };
+  assert.deepEqual(screen.pilotPendingLine(view, said, NOW), said);
+  const plain = screen.pilotPendingLine(view, null, NOW);
+  assert.notEqual(plain.text, said.text);
+  assert.equal(plain.warn, false);
+});
