@@ -1,0 +1,161 @@
+// What the shell knows of the forge: the hosts, how many things wait for the human on each, and how many observations wait in the
+// notebook of the chosen one. All of it comes from the engine by `Reader`; nothing here calls Herdr, so a test drives it with a stand-in.
+// The rules it keeps: a read never empties what is shown (the earlier value stays until the new one arrives, marked old when a read fails);
+// one host that cannot be read says so and leaves the others as they are.
+import type { IssueSummary, Project } from "../../engine/contract.ts";
+import type { Reply } from "../engine/writes.ts";
+import { HELD_REASONS } from "../state/held.ts";
+import { arrived, LOADING, missed, type Loadable } from "../state/loadable.ts";
+import { keepOrder } from "../state/stable-order.ts";
+
+export type Reader = (action: string, payload: unknown) => Promise<Reply>;
+
+/** What waits for the human on one host: the tickets whose computed state is « à vous », the ones the human holds back among them, and the oldest wait. */
+export type YouSummary = { count: number; held: number; oldest: string | null };
+
+export const POLL_EVERY = 2; // the lists are read again every second tick (the tick is 3 s)
+export const NOTEBOOK_EVERY_MS = 30_000;
+
+export function summarize(issues: IssueSummary[]): YouSummary {
+  let count = 0, held = 0, oldest: string | null = null;
+  for (const issue of issues) {
+    if (issue.ticketState !== "you") continue;
+    count++;
+    if (issue.stateReason && HELD_REASONS.has(issue.stateReason.code)) held++;
+    const since = issue.stateSince;
+    if (since && !Number.isNaN(Date.parse(since)) && (oldest === null || Date.parse(since) < Date.parse(oldest))) oldest = since;
+  }
+  return { count, held, oldest };
+}
+
+export class ShellStore {
+  projects: Loadable<Project[]> = LOADING;
+  you = new Map<string, Loadable<YouSummary>>();
+  /** The hosts in the order they were first shown: a new host is added after the others. */
+  order: string[] = [];
+  /** The observations waiting for a consolidation, by host; null: the host does not say. */
+  notebook = new Map<string, Loadable<number | null>>();
+  /** The host the human chose on the rail (null: none yet, the first one is shown). */
+  chosen: string | null;
+  /** Messages for every screen, by id (the slot of the shell shows the first). */
+  private notes = new Map<string, { text: string; tone: "info" | "warning" }>();
+  private ticks = 0;
+  private reading = { projects: false, you: new Set<string>(), notebook: new Set<string>() };
+  private notebookAt = new Map<string, number>();
+
+  private read: Reader;
+  private now: () => number;
+  private changed: () => void;
+  private persist: (host: string) => void;
+
+  constructor(read: Reader, now: () => number, changed: () => void, chosen: string | null, persist: (host: string) => void = () => {}) {
+    this.read = read;
+    this.now = now;
+    this.changed = changed;
+    this.chosen = chosen;
+    this.persist = persist;
+  }
+
+  /** The projects in the order shown. */
+  get shownProjects(): Project[] {
+    if (this.projects.phase !== "ready") return [];
+    const byHost = new Map(this.projects.value.map((p) => [p.host, p]));
+    return this.order.flatMap((host) => byHost.get(host) ?? []);
+  }
+
+  /** The host shown: the one chosen while it is still offered, else the first. */
+  get host(): string | null {
+    const hosts = this.shownProjects.map((p) => p.host);
+    if (this.chosen !== null && hosts.includes(this.chosen)) return this.chosen;
+    return hosts[0] ?? this.chosen;
+  }
+
+  choose(host: string): void {
+    if (this.chosen === host) return;
+    this.chosen = host;
+    this.persist(host);
+    this.changed();
+    void this.readNotebook(host);
+  }
+
+  /** A message visible from every screen: set by id, removed by id (`clearMessage`); the slot shows the first one set. */
+  setMessage(id: string, text: string, tone: "info" | "warning" = "warning"): void {
+    const before = this.notes.get(id);
+    if (before?.text === text && before.tone === tone) return;
+    this.notes.set(id, { text, tone });
+    this.changed();
+  }
+
+  clearMessage(id: string): void {
+    if (this.notes.delete(id)) this.changed();
+  }
+
+  get message(): { id: string; text: string; tone: "info" | "warning" } | null {
+    for (const [id, note] of this.notes) return { id, ...note };
+    return null;
+  }
+
+  /** One turn of the timer: the lists are read the first time and then every second turn; the notebook at most every 30 s. */
+  tick(): void {
+    const first = this.ticks === 0;
+    this.ticks++;
+    if (first || this.ticks % POLL_EVERY === 0) void this.refresh();
+    const host = this.host;
+    if (host !== null && this.now() - (this.notebookAt.get(host) ?? -Infinity) >= NOTEBOOK_EVERY_MS) void this.readNotebook(host);
+  }
+
+  async refresh(): Promise<void> {
+    if (this.reading.projects) return;
+    this.reading.projects = true;
+    try {
+      const reply = await this.read("projects.list", {});
+      if ("data" in reply) {
+        this.projects = arrived(reply.data as Project[]);
+        this.order = keepOrder(this.order, (reply.data as Project[]).map((p) => p.host));
+      } else this.projects = missed(this.projects, reply.error.message);
+    } catch (error) {
+      this.projects = missed(this.projects, error instanceof Error ? error.message : "Lecture impossible.");
+    } finally {
+      this.reading.projects = false;
+    }
+    this.changed();
+    if (this.projects.phase !== "ready") return;
+    const hosts = this.projects.value.map((p) => p.host);
+    for (const gone of [...this.you.keys()]) if (!hosts.includes(gone)) this.you.delete(gone);
+    await Promise.all(hosts.map((host) => this.readYou(host)));
+    const host = this.host;
+    if (host !== null && !this.notebook.has(host)) await this.readNotebook(host);
+  }
+
+  private async readYou(host: string): Promise<void> {
+    if (this.reading.you.has(host)) return;
+    this.reading.you.add(host);
+    try {
+      const reply = await this.read("issues.list", { host });
+      this.you.set(host, "data" in reply ? arrived(summarize(reply.data as IssueSummary[])) : missed(this.you.get(host), reply.error.message));
+    } catch (error) {
+      this.you.set(host, missed(this.you.get(host), error instanceof Error ? error.message : "Lecture impossible."));
+    } finally {
+      this.reading.you.delete(host);
+    }
+    this.changed();
+  }
+
+  private async readNotebook(host: string): Promise<void> {
+    if (this.reading.notebook.has(host)) return;
+    this.reading.notebook.add(host);
+    this.notebookAt.set(host, this.now());
+    try {
+      const reply = await this.read("notebook.read", { host });
+      if ("data" in reply) {
+        const pending = (reply.data as { pending?: string[] }).pending;
+        this.notebook.set(host, arrived(Array.isArray(pending) ? pending.length : null));
+      } else this.notebook.set(host, missed(this.notebook.get(host), reply.error.message));
+    } catch (error) {
+      this.notebook.set(host, missed(this.notebook.get(host), error instanceof Error ? error.message : "Lecture impossible."));
+    } finally {
+      this.reading.notebook.delete(host);
+    }
+    this.changed();
+  }
+}

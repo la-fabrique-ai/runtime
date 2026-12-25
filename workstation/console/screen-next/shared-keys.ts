@@ -3,3 +3,5 @@
 export const KEY_PREFIX = "next.";
 /** What the new console asks the old one to open when it switches to it: a value of `parseOldTarget`, or nothing. */
 export const OPEN_OLD = `${KEY_PREFIX}openOld`;
+/** The host chosen on the rail (its alias); another host that is no longer offered gives way to the first one. */
+export const HOST = `${KEY_PREFIX}host`;
