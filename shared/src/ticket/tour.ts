@@ -3,6 +3,7 @@
 // les notes `[forge pr]` et `[forge dossier]` : rien de neuf dans le connecteur, un adaptateur qui n'en sait rien la garde comme une
 // note. La dernière visite vaut, sauf si un ko l'a suivie (elle parlerait d'un autre état de la pile).
 import { isSensitivity, type QaTour, type Sensitivity, type TourFile, type TourRange, type TourStep } from "../container-api/qa-tour.ts";
+import { readTourState, type TourState } from "../container-api/qa-tour-state.ts";
 import type { Comment } from "./model.ts";
 import { REPORT_AUTHOR } from "./review.ts";
 import { VERDICT_AUTHOR } from "./verdicts.ts";
@@ -43,10 +44,11 @@ export function readTour(v: unknown): QaTour | null {
   return { commit: v.commit, steps, ...(v.complete === false ? { complete: false as const } : {}) };
 }
 
-// La visite du dernier ok du ticket, ou null (aucune, abîmée, ou suivie d'un ko). Un ok sans visite (ou dont la visite n'a pas été
-// gardée) écarte celle d'un ok plus ancien : elle décrirait une pile que ce ok a remplacée ; une note n'est reprise que pour l'évènement du dernier ok.
-export function tourOf(comments: Comment[]): QaTour | null {
-  let found: QaTour | null = null;
+// La note du dernier ok du ticket qui porte `mark`, lue par `read`, ou null (aucune, abîmée, ou suivie d'un ko). Un ok sans cette
+// note écarte celle d'un ok plus ancien : elle décrirait une pile que ce ok a remplacée ; une note n'est reprise que pour l'évènement
+// du dernier ok. La plus récente des notes de cet évènement vaut.
+function lastOkNote<T>(comments: Comment[], mark: RegExp, read: (v: unknown) => T | null): T | null {
+  let found: T | null = null;
   let lastOk: string | null = null;
   for (const c of comments) {
     if (c.author === VERDICT_AUTHOR && c.kind === "note") {
@@ -57,11 +59,38 @@ export function tourOf(comments: Comment[]): QaTour | null {
     }
     if (c.author !== REPORT_AUTHOR || c.kind !== "note") continue;
     const lines = c.text.split("\n");
-    const mark = TOUR_MARK.exec(lines[0] ?? "");
-    if (!mark || (lastOk !== null && mark[1] !== lastOk)) continue;
+    const m = mark.exec(lines[0] ?? "");
+    if (!m || (lastOk !== null && m[1] !== lastOk)) continue;
     let json: unknown;
     try { json = JSON.parse(lines.slice(1).join("\n")); } catch { found = null; continue; }
-    found = readTour(json);
+    found = read(json);
   }
   return found;
+}
+
+// La visite du dernier ok du ticket, ou null.
+export const tourOf = (comments: Comment[]): QaTour | null => lastOkNote(comments, TOUR_MARK, readTour);
+
+// T-166 : l'état d'une visite que l'hôte n'a pas pu contrôler, ou qu'aucune QA n'a rendue : une note à part (`[forge tour state]`),
+// écrite avec la visite à l'acceptation d'un ok. Le dernier ok décide : un ok contrôlé n'écrit rien et efface l'état d'un ok plus
+// ancien, un ko l'écarte.
+const STATE_MARK = /^\[forge tour state\] (\d+)$/;
+export const tourStateNote = (event: number | string, state: TourState): string => `[forge tour state] ${event}\n\n${JSON.stringify(state)}`;
+export const tourStateOf = (comments: Comment[]): TourState | null => lastOkNote(comments, STATE_MARK, readTourState);
+
+// La ligne que le compte rendu de relecture porte sous « Needs your attention » pour un état : composée ici de l'état et de sa cause,
+// jamais d'un texte de la QA.
+const CAUSE_WORDS: Record<string, string> = {
+  timeout: "git did not answer in time",
+  "too-large": "git's answer was too large",
+  "unreadable-diff": "the diff could not be read",
+  "git-error": "git returned an error",
+  "base-missing": "the base of the ticket is not in the mirror",
+  "subtasks-not-computed": "the sub-tasks to ship could not be computed, so the steps name no sub-task",
+  "too-many-files": "the ticket changes too many files",
+};
+export function tourStateLine(state: TourState): string {
+  return state.state === "none"
+    ? "No walkthrough for this ticket: the QA did not render one. The sensitivity of the ticket is unknown."
+    : `The walkthrough could not be checked by forge (${CAUSE_WORDS[state.cause] ?? state.cause}): it is ${state.cause === "subtasks-not-computed" ? "kept without sub-tasks" : "not kept"} and the sensitivity of the ticket is unknown. The QA's ok is accepted as before.`;
 }

@@ -3,6 +3,8 @@
 // borné, sans secret, montré comme une donnée. Une aide à la lecture, pas un contrôle d'accès : elle ne dispense de rien et ne
 // lance, n'approuve ni ne livre rien. L'orchestrateur n'en relit que la forme (les bornes sont celles de l'hôte).
 
+import type { TourState } from "./qa-tour-state.ts";
+
 // La sensibilité d'une étape : ce que le changement touche (un droit, un secret, un contrat, un fichier critique, des données),
 // pas la chance que ça se passe mal. Une liste fermée, de la plus haute à la plus basse.
 export const SENSITIVITIES = ["high", "normal", "low"] as const;
@@ -52,15 +54,26 @@ export const subtaskSensitivity = (tour: QaTour, subtask: string): Sensitivity |
 // Celle du ticket : la plus haute de toutes ses étapes ; null d'une visite sans étape.
 export const ticketSensitivity = (tour: QaTour): Sensitivity | null => highest(tour.steps.map((s) => s.sensitivity));
 
+// Sans visite contrôlée (l'hôte n'a pas pu la contrôler, ou la QA n'en a pas rendu : `qa-tour-state.ts`), la sensibilité n'est pas
+// absente : elle est « inconnue » (un mot de plus que la liste fermée des étapes, que seules les lectures portent).
+export const UNKNOWN_SENSITIVITY = "unknown";
+export type ReadSensitivity = Sensitivity | typeof UNKNOWN_SENSITIVITY;
+
+// La sensibilité du ticket telle que les lectures la disent : « inconnue » dès qu'un état est posé, sinon celle de la visite, ou null.
+export const readTicketSensitivity = (tour: QaTour | null, state: TourState | null): ReadSensitivity | null =>
+  state !== null ? UNKNOWN_SENSITIVITY : tour === null ? null : ticketSensitivity(tour);
+
 // La lecture de la visite (`ticket.read`, `forge ticket --json`) : la donnée entière, la sensibilité du ticket et celle de chaque
-// sous-tâche que la visite touche, et la marque « pas complète ».
+// sous-tâche que la visite touche, et la marque « pas complète ». `subtaskIds` : les sous-tâches du ticket ; quand l'hôte n'a pas
+// pu contrôler la visite, celles qu'aucune étape ne touche sont « inconnues », jamais absentes.
 export type TourReading = {
-  commit: string; complete: boolean; sensitivity: Sensitivity | null; subtasks: Record<string, Sensitivity>; steps: TourStep[];
+  commit: string; complete: boolean; sensitivity: ReadSensitivity | null; subtasks: Record<string, ReadSensitivity>; steps: TourStep[];
 };
-export function tourReading(tour: QaTour | null): TourReading | null {
+export function tourReading(tour: QaTour | null, state: TourState | null = null, subtaskIds: readonly string[] = []): TourReading | null {
   if (tour === null) return null;
   const ids = [...new Set(tour.steps.flatMap((s) => s.subtasks ?? []))].sort();
-  const subtasks: Record<string, Sensitivity> = {};
+  const subtasks: Record<string, ReadSensitivity> = {};
   for (const id of ids) { const s = subtaskSensitivity(tour, id); if (s !== null) subtasks[id] = s; }
-  return { commit: tour.commit, complete: tour.complete !== false, sensitivity: ticketSensitivity(tour), subtasks, steps: tour.steps };
+  if (state?.state === "unchecked") for (const id of subtaskIds) if (!(id in subtasks)) subtasks[id] = UNKNOWN_SENSITIVITY;
+  return { commit: tour.commit, complete: tour.complete !== false, sensitivity: readTicketSensitivity(tour, state), subtasks, steps: tour.steps };
 }

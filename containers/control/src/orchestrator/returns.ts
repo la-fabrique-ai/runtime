@@ -113,7 +113,7 @@ import {
 } from "../../../../shared/src/ticket/dossier.ts";
 import { DOSSIER_ORDER, type QaDossier } from "../../../../shared/src/container-api/qa-dossier.ts";
 import { scopeNoteOf, writeRecord } from "./qa-record.ts";
-import { tourNote } from "../../../../shared/src/ticket/tour.ts";
+import { tourNote, tourStateLine, tourStateNote, tourStateOf } from "../../../../shared/src/ticket/tour.ts";
 import { recordOf } from "../../../../shared/src/ticket/qa-record.ts";
 import { recordReading } from "../../../../shared/src/ticket/qa-record-reading.ts";
 import {
@@ -174,12 +174,20 @@ async function writeDossier(tickets: Connector, ticket: string, event: number | 
 // La visite guidée (T-156), une note `[forge tour]` de l'orchestrateur, de l'hôte tel quel : il l'a contrôlée contre le dépôt et complétée.
 // Déjà écrite pour cet évènement (rejoué), rien de plus ; un ok sans visite (un rapport d'avant) n'en écrit pas.
 async function writeTour(tickets: Connector, ticket: string, event: number | string, qa: QaReport): Promise<void> {
-  if (qa.tour === undefined) return;
-  const text = tourNote(event, qa.tour);
+  if (qa.tour === undefined && qa.tourState === undefined) return;
   const { comments } = await tickets.listComments({ ticket });
-  if (comments.some((c) => c.author === REPORT_AUTHOR && c.kind === "note" && c.text === text)) return;
-  await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text });
+  // T-166 : l'état que l'hôte a posé (visite non contrôlée, ou aucune visite), dans sa note à part ; la visite reste lue comme avant.
+  for (const text of [...(qa.tour === undefined ? [] : [tourNote(event, qa.tour)]), ...(qa.tourState === undefined ? [] : [tourStateNote(event, qa.tourState)])]) {
+    if (comments.some((c) => c.author === REPORT_AUTHOR && c.kind === "note" && c.text === text)) continue;
+    await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text });
+  }
 }
+
+// T-166 : la ligne d'attention d'une visite non contrôlée ou absente, composée de l'état et de sa cause ; rien pour une visite contrôlée.
+export const tourStateNotes = (comments: Comment[]): string[] => {
+  const state = tourStateOf(comments);
+  return state === null ? [] : [tourStateLine(state)];
+};
 
 // Le carnet (T-113) : ce que la QA a vu et qui ne retient pas le ticket, écrit à l'acceptation de son rapport quel que
 // soit le verdict. Un texte d'agent, déjà vérifié par l'hôte et borné encore ici (`entryFrom`) ; l'identifiant vient de
@@ -664,7 +672,7 @@ export async function enterHumanReview(
   const shared = await sharedLine(tickets, host, ticket);
   // Une version qu'une option a approuvée (T-133) : un texte d'agent que personne n'a lu, dit à l'humain en tête.
   const approvals = (await tickets.listRevisions({ ticket })).flatMap((r) => (approvalOf(r)?.kind === "automatic" ? [approvalLine(r.file, r.revision, r)!] : []));
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...missingPiecesNotes(subs, comments), ...acceptedNotes(comments), ...noCommitNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals, dossier: dossierOf(comments), dossierWritten: dossierWrittenOf(comments), record: recordReading(recordOf(comments, ticket)) });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...missingPiecesNotes(subs, comments), ...acceptedNotes(comments), ...noCommitNotes(comments), ...tourStateNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals, dossier: dossierOf(comments), dossierWritten: dossierWrittenOf(comments), record: recordReading(recordOf(comments, ticket)) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }

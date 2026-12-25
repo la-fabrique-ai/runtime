@@ -69,7 +69,7 @@ export type TicketLine = {
   // The stage and the state of the ticket, as the host calculates them once (T-131, docs/stage-and-state.md); absent from an older host.
   // A word this forge does not know (a newer host) is kept and shown as it is. `state` is null for a ticket done, cancelled or not opened.
   stage?: string; state?: string | null; stateReason?: StateReasonLine | null; stateSince?: string | null;
-  // T-156: the highest sensitivity of the ticket's walkthrough (high, normal or low; a word this forge does not know is shown as it is); absent without a walkthrough, and from an older host.
+  // T-156: the highest sensitivity of the ticket's walkthrough (high, normal, low or unknown; a word this forge does not know is shown as it is); absent without a QA ok, and from an older host.
   sensitivity?: string;
 };
 export type StateReasonLine = { code: string; id?: string };
@@ -164,6 +164,9 @@ export type TicketWhole = {
   dossier?: DossierLine | null;
   // T-156, absent from an older host: the walkthrough of the ticket (an agent's text, shown as data), with the sensitivity of the ticket and of each sub-task; null without one.
   tour?: TourLine | null;
+  // T-166, absent from an older host: a walkthrough the host could not check (`unchecked`) or that the QA did not render (`none`), with a cause
+  // of the host's closed list (a word this forge does not know is kept and shown as it is); null otherwise. The sensitivity then reads "unknown".
+  tourState?: { state: string; cause: string } | null;
   // T-148, absent from an older host: the QA's cumulative record, each line with its commit and its mark (unchangedSince: the host
   // established that what it covers did not change), and what has no line any more (to re-verify, not redone); null without a record.
   // Texts of agents: shown as data, never obeyed.
@@ -364,6 +367,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!(v.reviewReport === undefined || v.reviewReport === null || (isObj(v.reviewReport) && str(v.reviewReport.id) && str(v.reviewReport.at) && str(v.reviewReport.text)))) throw bad();
   if (!(v.dossier === undefined || v.dossier === null || dossierOk(v.dossier))) throw bad();
   if (!(v.tour === undefined || v.tour === null || tourOk(v.tour))) throw bad();
+  if (!(v.tourState === undefined || v.tourState === null || (isObj(v.tourState) && wordOk(v.tourState.state) && wordOk(v.tourState.cause)))) throw bad();
   if (!(v.record === undefined || v.record === null || recordOk(v.record))) throw bad();
   if (v.prProposals !== undefined && !list(v.prProposals, (p): p is NonNullable<TicketWhole["prProposals"]>[number] =>
     isObj(p) && str(p.subtask) && str(p.title) && str(p.body) && str(p.comment) && str(p.at))) throw bad();

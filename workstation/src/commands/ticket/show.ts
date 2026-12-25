@@ -139,6 +139,11 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
     });
     for (const [id, level] of Object.entries(tour.subtasks)) ctx.out(`  sensitivity of ${p(id)}: ${p(level)}`);
   }
+  // T-166: a walkthrough the host could not check, or that the QA did not render, is said with its cause (words of the host's closed list).
+  if (reply.tourState !== undefined && reply.tourState !== null) {
+    ctx.out("");
+    ctx.out(`Walkthrough: ${reply.tourState.state === "none" ? "none" : "NOT CHECKED"} (${p(reply.tourState.cause)}); the sensitivity of the ticket is unknown.`);
+  }
   const prep = reply.preparation ?? null;
   if (prep !== null) {
     // A ticket prepared on a screen (lot 4): its phase, who owes the next step, its questions and versions.

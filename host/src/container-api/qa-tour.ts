@@ -15,12 +15,13 @@
 // visite « pas complète ». Jamais un refus de la QA après cela, jamais une raison de retenir le ticket.
 import { ForgeError, type ExecResult } from "../../../shared/src/system/context.ts";
 import {
-  isSensitivity, SENSITIVITIES, TOUR_BYTES_MAX, TOUR_FILES_MAX, TOUR_PATH_MAX, TOUR_PATHS_MAX, TOUR_RANGES_MAX, TOUR_REASON_MAX, TOUR_RETURNS_MAX,
+  highest, isSensitivity, SENSITIVITIES, TOUR_BYTES_MAX, TOUR_FILES_MAX, TOUR_PATH_MAX, TOUR_PATHS_MAX, TOUR_RANGES_MAX, TOUR_REASON_MAX, TOUR_RETURNS_MAX,
   TOUR_STEPS_MAX, TOUR_TEXT_MAX, TOUR_TITLE_MAX, type QaTour, type TourFile, type TourRange, type TourStep,
 } from "../../../shared/src/container-api/qa-tour.ts";
 import {
-  citationsOf, describeMissing, filesOfMissing, isRegularMode, parseDiff, uncovered, type FileChange, type Missing,
+  citationsOf, describeMissing, filesOfMissing, isRegularMode, needsPatch, parseNumstat, parseRaw, readPatch, uncovered, type FileChange, type Missing,
 } from "../../../shared/src/container-api/qa-tour-coverage.ts";
+import type { TourUncheckedCause } from "../../../shared/src/container-api/qa-tour-state.ts";
 import { prSecretProblems } from "../../../shared/src/safe-text/pr-secrets.ts";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -119,6 +120,14 @@ export function parseTourShape(raw: unknown, secrets: readonly string[]): TourSh
 
 // ---------------------------------------------------------------- git
 
+// Une visite que l'hôte n'a pas pu contrôler, et pourquoi : la cause est d'une liste fermée (jamais un texte), le message va au journal.
+export class TourUncheckedError extends ForgeError {
+  readonly cause: TourUncheckedCause;
+  constructor(cause: TourUncheckedCause, message: string) { super(message); this.cause = cause; }
+}
+// Au plus ce nombre de fichiers changés : le contrôle lit le patch de chacun (un appel de git par fichier) ; au-delà, « trop de fichiers ».
+export const TOUR_DIFF_FILES_MAX = 200;
+
 // Ce que le contrôle lit : git du miroir d'équipe (aucune config, des chemins littéraux, la sortie bornée) ; il lève une `ForgeError`
 // quand git ne répond pas (le contrôle ne juge pas alors : la visite n'est pas gardée, jamais un refus).
 export type TourGit = (label: string, ...args: string[]) => Promise<ExecResult>;
@@ -171,7 +180,7 @@ async function changedBy(git: TourGit, base: string, tip: string): Promise<Set<s
 export type TourOutcome =
   | { kind: "none" }
   // La visite n'a pas pu être contrôlée (git ne répond pas, un diff illisible) : rien n'est gardé, la QA n'est jamais refusée pour cela.
-  | { kind: "unchecked"; why: string }
+  | { kind: "unchecked"; cause: TourUncheckedCause; why: string }
   | { kind: "refused"; message: string }
   | { kind: "checked"; tour: QaTour };
 
@@ -193,9 +202,26 @@ export async function controlTour(raw: unknown, env: TourEnv, secrets: readonly 
   try {
     const fork = await mergeBase(env.git, env.baseTip, env.tip);
     const rawDiff = await env.git("diff", "diff", "--raw", "-z", "--no-renames", fork, env.tip);
-    const patch = await env.git("diff", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", fork, env.tip);
-    if (rawDiff.code !== 0 || patch.code !== 0) throw new ForgeError("git diff did not answer");
-    try { changes = parseDiff(rawDiff.stdout, patch.stdout); } catch (e) { throw new ForgeError(`cannot read the diff: ${(e as Error).message}`); }
+    const numstat = await env.git("diff", "diff", "--numstat", "-z", "--no-renames", fork, env.tip);
+    if (rawDiff.code !== 0 || numstat.code !== 0) throw new TourUncheckedError("git-error", "git diff did not answer");
+    try {
+      changes = parseRaw(rawDiff.stdout);
+      if (changes.length > TOUR_DIFF_FILES_MAX) throw new TourUncheckedError("too-many-files", `the ticket changes more than ${TOUR_DIFF_FILES_MAX} files`);
+      const counts = parseNumstat(numstat.stdout);
+      if (counts.size !== changes.length) throw new Error("git diff --numstat and --raw do not list the same files");
+      for (const c of changes) {
+        const n = counts.get(c.path);
+        if (n === "binary") c.binary = true;
+        if (!needsPatch(c, n)) continue;
+        // Le patch de ce seul fichier (chemin littéral : l'environnement de git le pose) : son contenu ne coupe rien d'autre.
+        const one = await env.git("diff", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", fork, env.tip, "--", c.path);
+        if (one.code !== 0) throw new TourUncheckedError("git-error", "git diff did not answer");
+        readPatch(c, one.stdout, n);
+      }
+    } catch (e) {
+      if (e instanceof ForgeError) throw e;
+      throw new TourUncheckedError("unreadable-diff", `cannot read the diff: ${(e as Error).message}`);
+    }
     const deleted = new Set(changes.filter((c) => c.status === "D").map((c) => c.path));
     const cited = [...new Set(steps.flatMap((s) => s.files.map((f) => f.path)))];
     const atTip = await entriesAt(env.git, env.tip, cited);
@@ -225,7 +251,7 @@ export async function controlTour(raw: unknown, env: TourEnv, secrets: readonly 
     }
     steps = kept;
   } catch (e) {
-    if (e instanceof ForgeError) return { kind: "unchecked", why: e.message };
+    if (e instanceof ForgeError) return { kind: "unchecked", cause: e instanceof TourUncheckedError ? e.cause : "git-error", why: e.message };
     throw e;
   }
   const missing = uncovered(changes, citationsOf(steps.flatMap((s) => s.files)));
@@ -240,13 +266,16 @@ export async function controlTour(raw: unknown, env: TourEnv, secrets: readonly 
   }
   const out: TourStep[] = [...steps];
   if (missing.length > 0) {
+    // Ce que personne n'a décrit ne prend jamais un niveau sous celui des autres étapes (normal seulement sans aucune autre étape) : la
+    // visite ne peut pas baisser la sensibilité en laissant un fichier sans description. Aucune liste de fichiers sensibles n'est lisible
+    // par un programme (la configuration d'un dépôt n'en a pas) : cette règle est la seule.
     // The paths come from the diff, not from the QA, but they are a developer's file names: one that cannot be shown safely (control character, backslash, too long) is counted, never listed.
     const files = filesOfMissing(missing).filter((f) => pathProblem(f.path) === null);
     const listed = files.slice(0, GENERATED_FILES_MAX);
     out.push({
       title: "Not covered by the walkthrough",
       text: `Put together by forge: no step described these ${missing.length} changes${files.length > listed.length ? ` (${files.length - listed.length} more files are not listed)` : ""}.`,
-      files: listed, sensitivity: "normal", reason: "no one described these changes: read them with care", generated: true,
+      files: listed, sensitivity: highest(steps.map((s) => s.sensitivity)) ?? "normal", reason: "no one described these changes: read them with care", generated: true,
     });
   }
   // Les sous-tâches que chaque étape touche : un fichier cité que la branche de la sous-tâche change, calculé par git.
@@ -255,7 +284,7 @@ export async function controlTour(raw: unknown, env: TourEnv, secrets: readonly 
     touched = new Map();
     for (const s of env.ships) touched.set(s.id, await changedBy(env.git, s.baseTip, s.tip));
   } catch (e) {
-    if (e instanceof ForgeError) return { kind: "unchecked", why: e.message };
+    if (e instanceof ForgeError) return { kind: "unchecked", cause: e instanceof TourUncheckedError ? e.cause : "git-error", why: e.message };
     throw e;
   }
   const placed = out.map((s): TourStep => {
