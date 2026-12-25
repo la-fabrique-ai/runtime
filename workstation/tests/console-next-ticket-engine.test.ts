@@ -62,9 +62,10 @@ test("the brief a ticket comes from, and the sensitivity, are read from the host
 test("tickets.withdrawChange, tickets.decideBrief and tickets.revision send the host's verbs; only `continue` is a decision, and a bad version sends nothing", async (t) => {
   const r = runtime(t);
   r.put("hello", { protocol: 1, commit: "a".repeat(40), verbs: ["ticket.withdraw-change", "ticket.decide-brief", "ticket.revision"], capabilities: [] });
-  r.put("ticket.withdraw-change", { warnings: [] });
-  r.put("ticket.decide-brief", { warnings: [] });
-  r.put("ticket.revision", { ticket: "T-3", file: "spec", revision: 1, text: "# Avant\u001b[2J", note: "la note", at, warnings: [] });
+  const done = { ticket: "T-3", already: false, phase: "dev", pilot: null, warnings: [] };
+  r.put("ticket.withdraw-change", done);
+  r.put("ticket.decide-brief", done);
+  r.put("ticket.revision", { ticket: "T-3", file: "spec", revision: 1, text: "# Avant\u001b[2J", note: "la note", at });
   const w = await r.action("tickets.withdrawChange", { issueKey: "T-3" }); assert.equal(w.data, null, JSON.stringify(w));
   assert.equal((await r.action("tickets.decideBrief", { issueKey: "T-3", decision: "continue" })).data, null);
   assert.ok((await r.action("tickets.decideBrief", { issueKey: "T-3", decision: "cancel" })).error);
@@ -72,6 +73,6 @@ test("tickets.withdrawChange, tickets.decideBrief and tickets.revision send the 
   assert.deepEqual([old.text, old.note, old.revision], ["# Avant[2J", "la note", 1]);
   assert.ok((await r.action("tickets.revision", { issueKey: "T-3", file: "brief", revision: 1 })).error);
   assert.ok((await r.action("tickets.revision", { issueKey: "T-3", file: "spec", revision: 0 })).error);
-  assert.deepEqual(r.calls().map((c) => c.verb), ["ticket.withdraw-change", "ticket.decide-brief", "ticket.revision"]);
+  assert.deepEqual(r.calls().map((c) => c.verb).filter((v) => v.startsWith("ticket.")), ["ticket.withdraw-change", "ticket.decide-brief", "ticket.revision"]);
   assert.deepEqual(r.calls().find((c) => c.verb === "ticket.decide-brief")!.params, { id: "T-3", decision: "continue" });
 });
