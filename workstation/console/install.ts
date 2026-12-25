@@ -19,7 +19,11 @@ export function isConsoleHome(home: string | undefined): home is string {
   return !!home && lstatSync(join(home, MARKER), { throwIfNoEntry: false })?.isFile() === true;
 }
 
-export function installScreens(home: string): void {
+/**
+ * `reload` (T-167, the console's "Relancer la console"): the screens only, for the running app to reload them. The layout the app
+ * opens on and `console.start` are left as they are: the app is open, and a started app writes shared.json over what is written here.
+ */
+export function installScreens(home: string, options: { reload?: boolean } = {}): void {
   if (!isConsoleHome(home)) throw new Error(`${home} holds no ${MARKER} file: it is not the console's separate installation`);
   const source = join(import.meta.dirname, "screen");
   const mod = join(home, "mods", "console");
@@ -39,6 +43,7 @@ export function installScreens(home: string): void {
   // The servers' rail, the side menu, the tab strip and the page area, each a copy of the console (`part`). The page area is a stack: the
   // console's page, and Pilot's terminal, added by the console itself when the operator opens Pilot's tab. Keep these
   // ids and props as `consoleLayout()` in screen/main.ts builds them: a copy whose props change starts over.
+  if (options.reload === true) return; // the running app keeps its layout; only the screens above were rewritten
   const engine = join(import.meta.dirname, "engine.sh");
   const block = (id: string, part: string, size?: number) => ({ id, type: "block", ...(size ? { size: { px: size } } : {}), content: { mod: "console", props: { engine, part } } });
   const layout = {
@@ -81,6 +86,6 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     console.error(`HERDR_APP_HOME must name the separate installation (the home that holds a ${MARKER} file). Source its env.sh first.`);
     process.exit(1);
   }
-  installScreens(home);
+  installScreens(home, { reload: process.argv.includes("--reload") });
   console.log(`Screens installed in ${home}`);
 }
