@@ -23,7 +23,6 @@ const LABELS: Record<string, string> = {
   "ticket.pause": "Pause the ticket: its missions stop (60 seconds to commit), nothing is lost",
   "ticket.resume": "Resume the ticket: it goes back to its rank",
   "ticket.merged": "Mark the ticket merged: the host checks every branch is in its base, then it is done with no QA",
-  "ticket.spec-request": "Ask for the spec",
   "ticket.approve": "Approve the {file}, version {revision}",
   "ticket.request-change": "Ask for a change of the {file}, version {revision}",
   "ticket.resume-cancelled": "Resume the cancelled ticket as a new ticket, from its branches",

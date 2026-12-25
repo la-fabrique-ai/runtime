@@ -436,10 +436,11 @@ const p = (s: string) => printableText(s);
 
 // What a prepared ticket waits for (lot 4), in words.
 const PREPARATION_WAITS: Record<string, string> = {
-  question: "waits for your answers to the Pilot's questions", "spec-request": "waits for you to ask for the spec",
+  question: "waits for your answers to the Pilot's questions",
   "spec-approval": "waits for your approval of the spec", "split-approval": "waits for your approval of the split",
 };
-const KNOWN_AWAITS = ["answer", "review", "merge"];
+// "spec-request" (a ticket read before T-165 was deployed) waits for no gesture any more: the Pilot writes the spec.
+const KNOWN_AWAITS = ["answer", "review", "merge", "spec-request"];
 
 // What waits for the human, by order of precedence; null: nothing.
 export function waitsFor(t: TicketLine): string | null {
