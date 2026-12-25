@@ -216,8 +216,9 @@ next writes it, and both forms are read.
   rewritten but keeps its date: this is not a change of the ticket), and adds
   the Studio's header to every file of the set kept in step
   with it. That is not a change of the briefs: no version moves and no ticket
-  stops. The host then holds newer files than your folder: `forge briefs pull`
-  (or `forge start`, which does it) before your next push of that set.
+  stops, and nothing is asked of you: a push from a folder that does not hold
+  these headers yet is judged on the text, and `forge briefs pull` (or `forge
+  start`) brings them when you want them.
 
 ## Release notes: the ticket-driven model
 

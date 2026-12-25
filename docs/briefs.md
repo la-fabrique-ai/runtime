@@ -229,9 +229,15 @@ studio-path: Brief/PRD
 - **A Studio that returns no `document`** is too old: the pass writes nothing
   on either side and says so, with no fallback.
 
-After a pass that wrote a file, the host holds a newer file than your folder:
-`forge briefs pull` before your next push of that set, as after any write of
-the Pilot (`forge start` pulls it for you).
+**Pushing and pulling that set.** A header the host wrote and your folder does
+not hold yet never stands in your way. A push is judged on the text: a file
+whose text is the host's, under an older header or none, changes nothing (the
+host keeps its file, no version moves, no ticket stops), and a file whose text
+you changed is accepted at once, as one change of the brief; the next pass
+puts the Studio's header back. `forge briefs pull` (and `forge start`) brings
+the headers to your folder when you have not changed the brief there. A text
+that arrived from the Studio, or that the Pilot wrote, is another matter: it is
+a new version of the brief, to pull first, as for any set.
 
 ## What a brief is in a set
 

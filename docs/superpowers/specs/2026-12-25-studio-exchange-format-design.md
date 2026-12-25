@@ -150,6 +150,11 @@ tient le fichier : dans un ticket du runtime, `id`, `status`, `priority`,
      de cette sorte : un en-tête d'une autre sorte, avant ou après, peut porter
      un texte que des agents liront, et l'écriture est alors un changement
      enregistré.
+   - Un dépôt (`forge briefs push`) ne se juge pas sur l'en-tête non plus : un
+     fichier reçu dont le corps est celui du fichier de l'hôte, quand celui-ci
+     porte un en-tête du Studio, n'a pas changé, et l'hôte garde son fichier
+     (`receive.ts`). Une écriture d'en-tête seul ne pose pas la marque « écrit
+     par le Pilote » ; une marque déjà là suit le fichier.
    - Le relevé est gardé après chaque document : une passe coupée par un quota
      reprend à la suivante où elle s'est arrêtée.
    - Un fichier créé à la main, sans en-tête, est tout entier un corps ; il est

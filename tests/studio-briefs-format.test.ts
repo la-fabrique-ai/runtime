@@ -33,7 +33,8 @@ test("the first pass over briefs synced before the format adds their headers: no
   assert.deepEqual(readVersions(store, "checkout"), versions);
   assert.equal(readLinks(store, "T-1")[0]!.hash, hashBrief(store, "checkout/PRD.md"), "the ticket still holds the file as it is");
   assert.ok(optionsOfBriefs(store, ["checkout/PRD.md"])["approve-spec"], "the options sent with the text still stand");
-  assert.ok(readPilotMarks(store, "checkout")["PRD.md"], "a push does not put the old file back before a pull");
+  // Le texte arrivé du Studio avant la mise à jour n'avait pas été rapporté : sa marque suit le fichier.
+  assert.equal(readPilotMarks(store, "checkout")["PRD.md"], hashBrief(store, "checkout/PRD.md"));
 
   studio.gets.length = 0;
   await run();

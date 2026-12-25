@@ -146,7 +146,11 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
     if (held !== null && text !== null && headerOnly(readFileSync(held.file, "utf8"), text as string)) {
       const options = entryHash(store, set, entryOf(path));
       writeAtomic(target, text as string);
-      writePilotMarks(store, set, { ...readPilotMarks(store, set), [path]: next! });
+      // Un en-tête n'est pas un texte du Pilote : il ne pose pas de marque (un dépôt n'est pas refusé pour lui, et
+      // `forge briefs pull` le rapporte par le hash du fichier). Une marque déjà là, celle d'un texte du Pilote que
+      // personne n'a rapporté, suit le fichier : ce texte reste à rapporter.
+      const marks = readPilotMarks(store, set);
+      if (Object.hasOwn(marks, path)) writePilotMarks(store, set, { ...marks, [path]: next! });
       // Un lien qui tenait ce fichier tel qu'il était le tient toujours ; un lien resté sur un texte d'avant ne bouge pas.
       for (const t of ticketsOf(store, storePath)) {
         writeLinks(store, t, readLinks(store, t).map((l) => (l.path === storePath && l.hash === current ? { ...l, hash: next! } : l)));
