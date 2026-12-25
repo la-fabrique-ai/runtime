@@ -432,13 +432,31 @@ loop of `forge`, or a button of a screen (each a verb of the protocol):
    the ticket is **ready**. Launching is a gesture of its own, after it ([the preparation](preparation.md)).
    From the launch on, it is a ticket like any other: the review goes through the Pilot's terminal.
 
+**During a review, the Pilot can deposit a new version.** When you ask for a
+change in the Pilot's terminal while you read the spec (`spec-review`) or the
+split (`split-review`), the Pilot deposits the new version with `propose-spec`
+or `propose-split`, with a note that says why it changed, and tells you to read
+it on the screen: you do not have to ask for the change again by the gesture.
+The phase stays the review; the earlier versions stay readable with their
+notes; **nothing approves the new version but your gesture**, which names it
+(an option ticked for the approval or the launch does not apply to it, and
+stays ticked; a split approved before is no longer approved, the ticket is no
+longer ready). At most **3** versions of a file (the spec and the split each
+have their count) are deposited this way without a gesture of yours between
+two: the next deposit is refused, and the Pilot asks you for a gesture on the
+screen. An approval you give, a change you ask for, an answer, a comment or a
+precision starts the count again; nothing the Pilot writes does. `ask` stays
+refused during a review, and an answer stays your gesture. The gesture **Ask
+for a change** stays for when you are not in the terminal.
+
 At any stage, **Comment on the ticket** leaves a text of yours on it ([comment at any stage](#comment-at-any-stage)).
 At any phase before the launch, **Tell the Pilot something** sends it a text,
 and **Add a note** adds a precision to the ticket (a host that knows the comment offers it instead). After each gesture the Pilot owes something on, forge types one
 line in its session, the ticket's id and nothing you wrote; the Pilot reads
 what you wrote through its channel. You can also talk with it in its terminal,
 which a screen may show beside the ticket: that talk is not recorded, and what
-comes out of it reaches the ticket only as a question or a new version.
+comes out of it reaches the ticket only as a question or a new version (during
+a review, a new version the Pilot deposits with its note, see above).
 `forge tickets` says what each ticket waits for (your answers, your request
 for the spec, your approval) and `forge ticket T-1` shows its questions and
 versions; [Reading from your machine](reading.md#the-preparation) gives the

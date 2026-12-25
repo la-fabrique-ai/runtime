@@ -26,7 +26,14 @@ Three gestures of yours, distinct, each at a version it names:
 2. **Approve the split**, at its version (`ticket.approve`, file `split`). The plan is kept, **nothing is created**: the phase stays `split-review`. You can prepare a ticket in the evening and decide its departure the next day.
 3. **Launch** (`ticket.launch`; `forge ticket <id> launch`). The runtime writes `split.md`, creates the sub-tasks of the approved split, sets the ticket `dev` and the phase `launched`. It asks for no confirmation: a launched ticket is paused or cancelled.
 
-A version that is no longer the last one is refused when you approve it (`stale`): read it again. Launching is refused while the spec or the split in progress is not approved. Asking for a change of the spec after the split was approved sends the preparation back to writing the spec: the new spec and the new split come back to you, and the ticket is no longer ready.
+A version that is no longer the last one is refused when you approve it (`stale`, and the message says a newer version exists): read it again. Launching is refused while the spec or the split in progress is not approved. Asking for a change of the spec after the split was approved sends the preparation back to writing the spec: the new spec and the new split come back to you, and the ticket is no longer ready.
+
+## A new version during the review
+
+In `spec-review` the Pilot may deposit `propose-spec`, and in `split-review` `propose-split`, with the note that is required as in the writing phases (one line, 1000 bytes at most; a deposit without it is refused). The phase does not move, no trace of a gesture of yours is written (no change request, no approval, no answer), and the Pilot is not put back in the queue of what it owes. `propose-spec` stays refused in `split-review` and in `interview` (outside the case of a spec without question), `propose-split` in `spec-review`, `ask` in both reviews, and nothing opens after the launch except what [a change after the launch](tickets.md) allows.
+
+- **Never approved alone.** The option to approve (and, for a split, to launch) is not applied to a version deposited in the review: it stays ticked for the next version deposited in the writing phase. A split deposited over an approved split is born unapproved: the ticket is no longer `ready`.
+- **The bound.** At most 3 versions per file (`REVIEW_DEPOSITS_MAX`) deposited in the review since the last trace that only your channel writes: an approval by a gesture (not the option's), a change request, an answer, a comment, a precision. The Pilot has no verb that writes any of these (its `comment` writes under `pilot`, its approvals do not exist, `answer` is yours). Forge counts the deposits by a note of its own on the ticket (`[forge review-deposit] <file> <n>`, written under the orchestrator's name, which the Pilot cannot write); a deposit over the bound is refused (`refused`) with a message that tells the Pilot to ask you for a gesture on the screen.
 
 ## The stage "ready"
 

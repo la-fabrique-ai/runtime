@@ -49,6 +49,7 @@ import {
   SPEC_WITHOUT_QUESTION_NOTICE,
   splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
+import { REVIEW_DEPOSITS_MAX, reviewDepositLine, reviewDepositsSince } from "../../../../shared/src/ticket/review-deposits.ts";
 import { addFix, applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts";
 import {
   pilotOwes,
@@ -1162,7 +1163,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const id = ticketId(req.id);
       const body = text(req.text, "propose-spec: text", CHANNEL_FILE_MAX);
       const note = line(req.note, "propose-spec: note");
-      const { prep, changing } = await preparedToDeposit(tickets, id, "propose-spec", ["spec-writing", "interview"], ["spec"]);
+      const { prep, changing } = await preparedToDeposit(tickets, id, "propose-spec", ["spec-writing", "interview", "spec-review"], ["spec"]);
+      // T-162 : en relecture, une nouvelle version, bornée, que rien n'approuve seul.
+      const inReview = !changing && prep.phase === "spec-review";
+      if (inReview) await mayDepositInReview(tickets, id, "propose-spec", "spec");
       // T-152 : en entretien, seulement clos, et si le ticket n'a jamais porté de question. L'orchestrateur le lit lui-même :
       // aucune demande sans sous-tâche (répondue ou non), et aucune trace que `ask` a publié une question.
       const withoutQuestion = !changing && prep.phase === "interview";
@@ -1176,6 +1180,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       if (withoutQuestion) {
         await tickets.addComment({ ticket: id, author: FORGE_NOTE_AUTHOR, kind: "note", text: `${SPEC_WITHOUT_QUESTION_MARK}\nThe ${SPEC_WITHOUT_QUESTION_NOTICE} (spec ${v.revision}).` });
       }
+      if (inReview) return depositedInReview(d, id, v);
       await tickets.setPreparation({ ticket: id, phase: "spec-review", pilotWrote: true });
       d.log(`propose-spec ${id}: revision ${v.revision}, ${Buffer.byteLength(body, "utf8")} bytes`);
       return { ok: true, revision: v.revision, ...(await autoApprove(d, id, v)) };
@@ -2325,6 +2330,29 @@ async function pilotRanks(tickets: Connector): Promise<Map<string, number>> {
   return rankOf(pilotQueue((await queueLines(tickets)).lines));
 }
 
+// T-162 : le Pilote dépose une nouvelle version pendant la relecture. La phase ne bouge pas, rien ne l'approuve ni ne la lance
+// (l'option automatique n'est pas appelée : les options cochées restent cochées), aucune trace d'un geste de l'humain n'est
+// écrite. Au plus REVIEW_DEPOSITS_MAX dépôts par fichier depuis la dernière trace que seul le canal de l'humain écrit
+// (`reviewDepositsSince`) ; la marque de chaque dépôt est une note de forge, que le Pilote n'a aucun verbe pour écrire.
+async function mayDepositInReview(tickets: Connector, id: string, verb: string, file: RevisionFile): Promise<void> {
+  const [requests, revisions, { comments }] = await Promise.all([tickets.listRequests({ ticket: id }), tickets.listRevisions({ ticket: id }), tickets.listComments({ ticket: id })]);
+  if (reviewDepositsSince(file, questionsOf(requests), revisions, comments) >= REVIEW_DEPOSITS_MAX) {
+    throw new ChannelError(
+      `${verb}: ${REVIEW_DEPOSITS_MAX} versions of the ${file} were already deposited during the review without a gesture of the human: ` +
+      `do not deposit another, ask the human to give a gesture on the screen (approve the last version, or ask for a change), then continue`,
+      "refused",
+    );
+  }
+}
+
+async function depositedInReview(d: ChannelDeps, id: string, v: Revision): Promise<ChannelReply> {
+  const { tickets } = d;
+  await tickets.addComment({ ticket: id, author: FORGE_NOTE_AUTHOR, kind: "note", text: `${reviewDepositLine(v.file, v.revision)}\nThe Pilot deposited this version during the review.` });
+  await tickets.setPreparation({ ticket: id, pilotWrote: true });
+  d.log(`propose-${v.file === "spec" ? "spec" : "split"} ${id}: revision ${v.revision} deposited in review, the phase stays, nothing approves it`);
+  return { ok: true, revision: v.revision };
+}
+
 // La réponse d'un geste : rejoué ou non, la phase, et si le Pilote doit
 // l'étape suivante (décision 92), ce qui fait écrire la ligne qui le réveille
 // (décision 90, la commande de l'hôte).
@@ -2570,7 +2598,8 @@ async function requestChange(d: ChannelDeps, id: string, req: Obj): Promise<Chan
   }
   await prepared(tickets, id, `request-change on the ${file}`, CHANGE_PHASES[file]);
   if (last === null || last.revision !== revision) {
-    throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}: read it again`, "stale", last?.revision ?? 0);
+    const newer = last !== null && last.revision > revision;
+    throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}${newer ? ": a newer version exists, it is the one to read and approve" : ""}: read it again`, "stale", last?.revision ?? 0);
   }
   const c = await tickets.addComment({
     ticket: id, author: HUMAN_AUTHOR, kind: "change-request", text: `${changeLine(file, revision)}\n${body}`, gesture, ...given(by),
@@ -2737,7 +2766,8 @@ async function approve(d: ChannelDeps, id: string, req: Obj): Promise<ChannelRep
   }
   await prepared(tickets, id, `approve of the ${file}`, [REVIEW[file]]);
   if (last === null || last.revision !== revision) {
-    throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}: read it again`, "stale", last?.revision ?? 0);
+    const newer = last !== null && last.revision > revision;
+    throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}${newer ? ": a newer version exists, it is the one to read and approve" : ""}: read it again`, "stale", last?.revision ?? 0);
   }
   const v = await tickets.approveRevision({ ticket: id, file, revision, ...given(by) });
   const extra = await afterApproval(d, id, v);
@@ -2761,7 +2791,8 @@ async function approveAfterLaunch(d: ChannelDeps, id: string, file: RevisionFile
   const revisions = await tickets.listRevisions({ ticket: id });
   const last = lastRevision(revisions, file);
   if (last === null || last.revision !== revision) {
-    throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}: read it again`, "stale", last?.revision ?? 0);
+    const newer = last !== null && last.revision > revision;
+    throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}${newer ? ": a newer version exists, it is the one to read and approve" : ""}: read it again`, "stale", last?.revision ?? 0);
   }
   if (t.changing?.file === "brief") throw new ChannelError(`${id} has a changed brief to decide first: continue, ask a new version of the spec or the plan, or cancel`, "refused");
   if (t.changing === undefined) {
@@ -3064,7 +3095,7 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
     };
   });
   const note = line(rawNote, "propose-split: note");
-  const { ticket, changing } = await preparedToDeposit(tickets, id, "propose-split", ["splitting"], ["spec", "split"]);
+  const { ticket, prep, changing } = await preparedToDeposit(tickets, id, "propose-split", ["splitting", "split-review"], ["spec", "split"]);
   const declared = new Set(ticket.repositories.map((r) => r.name));
   const unknown = items.find((x) => !declared.has(x.repository));
   if (unknown) throw new ChannelError(`propose-split: ${id} does not declare the repository ${unknown.repository}`);
@@ -3081,12 +3112,16 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
   if (Buffer.byteLength(splitText(items), "utf8") > CHANNEL_FILE_MAX) {
     throw new ChannelError(`propose-split: the split would be longer than its mission file allows (${CHANNEL_FILE_MAX} bytes)`);
   }
+  // T-162 : en relecture, une nouvelle version, bornée, que rien n'approuve seul.
+  const inReview = !changing && prep.phase === "split-review";
+  if (inReview) await mayDepositInReview(tickets, id, "propose-split", "split");
   const v = await tickets.addRevision({ ticket: id, file: "split", items, note });
   // Un changement ouvert (T-146) : la version est déposée, la préparation ne bouge pas et rien ne s'approuve seul.
   if (changing) {
     d.log(`propose-split ${id}: revision ${v.revision} for the open change, ${items.length} sub-tasks`);
     return { ok: true, revision: v.revision };
   }
+  if (inReview) return depositedInReview(d, id, v);
   await tickets.setPreparation({ ticket: id, phase: "split-review", pilotWrote: true });
   d.log(`propose-split ${id}: revision ${v.revision}, ${items.length} sub-tasks`);
   return { ok: true, revision: v.revision, ...(await autoApprove(d, id, v)) };
