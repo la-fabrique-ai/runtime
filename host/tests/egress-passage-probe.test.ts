@@ -32,6 +32,7 @@ test("every other shape of answer is a failed check, and names the step that fai
   assert.deepEqual(causes(readProbe(lines(ADDR, no("silent", "proxy"), DONE), NEEDS)), ["proxy"]);
   assert.deepEqual(causes(readProbe(lines(ADDR, no("refused", "proxy"), DONE), NEEDS)), ["proxy"]);
   assert.deepEqual(causes(readProbe(lines(ADDR, PROXY, { ...no("denied", "target"), target: "api.anthropic.com:443" }, DONE), NEEDS)), ["domain"]);
+  assert.deepEqual(causes(readProbe(lines(ADDR, PROXY, { ...no("silent", "target"), target: "api.anthropic.com:443" }, DONE), NEEDS)), ["service"], "a silent service is not a silent proxy");
   assert.deepEqual(causes(readProbe(lines(ADDR, PROXY, { ...no("service", "target"), target: "api.anthropic.com:443" }, DONE), NEEDS)), ["service"]);
   // Missing, partial, unreadable: never a pass.
   assert.deepEqual(causes(readProbe("", NEEDS)), ["unreadable"]);
@@ -48,7 +49,7 @@ test("the host's cut is said as such and keeps what the probe had written", () =
   assert.deepEqual(causes(readProbe(lines(ADDR), NEEDS, true)), ["timeout"]);
   assert.deepEqual(causes(readProbe("", NEEDS, true)), ["timeout"]);
   assert.deepEqual(causes(readProbe(lines(ADDR, { step: "proxy", ok: false, why: "silent", what: "no answer" }), NEEDS, true)), ["proxy"]);
-  assert.equal(readProbe(lines(ADDR, PROXY, TARGET, DONE), NEEDS, true).ok, true, "a complete answer is read as written, however the call ended");
+  assert.deepEqual(causes(readProbe(lines(ADDR, PROXY, TARGET, DONE), NEEDS, true)), ["timeout"], "a call the host cut is never a pass");
 });
 
 test("what the container wrote is bounded and cleaned", () => {

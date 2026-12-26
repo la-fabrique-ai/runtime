@@ -153,7 +153,9 @@ export function readProbe(stdout: string, needs: Need[], hostCut = false): Reach
   const cut = (what: string): Failure => ({ name: "the check", what, cause: hostCut ? "timeout" : "unreadable" });
   const failures: Failure[] = [];
   const fail = (v: Record<string, unknown>, name: string) => {
-    failures.push({ name, what: say(v.what), cause: OF_WHY[v.why as string] ?? "proxy" });
+    // On a target the proxy has answered already: a silence or an error there is the service's, not the proxy's.
+    const cause = OF_WHY[v.why as string] ?? "proxy";
+    failures.push({ name, what: say(v.what), cause: v.step === "target" && cause === "proxy" ? "service" : cause });
   };
   const address = seen.get("address");
   const proxy = seen.get("proxy");
@@ -170,7 +172,8 @@ export function readProbe(stdout: string, needs: Need[], hostCut = false): Reach
       else if (r.ok !== true) fail(r, need.host);
     }
   }
-  if (failures.length === 0 && (!done || unreadable)) {
+  // A call the host cut is never a pass, whatever was written before the cut.
+  if (failures.length === 0 && (hostCut || !done || unreadable)) {
     failures.push(cut(hostCut ? "the host cut the call before the probe finished" : "the probe's answer could not be read"));
   }
   return failures.length === 0 ? { ok: true } : { ok: false, failures };
