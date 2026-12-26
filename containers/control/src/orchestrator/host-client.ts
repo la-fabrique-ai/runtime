@@ -1,3 +1,4 @@
+import { ASIDE_STATES, type AsideAction, type AsideEffect, type AsideReason, type AsideState } from "../../../../shared/src/container-api/aside.ts";
 import { connect } from "node:net";
 import { parseResearchQuestions, type ResearchQuestion } from "../../../../shared/src/ticket/research-questions.ts";
 import type { ConsolidationResult } from "../../../../shared/src/ticket/subjects.ts";
@@ -88,6 +89,11 @@ export interface HostApi {
   // Absent d'un hôte plus ancien : aucune ligne n'est demandée.
   askPilot?(req: PilotAskRequest): Promise<PilotAsked>;
   status(): Promise<ExecutorStatus[]>;
+  // T-183 : les capacités que l'hôte a annoncées à la dernière lecture d'état (`status`) ; absent d'un hôte plus ancien, ou avant la
+  // première lecture : aucune. L'orchestrateur n'envoie `aside` qu'à un hôte qui annonce ASIDE_CAPABILITY.
+  capabilities?(): readonly string[];
+  // T-183 : écarter un exécuteur qui perd ses missions (le faire refaire, ou l'écarter pour l'humain) ; seul ce canal le peut.
+  aside?(to: string, action: AsideAction, reason: AsideReason): Promise<AsideEffect>;
   // Les verrous git orphelins que l'hôte a levés avant de préparer le clone (absent d'un hôte plus ancien).
   assign(to: string, mission: MissionSpec): Promise<{ cleared?: string[] } | void>;
   release(to: string, opts?: { publish?: boolean }): Promise<void>;
@@ -251,11 +257,12 @@ function parseExecutors(v: unknown): ExecutorStatus[] {
   if (!Array.isArray(v)) throw new Error("executors n'est pas un tableau");
   return v.map((e) => {
     if (
-      !exact(e, ["name", "mission", "session"]) || !isStr(e.name) || !isStr(e.session) || !SESSIONS.includes(e.session)
+      !exact(e, ["name", "mission", "session"], ["aside"]) || !isStr(e.name) || !isStr(e.session) || !SESSIONS.includes(e.session) ||
+      (e.aside !== undefined && !(isStr(e.aside) && (ASIDE_STATES as readonly string[]).includes(e.aside)))
     ) {
       throw new Error("exécuteur invalide");
     }
-    return { name: e.name, mission: parseHeld(e.mission), session: e.session as SessionState };
+    return { name: e.name, mission: parseHeld(e.mission), session: e.session as SessionState, ...(e.aside === undefined ? {} : { aside: e.aside as AsideState }) };
   });
 }
 
@@ -587,8 +594,19 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
       throw new HostLost(`hôte, ${String(request.op)} : ${(e as Error).message}`);
     }
   };
+  let announced: readonly string[] = [];
   return {
-    status: () => run({ op: "status" }, (r) => parseExecutors(r.executors)),
+    status: () => run({ op: "status" }, (r) => {
+      const rows = parseExecutors(r.executors);
+      // Les capacités : une liste de noms courts, bornée ; une autre forme n'annonce rien.
+      announced = Array.isArray(r.capabilities) ? r.capabilities.filter((c): c is string => isStr(c) && c.length <= 64).slice(0, 200) : [];
+      return rows;
+    }),
+    capabilities: () => announced,
+    aside: (to, action, reason) => run({ op: "aside", to, action, reason }, (r) => {
+      if (!(isStr(r.effect) && ["marked", "redone", "human", "unchanged"].includes(r.effect))) throw new Error("réponse aside invalide");
+      return r.effect as AsideEffect;
+    }),
     assign: (to, mission) => run({ op: "assign", to, mission }, (r) => {
       if (r.cleared === undefined) return undefined;
       if (!Array.isArray(r.cleared) || !r.cleared.every(isStr)) throw new Error("cleared invalide");

@@ -15,6 +15,7 @@ import {
 import type {
   HostApi,
 } from "./host-client.ts";
+import { isExitCheckFailure } from "../../../../shared/src/container-api/aside.ts";
 import {
   type Arrived,
   type ExecutorStatus,
@@ -296,10 +297,13 @@ export async function launch(
   try {
     cleared = (await host.assign(to, mission))?.cleared ?? [];
   } catch (e) {
-    failed.add(s.id);
+    // Un contrôle de sortie échoué ne refuse pas la sous-tâche (elle n'est pas en cause) : elle reste à donner, à un autre exécuteur.
+    if (!(e instanceof HostError && isExitCheckFailure(e.message))) failed.add(s.id);
     if (e instanceof HostTimeout) failed.add(unansweredBy(to));
     if (e instanceof HostError && isReadRefusal(e.message)) failed.readRefusal(to); // sans doute une lecture de forge : comme un échec de préparation sans le compte, la mission va au suivant
     else if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
+    // T-183 : l'exécuteur ne sort plus : la perte est la sienne (comptée à l'appel de l'hôte), la sous-tâche n'a pas démarré et va à un autre.
+    else if (e instanceof HostError && isExitCheckFailure(e.message)) failed.exited.add(to);
     else say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
     if (stillHeld) return false;
     try {

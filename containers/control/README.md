@@ -11,6 +11,8 @@
 - **Critical files to review:**
   - `src/orchestrator/channel.ts` — the two sockets: the Pilot's channel, the human's reserved
     channel.
+  - `src/orchestrator/executor-lost.ts` (with `loss-rule.ts`, `lost.ts`, `sessions.ts`, `launch.ts` and the turn in `tick.ts`) — the count of
+    losses per executor, which executors are set aside and redone (T-183): the only caller of the host's `aside` verb.
   - `src/human-client.ts` — the client of the reserved channel, run by the host.
   - `src/pilot-transcript.ts` — reads the Pilot tool's log; only the projected messages leave.
 
