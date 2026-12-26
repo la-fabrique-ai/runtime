@@ -192,7 +192,10 @@ directory for both settings and observations. For a host named
 - `autoPreview` (a product owner's setting, [the preview](preview.md)): when the
   console opens, the preview of the project's base branch starts (`Lancer main`);
   when a ticket reaches Validation, its **Voir** starts. It never pauses an
-  executor: a preview that lacks memory is refused, with the numbers.
+  executor: a preview that lacks memory is refused, with the numbers. While
+  another preview runs on the same host, the console asks before ending it
+  (« Une preview tourne déjà… L'arrêter et lancer… ? »): a yes replaces it, a no
+  starts nothing.
 - `hosts` gives each project a display name in the sidebar. The alias is the
   default name. Select a project to see its issues and missions. A ticket
   belongs to its host, even when another host uses the same ticket ID.

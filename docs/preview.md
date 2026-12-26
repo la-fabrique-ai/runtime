@@ -135,6 +135,14 @@ or with `forge call preview-env.write`:
 - **By hand**: `forge preview T-24` asks first (`--yes` skips the question).
   `forge preview --main` previews the project's first repository at its base
   branch (`origin/<base>`), noted on no ticket.
+- **One at a time.** A host runs one preview (its lock), and this machine one
+  per host. The console asks before replacing: **Voir** or **Lancer main** while
+  another preview runs on the same host shows « Une preview tourne déjà (T-24).
+  L'arrêter et lancer main ? » — a yes ends that preview's terminal and starts
+  the new one once the old run has released the host's lock (a run on its way
+  out is marked *stopping* and waited for, up to a minute, instead of being
+  refused over); a no starts nothing. By hand, a second `forge preview` on the
+  same host is still refused, with the line that says how to stop the first.
 
 The terminal first shows the repository, the ticket and the commit it runs (`web: T-24 at 6c579b72a99f`), then
 each step and each service, their lines prefixed by their name. Once every
