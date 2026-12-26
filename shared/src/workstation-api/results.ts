@@ -244,6 +244,11 @@ export type ProjectMemberStatus = {
   // `redone` (refait, il n'a pas fini de mission depuis) ou `human` (écarté pour l'humain, aucune mission) ; `reason` : un code fermé de
   // l'orchestrateur, `since` : depuis quand. Absent sinon, et d'un hôte plus ancien.
   aside?: { state: "redo" | "redone" | "human"; reason: "lost-twice" | "lost-after-redo"; since: string };
+  // La reconstruction d'un exécuteur (T-184, capacité `executors.rebuild-state`) : `rebuilding` (retiré ou en création, depuis `since` ; `step` : l'étape en
+  // cours quand elle est connue : retiré, créé, paquets, script, clones, jeton), ou `queued` (marqué à refaire, libre, il attend son tour derrière `behind`,
+  // un autre exécuteur qui se refait, null quand c'est son tour). Un exécuteur qui porte ce champ ne reçoit aucune mission : sa `session` se lit `unknown`,
+  // jamais « libre ». Absent sinon, et d'un hôte plus ancien : un poste qui ne le connaît pas lit ce que l'hôte disait avant.
+  rebuild?: { state: "rebuilding"; step: "removed" | "created" | "packages" | "script" | "clones" | "token" | null; since: string | null } | { state: "queued"; behind: string | null; since: string | null };
 };
 // Qui a mis l'exécuteur en pause : `human` (jamais relancée seule) ou `preview` (relancée par l'hôte quand le preview n'existe plus).
 export type PauseState = { state: "pausing" | "paused"; by: "human" | "preview"; since: string };

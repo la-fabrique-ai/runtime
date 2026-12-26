@@ -169,9 +169,13 @@ export async function retryWaitingExecutors(d: RetryDeps): Promise<void> {
     await startMissionVms(d).catch((e) => { first = e; });
     // Les exécuteurs qu'un preview mort a laissés en pause (T-30) : relancés au tour régulier aussi.
     await resumeOrphanedPauses(d.ctx, d.cfg, d.journal ?? Journal.open(journalPath()), { hostMemory: d.hostMemory, vmStartMs: d.vmStartMs, previewAlive: d.previewAlive }).catch((e) => { first ??= e; });
-    // Un exécuteur marqué à refaire (le script du projet a changé, T-169) qui est libre maintenant : refait ; jamais pendant une mission.
-    await redoWhenFree(d.ctx, d.cfg, d.hostMemory === undefined ? {} : { hostMemory: d.hostMemory }).catch((e) => { first ??= e; });
     await createWaitingExecutors(d.ctx, d.cfg, { ramBytes: d.hostMemory });
+    // Un exécuteur marqué à refaire (le script du projet a changé, T-169, ou l'orchestrateur l'a demandé, T-183) qui est libre maintenant : refait ;
+    // jamais pendant une mission. T-184 : la file se lance sans qu'on l'attende (la reconstruction dure plusieurs minutes, et ce tour ne la porte
+    // plus : le minuteur sautait son tour tant que le précédent n'avait pas fini, d'où les six minutes du 26 décembre) ; la libération d'une mission
+    // et la lecture d'état la lancent aussi, ce minuteur n'est plus que le filet.
+    void redoWhenFree(d.ctx, d.cfg, d.hostMemory === undefined ? {} : { hostMemory: d.hostMemory })
+      .catch((e: unknown) => d.ctx.err(`WARNING: redoing the executors failed (${printableText(e instanceof ForgeError ? e.message : "internal error").slice(0, REASON_MAX)}): the host tries again`));
     if (first !== null) throw first;
     lastRetryFailure = "";
   } catch (e) {

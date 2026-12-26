@@ -50,6 +50,7 @@ import { handedOutSecrets } from "../../commands/internal/api-serve.ts";
 import { PrepareFailure, runPrepare } from "./prepare-run.ts";
 import { readPrepareScript, type PrepareScript } from "./prepare-script.ts";
 import { prepareMark, writePrepareMark, writePrepareOutput } from "./prepare-state.ts";
+import { endRebuild, setRebuildStep } from "./rebuild-state.ts";
 
 // Dans un exécuteur : les miroirs de chaque dépôt, en lecture seule, et son clone.
 export const ORIGINS_MOUNT = "/forge/origins";
@@ -369,6 +370,8 @@ async function finish(ctx: Context, m: AgentFiles, workspace: boolean, kind: "co
   ctx.out("Recording forge metadata...");
   await mustSucceed("clear provisioning marker", configUnset(ctx, m.name, PROVISIONING_KEY));
   if (workspace) await mustSucceed("clear provisioning marker", configUnset(ctx, m.name, PROVISIONING_WORKSPACE_KEY));
+  // T-184 : prête (la clé de création retirée en dernier) : l'état « en reconstruction » ne se garde plus.
+  endRebuild(m.name);
   ctx.out(`${kind === "vm" ? "VM" : "Container"} ${m.name} provisioned.`);
 }
 
@@ -422,6 +425,8 @@ async function closeUnprepared(ctx: Context, name: string, script: PrepareScript
   }
   await mustSucceed("clear provisioning marker", configUnset(ctx, name, PROVISIONING_KEY));
   await configUnset(ctx, name, PROVISIONING_WORKSPACE_KEY);
+  // T-184 : la reconstruction est finie, en échec : sa marque `failed` dit pourquoi, l'état « en reconstruction » ne se garde plus.
+  endRebuild(name);
   throw new PrepareFailure(name, why);
 }
 
@@ -463,19 +468,25 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
     await mustSucceed("mount workspace", ctx.exec(incus("config", "device", "add", m.name, "workspace", "disk",
       `source=${workspaceDir}`, "path=/workspace")));
   }
+  // T-184 : l'instance existe (sa clé de création la dit en reconstruction) ; chaque étape suivante se garde pour l'état de l'équipe.
+  setRebuildStep(m.name, "created");
   // L'ordre (T-169) : créer, (strict : régler la sortie), monter, paquets (VM), script ; puis seulement clones, identité git,
   // jeton, confiance, consignes, kits. Ni jeton ni consigne ni clone de forge n'est dans l'instance quand le script tourne.
   // Les paquets d'abord : le script les trouve, et les consignes donnent ce qui est installé.
   // Sans script, un échec d'installation n'empêche pas les consignes : elles partent, puis l'échec remonte (comme avant).
   let failure: unknown = null;
+  setRebuildStep(m.name, "packages");
   if (vm) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
   if (script !== null) {
     // Avec un script, rien de forge n'est posé dans une instance mal préparée : un échec des paquets la ferme aussi.
     if (failure !== null) await closeUnprepared(ctx, m.name, script, failure instanceof Error ? failure.message : "the packages failed", handedOut(ctx, p));
+    setRebuildStep(m.name, "script");
     const outcome = await runPrepare(ctx, m.name, script, { secrets: handedOut(ctx, p) });
     if (!outcome.ok) await closeUnprepared(ctx, m.name, script, outcome.why, null);
   }
+  setRebuildStep(m.name, "clones");
   await ensureRepos(ctx, p, m.name);
+  setRebuildStep(m.name, "token");
   await configureGit(ctx, m.name, identity);
   await pushAgentState(ctx, m.name);
   await trustClones(ctx, p, m.name);
