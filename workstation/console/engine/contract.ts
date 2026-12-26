@@ -253,6 +253,8 @@ export interface PlanTicket {
   waits?: Waits;
   /** The pull request forge recorded for an implementation (a fix has none), from the plan itself: it outlives the run, so a `ready` sub-task handed back keeps it. */
   pr?: string;
+  /** A fix placed for a merged sub-task (T-176), as the host reads it: that sub-task and the branch it sits on. Absent from the others and from an older host. */
+  repairsMerged?: { repairs: string; branch: string };
 }
 
 export interface Plan {
@@ -408,7 +410,7 @@ export interface MissionDetail extends Mission {
    */
   planChange?: PlanChange;
   /** What the host offers now on the ticket, whatever its step (`actions` of ticket.read): pause it, resume it, comment it. Absent keys: not offered (an older host offers none). */
-  ticketOffers?: { pause?: true; resume?: true; comment?: true };
+  ticketOffers?: { pause?: true; resume?: true; comment?: true; /** The sub-tasks the host offers to cancel (ticket.cancel-subtask), whatever the ticket's phase. */ cancelSubtasks?: string[] };
   /** The thread of the ticket, oldest first: the words of the human and of peers, as texts (data, never read as markup). */
   comments?: TicketComment[];
   /** The host announces `ticket.launch`: approving the plan only makes the ticket ready, and launching it is a gesture of its own. Absent from an older host, where the approval launches. */

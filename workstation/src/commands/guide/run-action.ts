@@ -32,7 +32,17 @@ async function edited(ctx: Context, label: string): Promise<string | null> {
 
 // The answer to one question, or undefined when nothing was answered. A text is asked under the
 // action's label (its key added when the action asks for more than one text).
-async function answer(ctx: Context, q: Question, label: string, texts: number): Promise<unknown> {
+async function answer(ctx: Context, q: Question, label: string, texts: number, verb: string): Promise<unknown> {
+  // The reason of a cancellation is asked by its name (the label is the confirmation's), and an empty one is asked again.
+  if (q.kind === "text" && verb === "ticket.cancel-subtask" && q.key === "reason") {
+    for (let tries = 0; tries < 3; tries++) {
+      const t = await ctx.prompt.ask("Reason for the cancellation");
+      if (t === null) return undefined;
+      if (t.trim() !== "") return t;
+      ctx.out("A reason is needed to cancel: type it, or Ctrl-C to keep the sub-task.");
+    }
+    return undefined;
+  }
   if (q.kind === "text") return (await typed(ctx, texts > 1 ? `${label} (${q.key})` : label)) ?? undefined;
   if (q.kind === "boolean") return (await ctx.prompt.confirm(q.key)) ?? undefined;
   const choices = q.choices ?? [];
@@ -56,7 +66,7 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
   if (plan.kind === "answer") return answerChain(ctx, host, id, plan.request, plan.revision, whole);
   const texts = plan.questions.filter((q) => q.kind === "text").length;
   for (const q of plan.questions) {
-    const v = await answer(ctx, q, label, texts);
+    const v = await answer(ctx, q, label, texts, a.verb);
     if (v === undefined) return nothing(ctx);
     params[q.key] = v;
   }

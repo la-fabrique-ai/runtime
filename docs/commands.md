@@ -19,7 +19,7 @@ Esc or Ctrl-C goes back one level; at the home, it quits:
 A ticket's menu reads the ticket, then offers what the host says the ticket
 accepts now (answer a request or a question, review the spec or the split
 and approve it or ask for a change, comment on the ticket (tell the Pilot something and add a note, for a host that does not know the comment),
-retry what is stuck, cancel the ticket, **Cancel sub-task** for a ticket in development…), then what runs on this machine
+retry what is stuck, cancel the ticket, **Cancel sub-task** for a ticket in development, a ticket with a problem included: it asks "Reason for the cancellation" by name, asks again after an empty answer, then the yes that names the sub-tasks stacked on it…), then what runs on this machine
 (fetch, preview, ship for a ticket in `human-review`, and **Review the diff**
 when you set a review command, **Set up a review command** otherwise; the pull requests'
 comments and ship in `pr-review`). It asks for what each action lacks, asks
