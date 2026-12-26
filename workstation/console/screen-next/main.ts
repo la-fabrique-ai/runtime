@@ -53,6 +53,8 @@ export default class NextConsole extends View {
   private reasonField: TextareaState | null = null;
   private answerField: TextareaState | null = null;
   private commentField: TextareaState | null = null;
+  /** The ticket the typed zones belong to: a text typed for one ticket is emptied when another opens (or none), never sent to it. */
+  private zonesOf: string | null = null;
   private menuFocus: FocusHandle | null = null;
 
   init(_props: unknown, cx: Pick<Context, "timer" | "notify" | "focus_handle">) {
@@ -217,6 +219,11 @@ export default class NextConsole extends View {
     if (s === null) return div(); // `herdr-app check` draws once with no init(): nothing to show yet
     const now = Date.now();
     const { shell: store, you, pilot, brief, ticket } = s;
+    const zonesKey = ticket.open === null ? null : `${ticket.open.host}\u0000${ticket.open.key}`;
+    if (zonesKey !== this.zonesOf) {
+      this.zonesOf = zonesKey;
+      for (const f of [this.answerField, this.commentField, this.panelField, this.reasonField]) f?.set_value("");
+    }
     const host = store.host;
     return shell({
       widths: widthsFor(this.width ?? viewportWidth()),
