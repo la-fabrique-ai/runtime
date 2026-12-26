@@ -1,5 +1,5 @@
-// The new console's client of the engine (screen-next/engine/): a second copy of the file protocol of engine/spool.ts, because a module
-// imports nothing from outside its folder. This file is the contract between the two: the names, the token, the delays, then both sides run
+// The new console's client of the engine (screen-next/engine/): the names and delays come from one source in shared/ (console-engine/files.ts),
+// the rest of the protocol is written on each side. This file is the contract between the two: the token, then both sides run
 // together over one folder. It also holds the write registry (one write at a time, an unknown outcome read back first).
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -7,20 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Daemon, type Host } from "../console/engine/daemon.ts";
-import { ALIVE_MS, ALIVE_STALE_MS as SPOOL_STALE, BEAT_MS as SPOOL_BEAT, COMMAND_MARK, FILES, IDLE_MS, parseRequest, reqFile as spoolReq, resFile as spoolRes, V as SPOOL_V } from "../console/engine/spool.ts";
+import { ALIVE_MS, COMMAND_MARK, FILES, IDLE_MS, parseRequest } from "../console/engine/spool.ts";
 import { EngineLink, codeVerdict } from "../console/screen-next/engine/link.ts";
 import { ALIVE_FILE, ALIVE_STALE_MS, BEAT_MS, beatFile, reqFile, request, resFile, V } from "../console/screen-next/engine/protocol.ts";
 import { Writes, type Reply } from "../console/screen-next/engine/writes.ts";
 
-test("the module's copy of the protocol names the same files, version, token field and delays as engine/spool.ts", () => {
-  assert.equal(V, SPOOL_V);
-  assert.equal(ALIVE_FILE, FILES.alive);
-  assert.equal(reqFile("a-1"), spoolReq("a-1"));
-  assert.equal(resFile("a-1"), spoolRes("a-1"));
-  assert.equal(ALIVE_STALE_MS, SPOOL_STALE);
-  assert.equal(BEAT_MS, SPOOL_BEAT);
+test("a request the module writes is one the engine's parser takes, and the heartbeat files are the ones the engine looks at", () => {
   assert.ok(beatFile("v").startsWith("beat-"), "the engine looks at files named beat-*");
-  // A request the module writes is one the engine's parser takes, with the token of the engine it is for.
   const parsed = parseRequest(reqFile("a-1"), request("a-1", "tok", "team.list", { x: 1 }));
   assert.deepEqual(parsed, { v: 1, id: "a-1", engine: "tok", action: "team.list", payload: { x: 1 } });
 });

@@ -88,9 +88,9 @@ from) and both layouts; what the old console installs is unchanged.
   way (**Nouvelle console**, in the old console) and that reading come with the page « À vous ».
 - **The engine is shared, and started once.** Only the copy of the new console that draws the page asks the engine
   to start; a second start is harmless (the engine that finds another alive leaves). The new console has its own
-  client of the engine's file protocol (`screen-next/engine/`), a second copy of `engine/spool.ts` since a module
-  imports nothing from outside its folder; `tests/console-next-engine-link.test.ts` compares the names, the token
-  and the delays of the two, and runs both over one folder. Change one, change the other. When its code is older
+  client of the engine's file protocol (`screen-next/engine/`); the names of a request and its answer, the version and
+  two delays are written once, in `shared/src/console-engine/files.ts`, which `engine/spool.ts` reads too;
+  `tests/console-next-engine-link.test.ts` checks the token and runs both sides over one folder. When its code is older
   than the clone's (`mods/console-next/code.json`), the new console says so.
 
 ### The shell of the new console
@@ -854,6 +854,16 @@ The new console (`workstation/console/screen-next/`, see [The two consoles](#the
 of its own, written the same way and in components; `pnpm run check` and the imports test cover its folder, and
 `pnpm run check:module` checks its module too.
 
+The install **assembles** the new console: `screen-next/main.ts` and what it imports become one `main.js` (rolldown,
+run in a process of its own by `install.ts`). A screen of the new console may import its own folder, `shared/`
+(except what reaches `node:*`), the packages of the closed list `workstation/console/screen-packages.txt` (empty
+today; a line is read by a human like a critical file, with its reason, its fixed version, its licence and pnpm's
+protections held) and the app's modules (`herdr`, `gpui-kit`, `gpui-base`); never `engine/`, `node:*` or another
+project. A refused import fails the install with `file:line: import "x" refused: why` and the chain of imports that
+led there (`main.ts → shared/a.ts → shared/b.ts → node:fs`): change the last link. The assembled file is not
+minified and each source file is announced by a `// path` line, so an error of the app leads back to the source. The
+old screen below is still installed file by file.
+
 The old screen is a Herdr App module (`workstation/console/screen/`), written in
 TypeScript and installed as `.js` by `install.ts`: every `.ts` file under
 `screen/` (except `bar/`, a mod of its own, and `icons/`, copied as they are)
@@ -863,7 +873,7 @@ The rules for an agent or a person who changes it (the app's manual, what it
 forbids, how a screen is split, what to put in a report) are in
 [`workstation/console/CLAUDE.md`](../workstation/console/CLAUDE.md).
 `tests/console-screen-imports.test.ts` refuses a value import out of the folder
-of a mod.
+of the old screen (the new console has the rule above).
 
 `pnpm run check:module` installs the screen and the bar of the clone in a
 throwaway home and runs `herdr-app check` on each mod: the module loads once,
