@@ -22,29 +22,37 @@ const written = (text: unknown): string | null => {
   return t === "" || isNothingMark(t) ? null : t;
 };
 
+type Pass = NonNullable<TicketWhole["qa"]>[number];
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+// The engine does not go through the CLI's checks of the reading (`reading.ts`): a field of a shape it does not know is read as absent, never guessed at.
 export function qaFolderOf(whole: Pick<TicketWhole, "dossier" | "tour" | "qa" | "subtasks">): QaFolderView | undefined {
-  const { dossier, tour } = whole;
-  const passes = whole.qa ?? [];
+  const dossier = isObj(whole.dossier) ? whole.dossier : null;
+  const tour = isObj(whole.tour) && typeof whole.tour.commit === "string" ? whole.tour : null;
+  const passes = list(whole.qa).filter((p): p is Pass =>
+    isObj(p) && (p.verdict === "ok" || p.verdict === "ko") && Number.isSafeInteger(p.event) && typeof p.at === "string" && Array.isArray(p.defects) && Array.isArray(p.fixes));
   if (!dossier && !tour && passes.length === 0) return undefined;
-  const live = whole.subtasks.filter((s) => s.status !== "cancelled");
+  const live = list(whole.subtasks).filter((s): s is TicketWhole["subtasks"][number] => isObj(s) && s.status !== "cancelled");
   const files = new Set<string>();
-  for (const step of tour?.steps ?? []) for (const f of step.files) files.add(f.path);
-  const tests = dossier?.humanTests == null ? null : dossier.humanTests.slice(0, MAX_ITEMS).map((t) => ({ run: clean(t.run), expect: clean(t.expect) })).filter((t) => t.run !== "");
-  const notes = dossier?.deliveryNotes == null ? null : dossier.deliveryNotes.slice(0, MAX_ITEMS).map((n) => ({ kind: clean(n.kind, 40), text: clean(n.text) })).filter((n) => n.text !== "");
+  for (const step of list(tour?.steps)) for (const f of list(isObj(step) ? step.files : undefined)) if (isObj(f) && typeof f.path === "string") files.add(f.path);
+  const tests = list(dossier?.humanTests).slice(0, MAX_ITEMS).filter(isObj).map((t) => ({ run: clean(t.run), expect: clean(t.expect) })).filter((t) => t.run !== "");
+  const notes = list(dossier?.deliveryNotes).slice(0, MAX_ITEMS).filter(isObj).map((n) => ({ kind: clean(n.kind, 40), text: clean(n.text) })).filter((n) => n.text !== "");
+  const writtenAt = isObj(dossier?.written) && typeof dossier.written.humanTests === "string" ? dossier.written.humanTests : null;
   const view: QaFolderView = {
-    commit: tour === null || tour === undefined ? null : tour.commit,
-    testsCommit: dossier?.written?.humanTests ?? null,
-    tests: tests === null || tests.length === 0 ? null : tests,
-    notes: notes === null || notes.length === 0 ? null : notes,
+    commit: tour === null ? null : String(tour.commit),
+    testsCommit: writtenAt,
+    tests: tests.length === 0 ? null : tests,
+    notes: notes.length === 0 ? null : notes,
     frameGap: written(dossier?.frameGap),
     subtasks: live.length,
     repositories: new Set(live.map((s) => s.repository)).size,
-    tour: tour === null || tour === undefined ? null : { steps: tour.steps.length, files: files.size, complete: tour.complete },
+    tour: tour === null ? null : { steps: list(tour.steps).length, files: files.size, complete: tour.complete !== false },
     passes: passes.slice(-MAX_PASSES).map((p) => ({
-      event: p.event, verdict: p.verdict, at: p.at,
-      defects: p.defects.slice(0, MAX_DEFECTS).map((d) => ({ subtask: d.subtask, text: clean(d.text, 600) })),
+      event: p.event, verdict: p.verdict, at: clean(p.at, 40),
+      defects: p.defects.slice(0, MAX_DEFECTS).filter(isObj).map((d) => ({ subtask: typeof d.subtask === "string" ? d.subtask : null, text: clean(d.text, 600) })),
       omitted: Math.max(0, p.defects.length - MAX_DEFECTS),
-      fixes: p.fixes.slice(0, MAX_ITEMS),
+      fixes: p.fixes.slice(0, MAX_ITEMS).filter((f): f is string => typeof f === "string"),
     })),
     passCount: passes.length,
   };

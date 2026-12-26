@@ -48,6 +48,11 @@ test("the engine cleans a text of the folder and bounds what it counts: control 
   assert.deepEqual([f.notes![0]!.text, f.tests![0]!.run.length <= 2_001, f.tour, f.subtasks, f.repositories], ["set it", true, { steps: 2, files: 2, complete: false }, 2, 1]);
 });
 
+test("what the engine does not know the shape of is read as absent: a malformed pass, dossier or tour gives no block and no throw", () => {
+  const f = qaFolderOf({ dossier: "x", tour: { commit: 7 }, qa: [null, { verdict: "ok" }, { verdict: "ko", event: 3, at: "t", defects: [null, { subtask: 4, text: "d" }], fixes: [1, "T-1.2"] }], subtasks: [null] } as any);
+  assert.deepEqual([f!.passes.length, f!.passes[0]!.defects, f!.passes[0]!.fixes, f!.tests, f!.tour], [1, [{ subtask: null, text: "d" }], ["T-1.2"], null, null]);
+});
+
 test("the loading keeps the places: no detail yet is `reading`, and a detail that fails to refresh keeps the folder shown", async () => {
   assert.equal(qaModel(undefined, undefined).reading, true);
   let fail = false;
