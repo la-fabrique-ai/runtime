@@ -1106,6 +1106,7 @@ the reading under which the operator wrote the draft. After a fresh
 `accepts: true`, pass both to `pilot.send { host, text, conversation }`. A new
 UUID identifies a new conversation even if the terminal address is the same.
 An older v1 reading or an unverifiable conversation may omit the UUID.
+Each message has `text`, as the host stored it (the read-back of a send compares it with the typed text), and `shown`, the same text cleaned by the engine: a screen draws `shown` and never `text`.
 Omitting the condition on send selects the current Pilot for legacy callers.
 
 The engine sends `pilot.send` with the text and the conversation.
