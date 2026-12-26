@@ -38,10 +38,10 @@ test("a host that lists nothing gives no gesture, and an unversioned approval or
 test("a launched ticket gives the versions the host numbers and how each was approved; none is named without the host's preparation", async (t) => {
   const r = runtime(t);
   r.put("ticket-T-3", whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], mission: { spec: "# Spec", answers: null, split: "x" }, preparation: prepared(
-    [version(1), version(2, { approvedBy: "forge-auto", approval: { kind: "automatic", by: "forge-auto", at, optionBy: "moroine" } })],
-    [version(1, { approval: { kind: "gesture", by: "moroine", at } })]) }));
+    [version(1), version(2, { approvedBy: "forge-auto", approval: { kind: "automatic", by: "forge-auto", at, optionBy: "maintainer" } })],
+    [version(1, { approval: { kind: "gesture", by: "maintainer", at } })]) }));
   const { versions } = (await r.action("missions.show", { issueKey: "T-3" })).data;
-  assert.deepEqual(versions, { spec: { version: 2, approval: { kind: "automatic", by: "forge-auto", at } }, plan: { version: 1, approval: { kind: "gesture", by: "moroine", at } } });
+  assert.deepEqual(versions, { spec: { version: 2, approval: { kind: "automatic", by: "forge-auto", at } }, plan: { version: 1, approval: { kind: "gesture", by: "maintainer", at } } });
   r.put("ticket-T-3", whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], mission: { spec: "# Spec", answers: null, split: "x" } }));
   assert.equal((await r.action("missions.show", { issueKey: "T-3" })).data.versions, undefined);
 });
