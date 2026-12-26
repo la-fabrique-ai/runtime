@@ -1,0 +1,6 @@
+# The packages a screen of the new console may import: a closed list, a CRITICAL file (workstation/README.md).
+# One package per line: `<name>: <why the screen needs it>`. A line without its reason is refused. Blank lines and `#` lines are comments.
+# What is imported here is assembled into the module and runs in Herdr App on the maintainer's machine, with the screen's powers
+# over it (run a program, read and write files). A line is a decision for a human to read: the version is fixed in
+# workstation/package.json (exact), the licence is compatible with the repository's (AGPL-3.0), pnpm's protections are kept
+# (pnpm-workspace.yaml), and every package it imports in turn has a line of its own. Rules: workstation/console/CLAUDE.md.
