@@ -233,7 +233,7 @@ export default class NextConsole extends View {
       header: {
         onPriority: () => { t.togglePriority(page.header?.priority ?? null); this.menuFocus?.focus(); },
         onPilot: () => { t.togglePilot(); if (t.pilot.open) { const h = this.stores?.shell.host ?? null; if (h !== null) void chat.read(h); } }, onPlus: () => { t.togglePlus(); this.menuFocus?.focus(); },
-        onWatch: this.inOld, onFixes: () => { t.askFixes(); this.pilotPanelField?.set_value(""); this.readChat(chat); }, onOldConsole: this.inOld, onBack: () => t.close(),
+        onWatch: this.inOld, onFixes: () => { t.askFixes(); this.readChat(chat); }, onOldConsole: this.inOld, onBack: () => t.close(),
       },
       panel: {
         onYes: () => void t.yes(field?.value() ?? "").then(() => { field?.set_value(""); }), onNo: () => { t.no(); field?.set_value(""); },
