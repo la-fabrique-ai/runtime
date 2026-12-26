@@ -41,3 +41,9 @@ test("neither the control nor an executor can decide or announce a changed brief
     for (const op of ["decide-brief", "brief-changed"]) assert.throws(() => parseMissionRequest(JSON.stringify({ op, id: "T-1" }), kind, []), /is not a verb/, `${kind} ${op}`);
   }
 });
+
+// T-188: the schema lets `gesture` through for every decision; the channel ignores it outside "change".
+test("the schema takes a gesture with continue and cancel too", () => {
+  const p = VERBS["ticket.decide-brief"].params;
+  for (const decision of ["continue", "cancel"]) assert.equal(p.safeParse({ id: "T-1", decision, gesture: "g" }).success, true, decision);
+});

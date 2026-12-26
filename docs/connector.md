@@ -409,7 +409,7 @@ is **refused** with a message that says so, never ignored in silence.
 
 ### The open change of a ticket (optional, T-146)
 
-`setTicketChanging` writes the open change of a ticket (one that has started, or, for a changed brief, one that has not): `{by, at, file, revision}` sets it, `null` removes it. `file` is `spec`, `split` or `brief`. The
+`setTicketChanging` writes the open change of a ticket (one that has started, or, for a changed brief, one that has not): `{by, at, file, revision}` sets it, `null` removes it. `file` is `spec`, `split` or `brief`. The For a changed brief, forge writes it again with the new number and time when the brief is sent again, and removes it by itself when the spec and the plan written after the last sending are approved by a person and no sub-task had started; an adapter that does not keep it holds nothing, as before.
 Ticket returned carries `changing` or leaves it out. While it is there forge holds the ticket's transitions (no sub-task handed out,
 no QA, no passage to review, no shipping) and stops no mission; the ticket reads `you` with the reason `change`. The text of the
 request is a `change-request` comment, which a connector already carries. Only the human's reserved channel carries the gesture, with

@@ -23,6 +23,8 @@ async function launched(tickets: Connector, id = "T-2") {
   await tickets.addRevision({ ticket: id, file: "split", items: ITEMS, note: "n" });
   await tickets.approveRevision({ ticket: id, file: "split", revision: 1, by: "alice" });
 }
+// A spec version exists (the change of a brief holds only from there on, T-188).
+const drafted = (tickets: Connector, id: string) => tickets.addRevision({ ticket: id, file: "spec", text: "# Spec\n\nv1\n", note: "n" });
 const markOf = async (tickets: Connector, id = "T-2") => { const c = (await tickets.getTicket({ id })).changing; return c === undefined ? null : [c.file, c.revision]; };
 
 for (const status of ["dev", "qa", "human-review", "pr-review"] as const) {
@@ -47,6 +49,7 @@ test("a changed brief on a ticket not launched yet keeps its stage and holds it;
   const { tickets } = await setup();
   const d = channelOn(tickets);
   const t = await tickets.createTicket({ title: "New", description: "d", repositories: [{ name: "web", base: "main" }] });
+  await drafted(tickets, t.id);
   assert.deepEqual(await human(d, CHANGED(t.id)), { ok: true, outcome: "held" });
   assert.deepEqual([(await tickets.getTicket({ id: t.id })).status, await markOf(tickets, t.id)], [t.status, ["brief", 1]]);
   for (const status of ["done", "cancelled"] as const) {
@@ -63,6 +66,7 @@ test("on a ticket not launched yet, a version the Pilot deposits is not approved
   await tickets.setTicketStatus({ id: t.id, status: "spec" });
   await tickets.setPreparation({ ticket: t.id, phase: "spec-writing" });
   assert.equal((await human(d, { op: "option", id: t.id, option: "approve-spec", on: true })).ok, true);
+  await drafted(tickets, t.id);
   await human(d, CHANGED(t.id));
   const first = await as(d, "pilot", { op: "propose-spec", id: t.id, text: "# Spec\n", note: "n" });
   assert.equal(first.ok, true, JSON.stringify(first));
@@ -78,6 +82,7 @@ test("on a ticket not launched yet, a version the Pilot deposits is not approved
 test("a changed brief stops no mission, before or after the human decided it has no effect; the transitions resume", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a", "b"]);
+  await drafted(tickets, "T-2");
   host.executors[0]!.mission = { kind: "dev", ticket: "T-2", subtask: "T-2.1", repository: "web", branch: "agent/T-2.1", base: "origin/main" };
   host.executors[0]!.session = "working";
   await tickets.setSubtaskStatus({ id: "T-2.1", status: "in-dev" });
@@ -180,6 +185,7 @@ test("decide cancel: the ticket is cancelled, its sub-tasks and commits are not 
 test("a decision that carries what only a change takes, or names no decision, is refused", async () => {
   const { tickets } = await setup();
   const d = channelOn(tickets);
+  await drafted(tickets, "T-2");
   await human(d, CHANGED("T-2"));
   assert.equal((await human(d, { op: "decide-brief", id: "T-2", decision: "continue", text: "x" })).ok, false);
   assert.equal((await human(d, { op: "decide-brief", id: "T-2", decision: "maybe" })).ok, false);
@@ -230,4 +236,68 @@ test("a changed brief on a ticket with no spec version holds nothing and leaves 
   assert.deepEqual(await human(d, CHANGED(t.id)), { ok: true, outcome: "noted" });
   const notes = (await tickets.listComments({ ticket: t.id })).comments.filter((c) => c.author === "orchestrator");
   assert.equal(notes.length, 1);
+});
+
+// T-188, règles 4 et 5 : un changement du brief sans objet se lève au tour suivant.
+const later = () => new Promise((r) => setTimeout(r, 3));
+async function writeAndApprove(tickets: Connector, by = "alice", optionBy?: string) {
+  await later();
+  const spec = await tickets.addRevision({ ticket: "T-2", file: "spec", text: "# Spec\n\nnew\n", note: "n" });
+  await tickets.approveRevision({ ticket: "T-2", file: "spec", revision: spec.revision, by, ...(optionBy ? { optionBy } : {}) });
+  const split = await tickets.addRevision({ ticket: "T-2", file: "split", items: ITEMS, note: "n" });
+  await tickets.approveRevision({ ticket: "T-2", file: "split", revision: split.revision, by, ...(optionBy ? { optionBy } : {}) });
+}
+async function aTurn(tickets: Connector) { await turn({ tickets, host: new FakeHost(["a"]), cursor: memCursor() }); }
+const liftNotes = async (tickets: Connector) => (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith("[forge change] settled"));
+
+test("a held brief change lifts at the next turn once the spec and the plan written after it are approved by a person; a note says so", async () => {
+  const { tickets } = await setup();
+  const d = channelOn(tickets);
+  await drafted(tickets, "T-2");
+  await human(d, CHANGED("T-2"));
+  await aTurn(tickets);
+  assert.deepEqual(await markOf(tickets), ["brief", 1]);
+  await writeAndApprove(tickets);
+  await aTurn(tickets);
+  assert.equal(await markOf(tickets), null);
+  assert.equal((await liftNotes(tickets)).length, 1);
+  await aTurn(tickets);
+  assert.equal((await liftNotes(tickets)).length, 1);
+});
+
+test("an approval by an option lifts nothing; neither does work begun before the change; neither do versions older than it", async () => {
+  const { tickets } = await setup();
+  const d = channelOn(tickets);
+  await drafted(tickets, "T-2");
+  await writeAndApprove(tickets);
+  await later();
+  await human(d, CHANGED("T-2"));
+  await aTurn(tickets);
+  assert.deepEqual(await markOf(tickets), ["brief", 1], "approved before the change");
+  await writeAndApprove(tickets, "forge-auto", "alice");
+  await aTurn(tickets);
+  assert.deepEqual(await markOf(tickets), ["brief", 1], "approved by an option");
+  await writeAndApprove(tickets);
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "in-dev" });
+  await aTurn(tickets);
+  assert.deepEqual(await markOf(tickets), ["brief", 1], "a sub-task had started");
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "ready" });
+  await aTurn(tickets);
+  assert.equal(await markOf(tickets), null);
+});
+
+test("a brief sent twice is compared with its last sending: a version written between the two does not lift the change", async () => {
+  const { tickets } = await setup();
+  const d = channelOn(tickets);
+  await drafted(tickets, "T-2");
+  await human(d, CHANGED("T-2", 1));
+  await writeAndApprove(tickets);
+  await later();
+  assert.deepEqual(await human(d, CHANGED("T-2", 2)), { ok: true, outcome: "held" });
+  assert.deepEqual(await markOf(tickets), ["brief", 2]);
+  await aTurn(tickets);
+  assert.deepEqual(await markOf(tickets), ["brief", 2]);
+  await writeAndApprove(tickets);
+  await aTurn(tickets);
+  assert.equal(await markOf(tickets), null);
 });

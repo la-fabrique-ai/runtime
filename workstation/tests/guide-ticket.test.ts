@@ -182,3 +182,12 @@ test("a ticket in human review offers fetch, preview and ship", async () => {
   const menu = ctx.err_lines.join("\n");
   for (const entry of [/Fetch/, /Preview/, /Ship/]) assert.match(menu, entry);
 });
+
+// T-188: the channel takes a gesture with the decision "change" only; the loop sends none with "continue".
+test("continuing with a changed brief is sent without a gesture", async () => {
+  const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("dev", [{ verb: "ticket.decide-brief", params: { decision: "continue" } }])),
+    rpcAnswers("ticket.decide-brief", OK())], answers: [2, true, 3] });
+  assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
+  const sent = requests(ctx).find((r) => r.verb === "ticket.decide-brief")!;
+  assert.deepEqual(sent.params, { id: "T-1", decision: "continue" });
+});

@@ -25,6 +25,7 @@ import { applyReview, reseatMergedFixes } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { replayPending } from "./advance.ts";
+import { liftSettledBriefChange } from "./brief-lift.ts";
 import { ciGate, ciHeldExecutors, type CiBusy } from "./ci-check.ts";
 import { fromDeveloper, isLegacyChecksRequest } from "../../../../shared/src/ticket/waiting.ts";
 import {
@@ -861,6 +862,15 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // passage en revue. Elle n'est lue qu'aux endroits qui distribuent ou qui font avancer ; ce qui surveille une mission en cours
   // (session perdue, silencieuse, inactive, non rendue) reste sur `waiting`, que le changement ne touche pas : les missions en
   // cours finissent normalement, et l'exécuteur qu'une mission rend part sur un autre ticket (aucun n'est gardé en réserve).
+  // T-188 : un changement du brief sans objet (spec et plan approuvés par un geste après lui, aucune sous-tâche commencée) se lève ici.
+  for (const p of picture) {
+    try {
+      if (await liftSettledBriefChange(tickets, p.ticket, p.subtasks)) delete p.ticket.changing;
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${p.ticket.id}: brief change: ${message(e)}`);
+    }
+  }
   const changedIds = new Set(picture.filter((p) => p.ticket.changing !== undefined).map((p) => p.ticket.id));
   const onHold = new Set([...waiting, ...changedIds]);
 

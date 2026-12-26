@@ -202,7 +202,14 @@ Once a ticket has started (stages `development`, `qa`, `review`, `pull-request`)
 
 ### A changed brief, at any stage
 
-A [brief that changes](briefs.md) opens a change on the ticket (a mark with `file` `brief`; the same hold as above, the same state `you` with the reason `change`), whether the ticket has started or not, and stops no mission. You decide with `ticket.decide-brief` (capability `ticket.brief-change`): `continue` lifts the mark and the transitions resume; `change` is a request for a new version of the spec or of the plan, as above (the mark is replaced by that request, which you can also give with `ticket.request-change`); `cancel` cancels the ticket. While the brief waits, the Pilot deposits no version and no version is approved after the launch; before the launch the options approve and launch nothing. A change already open (a request on the spec or the plan) is not replaced by a changed brief: a note is added.
+A [brief that changes](briefs.md) opens a change on the ticket (a mark with `file` `brief`; the same hold as above, the same state `you` with the reason `change`), whether the ticket has started or not, and stops no mission. You decide with `ticket.decide-brief` (capability `ticket.brief-change`): `continue` lifts the mark and the transitions resume; `change` is a request for a new version of the spec or of the plan, as above (the mark is replaced by that request, which you can also give with `ticket.request-change`); `cancel` cancels the ticket. While the brief waits, no version is approved after the launch, and before the launch the options approve and launch nothing; the Pilot may still deposit a version. A change already open (a request on the spec or the plan) is not replaced by a changed brief: a note is added. A brief sent again while a change of the brief is open **renews its time** (and its number): what follows is compared with the last sending.
+
+Two cases leave nothing to decide, and nothing waits for you:
+
+- **A ticket with no version of the spec yet** is not held: the Pilot will read the up-to-date brief, and a note on the ticket says so.
+- **A change that has no object lifts itself**, at the next turn of the orchestrator, with a note from forge: the spec and the plan, both written after the last sending of the brief, are approved by a gesture of a person after it (an approval by an option does not count), and no sub-task had started. A ticket already in that state leaves it at the next turn. If a sub-task had started, or a version predates the change, you decide as above.
+
+`continue` and `cancel` need no `gesture`; one that comes with them is ignored.
 
 ### The fate of the sub-tasks, applied when you approve the plan
 
