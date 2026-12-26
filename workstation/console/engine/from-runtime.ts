@@ -7,6 +7,7 @@ import { CONSOLIDATION_BLOCKS } from "../../../shared/src/ticket/subjects.ts";
 import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
 import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import { marksOf, subtaskLinesOf } from "./subtask-lines.ts";
 import { stageFieldsOk, type NotebookReply } from "../../src/services/host/reading.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isBriefPath } from "../../../shared/src/ticket/brief-links.ts";
@@ -404,7 +405,7 @@ function lastVersionsOf(prep: Preparation | null): MissionDetail["versions"] {
     const last = prep[file].revisions.at(-1);
     if (last === undefined) return undefined;
     const approval = approvalOfLine(last);
-    return { version: last.revision, ...(approval !== undefined ? { approval } : {}) };
+    return { version: last.revision, ...(approval !== undefined ? { approval } : {}), ...(typeof last.writtenAt === "string" && last.writtenAt !== "" ? { writtenAt: stripHidden(last.writtenAt).slice(0, 40) } : {}) };
   };
   const spec = one("spec"), plan = one("split");
   return spec === undefined && plan === undefined ? undefined : { ...(spec ? { spec } : {}), ...(plan ? { plan } : {}) };
@@ -463,6 +464,9 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   const versions = lastVersionsOf(whole.preparation ?? null);
   if (versions !== undefined) detail.versions = versions;
   detail.comments = threadOf(whole.comments);
+  detail.subtaskLines = subtaskLinesOf(whole);
+  const marks = marksOf(whole);
+  if (marks !== undefined) detail.marks = marks;
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
   if (detail.delivery === "held") detail.lastRound = lastRoundOf(whole, true);
   if (ticket.status === "pr-review") detail.delivery = "pr-review";
