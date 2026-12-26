@@ -51,7 +51,7 @@ export class TicketStore {
   /** The gesture under way (a priority too): the buttons wait for its issue. */
   busy: PlusKind | "priority" | null = null;
   private details = new Map<string, { loadable: Loadable<IssueDetail>; at: number }>();
-  private reading = new Set<string>();
+  private reading = new Map<string, Promise<void>>();
   private writes = new Writes();
   /** What a panel read from the host before its gesture (the effect of « faire passer »): kept for the confirmation. */
   private passRead: { host: string; key: string } | null = null;
@@ -132,21 +132,26 @@ export class TicketStore {
     if (this.open !== null) void this.readDetail(false);
   }
 
-  async readDetail(force: boolean): Promise<void> {
+  /** One read of the open ticket's detail at a time: a second ask waits for the one under way. */
+  readDetail(force: boolean): Promise<void> {
     const o = this.open;
-    if (o === null) return;
+    if (o === null) return Promise.resolve();
     const id = rowId(o.host, o.key);
-    if (this.reading.has(id)) return;
+    const under = this.reading.get(id);
+    if (under !== undefined) return under;
     const held = this.details.get(id);
-    if (!force && held !== undefined && this.now() - held.at < DETAIL_EVERY_MS) return;
-    this.reading.add(id);
+    if (!force && held !== undefined && this.now() - held.at < DETAIL_EVERY_MS) return Promise.resolve();
+    const one = this.fetchDetail(o.host, o.key, id, held?.loadable).finally(() => { this.reading.delete(id); });
+    this.reading.set(id, one);
+    return one;
+  }
+
+  private async fetchDetail(host: string, key: string, id: string, held: Loadable<IssueDetail> | undefined): Promise<void> {
     try {
-      const reply = await this.read("issues.show", { host: o.host, key: o.key });
-      this.details.set(id, { loadable: "data" in reply ? arrived(reply.data as IssueDetail) : missed(held?.loadable, reply.error.message), at: this.now() });
+      const reply = await this.read("issues.show", { host, key });
+      this.details.set(id, { loadable: "data" in reply ? arrived(reply.data as IssueDetail) : missed(held, reply.error.message), at: this.now() });
     } catch (error) {
-      this.details.set(id, { loadable: missed(held?.loadable, failure(error)), at: this.now() });
-    } finally {
-      this.reading.delete(id);
+      this.details.set(id, { loadable: missed(held, failure(error)), at: this.now() });
     }
     this.changed();
   }

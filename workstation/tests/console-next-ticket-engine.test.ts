@@ -48,7 +48,7 @@ test("a launched ticket gives the versions the host numbers and how each was app
 
 test("the brief a ticket comes from, and the sensitivity, are read from the host's reading; an agent's control characters are cleaned", async (t) => {
   const r = runtime(t);
-  r.put("ticket-T-3", whole("dev", { briefs: [{ path: "set/brief.md", hash: null, present: true }, { path: "../x", hash: null, present: true }], sensitivity: "high\u001b[2J" }));
+  r.put("ticket-T-3", whole("dev", { briefs: [{ path: "set/brief.md", hash: null, present: true }, { path: "../x", hash: null, present: true }], tour: { commit: "a".repeat(40), complete: true, sensitivity: "high\u001b[2J", subtasks: {}, steps: [] } }));
   r.put("tickets", { tickets: [{ id: "T-3", title: "Recherche", status: "dev", problems: [], briefs: ["set/brief.md", "../x"], sensitivity: "normal" }], problems: [] });
   const shown = (await r.action("issues.show", { key: "T-3" })).data;
   assert.deepEqual([shown.briefs, shown.sensitivity], [["set/brief.md"], "high[2J"]);
