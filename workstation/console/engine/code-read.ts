@@ -18,9 +18,9 @@ export type CodeDeps = {
 type Sub = TicketWhole["subtasks"][number];
 const GENERATED = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|go\.sum|poetry\.lock|composer\.lock)$|\.min\.(js|css)$|\.map$|(^|\/)(dist|build|node_modules|vendor)\//;
 
-/** The live sub-tasks of one repository, in the order of the stack. */
+/** The live sub-tasks of one repository, in the order of the stack. A fix has no branch of its own (it is the branch of what it fixes): it is no step. */
 function stackOf(whole: TicketWhole, repository: string): Sub[] {
-  return whole.subtasks.filter((s) => s.repository === repository && s.status !== "cancelled").sort((a, b) => a.position - b.position || a.rank - b.rank);
+  return whole.subtasks.filter((s) => s.repository === repository && s.status !== "cancelled" && s.kind !== "fix").sort((a, b) => a.position - b.position || a.rank - b.rank);
 }
 
 /** The repository asked for, checked against the ticket's own: one the ticket does not have is refused by the caller. */
