@@ -45,7 +45,7 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   completion repos                  List managed owner/repo, one per line (the completion reads it)
   team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>
                                     Read by forge fetch and forge ship
-  team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
+  team ticket <ticket> | shipped <ticket> | shipped-tips | merged <ticket> | peer-comments <ticket>
                                     Read by forge fetch, forge ship and forge comments
   team briefs-push <set> <seen> [force] | briefs-versions <set> | briefs-send <set> [<briefs>] | briefs-sent <set> | briefs-list | briefs-changed <change>
                                     Called by forge briefs: an archive on stdin or stdout

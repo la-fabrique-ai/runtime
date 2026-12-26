@@ -22,7 +22,8 @@ import type { TourPublication } from "../../services/git/pr.ts";
 import { notVerifiedLines, type NotVerifiedReason } from "../../../../shared/src/ticket/ci-unverified.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
-import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
+import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, shippedRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
+import { askHostTips, hostTipCapability, TIP_SHA } from "../../services/git/host-tips.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
 import { pairsOf } from "../../services/git/pairs.ts";
 import { hostHas, readCapabilities } from "../../services/host/capability.ts";
@@ -149,6 +150,10 @@ export async function cmdShip(
   // T-23: a ticket that starts from another ticket's branch ships after it, whatever the order of the clicks.
   const from = await startingPoint(ctx, root, remote, ownerRepo, host, team, t);
   await confirmPreviewed(ctx, root, remote, t);
+  // T-182: a branch on GitHub that this clone has no trace of delivering may have been delivered from another machine of the
+  // human's: the host says which signed tip it was told, and the plan compares it with what GitHub holds.
+  const hostTipOk = hostTipCapability(ctx, host);
+  const hostTips = await askHostTips(ctx, host, await branchesWithoutTrace(ctx, root, t), hostTipOk);
   const spec = specFile(t);
   if (spec) await requireSpecPath(ctx, root, agentRef(remote, t.subtasks.at(-1)!.branch.slice("agent/".length)), spec);
 
@@ -172,7 +177,10 @@ export async function cmdShip(
       base = { kind: "task", task };
       continue;
     }
-    const plan = await planTask(ctx, root, remote, task, base, below, top && spec ? { spec: { ticket: t.id, path: spec.path } } : {});
+    const hostTip = hostTips.get(s.branch);
+    const plan = await planTask(ctx, root, remote, task, base, below, {
+      ...(top && spec ? { spec: { ticket: t.id, path: spec.path } } : {}), ...(hostTip !== undefined ? { hostTip } : {}),
+    });
     if (merged && plan.commits.length > 0) await confirmNewPr(ctx, task, pr.mergedUrl!, plan.commits.length);
     if (merged && pr.mergedUrl) urls.set(s.id, pr.mergedUrl);
     steps.push({ plan, merged, subtask: s, n: i + 1, ...(pr.open ? { open: pr.open } : {}) });
@@ -190,6 +198,9 @@ export async function cmdShip(
       `so nothing was signed or pushed. ${await conflictAdvice(ctx, root, t.id, steps.map((s) => s.plan), conflict.branch)}`);
   }
   await confirmRewrites(ctx, root, steps.map((s) => s.plan));
+  for (const { plan } of steps) {
+    if (plan.proof === "host") ctx.out(`agent/${plan.task}: GitHub holds the previous delivery, kept by the host: replaced under that lease`);
+  }
   // The proposed texts of the pull requests, shown before anything is signed.
   const texts = await confirmTexts(ctx, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
   // Said before the question: what is already on GitHub as the team's branch is not touched (spec T-74, point 4).
@@ -285,7 +296,10 @@ export async function cmdShip(
   // which commit of the team (the team then takes the signed commits back, once the host has checked every pair).
   const prs = t.subtasks.filter((s) => urls.has(s.id)).map((s) => ({ subtask: s.id, url: urls.get(s.id)! }));
   const alignments = await alignmentsOf(ctx, root, host, team, steps.filter((s) => !s.merged).map((s) => s.plan));
-  const told = await remoteExec(ctx, host, ["forge-host", "team", "shipped", t.id], JSON.stringify(alignments.length > 0 ? { prs, alignments } : prs));
+  // T-182: the signed tip each branch is at on GitHub after this run, so that another machine of the human's can deliver it again.
+  const tipClaims = await hostTipOk() ? await shippedTipClaims(ctx, root, steps, tips) : [];
+  const told = await remoteExec(ctx, host, ["forge-host", "team", "shipped", t.id], JSON.stringify(
+    alignments.length > 0 || tipClaims.length > 0 ? { prs, ...(alignments.length > 0 ? { alignments } : {}), ...(tipClaims.length > 0 ? { tips: tipClaims } : {}) } : prs));
   if (told.code !== 0) {
     for (const p of prs) ctx.out(`  ${p.subtask}  ${p.url}`);
     ctx.err(`${t.id} was not marked shipped: ${printable(told.stderr.trim()) || `exit code ${told.code}`}.`);
@@ -297,6 +311,36 @@ export async function cmdShip(
   }
   ctx.out(`${t.id}: shipped, in pr-review. ${prs.length} pull request${prs.length === 1 ? "" : "s"}.`);
   return 0;
+}
+
+// The branches of the stack that are on GitHub and of which this clone has no trace of its own: the ones the host may know.
+async function branchesWithoutTrace(ctx: Context, root: string, t: TicketStack): Promise<string[]> {
+  const out: string[] = [];
+  for (const s of t.subtasks) {
+    const task = s.branch.slice("agent/".length);
+    if ((await refExists(ctx, root, githubRef(s.branch))) && (await resolveRef(ctx, root, shippedRef(task))) === null) out.push(s.branch);
+  }
+  return out;
+}
+
+// What the host is told this clone pushed: for each branch of this run, the signed tip it pushed; for a branch with nothing new,
+// this clone's own trace when GitHub still holds exactly it (a delivery from before the host kept it). Never a commit this
+// clone did not push.
+async function shippedTipClaims(
+  ctx: Context, root: string, steps: Step[], tips: Map<string, string>,
+): Promise<{ branch: string; tip: string }[]> {
+  const out: { branch: string; tip: string }[] = [];
+  for (const { plan, merged } of steps) {
+    if (merged) continue;
+    const branch = `agent/${plan.task}`;
+    let tip = tips.get(branch);
+    if (tip === undefined) {
+      const own = await resolveRef(ctx, root, shippedRef(plan.task));
+      if (own !== null && own === (await resolveRef(ctx, root, githubRef(branch)))) tip = own;
+    }
+    if (tip !== undefined && TIP_SHA.test(tip)) out.push({ branch, tip });
+  }
+  return out;
 }
 
 // The one-for-one list of each branch on GitHub, shown (how many commits, how many signed) and sent to the host
@@ -350,8 +394,8 @@ async function conflictAdvice(ctx: Context, root: string, ticket: string, plans:
   if (plan && foreign > 0) {
     return `GitHub's agent/${plan.task} holds ${commits(foreign)} that are not the team's, and forge ship never replaces them: ` +
       `see them with git log ${githubRef(`agent/${plan.task}`).replace("refs/remotes/", "")}, ` +
-      `have what they change taken into the team's branch (a fix on the sub-task) or remove them from GitHub yourself, ` +
-      `then forge fetch ${ticket} and forge ship ${ticket} again`;
+      `ship from the machine that shipped it before, or have what they change taken into the team's branch (a fix on the sub-task) ` +
+      `(removing the branch from GitHub would close its pull request), then forge fetch ${ticket} and forge ship ${ticket} again`;
   }
   return `The team's stack does not sit on GitHub's: ask for ${ticket} to be restacked ` +
     `(the orchestrator replaces its branches, not you), then forge fetch ${ticket} and forge ship ${ticket} again`;
@@ -488,7 +532,8 @@ async function confirmRewrites(ctx: Context, root: string, plans: TaskPlan[]): P
       ctx.out(`GitHub's ${branch} has ${commits(plan.foreign.length)} that ${plan.foreign.length === 1 ? "is" : "are"} not the team's, and this ship would replace ${plan.foreign.length === 1 ? "it" : "them"}:`);
       for (const line of log.stdout.split("\n").filter(Boolean)) ctx.out(`  ${printable(line)}`);
       throw new ForgeError(`nothing shipped: GitHub's ${branch} holds ${commits(plan.foreign.length)} of someone else, and forge never replaces them. ` +
-        `Have them in the sub-task's branch (forge fix, then forge fetch), or remove them from GitHub's ${branch} yourself, then run forge ship again`);
+        `If this ticket was shipped before, ship it again from the machine that shipped it. Otherwise have them in the sub-task's branch ` +
+        `(forge fix, then forge fetch), then run forge ship again. Removing ${branch} from GitHub would also close its pull request`);
     }
     plan.lease = await resolveRef(ctx, root, githubRef(branch));
   }

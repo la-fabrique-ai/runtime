@@ -75,6 +75,9 @@ export type TaskPlan = {
   // may be the team's own, shipped by another clone: forge cannot tell, so it
   // treats them as someone else's and refuses to replace them (confirmRewrites).
   foreign: string[];
+  // Where the lease of a rewrite comes from when this clone has no trace of its own: "host", the last signed tip a
+  // delivery told the host, which is exactly what GitHub holds (T-182). Absent: this clone's own trace, or no lease.
+  proof?: "host";
 };
 
 // What this clone pushed last for each branch (replayAndPush records it): the
@@ -89,7 +92,9 @@ export const shippedRef = (task: string): string => `refs/forge/shipped/agent/${
 export async function planTask(
   ctx: Context, root: string, remote: string, task: string, base: Base,
   below?: { prBase: string; merged: boolean; changes?: boolean },
-  opts: { spec?: { ticket: string; path: string } } = {},
+  // `hostTip`: the last signed tip the host keeps for this branch (a delivery told it), a 40-digit commit id. It stands in for
+  // this clone's own trace only when there is none and GitHub's branch is exactly that commit.
+  opts: { spec?: { ticket: string; path: string }; hostTip?: string } = {},
 ): Promise<TaskPlan> {
   const git = async (...args: string[]) =>
     (await mustSucceed(`git ${args[0]}`, ctx.exec(["git", ...args], { cwd: root }))).stdout.trim();
@@ -120,7 +125,15 @@ export async function planTask(
   if (merges) throw new ForgeError(`agent/${task} has a merge commit (${merges.split("\n")[0].slice(0, 12)}): rebase it, forge ship replays commits one by one`);
 
   const prBase = prBaseFor(base, below);
-  const last = shipped ? await resolveRef(ctx, root, shippedRef(task)) : null;
+  let last = shipped ? await resolveRef(ctx, root, shippedRef(task)) : null;
+  // No trace here (another clone delivered it): what the host kept counts only when GitHub's branch is that very commit.
+  // Anything else (a commit more, another tip, a value of another form) is no proof: the branch is treated as before.
+  let proof: "host" | undefined;
+  if (shipped && last === null && opts.hostTip !== undefined && /^[0-9a-f]{40}$/.test(opts.hostTip) &&
+    opts.hostTip === await resolveRef(ctx, root, own)) {
+    last = opts.hostTip;
+    proof = "host";
+  }
   const isAncestor = async (a: string, b: string) =>
     (await ctx.exec(["git", "merge-base", "--is-ancestor", a, b], { cwd: root })).code === 0;
   const mergeBase = async (a: string, b: string): Promise<string | null> => {
@@ -160,7 +173,7 @@ export async function planTask(
       const replaced = await git("rev-list", "--reverse", own, ...(since ? [`^${since}`] : []));
       foreign = replaced === "" ? [] : replaced.split("\n");
     }
-    return { task, tip, limit, commits, onto, prBase, shipped, rewrite: true, lease, foreign };
+    return { task, tip, limit, commits, onto, prBase, shipped, rewrite: true, lease, foreign, ...(lease !== null && proof ? { proof } : {}) };
   }
 
   // "+" lines: the commits that have no equivalent patch upstream yet.

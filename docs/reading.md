@@ -886,6 +886,15 @@ Capability `project.prepare` of `hello`. A host without it knows none of what fo
   effect}]}`, `effect` one of `unchanged`, `redone`, `marked`, `failed`, `waiting`, `absent`), `prepare-read` (`{version, script:
   {fingerprint, files: [{path, bytes}]} | null, executors: [{executor, present, state, fingerprint, at, seconds, busy}]}`, or with
   a path `{path, bytes, text}`) and `prepare-remove` (like `prepare-push`, with `fingerprint: null`).
+- **The last signed tip of a delivered branch** (T-182; not a protocol verb, so no agent, the Pilot or the orchestrator can reach
+  it; capability `git.shipped-tip` of `hello`): the host keeps, for each `agent/<sub-task>`, one 40-digit commit id and the moment it
+  was told, in a file of its own data folder (mode 600). Only the human's SSH commands touch it: `forge-host team shipped <ticket>`
+  takes, besides `{prs, alignments?}`, a field `tips: [{branch, tip}]` (each branch one of the delivery's pull requests, `tip` the signed
+  tip `forge ship` pushed; a malformed or foreign entry refuses the whole delivery before the channel, and the tips are written only
+  once the channel accepted the delivery), and `forge-host team shipped-tips` reads a JSON array of `agent/<sub-task>` branches on its
+  standard input and answers one line `{"tips": {"<branch>": {"tip", "at"}}}` with the branches it knows. `forge ship` sends the field and
+  asks the read only to a host that names the capability (asked through `hello`, never guessed); an older host, a host that does not
+  answer and an answer of another form (anything but that shape and 40 lowercase hexadecimal digits) are the same as no answer.
 - **The admission of a mission** (`assign`, a CI check) refuses an executor `failed` or `redo`, with the reason, as it refuses one
   that waits for a restart.
 

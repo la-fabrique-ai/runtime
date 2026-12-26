@@ -1119,8 +1119,12 @@ did not move is neither signed nor pushed again. A commit someone else pushed
 on GitHub's branch is **never replaced**, not even after a question: when a
 rewrite would replace one (a clone that never shipped the ticket, or a commit
 pushed since your last ship), `forge ship` names those commits and stops
-before signing or pushing anything; bring them into the sub-task's branch, or
-remove them from GitHub's branch yourself, then ship again. A commit someone
+before signing or pushing anything; ship again from the machine that shipped
+the ticket before, or bring them into the sub-task's branch (removing the
+branch from GitHub would close its pull request). The host keeps, for each
+branch, the last signed tip a delivery told it (T-182): a clone with no trace
+of its own asks for it, and when GitHub's branch is exactly that commit the
+branch counts as shipped by you, and is replaced under it as the lease. A commit someone
 else pushed on GitHub after your ship, when the branch is not rewritten, stays:
 the next commits go on top of it. A sub-task whose pull request is merged is
 skipped; the one above goes onto that pull request's base. A conflict stops

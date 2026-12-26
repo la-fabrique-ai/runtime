@@ -21,6 +21,7 @@
   - `src/services/project/provision-parts.ts` — the Claude token and the tools' logins, written by `aiuser` from the host's file on stdin.
   - `src/services/project/prepare-script.ts`, `prepare-run.ts`, `prepare-state.ts`, `prepare-redo.ts`, `src/commands/team/prepare.ts` — the project's preparation script (T-169): its folder on the host (0700, written by the human's command only), how it is pushed and played as root before any secret, its closed state per executor, and « redo ».
   - `src/services/project/preview-env.ts` — the preview's environment values on the host (mode 600): only the human's protocol and the preview container read them.
+  - `src/services/git/shipped-tips.ts`, `src/commands/team/shipped.ts`, `src/commands/team/shipped-tips.ts` — the last signed tip of each delivered branch (T-182): written only by the human's delivery, read only by the human's command; a second machine's `forge ship` replaces what GitHub holds when it is exactly that tip.
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.
   - `src/services/git/mirror.ts` — the bare mirrors: never git in a folder an agent writes; what a push from the human's machine may write (`receivePackArgv`).
   - `src/services/git/replay.ts` — replays a branch on its base by a program, on the team mirror only (plumbing, no working tree): never a conflict resolved, never a signature.
