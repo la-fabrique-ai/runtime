@@ -1,0 +1,36 @@
+// Besoin, Spec, Plan and Revue: the document, its version (and the choice of an older one, read only), how it was approved, the Pilot's note as a quote,
+// and the gestures of the step (only the ones the host offers on the current version).
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import type { DocGesture, DocModel } from "../ticket/tab-documents.ts";
+import { COLORS } from "../theme.ts";
+import { WORDS } from "../words.ts";
+import { button } from "./button.ts";
+import { documentShape, documentView } from "./document-view.ts";
+import { quote } from "./follow-head.ts";
+
+export type DocHandlers = { onVersion(n: number | null): void; onGesture(gesture: DocGesture): void };
+
+const pill = (id: string, text: string, selected: boolean, onPress: () => void) =>
+  h_flex().id(id).flex_none().px(10).py(4).rounded(8).border_1().border_color(selected ? COLORS.accent : COLORS.line).bg(selected ? COLORS.accentSoft : "#00000000")
+    .cursor_pointer().on_click(() => onPress()).child(div().text_size(12.5).text_color(selected ? COLORS.accentText : COLORS.muted).child(text));
+
+export function docTab(model: DocModel, busy: string | null, handlers: DocHandlers) {
+  const d = WORDS.docs;
+  const versions = model.versions.length < 2 ? [] : [h_flex().id("doc-versions").flex_wrap().gap(6).items_center()
+    .child(div().text_size(12).text_color(COLORS.faint).child(d.versions))
+    .children(model.versions.map((n) => pill(`doc-version-${n}`, d.version(n) + (n === model.current ? ` · ${d.current}` : ""), n === model.shown, () => handlers.onVersion(n === model.current ? null : n))))];
+  const status: string[] = [];
+  if (model.shown !== null && model.versions.length < 2) status.push(d.version(model.shown));
+  if (model.approval !== null) status.push(model.approval);
+  if (model.at !== null) status.push(d.writtenAt(model.at));
+  const gestures = model.gestures.map((g) => button(`doc-${g.id}${g.file ?? ""}`, g.label, { primary: g.primary, disabled: busy !== null }, () => handlers.onGesture(g)));
+  return v_flex().id(`doc-${model.tab}`).flex_none().gap(12).w_full()
+    .children(versions)
+    .children(status.length === 0 ? [] : [div().text_size(12.5).text_color(COLORS.muted).child(status.join(" · "))])
+    .children(model.old ? [div().text_size(12.5).text_color(COLORS.warning).child(d.readOnly)] : [])
+    .children(model.options.map((line) => div().text_size(12.5).text_color(COLORS.muted).child(line)))
+    .children(model.note === null ? [] : [v_flex().gap(4).child(div().text_size(11).font_semibold().text_color(COLORS.faint).child(d.note.toUpperCase())).child(quote(model.note))])
+    .child(model.blocks === null ? documentShape() : model.empty !== null && model.blocks.length === 0 ? div().text_size(13).text_color(COLORS.faint).child(model.empty) : documentView(model.blocks))
+    .children(gestures.length === 0 ? [] : [h_flex().flex_wrap().gap(8).children(gestures)]);
+}

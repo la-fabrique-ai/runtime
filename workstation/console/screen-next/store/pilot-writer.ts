@@ -43,12 +43,12 @@ export class PilotWriter {
   private working = false;
   /** The conversation each host's Pilot last named. */
   private named = new Map<string, string>();
-  /** The host and conversation the typed text was written for (conversation null: none was known then). One field serves every host. */
-  private draft: { host: string; conversation: string | null } | null = null;
+  /** The host and conversation each field's typed text was written for (conversation null: none was known then), one draft per field (`slot`: « À vous » and the page's panel). */
+  private drafts = new Map<string, { host: string; conversation: string | null }>();
   /** The reading that names the conversation for a draft started before any was known. */
   private binding: Promise<unknown> = Promise.resolve();
-  /** A text waiting for the human's consent, and the conversation it would go to. */
-  consent: { host: string; text: string; conversation: string } | null = null;
+  /** A text waiting for the human's consent, and the conversation it would go to (`slot`: the field it was typed in). */
+  consent: { host: string; text: string; conversation: string; slot: string } | null = null;
 
   private read: Reader;
   private write: Reader;
@@ -66,14 +66,14 @@ export class PilotWriter {
   get sending(): boolean { return this.working; }
 
   /** The field changed: the first character of a draft binds it to the conversation known at that moment. */
-  draftChanged(host: string, text: string): void {
-    if (sentText(text) === "") { this.draft = null; this.consent = null; return; }
-    if (this.draft !== null) return;
+  draftChanged(host: string, text: string, slot = "you"): void {
+    if (sentText(text) === "") { this.drafts.delete(slot); if (this.consent?.slot === slot) this.consent = null; return; }
+    if (this.drafts.has(slot)) return;
     const draft = { host, conversation: this.named.get(host) ?? null };
-    this.draft = draft;
+    this.drafts.set(slot, draft);
     // Not named yet: read it now, and a send waits for this reading, so the text is bound to the conversation it was typed under.
     if (draft.conversation === null) {
-      this.binding = this.refresh(host).then((data) => { if (this.draft === draft && data?.conversation !== undefined) draft.conversation = data.conversation; });
+      this.binding = this.refresh(host).then((data) => { if (this.drafts.get(slot) === draft && data?.conversation !== undefined) draft.conversation = data.conversation; });
     }
   }
 
@@ -86,7 +86,7 @@ export class PilotWriter {
     return data;
   }
 
-  async send(host: string, typed: string, consent = false): Promise<PilotResult> {
+  async send(host: string, typed: string, consent = false, slot = "you"): Promise<PilotResult> {
     const text = sentText(typed);
     if (text === "") return { kind: "empty" };
     if (this.working) return { kind: "busy" };
@@ -102,11 +102,11 @@ export class PilotWriter {
       if (!verdict.send) return { kind: "refused", text: verdict.why, clear: false };
       if (verdict.conversation === null) return { kind: "refused", text: WORDS.pilotBox.conversationMissing, clear: false };
       if (verdict.truncated) return { kind: "refused", text: WORDS.pilotBox.cannot, clear: false };
-      const draft = this.draft;
+      const draft = this.drafts.get(slot) ?? null;
       this.named.set(host, verdict.conversation);
       // Typed under another host, or for another conversation: nothing goes without the human's consent.
       if (draft !== null && (draft.host !== host || (draft.conversation !== null && draft.conversation !== verdict.conversation)) && !consent) {
-        this.consent = { host, text, conversation: verdict.conversation };
+        this.consent = { host, text, conversation: verdict.conversation, slot };
         return { kind: "consent", text: WORDS.pilotBox.consent };
       }
       this.consent = null;
@@ -117,7 +117,7 @@ export class PilotWriter {
         settle: () => this.delivered(host, text, verdict.marker, sentAt),
       };
       const outcome = await this.writes.send(attempt);
-      if (outcome.kind === "done") this.draft = null;
+      if (outcome.kind === "done") this.drafts.delete(slot);
       return this.told(outcome, false);
     } finally {
       this.working = false;

@@ -73,7 +73,8 @@ test("« Demander des correctifs » opens the panel on the ticket and creates no
   const s = setup({ "issues.show": () => gestures({}) });
   s.ticket.openTicket("a", "T-41");
   s.ticket.askFixes();
-  assert.deepEqual(ticketPageModel(s.ticket).pilot, { open: true, ticket: "T-41" });
+  const p = ticketPageModel(s.ticket).pilot;
+  assert.deepEqual([p.open, p.ticket, p.panel.ticket], [true, "T-41", "T-41"]);
   s.ticket.togglePilot();
   assert.equal(ticketPageModel(s.ticket).pilot.open, false);
   assert.deepEqual(s.calls.filter((c) => !["issues.show", "projects.list", "issues.list"].includes(c.action)), []);
