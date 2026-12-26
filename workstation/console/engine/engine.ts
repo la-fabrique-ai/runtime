@@ -429,7 +429,6 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return verb(await plainVerb(forge, "briefs.sent", { set: name, files: files.map(({ path, hash }) => ({ path, hash })) }), { host });
       },
       "briefs.versions": async ({ set }) => verb(await plainVerb(forge, "briefs.versions", { set: briefSet(set) }), { host }),
-      // Le geste de l'humain, confirmé sur l'écran : la raison est écrite dans le ticket, l'exécuteur libéré.
       // T-180.2: the code of the ticket, read in this machine's clone with git-read.ts (nothing of the repository is run). The host says the ticket; the clone is this machine's.
       "code.fetch": async ({ issueKey, repository }) => {
         const whole = await ticket(forge, id(issueKey));
@@ -445,6 +444,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         if (files !== undefined && !(Array.isArray(files) && files.length <= 400 && files.every((f) => typeof f === "string"))) throw new CommandError("Demande illisible.");
         return { data: await codeRead(host, whole, repo, subtask, files, codeDeps) };
       },
+      // Le geste de l'humain, confirmé sur l'écran : la raison est écrite dans le ticket, l'exécuteur libéré.
       "tickets.cancelSubtask": async ({ issueKey, subtask, reason, confirm }) => {
         const { warnings } = await gesture(forge, "ticket.cancel-subtask", { id: id(issueKey), subtask, reason, ...(confirm === true ? { confirm: true } : {}) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };

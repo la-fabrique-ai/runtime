@@ -878,9 +878,9 @@ export interface Results {
   "tickets.decideBrief": null;
   /** `file` as the host names it (`spec` or `split`); `text` is null when the host keeps none for that version. */
   "tickets.revision": { issueKey: string; file: PreparedFile; revision: number; text: string | null; note: string; at: string };
-  /** forge cancelled the sub-task. The ticket is read again. */
   "code.fetch": CodeFetchReply;
   "code.read": CodeReadReply;
+  /** forge cancelled the sub-task. The ticket is read again. */
   "tickets.cancelSubtask": null;
   /** forge changed what the ticket waits for. It is read again. */
   "tickets.depend": null;
