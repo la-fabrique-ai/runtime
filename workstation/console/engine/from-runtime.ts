@@ -9,6 +9,7 @@ import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { threadText } from "../../../shared/src/safe-text/thread-text.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { marksOf, subtaskLinesOf } from "./subtask-lines.ts";
+import { qaFolderOf } from "./qa-folder.ts";
 import { stageFieldsOk, type NotebookReply } from "../../src/services/host/reading.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isBriefPath } from "../../../shared/src/ticket/brief-links.ts";
@@ -469,6 +470,8 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
     issueKey: ticket.id, title: ticket.title, stage, host, details: [], questions: (whole.preparation?.questions ?? []).map(question),
     qaRuns: qaRunsOf(whole), replacements: replacementsOf(whole.comments), problems: screenProblems(whole.problems),
   };
+  const qaFolder = qaFolderOf(whole);
+  if (qaFolder !== undefined) detail.qaFolder = qaFolder;
   detail.ticketOffers = ticketOffersOf(whole.actions);
   detail.gestures = gesturesOf(whole.actions);
   const versions = lastVersionsOf(whole.preparation ?? null);

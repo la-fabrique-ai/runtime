@@ -369,6 +369,30 @@ export type RoundView = { event: number; commit: string | null; defects: RoundDe
 export type LastRoundView = { last: RoundView; earlier: RoundView[] };
 
 /**
+ * T-180.1: the QA's folder as the « QA » tab draws it, read from the host's `ticket.read` (its dossier, its walkthrough, its passes), cleaned and bounded
+ * by the engine. A piece the QA did not write is null (never an invented one); `Nothing.` counts as not written. Nothing here decides a gesture, a label or
+ * a colour: a pass's verdict is its own field.
+ */
+export type QaFolderView = {
+  /** The walkthrough's commit (the one the QA validated); null without a walkthrough. */
+  commit: string | null;
+  /** The commit the human's tests were written at (the dossier's `written`), null when the host does not say. */
+  testsCommit: string | null;
+  tests: { run: string; expect: string }[] | null;
+  notes: { kind: string; text: string }[] | null;
+  frameGap: string | null;
+  /** The ticket's live sub-tasks and the repositories they are in. */
+  subtasks: number;
+  repositories: number;
+  /** The walkthrough's size: its steps, the files it names (distinct), whether it is complete. Null without one. */
+  tour: { steps: number; files: number; complete: boolean } | null;
+  /** The QA's passes, oldest first (the last ones when there are many): each with its defects and the fixes created for them. */
+  passes: { event: number; verdict: "ok" | "ko"; at: string; defects: { subtask: string | null; text: string }[]; omitted: number; fixes: string[] }[];
+  /** How many passes the host counts (more than `passes` holds when it was bounded). */
+  passCount: number;
+};
+
+/**
  * One capture of the last QA folder (T-181.2). `image`: the file this machine's cache keeps it in (named after the identifier the host
  * drew, never a path an agent gave), or null when it is not there yet; the caption is an agent's text, cleaned and cut by the engine.
  */
@@ -422,6 +446,8 @@ export interface MissionDetail extends Mission {
   qaRuns?: QaRun[];
   /** A held ticket (T-173): what the last QA round reproaches it, the earlier rounds apart. `"unread"`: the host does not send the field (an older host). Absent when the ticket is not held, or the host says there is nothing to show. */
   lastRound?: LastRoundView | "unread";
+  /** T-180.1: the QA's folder (dossier, walkthrough size, passes). Absent when the host gives none. */
+  qaFolder?: QaFolderView;
   /** The captures of the last QA folder (T-181.2). Absent: nothing to say (no QA yet, or the ticket is finished). */
   captures?: CapturesView;
   /** How the stack was put back on its base (T-42), oldest first: by the host's program, or by an agent, and the ticket's own line saying why. Absent from an older host. */
