@@ -6,7 +6,9 @@ import { machineName } from "../../src/services/herdr/machines.ts";
 import { CONSOLIDATION_BLOCKS } from "../../../shared/src/ticket/subjects.ts";
 import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
 import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
+import { threadText } from "../../../shared/src/safe-text/thread-text.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import { marksOf, subtaskLinesOf } from "./subtask-lines.ts";
 import { stageFieldsOk, type NotebookReply } from "../../src/services/host/reading.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isBriefPath } from "../../../shared/src/ticket/brief-links.ts";
@@ -404,7 +406,7 @@ function lastVersionsOf(prep: Preparation | null): MissionDetail["versions"] {
     const last = prep[file].revisions.at(-1);
     if (last === undefined) return undefined;
     const approval = approvalOfLine(last);
-    return { version: last.revision, ...(approval !== undefined ? { approval } : {}) };
+    return { version: last.revision, ...(approval !== undefined ? { approval } : {}), ...(typeof last.writtenAt === "string" && last.writtenAt !== "" ? { writtenAt: stripHidden(last.writtenAt).slice(0, 40) } : {}) };
   };
   const spec = one("spec"), plan = one("split");
   return spec === undefined && plan === undefined ? undefined : { ...(spec ? { spec } : {}), ...(plan ? { plan } : {}) };
@@ -414,12 +416,12 @@ function lastVersionsOf(prep: Preparation | null): MissionDetail["versions"] {
 // QA's reports, the links or the orchestrator's own notes (those have a place of their own). Texts are data: cleaned here,
 // as the screen cleans nothing, and bounded; the last THREAD_MAX are kept, so a comment just sent is always among them.
 const THREAD_KINDS = new Set(["detail", "message", "change-request", "note"]);
-const THREAD_MAX = 100, THREAD_TEXT = 8_192;
+const THREAD_MAX = 100;
 function threadOf(comments: TicketWhole["comments"]): NonNullable<MissionDetail["comments"]> {
   return comments.filter((c) => THREAD_KINDS.has(c.kind) && !(c.kind === "note" && c.author === "orchestrator"))
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || 0).slice(-THREAD_MAX)
     .map((c) => ({ id: String(c.id), author: stripHidden(String(c.author).replace(/\s+/g, " ")).trim().slice(0, 80), at: String(c.at).slice(0, 40),
-      text: printableText(String(c.text).replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, THREAD_TEXT) }));
+      text: threadText(String(c.text)) }));
 }
 
 const approvalOfSplit = (whole: TicketWhole) => (whole.actions ?? []).find((a) => a?.verb === "ticket.approve" && (a.params as { file?: unknown })?.file === "split");
@@ -463,6 +465,9 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   const versions = lastVersionsOf(whole.preparation ?? null);
   if (versions !== undefined) detail.versions = versions;
   detail.comments = threadOf(whole.comments);
+  detail.subtaskLines = subtaskLinesOf(whole);
+  const marks = marksOf(whole);
+  if (marks !== undefined) detail.marks = marks;
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
   if (detail.delivery === "held") detail.lastRound = lastRoundOf(whole, true);
   if (ticket.status === "pr-review") detail.delivery = "pr-review";

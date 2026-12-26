@@ -200,7 +200,12 @@ export interface Spec {
 /** How a version was approved (the host's `approval`, T-133): by a gesture of a person, or by the option of the ticket (`by` is then the host's reserved name). `by` and `at` are the host's texts, cleaned. */
 export interface VersionApproval { kind: "gesture" | "automatic"; by: string | null; at: string }
 /** The last version of the spec or the plan as the host numbers it (T-171), with how it was approved; read for a ticket prepared on a screen, launched or not. */
-export interface LastVersion { version: number; approval?: VersionApproval }
+export interface LastVersion { version: number; approval?: VersionApproval; /** When the host recorded this version (T-171.2: the journal dates it); absent when the host did not say. */ writtenAt?: string }
+
+/** One sub-task of a ticket as its page draws it (T-171.2): what the host says of its runs and the report the forge filed under it. `seconds`: the runs the host ended; `since`: the start of the run still open. */
+export interface SubtaskLine { id: string; title: string; repository: string; kind: string; status: string; executor?: string; seconds?: number; since?: string; report?: { at: string; text: string }; resolves?: string }
+/** The dated marks the host gives on a ticket (T-171.2): its pause, the change asked, the « pass now ». */
+export interface TicketMarks { parked?: { by: string; at: string }; changing?: { by: string; at: string; file: string; revision: number }; pass?: { by: string; at: string } }
 
 export type Tool = "claude" | "codex" | "opencode";
 
@@ -445,6 +450,9 @@ export interface MissionDetail extends Mission {
    * from an older host. `Spec.version` is then a fixed 1 that the screen never names: it names a version only from here.
    */
   versions?: { spec?: LastVersion; plan?: LastVersion };
+  /** T-171.2: the sub-tasks as the page of the ticket draws them (the runs, the report filed under each), and the dated marks of the ticket; absent from an older host. */
+  subtaskLines?: SubtaskLine[];
+  marks?: TicketMarks;
   /** What the host offers now on the ticket, whatever its step (`actions` of ticket.read): pause it, resume it, comment it. Absent keys: not offered (an older host offers none). */
   ticketOffers?: { pause?: true; resume?: true; comment?: true; /** The sub-tasks the host offers to cancel (ticket.cancel-subtask), whatever the ticket's phase. */ cancelSubtasks?: string[] };
   /** The thread of the ticket, oldest first: the words of the human and of peers, as texts (data, never read as markup). */
