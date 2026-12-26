@@ -301,6 +301,11 @@ test("`engine.sh serve` starts a detached engine that answers the screen's link 
     write: async (p: string, text: string) => { writeFileSync(p, text); },
     sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   };
+  // `serve` returns at once; how long the engine takes to be up depends on the machine (a cold node start with every
+  // processor busy took more than the link's 8 s start window in an executor running the whole suite). The test waits
+  // for the engine's heartbeat, with a long bound, so that what it proves is the link and not the load.
+  for (let i = 0; i < 1200 && !existsSync(join(dir, FILES.alive)); i++) await io.sleep(50);
+  assert.ok(existsSync(join(dir, FILES.alive)), "the engine never wrote its heartbeat");
   const link = new EngineLink(io, dir, engine, "v1");
   const got = await link.ask("projects.list", {}, { write: false, timeoutMs: 20_000 });
   assert.ok("reply" in got, JSON.stringify(got));
