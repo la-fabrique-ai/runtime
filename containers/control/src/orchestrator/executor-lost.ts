@@ -13,9 +13,8 @@
 // pour l'humain ») est relu à chaque tour dans l'état des exécuteurs (`aside`) et n'oublie rien. Les pertes qui font écarter un exécuteur
 // sont mises de côté sur leurs tickets (`[forge lost-aside]`, écrit ici seul) : elles ne comptent pas contre leurs sous-tâches.
 import type { ExecutorStatus } from "../../../../shared/src/container-api/missions.ts";
-import { ASIDE_CAPABILITY, type AsideAction, type AsideReason } from "../../../../shared/src/container-api/aside.ts";
+import { ASIDE_CAPABILITY, isExitCheckFailure, type AsideAction, type AsideReason } from "../../../../shared/src/container-api/aside.ts";
 import { lostAsideText, LOST_AUTHOR, type LostKind } from "../../../../shared/src/ticket/lost.ts";
-import { isExitCheckFailure } from "../../../../shared/src/container-api/aside.ts";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
@@ -110,10 +109,13 @@ export class ExecutorHealth {
         if (e.phase !== "human") e.phase = "redoing";
         e.reason ??= "lost-twice";
       } else if (ex.aside === "redone") {
+        // Refait : les deux pertes qui l'ont fait refaire sont d'avant, la première perte d'après se compte seule.
+        if (e.phase === "redoing") e.streak = [];
         if (e.phase === "ok" || e.phase === "redoing" || e.phase === "suspect") e.phase = "redone";
       } else if (e.phase === "redoing" && ex.session !== "unknown") {
         // L'hôte ne marque plus rien et l'exécuteur répond : il a fini de le refaire (et ne s'en souvient pas : un essai de moins).
         e.phase = "redone";
+        e.streak = [];
       } else if (e.phase === "human" && ex.session !== "unknown") {
         // Rendu par l'humain (forge team remove, converge) : la marque a disparu avec l'instance.
         e.phase = "ok";

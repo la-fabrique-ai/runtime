@@ -154,6 +154,26 @@ test("redone, then lost again on its first mission: set aside for the human, wit
   assert.equal(health.held("a"), true);
 });
 
+test("once the host has redone it, the two losses that caused the redo are behind it: it is not set aside for the human until it loses a mission again", async () => {
+  const { tickets } = await setup();
+  const host = new AsideHost(["a", "b"]);
+  host.executors[1].mission = BUSY;
+  const health = new ExecutorHealth();
+  const report = emptyReport();
+  lose(report, "a", 1000);
+  lose(report, "a", 2000);
+  await settleExecutors(tickets, host, health, await host.status(), report, 3000);
+  assert.deepEqual(host.asides, [["a", "redo", "lost-twice"]]);
+  // L'hôte a fini : l'exécuteur est refait et libre, l'orchestrateur le lit au tour suivant.
+  host.executors[0].aside = "redone";
+  for (let i = 0; i < 2; i++) await settleExecutors(tickets, host, health, await host.status(), emptyReport(), 4000 + i);
+  assert.equal(host.asides.length, 1, "no new request without a new loss");
+  assert.equal(health.held("a"), false, "it takes missions again");
+  lose(report, "a", 5000);
+  await settleExecutors(tickets, host, health, await host.status(), report, 6000);
+  assert.deepEqual(host.asides[1], ["a", "human", "lost-after-redo"]);
+});
+
 test("after a restart the host's mark is read back: a redone executor that loses its first mission goes to the human", async () => {
   const { tickets } = await setup();
   const host = new AsideHost(["a", "b"]);
