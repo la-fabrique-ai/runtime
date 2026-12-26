@@ -8,6 +8,7 @@ import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
+import { INVISIBLE } from "../../../shared/src/safe-text/title.ts";
 import { briefEntries, entryState, orphanTickets, ticketsOfEntry } from "../../../shared/src/ticket/brief-entries.ts";
 import type { ProjectMemberStatus, ProjectStatus } from "../../../shared/src/workstation-api/results.ts";
 import { createContext } from "../../../shared/src/system/context.ts";
@@ -147,7 +148,10 @@ export async function pilotMessages(forge: Forge): Promise<Results["pilot.messag
   const reply = pilotConversation({ version: 1, ...data });
   if (!reply) throw outdated();
   const { version: _v, ...conversation } = reply;
-  return { host: forge.host, ...conversation };
+  // The engine is the frontier: what the Pilot or forge wrote is cleaned before the panel draws it, in `shown`. `text` stays as the host stored it:
+  // the read-back of a send compares it with the typed text, and a cleaning would break that for an emoji with a joiner or a Persian text.
+  const messages = conversation.messages.map((m) => ({ ...m, at: printable(m.at).slice(0, 40), shown: printableText(m.text).replace(INVISIBLE, "") }));
+  return { host: forge.host, ...conversation, messages };
 }
 
 export async function sendPilot(forge: Forge, text: string, conversation?: string): Promise<Warning[]> {

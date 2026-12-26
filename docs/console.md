@@ -163,8 +163,8 @@ under 1200 px, where a row's gestures also go below its text).
 
 A click on the text of a row of « À vous », its « Ouvrir le ticket » gesture, or the line under « Tickets » in the menu (the ticket last opened on
 this host, kept in the shared key `next.ticket`) opens the page of the ticket. The other gestures of a row (« Lire et valider », « Répondre »…)
-still open the old console until the tabs of the page take them over. The page is built in pieces: this one is the **frame**; each tab keeps its
-place and says that its content comes with a later piece.
+still open the old console until the page takes them over. The page is built in four pieces: the **frame**, « Suivi », the waits and the changed
+plan, then the other tabs and the Pilot's panel (below).
 
 - **The rule: the screen shows what exists.** What the host gives or does is shown; what it does not is not, and is not invented (see « What the
   page does not have » below).
@@ -197,7 +197,7 @@ place and says that its content comes with a later piece.
   **yellow** when something there waits for the human: a question or an executor's request without an answer, a version of the spec or the plan the
   host offers to approve. The current tab is kept per ticket (`next.tabs`).
 - **The Pilot's panel** opens and closes by the button, keeps its state from one page to the next (`next.pilotPanel`) and says on which ticket it is
-  open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation comes with a later piece.
+  open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation is described under T-171.4 below.
 - **Reading and widths.** The frame (the labels of the steps, the tabs) is drawn at once; the header's pills, title and line are grey shapes of their
   size until the list is read; a detail that arrives moves nothing; a read that fails keeps what was shown, marked old. The same two widths as the rest
   of the shell: at 960 px the thread and the line fold onto a second line, the buttons keep their place.
@@ -279,6 +279,43 @@ the size of what is coming hold the places.
   offer while a change is open), talk to the Pilot. Under it, **the fate of each sub-task if the human approves**: kept, to redo, added, removed. The fate
   is the closed code of the forge's calculation (T-164, `PlanChange.items[].code`); the sentence comes from the code and from whether the mission runs
   (« à refaire »: its mission is stopped, it restarts from the same commits, no commit is erased); a title never changes any of it.
+
+#### The other tabs, the stack of pull requests and the Pilot's panel (T-171.4)
+
+- **Besoin, Spec, Plan and Revue are documents** (`ticket/document.ts`, drawn by `shell/document-view.ts`): headings, paragraphs, lists, tables, code
+  and quotes, in one sober column. They are drawn by a small renderer of the module and **not** by `TextView.markdown`: that view opens the links it
+  finds and may load images, and these texts are an agent's. What the native view renders of tables and lists was not established here (no capture
+  reaches it). In the renderer **no link of an agent's text is clickable** (a link is its words, an address is plain text), **no image is loaded** (its
+  alt text is shown), and marks (`**`, backticks) are removed. The text is the engine's and cleaned there; the screen shapes it, it does not clean it.
+- **The version.** The spec and the plan show **the version the host numbers** (`versions`) and how it was approved (« approuvée par l'option du
+  ticket, sans lecture » when the option did it, « approuvée par vous » only for a gesture); a version the host does not number is **not named** (never
+  « v1 » by default). With two or more versions a row of versions lets the human **read an older one** (`ticket.revision`, read only: it changes nothing,
+  and no gesture acts on it; a version the host cannot give is said unreadable, never shown as read). The choice is not kept. The gestures of the step
+  are the host's offers on the current version: « Approuver la spec v2 » (named, sent with that version; refused and re-read if it changed), « Demander
+  un changement », « En parler au Pilote ». The option that acts on the next version is said where it acts.
+- **QA** shows the last verdict (from the pass's `verdict` field, never from a text), what ran (the executor's report and the verdict's note, as the
+  host gives them, as quotes), the summary of the QA's dossier when it exists (an agent's text, cleaned by the engine, which hands it over as the detail's
+  own `qaSummary` field, drawn as a quote), the defects of the last round, earlier passes, and the sensitivity of the walkthrough when the host gives it.
+  **Not shown, said on the tab**: the tries left to the human (the engine does not receive them).
+- **Questions** lists every question and answer, the Pilot's and the executors', open ones first (the open one is also at the head of « Suivi »). The
+  date, author, type and step of a question are **not given by the host** and not shown.
+- **Revue** exists only when the host gives a review report (`reviewReport`), drawn as a document. The reading of the code is a later piece.
+- **The pull-request stage** (« Suivi », under the head block): the stack **from the base upward**, each pull request with what the engine knows (its
+  state, the branch it goes into, its number; « Diff » and « GitHub » only where the host gave a link, and only an `https` link opens). « Ce qui est venu
+  de GitHub » shows **only the `[github …]` notes of peers**, as quotes, and is **not shown without any**. **Not shown, no host data**: the CI, the
+  approval, the processed comments, « main a avancé ».
+- **The replacement** (« Suivi », under the head block): the stack is put back on its base before the QA; the block lists the sub-tasks done (by the
+  program or by an agent, with the host's line as a quote), the current one (and its executor), and the ones next. **Not shown, no host data**: the
+  files in conflict, the number of commits of the base, a replacement sub-task.
+- **The Pilot's panel** shows the conversation (`pilot.messages`): the session's state in the host's closed words (« Libre » for idle, « Au travail » for
+  working, the others as they are), the last messages as plain text, and a zone to write. It writes through the guards of « À vous » (one send at a time
+  across both fields, a send whose outcome is unknown read back first, a text typed for an earlier conversation never sent without the human's consent,
+  closed refusals told), each field with its own draft. « Demander des correctifs » opens it on the ticket with an empty zone and **creates nothing**.
+  The toggle **« Terminal »** opens the Pilot in the old console (target key) and says so: **this console has no terminal block**. Whether a terminal
+  could live beside the module's single block was not established here, so none was built.
+- **The sample tickets** of the test console (`sample/data.ts`) gain one ticket of each state: a question (T-4), a plan to approve (T-5), a wait for
+  another ticket (T-6), pull requests (T-7), a replacement (T-8), and a slow one (T-9, its detail comes after a minute). A ticket's page is reached only
+  by a click, and `herdr-app do` cannot click in a module: the capture command cannot reach it.
 
 ### The target left for the old console
 
@@ -1069,6 +1106,7 @@ the reading under which the operator wrote the draft. After a fresh
 `accepts: true`, pass both to `pilot.send { host, text, conversation }`. A new
 UUID identifies a new conversation even if the terminal address is the same.
 An older v1 reading or an unverifiable conversation may omit the UUID.
+Each message has `text`, as the host stored it (the read-back of a send compares it with the typed text), and `shown`, the same text cleaned by the engine: a screen draws `shown` and never `text`.
 Omitting the condition on send selects the current Pilot for legacy callers.
 
 The engine sends `pilot.send` with the text and the conversation.

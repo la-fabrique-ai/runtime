@@ -1,17 +1,44 @@
-// The Pilot's panel, at the right of the page: it opens and closes by the « Pilote » button and keeps its state from one page to the next. It says
-// on which ticket it is open (« Ouvert sur T-36 », never that the Pilot reads it: nothing says so). Its conversation comes with a later piece.
+// The Pilot's panel, at the right of the page: it opens and closes by the « Pilote » button and keeps its state from one page to the next. It says on which
+// ticket it is open (« Ouvert sur T-36 », never that the Pilot reads it: nothing says so), the Pilot's state, the conversation and a zone to write. « Terminal »
+// opens the Pilot in the old console (this console has no terminal) and says so. A message is plain text: no link, no gesture.
 import { div } from "gpui-kit";
+import { Textarea, type TextareaState } from "gpui-base";
 import { h_flex, v_flex } from "gpui-base";
-import { COLORS } from "../theme.ts";
+import type { PilotPanelModel } from "../ticket/pilot-model.ts";
+import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
+import { button } from "./button.ts";
+import { shape } from "./skeleton.ts";
 
 export const PILOT_PANEL_PX = 340;
+export type PilotPanelHandlers = { onClose(): void; onSend(): void; onConsent(): void; onKeep(): void; onTerminal(): void };
 
-export function pilotPanel(ticket: string | null, onClose: () => void) {
-  return v_flex().id("pilot-panel").flex_none().w(PILOT_PANEL_PX).h_full().p(20).gap(12).border_l_1().border_color(COLORS.lineSoft).bg(COLORS.menu)
-    .child(h_flex().items_center().justify_between()
-      .child(div().text_size(15).font_semibold().text_color(COLORS.text).child(WORDS.ticket.pilotPanel.title))
-      .child(h_flex().id("pilot-panel-close").cursor_pointer().text_size(12).text_color(COLORS.faint).hover((style) => style.text_color(COLORS.muted)).on_click(() => onClose()).child(div().child(WORDS.ticket.pilotPanel.closed))))
-    .children(ticket === null ? [] : [div().text_size(12).text_color(COLORS.muted).child(WORDS.ticket.pilotPanel.openOn(ticket))])
-    .child(div().text_size(12.5).text_color(COLORS.faint).child(WORDS.ticket.pilotPanel.conversationLater));
+function message(m: PilotPanelModel["messages"][number], i: number) {
+  const mine = m.who === "human";
+  return v_flex().id(`pilot-msg-${i}`).flex_none().gap(2).items_start()
+    .child(div().text_size(11).text_color(COLORS.faint).child(`${WORDS.ticket.pilotPanel.who[m.who] ?? m.who} · ${m.at}`))
+    .child(div().max_w(280).px(10).py(7).rounded(10).bg(mine ? COLORS.accentSoft : COLORS.card).text_size(13).text_color(COLORS.text).child(m.shown));
+}
+
+export function pilotPanel(model: PilotPanelModel, field: TextareaState | null, h: PilotPanelHandlers) {
+  const w = WORDS.ticket.pilotPanel;
+  const toggle = h_flex().gap(0).rounded(8).border_1().border_color(COLORS.line)
+    .child(h_flex().id("pilot-chat").px(10).py(4).bg(COLORS.accentSoft).child(div().text_size(12).font_semibold().text_color(COLORS.accentText).child(w.chat)))
+    .child(h_flex().id("pilot-terminal").px(10).py(4).cursor_pointer().hover((s) => s.bg(COLORS.card)).on_click(() => h.onTerminal()).child(div().text_size(12).text_color(COLORS.muted).child(w.terminal)));
+  const list = model.status === "reading" ? [shape(240, 40), shape(280, 40)]
+    : model.messages.length === 0 ? [div().text_size(12.5).text_color(COLORS.faint).child(w.none)] : model.messages.map(message);
+  return v_flex().id("pilot-panel").flex_none().w(PILOT_PANEL_PX).h_full().min_h_0().p(20).gap(12).border_l_1().border_color(COLORS.lineSoft).bg(COLORS.menu)
+    .child(h_flex().items_center().gap(8)
+      .child(div().text_size(15).font_semibold().text_color(COLORS.text).child(w.title))
+      .children(model.state === null ? [] : [div().px(8).py(2).rounded(6).border_1().border_color(model.state.free ? TONES.review.fg : COLORS.line).text_size(11.5).text_color(model.state.free ? TONES.review.fg : COLORS.muted).child(model.state.word)])
+      .child(div().flex_1())
+      .child(h_flex().id("pilot-panel-close").cursor_pointer().text_size(12).text_color(COLORS.faint).hover((s) => s.text_color(COLORS.muted)).on_click(() => h.onClose()).child(div().child(w.closed))))
+    .child(h_flex().items_center().gap(8).child(toggle).children(model.ticket === null ? [] : [div().text_size(12).text_color(COLORS.muted).child(w.openOn(model.ticket))]))
+    .child(div().text_size(11.5).text_color(COLORS.faint).child(w.terminalNote))
+    .children(model.status === "failed" ? [div().text_size(12).text_color(COLORS.warning).child(w.failed)] : [])
+    .child(v_flex().id("pilot-messages").flex_1().min_h_0().overflow_y_scrollbar().gap(8).children(model.more ? [div().text_size(11.5).text_color(COLORS.faint).child(w.more)] : []).children(list))
+    .children(model.consent ? [v_flex().gap(6).child(div().text_size(12).text_color(COLORS.warning).child(WORDS.pilotBox.consent))
+      .child(h_flex().gap(8).child(button("pilot-consent-send", w.consentSend, { primary: true, disabled: model.sending }, h.onConsent)).child(button("pilot-consent-keep", w.consentKeep, {}, h.onKeep)))] : [])
+    .children(field === null ? [] : [div().w_full().min_h(64).child(Textarea.new(field))])
+    .child(h_flex().child(button("pilot-send", model.sending ? w.sending : w.send, { primary: true, disabled: model.sending }, h.onSend)));
 }

@@ -169,6 +169,9 @@ export class TicketStore {
     return reply.data as IssueDetail;
   }
 
+  /** A read of the engine made for the page (the older versions): the same reader as the detail's. */
+  readOf(action: string, payload: unknown): ReturnType<Reader> { return this.read(action, payload); }
+
   entries(): PlusEntry[] {
     const summary = this.summary();
     const d = this.detail();

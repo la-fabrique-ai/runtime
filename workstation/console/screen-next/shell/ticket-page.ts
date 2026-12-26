@@ -9,10 +9,13 @@ import type { TicketPageModel } from "../ticket/page-model.ts";
 import type { Tab } from "../ticket/tabs.ts";
 import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
+import { docTab, type DocHandlers } from "./doc-tab.ts";
 import { followPage, type FollowView } from "./follow-page.ts";
 import { gesturePanel, type PanelHandlers } from "./gesture-panel.ts";
 import { listMenu } from "./list-menu.ts";
-import { pilotPanel } from "./pilot-panel.ts";
+import { pilotPanel, type PilotPanelHandlers } from "./pilot-panel.ts";
+import { qaTab } from "./qa-tab.ts";
+import { questionsTab } from "./questions-tab.ts";
 import { shape } from "./skeleton.ts";
 import { ticketHeader, type TicketHeaderHandlers } from "./ticket-header.ts";
 import { ticketSteps } from "./ticket-steps.ts";
@@ -26,6 +29,10 @@ export type TicketView = {
   panelField: TextareaState | null;
   /** « Suivi »: what its page needs besides the model (the fields, the handlers). */
   follow: Omit<FollowView, "model" | "widths" | "busy">;
+  /** The other tabs and the Pilot's panel. */
+  doc: DocHandlers;
+  pilotPanel: PilotPanelHandlers;
+  pilotField: TextareaState | null;
   menuFocus: FocusHandle | null;
   onTab(tab: Tab): void;
   onPlusChoose(id: string): void;
@@ -34,10 +41,19 @@ export type TicketView = {
   onPriorityChoose(id: string): void;
   onPriorityClose(): void;
   onPriorityKey(keystroke: string): void;
-  onClosePilot(): void;
 };
 
 const PRIORITIES = [0, 1, 2, 3, 4];
+
+function tabBody(view: TicketView) {
+  const { page } = view;
+  if (page.tab === "follow") return followPage({ ...view.follow, model: page.follow, widths: view.widths, busy: page.busy });
+  if (page.frame === "reading") return v_flex().flex_none().gap(12).child(shape(640, 90)).child(shape(640, 56));
+  if (page.doc !== null) return docTab(page.doc, page.busy, view.doc);
+  if (page.qa !== null) return qaTab(page.qa);
+  if (page.questions !== null) return questionsTab(page.questions);
+  return v_flex().flex_none().gap(12).child(shape(640, 90));
+}
 
 function body(view: TicketView) {
   const { page } = view;
@@ -45,11 +61,9 @@ function body(view: TicketView) {
   if (page.frame === "missing") notes.push(div().text_size(13).text_color(COLORS.warning).child(WORDS.ticket.notFound));
   if (page.detail === "failed") notes.push(div().text_size(12.5).text_color(COLORS.warning).child(`${WORDS.ticket.unreadable} ${page.detailError ?? ""}`));
   if (page.detail === "stale") notes.push(div().text_size(12.5).text_color(COLORS.warning).child(`${WORDS.ticket.staleDetail}`));
-  const reading = page.frame === "reading" || (page.detail === "loading" && page.frame === "ready");
   return v_flex().id("ticket-body").flex_1().min_h_0().overflow_y_scrollbar().p(24).gap(12)
     .children(notes)
-    .children(page.tab === "follow" && page.frame !== "missing" ? [followPage({ ...view.follow, model: page.follow, widths: view.widths, busy: page.busy })]
-      : reading ? [shape(640, 90), shape(640, 56), shape(640, 56)] : [div().text_size(13).text_color(COLORS.faint).child(WORDS.ticket.empty)]);
+    .children(page.frame === "missing" ? [] : [tabBody(view)]);
 }
 
 export function ticketPage(view: TicketView) {
@@ -70,5 +84,5 @@ export function ticketPage(view: TicketView) {
     .children(page.panel === null ? [] : [gesturePanel(page.panel, view.panelField, view.panel)])
     .child(body(view))
     .children(menus);
-  return h_flex().id("ticket-page").flex_1().min_h_0().child(main).children(page.pilot.open ? [pilotPanel(page.pilot.ticket, view.onClosePilot)] : []);
+  return h_flex().id("ticket-page").flex_1().min_h_0().child(main).children(page.pilot.open ? [pilotPanel(page.pilot.panel, view.pilotField, view.pilotPanel)] : []);
 }

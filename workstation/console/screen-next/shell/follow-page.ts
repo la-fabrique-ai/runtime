@@ -9,18 +9,19 @@ import { followFates } from "./follow-fates.ts";
 import { followWaits, type WaitsHandlers } from "./follow-waits.ts";
 import { followHead, headShape, type HeadHandlers } from "./follow-head.ts";
 import { followSide } from "./follow-side.ts";
+import { followStack, type StackHandlers } from "./follow-stack.ts";
 import { followSubtasks, type SubtaskHandlers } from "./follow-subtasks.ts";
 
 export type FollowView = {
   model: FollowModel; widths: ShellWidths; now: number; busy: string | null;
   answerField: TextareaState | null; commentField: TextareaState | null;
-  head: HeadHandlers; subtasks: SubtaskHandlers; waits: WaitsHandlers; onComment(): void;
+  head: HeadHandlers; stack: StackHandlers; subtasks: SubtaskHandlers; waits: WaitsHandlers; onComment(): void;
 };
 
 export function followPage(view: FollowView) {
   const { model } = view;
   const head = model.head === null ? headShape() : followHead(model.head, view.answerField, view.busy, view.head);
-  if (model.plain) return v_flex().id("follow").flex_none().gap(16).child(head);
+  if (model.plain) return v_flex().id("follow").flex_none().gap(16).child(head).children(model.stack === null || !model.ready ? [] : [followStack(model.stack, view.stack)]);
   const waits = model.waits === null ? [] : [followWaits(model.waits, model.waitsAsHead, view.busy, view.waits)];
   // The waits block is the head when nothing waits for the human; else it comes under it.
   const top = model.waitsAsHead ? waits : [head, ...waits];

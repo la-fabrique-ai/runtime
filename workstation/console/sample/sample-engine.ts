@@ -54,6 +54,8 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
     case "issues.list": return { data: issues(), problems: [] };
     case "missions.list": return { data: LINES.flatMap((line) => { const i = issueOf(line); return i.missionStage ? [{ issueKey: i.key, title: i.title, stage: i.missionStage, host: HOST, phase: i.phase }] : []; }), problems: [] } as Reply<Action>;
     case "issues.show": {
+      // The detail of « T-9 » comes late, so the page of a ticket can be seen while it loads.
+      if (payload.key === "T-9") await new Promise((done) => setTimeout(done, 60_000));
       const line = LINES.find((l) => l.id === payload.key), whole = line && WHOLES[line.id];
       if (!line || !whole) return { error: { code: "failed", message: "Ticket inconnu." } };
       const m = await mission(line.id);

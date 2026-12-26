@@ -4,6 +4,7 @@ import type { IssueDetail, IssueSummary } from "../../engine/contract.ts";
 import { headBlockOf, type HeadBlock } from "./head-block.ts";
 import { fateRows, type FateRow } from "./plan-change.ts";
 import { journalOf, type JournalLine } from "./journal.ts";
+import { stackModel, type StackModel } from "./stack.ts";
 import { stageOf } from "./stages.ts";
 import { subtaskRows, type SubtaskRow } from "./subtasks.ts";
 import { waitsOf, type WaitsModel } from "./waits.ts";
@@ -21,6 +22,8 @@ export type FollowModel = {
   waitsAsHead: boolean;
   /** The fate of each sub-task of a changed plan, if the human approves; null: no changed plan (the sub-tasks are listed as usual). */
   fates: FateRow[] | null;
+  /** The pull-request stage and the replacement: the stack block under the head block (the pull requests from the base up, or the replacement's state). */
+  stack: StackModel | null;
   /** The label of the journal (the replacement's mock-up says « Ce qui s’est passé »). */
   replacement: boolean;
   comment: boolean;
@@ -35,7 +38,7 @@ export function followModel(summary: IssueSummary | undefined, detail: IssueDeta
   const head = headBlockOf(summary, detail, now);
   const waits = plain ? null : waitsOf(summary, detail, list, now);
   return {
-    head, plain, waits, waitsAsHead: waits !== null && waits.unsatisfied > 0 && head !== null && !head.asking,
+    head, plain, waits, stack: plain ? stackModel(replacement ? "replacement" : "pull-request", summary, detail) : null, waitsAsHead: waits !== null && waits.unsatisfied > 0 && head !== null && !head.asking,
     fates: plain ? null : fateRows(detail, now),
     subtasks: plain || detail === undefined ? null : subtaskRows(detail, now),
     journal: plain || detail === undefined ? null : journalOf(detail),

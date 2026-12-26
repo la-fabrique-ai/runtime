@@ -19,10 +19,13 @@ import { widthsFor, widthsKey } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
 import { PilotWriter } from "./store/pilot-writer.ts";
 import { ShellStore } from "./store/shell-store.ts";
+import { DocStore } from "./store/doc-store.ts";
 import { FollowStore } from "./store/follow-store.ts";
+import { PilotChat } from "./store/pilot-chat.ts";
 import { TicketStore } from "./store/ticket-store.ts";
 import { listKey } from "./state/list-keys.ts";
 import { ticketPageModel } from "./ticket/page-model.ts";
+import { panelHost } from "./ticket/pilot-model.ts";
 import type { TicketView } from "./shell/ticket-page.ts";
 import type { HeadGesture } from "./ticket/head-block.ts";
 import { YouStore } from "./store/you-store.ts";
@@ -39,12 +42,13 @@ const CODE_OLDER = "code-older";
 const PILOT_NOTICE = "pilot-line";
 const BRIEF_NOTICE = "brief";
 
-type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; follow: FollowStore };
+type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat };
+const PANEL_SLOT = "panel";
 const TICKET_NOTICE_ID = "ticket-gesture";
 
 export default class NextConsole extends View {
   private stores: Stores | null = null;
-  private cx: Pick<Context, "notify"> | null = null;
+  private cx: Pick<Context, "notify" | "open_url"> | null = null;
   /** The width the window reported; until it does, the first drawing asks the window (`viewportWidth`). */
   private width: number | null = null;
   private pilotField: InputState | null = null;
@@ -55,9 +59,10 @@ export default class NextConsole extends View {
   private commentField: TextareaState | null = null;
   /** The ticket the typed zones belong to: a text typed for one ticket is emptied when another opens (or none), never sent to it. */
   private zonesOf: string | null = null;
+  private pilotPanelField: TextareaState | null = null;
   private menuFocus: FocusHandle | null = null;
 
-  init(_props: unknown, cx: Pick<Context, "timer" | "notify" | "focus_handle">) {
+  init(_props: unknown, cx: Pick<Context, "timer" | "notify" | "focus_handle" | "open_url">) {
     if (checking()) return; // `herdr-app check` runs init() for real: nothing starts then (and no field initialiser has an effect either)
     // Only the copy that draws the page asks the engine to start: the layout has one block of this module, with no `part`.
     const { part } = (props() ?? {}) as { part?: string };
@@ -81,7 +86,9 @@ export default class NextConsole extends View {
     this.answerField = TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 });
     this.commentField = TextareaState.new({ placeholder: WORDS.follow.comment.placeholder, rows: 3 });
     this.menuFocus = cx.focus_handle();
-    this.stores = { shell: shellStore, you, pilot, brief, ticket, follow: new FollowStore(ticket, () => Date.now()) };
+    this.pilotPanelField = TextareaState.new({ placeholder: WORDS.ticket.pilotPanel.placeholder, rows: 3 });
+    this.pilotPanelField.on("change", () => { const host = panelHost(ticket.open, shellStore.host); if (host !== null) pilot.draftChanged(host, this.pilotPanelField?.value() ?? "", PANEL_SLOT); cx.notify(); });
+    this.stores = { shell: shellStore, you, pilot, brief, ticket, follow: new FollowStore(ticket, () => Date.now()), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify) };
     this.pilotField = InputState.new({ placeholder: WORDS.pilotBox.placeholder });
     this.pilotField.on("change", () => { const host = shellStore.host; if (host !== null) pilot.draftChanged(host, this.pilotField?.value() ?? ""); cx.notify(); });
     this.nameField = InputState.new({ placeholder: WORDS.brief.nameField });
@@ -92,7 +99,7 @@ export default class NextConsole extends View {
       });
     };
     cx.timer.every(CODE_CHECK_MS, watch);
-    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); });
+    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), ticket.pilot.open && ticket.open !== null); });
     // The Pilot's conversation is named by its own reading, so a text typed for it is bound to the conversation it was typed under.
     cx.timer.every(PILOT_READ_MS, () => { const host = shellStore.host; if (host !== null) void pilot.refresh(host); });
     watch();
@@ -155,14 +162,18 @@ export default class NextConsole extends View {
     switchToOld(target);
   };
 
-  private sendToPilot = (consent: boolean): void => {
+  /** `slot`: the field the text was typed in: the one of « À vous », or the Pilot's panel of a ticket's page. The guards are the same writer's. */
+  private sendToPilot = (consent: boolean, slot: string = "you"): void => {
     const s = this.stores;
-    const host = s?.shell.host ?? null;
+    // The panel of a ticket's page talks to the open ticket's host, whatever host the rail shows; the field of « À vous » to the rail's.
+    const host = slot === PANEL_SLOT ? panelHost(s?.ticket.open ?? null, null) : (s?.shell.host ?? null);
     if (s === null || host === null) return;
-    const typed = consent ? s.pilot.consent?.text ?? "" : this.pilotField?.value() ?? "";
-    void s.pilot.send(host, typed, consent).then((result) => {
+    const field = slot === PANEL_SLOT ? this.pilotPanelField : this.pilotField;
+    const typed = consent ? s.pilot.consent?.text ?? "" : field?.value() ?? "";
+    void s.pilot.send(host, typed, consent, slot).then((result) => {
       if (result.kind === "empty" || result.kind === "busy") return;
-      if (result.kind === "sent" || (result.kind === "settled" && result.clear)) this.pilotField?.set_value("");
+      if (slot === PANEL_SLOT) void s.chat.read(host);
+      if (result.kind === "sent" || (result.kind === "settled" && result.clear)) field?.set_value("");
       s.you.notice(PILOT_NOTICE, result.text, result.kind === "sent" || result.kind === "settled" ? "info" : "warning");
     });
   };
@@ -174,7 +185,7 @@ export default class NextConsole extends View {
     const { ticket: t, follow: f } = s;
     switch (gesture.id) {
       case "answer": { const q = page.follow.head?.question; if (q) void f.answer(q, this.answerField?.value() ?? "").then((done) => { if (done) this.answerField?.set_value(""); }); return; }
-      case "talk": return t.setPilot(true, t.open?.key ?? null);
+      case "talk": return this.openPilotOn(t, s.chat);
       case "read": if (gesture.tab !== undefined) t.setTab(gesture.tab); return;
       case "approve": if (gesture.file !== undefined && gesture.revision !== undefined) void f.approve(gesture.file, gesture.revision); return;
       case "change": return t.choose("change", gesture.file);
@@ -186,22 +197,47 @@ export default class NextConsole extends View {
     }
   };
 
+  /** « En parler au Pilote »: the panel opens on this ticket and the conversation is read. */
+  private openPilotOn(t: TicketStore, chat: PilotChat): void {
+    t.setPilot(true, t.open?.key ?? null);
+    this.readChat(chat);
+  }
+
+  /** The Pilot's conversation of the open ticket's host (the rail's host when no ticket is open). */
+  private readChat(chat: PilotChat): void { const host = panelHost(this.stores?.ticket.open ?? null, this.stores?.shell.host ?? null); if (host !== null) void chat.read(host); }
+
   /** The page of the open ticket: the model's data and the handlers that send a click or a key to the ticket's store. */
-  private ticketView(page: ReturnType<typeof ticketPageModel>, t: TicketStore, f: FollowStore): TicketView {
+  private ticketView(page: ReturnType<typeof ticketPageModel>, t: TicketStore, f: FollowStore, docs: DocStore, chat: PilotChat): TicketView {
     const field = page.panel?.kind === "cancel-subtask" ? this.reasonField : this.panelField;
+    const doc = page.doc;
+    const file = page.tab === "spec" ? "spec" : "split";
+    if (doc?.wants != null) void docs.ensure(file, doc.wants);
     return {
+      pilotField: this.pilotPanelField,
+      pilotPanel: {
+        onClose: () => t.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT),
+        onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTerminal: () => switchToOld({ page: "pilot" }),
+      },
+      doc: {
+        onVersion: (n) => void docs.select(file, n),
+        onGesture: (g) => {
+          if (g.id === "approve" && g.file !== undefined && g.revision !== undefined) void f.approve(g.file, g.revision);
+          else if (g.id === "change") t.choose("change", g.file);
+          else if (g.id === "talk") this.openPilotOn(t, chat);
+        },
+      },
       page, widths: widthsFor(this.width ?? viewportWidth()), panelField: field, menuFocus: this.menuFocus,
       follow: {
         now: Date.now(), answerField: this.answerField, commentField: this.commentField,
-        head: { onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => this.answerField?.set_value(text) },
+        head: { onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => this.answerField?.set_value(text) }, stack: { onOpenUrl: (url) => this.cx?.open_url(url) },
         subtasks: { onReport: (id) => f.toggleReport(id), onCancel: (id) => t.askCancelSubtask(id), reportOpen: (id) => f.reportOpen(id) },
         waits: { onStop: (key) => t.askUnwait(key), onAdd: () => t.choose("wait"), onChain: (on) => t.askChain(on) },
         onComment: () => void f.comment(this.commentField?.value() ?? "").then((done) => { if (done) this.commentField?.set_value(""); }),
       },
       header: {
         onPriority: () => { t.togglePriority(page.header?.priority ?? null); this.menuFocus?.focus(); },
-        onPilot: () => t.togglePilot(), onPlus: () => { t.togglePlus(); this.menuFocus?.focus(); },
-        onWatch: this.inOld, onFixes: () => t.askFixes(), onOldConsole: this.inOld, onBack: () => t.close(),
+        onPilot: () => { t.togglePilot(); if (t.pilot.open) this.readChat(chat); }, onPlus: () => { t.togglePlus(); this.menuFocus?.focus(); },
+        onWatch: this.inOld, onFixes: () => { t.askFixes(); this.readChat(chat); }, onOldConsole: this.inOld, onBack: () => t.close(),
       },
       panel: {
         onYes: () => void t.yes(field?.value() ?? "").then(() => { field?.set_value(""); }), onNo: () => { t.no(); field?.set_value(""); },
@@ -211,7 +247,6 @@ export default class NextConsole extends View {
       onPlusChoose: (id) => { const entry = t.entries().find((e) => e.kind === id); t.closeMenus(); if (entry !== undefined) t.choose(entry.kind); },
       onPlusClose: () => { t.closeMenus(); this.cx?.notify(); }, onPlusKey: this.onPlusKey,
       onPriorityChoose: (id) => void t.setPriority(Number(id)), onPriorityClose: () => { t.closeMenus(); this.cx?.notify(); }, onPriorityKey: this.onPriorityKey,
-      onClosePilot: () => t.setPilot(false, null),
     };
   }
 
@@ -232,7 +267,9 @@ export default class NextConsole extends View {
       menu: menuModel(store, ticket.open !== null ? "ticket" : "you", ticket.lastOf(host)),
       header: headerModel(store, now),
       page: pageModel(store, you, ticket),
-      ticket: ticket.open === null ? null : this.ticketView(ticketPageModel(ticket, now), ticket, s.follow),
+      ticket: ticket.open === null ? null : this.ticketView(ticketPageModel(ticket, now, {
+        reads: s.docs, conversation: s.chat.of(panelHost(ticket.open, host)), chatFailed: s.chat.failed, consent: pilot.consent !== null && pilot.consent.host === (panelHost(ticket.open, host)) && pilot.consent.slot === PANEL_SLOT, sending: pilot.sending,
+      }), ticket, s.follow, s.docs, s.chat),
       you: {
         whileModel: whileModel(store, you),
         widths: widthsFor(this.width ?? viewportWidth()),
@@ -240,7 +277,7 @@ export default class NextConsole extends View {
         column: {
           onOpen: (page) => switchToOld({ page }),
           pilotBox: {
-            field: this.pilotField, sending: pilot.sending, consent: pilot.consent !== null && pilot.consent.host === host,
+            field: this.pilotField, sending: pilot.sending, consent: pilot.consent !== null && pilot.consent.host === host && pilot.consent.slot === "you",
             onSend: () => this.sendToPilot(false), onConsent: () => this.sendToPilot(true), onKeep: () => { pilot.keep(); this.cx?.notify(); },
             onFallback: () => switchToOld({ page: "pilot" }),
           },
