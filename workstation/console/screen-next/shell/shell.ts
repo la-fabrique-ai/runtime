@@ -11,6 +11,7 @@ import { messageSlot, type ShownMessage } from "./message-slot.ts";
 import { button } from "./button.ts";
 import { pageArea } from "./page-area.ts";
 import type { TicketView } from "./ticket-page.ts";
+import type { TicketsView } from "./tickets-page.ts";
 import type { YouView } from "./you-page.ts";
 import { WORDS } from "../words.ts";
 import { pageHeader } from "./page-header.ts";
@@ -26,6 +27,8 @@ export type ShellView = {
   you: Omit<YouView, "page">;
   /** The page of a ticket, when one is open (its own header replaces the shell's). */
   ticket: TicketView | null;
+  /** The page « Tickets », when it is the page shown. */
+  tickets: TicketsView | null;
   /** « Déposer un brief »: pressed, and whether a deposit is under way. */
   onBrief(): void;
   briefBusy: boolean;
@@ -36,6 +39,19 @@ export type ShellView = {
   onResize(size: { width: number; height: number }): void;
 };
 
+/** The buttons at the right of the header: « Pilote » and « Nouveau ticket » on the page « Tickets », « Déposer un brief » on « À vous ». */
+function headerGestures(view: ShellView) {
+  const t = view.tickets;
+  if (view.page.state === "tickets" && t !== null) {
+    return [
+      button("tickets-pilot", WORDS.tickets.pilot, { primary: t.pilot !== null, title: WORDS.tickets.pilotTitle }, t.handlers.onPilot),
+      // Creating a ticket is the next piece of this ticket: the button is drawn, dimmed, and says so on hover; it never looks pressed and broken.
+      button("tickets-new", WORDS.tickets.newTicket, { primary: true, disabled: true, title: WORDS.tickets.newTicketSoon }, t.handlers.onNew),
+    ];
+  }
+  return [button("brief-deposit", view.briefBusy ? WORDS.brief.picking : WORDS.brief.button, { disabled: view.briefBusy }, view.onBrief)];
+}
+
 export function shell(view: ShellView) {
   const { widths } = view;
   return h_flex().id("next-shell").size_full().overflow_hidden().bg(COLORS.page).text_color(COLORS.text)
@@ -43,7 +59,7 @@ export function shell(view: ShellView) {
     .child(rail(view.rail, widths.railPx, { onChoose: view.onChoose, onHosts: view.onHosts }))
     .child(menu(view.menu, widths.menuPx, widths.menuIcons, { onOpen: view.onMenu }))
     .child(v_flex().flex_1().min_w_0().h_full()
-      .children(view.page.state === "ticket" ? [] : [pageHeader(view.header, [button("brief-deposit", view.briefBusy ? WORDS.brief.picking : WORDS.brief.button, { disabled: view.briefBusy }, view.onBrief)], !widths.sideBeside)])
-      .child(pageArea(view.page, view.you, view.ticket))
+      .children(view.page.state === "ticket" ? [] : [pageHeader(view.header, headerGestures(view), !widths.sideBeside)])
+      .child(pageArea(view.page, view.you, view.ticket, view.tickets))
       .child(messageSlot(view.message)));
 }

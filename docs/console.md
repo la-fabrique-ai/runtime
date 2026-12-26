@@ -99,7 +99,7 @@ The new console is **one block** of its layout (no fixed width), so the width of
 left to right: the **rail of the hosts** (a mark, one item per host with its initials, a pastille with what waits for
 you on it, its name, the one shown lit, and the **Hôtes** button at the bottom, which opens the old console); the
 **project's menu** (À vous with its count, Tickets, Équipe, Carnet, Briefs, Pilote, Projet); the page column (the
-shared header, the page, a band for messages). Only « À vous » is a page of the new console (below), and **every other entry opens its page of the old console**, marked by a small
+shared header, the page, a band for messages). « À vous » and « Tickets » are pages of the new console (below), and **every other entry opens its page of the old console**, marked by a small
 arrow (the same closed list as the switch: the key `next.openOld`, which the old console reads: see « The target left for the old console » below).
 
 - **What the counts are.** The count of a host, of « À vous » and of the header is the number of tickets whose
@@ -316,6 +316,36 @@ the size of what is coming hold the places.
 - **The sample tickets** of the test console (`sample/data.ts`) gain one ticket of each state: a question (T-4), a plan to approve (T-5), a wait for
   another ticket (T-6), pull requests (T-7), a replacement (T-8), and a slow one (T-9, its detail comes after a minute). A ticket's page is reached only
   by a click, and `herdr-app do` cannot click in a module: the capture command cannot reach it.
+
+### The page « Tickets » in the new console (T-178)
+
+The menu's « Tickets » opens the project's whole list, **done and cancelled tickets included** (`screen-next/tickets/`, `shell/tickets-*.ts`,
+`store/tickets-store.ts`). The page is the one shown at start when the shared key `next.page` is `tickets`.
+
+- **What it reads.** `issues.list` with `all: true` (an optional field of the engine's action, sent only by this page, while it is shown, every 6 s):
+  the engine then asks the host's `tickets.list` for **every status** (the verb's own `statuses`); without `all` the call is the host's default, which
+  leaves out the done and the cancelled, and the captures cache is pruned only then. Nothing is added to the host, the connector or the protocol. The
+  engine carries two more values of the host's list line, already given there: `updatedAt` (the last change, kept only when it is a date) and the count of
+  `prs` (`pullRequests`).
+- **A line** (the whole line opens the ticket's page; « Retour » comes back here): the number, the title, the priority when it is urgent, high or low
+  (normal and none say nothing), then the brief it comes from (the set's name, « sans brief » when the host says there is none, nothing for an older host
+  that does not say) and one sentence, then two pills of a fixed width, the stage and the state. A done or cancelled ticket has the one pill; the other's place
+  stays empty. All lines of a width have the same height; the title and the sentence are cut by « … » (under 1200 px the sentence may take two lines, cut
+  without a mark). **The sentence says only what the host gives**: what a ticket « à vous » asks (its reason) and since when; the sub-tasks done; what a
+  waiting ticket waits for; for a done or cancelled one, **the date of its last change** and its pull requests count. The list gives **no merge date, no stage
+  of cancellation**: the page never says « fusionné le » nor « annulé à l'étape », it says « dernier changement le ».
+- **The order.** What waits for the human, then what runs (« Replacement » with it), then what waits, then the done and cancelled together; the newest first
+  inside each (by last change, else by number). « Les plus anciens » reverses inside the groups; « Par priorité » puts urgent first, none last. The order
+  holds: a ticket arriving, or changing state, is placed after the rows shown until a filter, sort or brief is chosen.
+- **The filters**: Tous, À vous (with « En pause »), En cours (with « Replacement »), Attend, Terminés, Annulés, each with its count, and a **Brief** filter on
+  the sets the tickets come from; the counts follow the brief. The page shows 20 tickets and « Afficher 20 tickets de plus » adds the next ones under them.
+- **States.** Reading: six grey lines and the pills in their width. A list that cannot be read says so; a later failed read keeps the list, marked old. Three
+  empty lists: no ticket in the project, no result for the filter (« Retirer le filtre »), no result for the search (« Effacer la recherche »; reachable with
+  the search).
+- **Not yet wired** (the next pieces of the ticket): the search field is drawn **dimmed, takes no text and says so on hover**; « Nouveau ticket » is drawn
+  dimmed and says so on hover. « Pilote » opens the Pilot's panel here too.
+- **Titles are data.** The filter, the pills, the colours and the order come from the host's closed words and numbers, never from a title or a brief's name
+  (`tests/console-next-tickets-boundary.test.ts`).
 
 ### The target left for the old console
 

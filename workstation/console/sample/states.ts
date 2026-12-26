@@ -6,3 +6,7 @@ export const STATES: Record<string, Record<string, unknown>> = {
   // The start the real console opens on: Pilot's page, waiting for a Pilot terminal the test console does not have.
   start: { "console.start": "pilot" },
 };
+
+// The new console (screen-next/): its layout, on the page « Tickets » (the shared key `next.page`), and with the Pilot's panel open beside it.
+STATES["next-tickets"] = { layout: "console-next", "next.page": "tickets" };
+STATES["next-tickets-pilot"] = { layout: "console-next", "next.page": "tickets", "next.pilotPanel": { open: true, host: "sample", ticket: null } };

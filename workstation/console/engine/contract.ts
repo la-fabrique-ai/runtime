@@ -85,6 +85,10 @@ export interface IssueSummary extends OnHost {
   briefs?: string[];
   /** T-171: the highest sensitivity of the ticket's walkthrough, in the host's own word (T-156), cleaned and bounded; absent without a QA ok and from an older host. */
   sensitivity?: string;
+  /** Its last change (ISO 8601), as the host's list gives it (`updatedAt`); absent from an older host or when it is not a date. */
+  updatedAt?: string;
+  /** How many pull requests its sub-tasks have, as the host's list counts them (`prs`); absent from an older host. */
+  pullRequests?: number;
 }
 
 export interface Working { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" | "recheck" }
@@ -657,7 +661,8 @@ export interface Payloads {
   /** A set's entries and where each stands (optional: an engine or host without it shows the sets whole). `files`, `tickets`
    *  and `unread`: what the screen already read (`briefs.list`, `briefs.tickets`); given together, the engine reads nothing on the host. */
   "briefs.entries": OnHost & { set: string; files?: { path: string; bytes: number; text: boolean }[]; tickets?: BriefTicket[]; unread?: number };
-  "issues.list": OnHost;
+  /** `all`: every status the host keeps, the done and the cancelled included (the new console's « Tickets » page); without it, the tickets that are neither done nor cancelled. */
+  "issues.list": OnHost & { all?: boolean };
   "issues.show": OnHost & { key: string };
   /** The host's notebook (T-113): what the QAs and the human's review deposited, read as it is, never acted on. */
   "notebook.read": OnHost;
