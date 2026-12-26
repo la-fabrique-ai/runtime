@@ -112,8 +112,8 @@ proxy option and Gradle's file are not checked against a real tool here.
   a label). There is no `open`: the command refuses it. `strict` moves a
   stopped container that still has the old direct rule behind the proxy
   (`forge-host stop` first).
-- `forge-host egress log [<owner/repo>]` shows what was allowed and refused: use it to find the
-  domain to add. The proxy's journal has one line per connection: the
+- `forge-host egress log [<owner/repo>]` (run on the host: the workstation has no `forge egress log`) shows what was allowed and refused: use it to find the
+  domain to add, or to see that a container's connection never reached the proxy. The proxy's journal has one line per connection: the
   container's address (named by the host when it reads), the name asked, the
   port, the decision and the size, never a path, a parameter or a header. The
   file is rotated at 10 MB (two old files kept, checked every hour), so its

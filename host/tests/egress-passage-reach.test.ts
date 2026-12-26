@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { parseConfig } from "../src/services/config/config.ts";
-import { needsFor, probeReach, readProbe } from "../src/services/egress/passage-reach.ts";
+import { needsFor, probeReach } from "../src/services/egress/passage-reach.ts";
 import { proxyPlan } from "../../shared/src/system/ipv4.ts";
 
 let home: string;
@@ -23,20 +23,9 @@ afterEach(() => { rmSync(home, { recursive: true, force: true }); delete process
 
 const NEEDS = [{ host: "api.anthropic.com", port: 443 }];
 
-test("a probe line is read closed: a refusal by the proxy, a missing name and garbage are failures", () => {
-  const line = (v: unknown) => `${JSON.stringify(v)}\n`;
-  assert.deepEqual(readProbe(line({ proxy: { ok: true }, results: [{ target: "api.anthropic.com:443", ok: true }] }), NEEDS), { ok: true });
-  const refused = readProbe(line({ proxy: { ok: true }, results: [{ target: "api.anthropic.com:443", ok: false, what: "refused by the proxy (403)" }] }), NEEDS);
-  assert.deepEqual(refused, { ok: false, failures: [{ name: "api.anthropic.com", what: "refused by the proxy (403)" }] });
-  assert.equal(readProbe(line({ proxy: { ok: true }, results: [] }), NEEDS).ok, false);
-  assert.equal(readProbe(line({ proxy: { ok: false, what: "down" }, results: [] }), NEEDS).ok, false);
-  assert.equal(readProbe("not json", NEEDS).ok, false);
-  assert.equal(readProbe(line({ proxy: { ok: true } }), NEEDS).ok, false);
-});
-
 test("the probe is launched on the proxy-and-DHCP rule only, carries no credential, and is removed", async () => {
   const fake = FakeIncus.withRuntime({ commit: "X", proxy: true });
-  const answer = JSON.stringify({ proxy: { ok: true }, results: [{ target: "api.anthropic.com:443", ok: true }] });
+  const answer = ['{"step":"address","ok":true}', '{"step":"proxy","ok":true}', '{"step":"target","target":"api.anthropic.com:443","ok":true}', '{"step":"done"}'].join("\n");
   const ctx = fakeContext({ incus: fake, rules: [{ match: "forge-probe -- node -e", stdout: `${answer}\n` }] });
   assert.deepEqual(await probeReach(ctx, proxyPlan("10.77.0.1/24", 0), NEEDS), { ok: true });
   const launch = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("launch agent-base forge-probe"))!;

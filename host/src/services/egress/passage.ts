@@ -33,7 +33,7 @@ import { CONTROL, ORCHESTRATOR } from "../project/project.ts";
 import { PREVIEW } from "../project/provision.ts";
 import { pilotMoment } from "../sessions/pilot.ts";
 import { convergeAgentProfile } from "./agent-profile.ts";
-import { PROBE, needsFor, probeReach, type Kind, type Reach } from "./passage-reach.ts";
+import { PROBE, needsFor, probeReach, type Failure, type Kind, type Reach } from "./passage-reach.ts";
 import { applyStrictSettings, moveBehindProxy, requireStrictRuntime } from "./strict.ts";
 
 export type PassageOptions = {
@@ -60,6 +60,19 @@ function kindOf(i: Instance): Kind | null {
 async function preparationOpen(ctx: Context): Promise<boolean> {
   const r = await readControl(ctx, { op: "tickets" }) as { tickets: { preparing?: unknown; pilot?: { state?: unknown } | null }[] };
   return r.tickets.some((t) => t.preparing != null && t.pilot?.state === "working");
+}
+
+// The advice follows what the probe saw, and nothing else: the allowlist only for a name the proxy refused.
+// `forge-host egress log` runs on the host (there is no `forge egress log` from the workstation).
+export function adviceFor(failures: Failure[]): string {
+  const causes = new Set(failures.map((f) => f.cause));
+  const advice: string[] = [];
+  if (causes.has("domain")) advice.push("Add the domain to the project's egress.allowlist and run forge setup.");
+  if (causes.has("proxy")) advice.push("On the host, check that forge-proxy runs and answers, and read its journal with forge-host egress log.");
+  if (causes.has("probe")) advice.push("On the host, check that the probe container starts and gets an address on the bridge.");
+  if (causes.has("service")) advice.push("The proxy let the connection through but the service did not answer: try again later.");
+  if (causes.has("timeout") || causes.has("unreadable")) advice.push("The probe did not give a usable answer: run forge update again.");
+  return advice.length === 0 ? "" : ` ${advice.join(" ")}`;
 }
 
 const sleep = (ctx: Context, ms: number): Promise<void> => ctx.sleep ? ctx.sleep(ms) : new Promise((r) => setTimeout(r, ms));
@@ -121,9 +134,8 @@ export async function runPassage(
       const reach = await verify(ctx, plan, needs);
       if (!reach.ok) {
         const what = reach.failures.map((f) => `${f.name}: ${f.what}`).join("; ");
-        for (const i of group) {
-          left(i.name, `the check before the change failed (${what}). Add the domain to the project's egress.allowlist and run forge setup, or look at the proxy (forge egress log)`);
-        }
+        const advice = adviceFor(reach.failures);
+        for (const i of group) left(i.name, `the check before the change failed (${what}).${advice}`);
         continue;
       }
       for (const i of group) {
