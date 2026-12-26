@@ -12,6 +12,8 @@ import { capturesOf } from "../engine/captures-view.ts";
 import { CapturesCache } from "../../src/services/captures/cache.ts";
 import { IMAGES, T2_CAPTURES } from "./captures.ts";
 import { consoleTicketText } from "../engine/ticket-text.ts";
+import { searchTickets } from "../engine/ticket-search.ts";
+import type { FilterId } from "../../../shared/src/console-engine/ticket-category.ts";
 import { HOST, LINES, PROJECT, TEAM, WHOLES } from "./data.ts";
 
 /** What every action that is not a read answers: nothing is written, nothing runs. */
@@ -48,11 +50,13 @@ const issues = (all = false) => LINES.filter((line) => all || (line.status !== "
 
 /** One action, as `engine.sh <action> <json>` prints it: the sample's answer, or the fixed refusal. */
 export async function command(action: string, json = "{}"): Promise<Reply<Action>> {
-  let payload: { key?: string; issueKey?: string; all?: boolean } = {};
+  let payload: { key?: string; issueKey?: string; all?: boolean; text?: string; filter?: FilterId; brief?: string | null } = {};
   try { payload = JSON.parse(json) ?? {}; } catch { /* a read that needs none */ }
   switch (action) {
     case "projects.list": return { data: [{ host: HOST, name: PROJECT, reachable: true, connection: "connected" }] };
     case "issues.list": return { data: issues(payload.all === true), problems: [] };
+    // The same search as the real engine's, over the sample's whole list.
+    case "issues.search": return { data: searchTickets(issues(true), { text: String(payload.text ?? ""), ...(payload.filter === undefined ? {} : { filter: payload.filter }), ...(payload.brief === undefined ? {} : { brief: payload.brief }) }) };
     case "missions.list": return { data: LINES.filter((line) => line.status !== "done" && line.status !== "cancelled").flatMap((line) => { const i = issueOf(line); return i.missionStage ? [{ issueKey: i.key, title: i.title, stage: i.missionStage, host: HOST, phase: i.phase }] : []; }), problems: [] } as Reply<Action>;
     case "issues.show": {
       // The detail of « T-9 » comes late, so the page of a ticket can be seen while it loads.

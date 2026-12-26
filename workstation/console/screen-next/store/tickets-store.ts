@@ -2,12 +2,17 @@
 // and the view the human chose (filter, sort, brief, how many rows). A read never empties what is shown: the earlier list stays until the new one arrives and is marked old
 // when a read fails. The rows keep their places while the view does not change, so a ticket arriving never moves the row under the cursor. No Herdr in it.
 import type { IssueSummary } from "../../engine/contract.ts";
+import type { SearchReply } from "../../engine/ticket-search.ts";
 import { arrived, missed, type Loadable } from "../state/loadable.ts";
 import type { FilterId } from "../tickets/category.ts";
-import { NOTHING_SHOWN, PAGE_SIZE, START, ticketsModel, type MenuKind, type Shown, type SortId, type TicketsModel, type View } from "../tickets/list-model.ts";
+import { NOTHING_SHOWN, PAGE_SIZE, SEARCH_MAX, START, ticketsModel, type MenuKind, type Shown, type SortId, type TicketsModel, type View } from "../tickets/list-model.ts";
 import type { Reader, ShellStore } from "./shell-store.ts";
 
 const READ_EVERY_MS = 6_000;
+/** The silence after the last key before the search is asked: not a request at each key. */
+export const SEARCH_AFTER_MS = 150;
+/** Runs `fn` after `ms` and gives back what cancels it (the app's timer: the screen has no `setTimeout`). */
+export type Later = (ms: number, fn: () => void) => () => void;
 const failure = (error: unknown): string => (error instanceof Error ? error.message : "Lecture impossible.");
 
 export class TicketsStore {
@@ -17,6 +22,12 @@ export class TicketsStore {
   /** The list open under the sort or the brief button, and the line under the cursor. */
   menu: MenuKind | null = null;
   menuIndex = 0;
+  /** The engine's last answer to a search, with the host it is for; only the newest request's answer is ever kept. */
+  private answer: { host: string; reply: SearchReply } | null = null;
+  /** A search that failed (the message), shown under the controls while the list stays. */
+  searchError: string | null = null;
+  private requests = 0;
+  private cancelWait: (() => void) | null = null;
   private shown: Shown = NOTHING_SHOWN;
   private lists = new Map<string, Loadable<IssueSummary[]>>();
   private reading = new Set<string>();
@@ -27,9 +38,10 @@ export class TicketsStore {
   private now: () => number;
   private changed: () => void;
   private keep: (active: boolean) => void;
+  private later: Later;
 
-  constructor(shell: ShellStore, read: Reader, now: () => number, changed: () => void, active = false, keep: (active: boolean) => void = () => {}) {
-    this.shell = shell; this.read = read; this.now = now; this.changed = changed; this.active = active; this.keep = keep;
+  constructor(shell: ShellStore, read: Reader, now: () => number, changed: () => void, active = false, keep: (active: boolean) => void = () => {}, later: Later = () => () => {}) {
+    this.shell = shell; this.read = read; this.now = now; this.changed = changed; this.active = active; this.keep = keep; this.later = later;
   }
 
   /** The page opens (the menu's « Tickets »): the list is read at once. */
@@ -75,7 +87,8 @@ export class TicketsStore {
   /** The page's data for the shown host. Computing it keeps the order shown, which is why it is a method and not a pure read. */
   model(now: number): TicketsModel {
     const host = this.shell.host;
-    const model = ticketsModel(host === null ? undefined : this.lists.get(host), this.view, this.shown, now);
+    const answer = this.answer !== null && this.answer.host === host ? this.answer.reply : null;
+    const model = ticketsModel(host === null ? undefined : this.lists.get(host), this.view, this.shown, now, answer);
     if (model.phase === "ready") this.shown = model.order;
     return model;
   }
@@ -94,6 +107,8 @@ export class TicketsStore {
   private choose(next: Partial<View>): void {
     this.view = { ...this.view, ...next, limit: PAGE_SIZE };
     this.menu = null;
+    // A filter or a brief chosen during a search asks again at once (the list stays until the answer is there).
+    if (this.view.search !== "" && (next.filter !== undefined || next.brief !== undefined)) this.ask();
     this.changed();
   }
 
@@ -102,8 +117,46 @@ export class TicketsStore {
   setBrief(brief: string | null): void { this.choose({ brief }); }
   /** « Retirer le filtre »: the filter and the brief go; the list shows whole. */
   clearFilter(): void { this.choose({ filter: "all", brief: null }); }
-  /** « Effacer la recherche ». */
-  clearSearch(): void { this.choose({ search: "" }); }
+  /**
+   * The text of the search field changed. Nothing is asked at each key: the request leaves after a short silence. An empty text gives back the list as it was,
+   * at once, and any answer still to come is ignored.
+   */
+  typeSearch(text: string): void {
+    const typed = text.slice(0, SEARCH_MAX).trim();
+    if (typed === this.view.search) return;
+    this.cancelWait?.(); this.cancelWait = null;
+    this.requests++; // an answer for the older text, still on its way, is ignored
+    if (typed === "") return this.clearSearch();
+    this.view = { ...this.view, search: typed, limit: PAGE_SIZE };
+    this.cancelWait = this.later(SEARCH_AFTER_MS, () => { this.cancelWait = null; this.ask(); });
+    this.changed();
+  }
+
+  /** « Effacer la recherche »: the plain list comes back, in the order it had. */
+  clearSearch(): void {
+    this.cancelWait?.(); this.cancelWait = null;
+    this.requests++;
+    this.answer = null; this.searchError = null;
+    this.choose({ search: "" });
+  }
+
+  /** The request: only the newest one counts, an answer that comes after a more recent request is dropped. */
+  private ask(): void {
+    const host = this.shell.host;
+    if (host === null || this.view.search === "") return;
+    const mine = ++this.requests;
+    const { search: text, filter, brief } = this.view;
+    void this.read("issues.search", { host, text, filter, brief }).then((reply) => {
+      if (mine !== this.requests) return;
+      if ("data" in reply) { this.answer = { host, reply: reply.data as SearchReply }; this.searchError = null; }
+      else this.searchError = reply.error.message;
+      this.changed();
+    }, (error) => {
+      if (mine !== this.requests) return;
+      this.searchError = failure(error);
+      this.changed();
+    });
+  }
 
   /** « Afficher 20 tickets de plus »: the rows already shown stay where they are, the new ones come under them. */
   showMore(): void {

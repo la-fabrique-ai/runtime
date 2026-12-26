@@ -1,4 +1,4 @@
-// The engine's dependencies (zod, for the protocol). The screen starts the engine with
+// The engine's dependencies (zod, for the protocol; fuse.js, for the search). The screen starts the engine with
 // node, not through cli/forge, whose launcher checks them: the same check here, so a
 // checkout without them says what to run instead of failing on a missing module. Node
 // resolves each dependency a project declares from that project (shared, which declares
@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 
 // The projects whose code the engine runs and that declare dependencies.
-const PROJECTS = ["shared"];
+const PROJECTS = ["shared", "workstation"];
 
 /** The sentence to show when the checkout at `root` lacks its dependencies; null when they are there. */
 export function missingDependencies(root: string): string | null {

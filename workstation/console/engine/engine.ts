@@ -7,13 +7,14 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
-import { CommandError, type Action, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
+import { CommandError, type Action, type IssueSummary, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
 import { OPTION_NAMES, TICKET_STATUSES } from "../../../shared/src/ticket/model.ts";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
 import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
+import { searchTickets } from "./ticket-search.ts";
 import { call, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
 import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
@@ -26,6 +27,11 @@ import { issueOf, missionOf, offersSplitApproval, planChangeOf, observe, stageOf
 import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
+/** A whole list older than this is read again by a search. */
+const WHOLE_LIST_MS = 20_000;
+// The last whole list the page read (every status) per host, for the search to run on. At module level: the daemon calls command() once per request, so a
+// cache inside it would never be there.
+const wholeLists = new Map<string, { at: number; lines: IssueSummary[] }>();
 interface Kept { opened?: true; seen?: Seen }
 
 const effectiveOf = (e: EffectivePriority | undefined) => (e === undefined || e.for === null ? {} : { effectivePriority: { priority: e.priority, for: e.for } });
@@ -293,6 +299,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
       return { data: after };
     };
+    const nowMs = (): number => Date.now();
     const handlers: Handlers = {
       ...local,
       "pilot.messages": async () => ({ data: await pilotMessages(forge) }),
@@ -309,6 +316,13 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "briefs.entries": async ({ set, files, tickets: cited, unread }) => ({ data: await briefEntriesRead(forge, set, files && cited ? { files, tickets: cited, unread: unread ?? 0 } : undefined) }),
       "notebook.read": async () => ({ data: await readNotebookEntries(forge) }),
       "notebook.consolidate": async () => ({ data: await consolidateNotebook(forge) }),
+      // T-178: the search runs on the last list the page read (`all`), or on a read of its own when there is none yet or it is old; nothing is added to the host's protocol.
+      "issues.search": async ({ text, filter, brief }) => {
+        if (typeof text !== "string") throw new CommandError("Recherche invalide.");
+        let whole = wholeLists.get(host);
+        if (whole === undefined || nowMs() - whole.at > WHOLE_LIST_MS) { await handlers["issues.list"]({ all: true }); whole = wholeLists.get(host); }
+        return { data: searchTickets(whole?.lines ?? [], { text, ...(filter === undefined ? {} : { filter }), ...(brief === undefined ? {} : { brief }) }) };
+      },
       "issues.list": async ({ all }) => {
         // `all`: every status, the done and the cancelled too (a page that lists the whole project); the host's `statuses` parameter says it.
         const list = await tickets(forge, all === true ? [...TICKET_STATUSES] : undefined);
@@ -317,7 +331,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const notes = readSyncNotes(host);
         // The effective priority (T-79), by the hand-out's own calculation, ; the list keeps the host's order (the screen orders it by sprint and rank).
         const effective = shownEffective(list.tickets);
-        return { data: list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host, ...effectiveOf(effective.get(line.id)) })), problems: list.problems };
+        const lines = list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host, ...effectiveOf(effective.get(line.id)) }));
+        if (all === true) wholeLists.set(host, { at: nowMs(), lines });
+        return { data: lines, problems: list.problems };
       },
       "issues.show": async ({ key }) => {
         // One `ticket.read` and one `status`, started together: the issue and, when the ticket has a mission, the mission too.

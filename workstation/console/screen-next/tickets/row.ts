@@ -8,6 +8,7 @@ import type { Tone } from "../theme.ts";
 import { reasonInfo } from "../you/reasons.ts";
 import { WORDS } from "../words.ts";
 import { categoryOf, type Category } from "./category.ts";
+import type { Passage } from "./marks.ts";
 
 export type Pill = { text: string; tone: Tone };
 export type TicketRow = {
@@ -30,6 +31,8 @@ export type TicketRow = {
   /** The ticket's number, for the order of tickets that have no date. */
   number: number;
   priorityLevel: number;
+  /** The passages a search found, in the number, the title and the brief's name as shown (only on a row of a search's result). */
+  found?: { number: Passage[]; title: Passage[]; brief: Passage[] };
 };
 
 export const rowId = (host: string, key: string): string => `${host}/${key}`;
