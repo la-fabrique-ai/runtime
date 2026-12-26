@@ -17,7 +17,7 @@ export function gesturePanel(panel: Panel, field: TextareaState | null, handlers
   const choices = panel.choices.map((c) => h_flex().id(`panel-choice-${c.id}`).h(30).px(10).gap(8).items_center().rounded(6).cursor_pointer()
     .bg(panel.chosen === c.id ? COLORS.accentSoft : "#00000000").hover((style) => style.bg(COLORS.card)).on_click(() => handlers.onPick(c.id))
     .child(div().text_size(13).text_color(panel.chosen === c.id ? COLORS.accentText : COLORS.text).child(c.label)));
-  const unreadable = panel.kind === "pass" && panel.yes === WORDS.ticket.panel.close;
+  const unreadable = (panel.kind === "pass" || panel.kind === "chain") && panel.yes === WORDS.ticket.panel.close;
   return v_flex().id("gesture-panel").flex_none().mx(24).mt(14).p(16).gap(10).rounded(12).border_1().border_color(danger ? TONES.alert.fg : TONES.held.fg).bg(danger ? TONES.alert.bg : TONES.held.bg)
     .child(div().text_size(14).font_semibold().text_color(COLORS.text).child(panel.title))
     .children(panel.lines.map((line) => div().text_size(13).text_color(COLORS.muted).child(line)))
