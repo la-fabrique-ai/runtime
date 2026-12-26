@@ -714,6 +714,8 @@ export interface Payloads {
   "tickets.resume": OfMission;
   /** Comment a ticket at any step (ticket.comment): a free text, once per `gesture` (an id the screen made for this send). Only on the host's offer. */
   "tickets.comment": OfMission & { text: string; gesture: string };
+  /** T-178: « Nouveau ticket » of the new console: the host's `ticket.new` (a title and a need, no brief), once per `gesture` (an id the screen made for this send: sent again, the host answers `already`). The host's refusal keeps its own sentence. */
+  "tickets.new": OnHost & { title: string; text: string; gesture: string };
   /**
    * Chain, pass and close a merged ticket (T-160), the human's gestures, each in two steps the screen asks for: without `confirm` the host only
    * reads and says what the gesture would do (nothing is written); with `confirm: true` it is done. Only on a host that announces the
@@ -849,6 +851,8 @@ export interface Results {
   "tickets.pause": MissionDetail;
   "tickets.resume": MissionDetail;
   "tickets.comment": MissionDetail;
+  /** The ticket the host created (`already`: this gesture had created it before). */
+  "tickets.new": { issueKey: string; already: boolean };
   /** What the host answers (`ticket` names the ticket): `confirmed` false is the read, which wrote nothing; `already`: nothing to set or close. Never read from an exit code. */
   "tickets.chain": ChainReply;
   "tickets.pass": PassReply;

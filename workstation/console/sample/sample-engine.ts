@@ -57,6 +57,8 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
     case "issues.list": return { data: issues(payload.all === true), problems: [] };
     // The same search as the real engine's, over the sample's whole list.
     case "issues.search": return { data: searchTickets(issues(true), { text: String(payload.text ?? ""), ...(payload.filter === undefined ? {} : { filter: payload.filter }), ...(payload.brief === undefined ? {} : { brief: payload.brief }) }) };
+    // The sample host creates nothing: a creation is refused in the host's own manner, so the form's refusal can be seen.
+    case "tickets.new": return { error: { code: "failed", message: "L’hôte d’exemple ne crée aucun ticket." } };
     case "missions.list": return { data: LINES.filter((line) => line.status !== "done" && line.status !== "cancelled").flatMap((line) => { const i = issueOf(line); return i.missionStage ? [{ issueKey: i.key, title: i.title, stage: i.missionStage, host: HOST, phase: i.phase }] : []; }), problems: [] } as Reply<Action>;
     case "issues.show": {
       // The detail of « T-9 » comes late, so the page of a ticket can be seen while it loads.
