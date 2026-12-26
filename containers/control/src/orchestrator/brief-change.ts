@@ -16,6 +16,8 @@ export function briefChangeOf(text: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-export function briefChangeText(change: number, paths: string[]): string {
-  return [`${MARK}${change}`, ...paths, `Read the change with the human: /workspace/briefs/.forge/changes/${change}/`, ""].join("\n");
+// `noSpec` (T-188) : le ticket n'a aucune version de la spec, rien n'est retenu : le brief lu est celui à jour.
+export function briefChangeText(change: number, paths: string[], noSpec = false): string {
+  const tail = noSpec ? "The ticket has no spec yet: nothing is held, the brief is up to date, write the spec from it.\n" : "";
+  return [`${MARK}${change}`, ...paths, `Read the change with the human: /workspace/briefs/.forge/changes/${change}/`, tail].join("\n");
 }

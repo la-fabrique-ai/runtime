@@ -77,7 +77,8 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
   // the other verbs send their action's params as the host gave them.
   if (a.verb === "ticket.cancel-subtask") for (const k of Object.keys(params)) if (!keys.has(k)) delete params[k];
   if (keys.has("id")) params.id = id;
-  if (keys.has("gesture")) params.gesture = randomUUID();
+  // ticket.decide-brief: the channel takes a gesture only with the decision "change" (T-188).
+  if (keys.has("gesture") && (a.verb !== "ticket.decide-brief" || params.decision === "change")) params.gesture = randomUUID();
   // A gesture that hands the ticket over, taken or of unknown outcome: the loop waits for what comes back.
   if ((await send(ctx, host, a.verb, params, label)) === "refused") return;
   const started = isStarted(whole.ticket.status);

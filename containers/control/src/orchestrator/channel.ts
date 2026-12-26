@@ -2002,14 +2002,23 @@ export async function briefChanged(d: Pick<ChannelDeps, "tickets" | "log">, id: 
   if (requests.some((r) => isBriefChange(r) && briefChangeOf(r.text) === change)) return { ok: true, outcome: "stopped" };
   const { comments } = await tickets.listComments({ ticket: id });
   const noted = comments.some((c) => c.author === VERDICT_AUTHOR && briefChangeOf(c.text) === change);
+  // T-188, règle 3 : tant qu'aucune version de la spec n'existe, il n'y a rien à comparer ni à décider : rien n'est retenu, le Pilote
+  // lira la version à jour et la note le lui dit. Une marque déjà posée (d'avant) est levée par le tour, pas ici.
+  const hasSpec = (await tickets.listRevisions({ ticket: id })).some((r) => r.file === "spec");
   // La marque d'abord : un arrêt entre les deux se finit au renvoi (la note manque, la marque est là). Un adaptateur qui ne connaît pas
   // l'opération rend `undefined` : rien n'est retenu, le changement est noté.
   let held = t.changing !== undefined;
-  if (!held && !noted) {
-    held = await tickets.setTicketChanging?.({ id, changing: { by: VERDICT_AUTHOR, at: new Date().toISOString(), file: "brief", revision: change } }) !== undefined;
+  if (hasSpec && !noted) {
+    if (t.changing?.file === "brief" && change > t.changing.revision) {
+      // T-188 : un brief renvoyé alors qu'un changement du brief est ouvert rafraîchit son heure : la règle 4 (tick) compare au dernier
+      // renvoi, jamais au premier, sinon une version écrite entre les deux passerait pour postérieure.
+      await tickets.setTicketChanging?.({ id, changing: { by: VERDICT_AUTHOR, at: new Date().toISOString(), file: "brief", revision: change } });
+    } else if (!held) {
+      held = await tickets.setTicketChanging?.({ id, changing: { by: VERDICT_AUTHOR, at: new Date().toISOString(), file: "brief", revision: change } }) !== undefined;
+    }
   }
   if (!noted) {
-    await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: briefChangeText(change, paths as string[]) });
+    await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: briefChangeText(change, paths as string[], !hasSpec) });
     d.log(`brief-changed ${id}: change ${change}, ${held ? "held" : "noted"}`);
   }
   return { ok: true, outcome: held ? "held" : "noted" };
@@ -2740,7 +2749,8 @@ async function decideBrief(d: ChannelDeps, id: string, req: Obj): Promise<Channe
   const by = label(req.by, "decide-brief");
   const decision = req.decision;
   if (decision !== "continue" && decision !== "change" && decision !== "cancel") throw new ChannelError("decide-brief: decision must be continue, change or cancel");
-  const extra = decision === "change" ? [] : ["file", "revision", "text", "gesture"].filter((k) => req[k] !== undefined);
+  // `gesture` n'a de sens que pour `change` : pour `continue` et `cancel` il est ignoré (un poste ancien l'envoie encore, T-188).
+  const extra = decision === "change" ? [] : ["file", "revision", "text"].filter((k) => req[k] !== undefined);
   if (extra.length > 0) throw new ChannelError(`decide-brief: ${extra.join(", ")} go with the decision change`);
   if (decision === "cancel") return cancelTicket(d, id);
   if (decision === "change") return requestChange(d, id, req);
