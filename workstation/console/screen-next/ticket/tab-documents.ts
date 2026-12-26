@@ -18,6 +18,8 @@ export type DocModel = {
   shown: number | null;
   current: number | null;
   old: boolean;
+  /** The version the screen must have read to draw the tab (the pending version of a launched plan, whose text is not the running plan); null: none. */
+  wants: number | null;
   /** How the shown version was approved, in the screen's words; null: not approved or not said. */
   approval: string | null;
   /** The Pilot's note of the version, a quote. */
@@ -80,29 +82,37 @@ function fileModel(file: "spec" | "split", detail: IssueDetail | undefined, read
   const g = mission?.gestures;
   const gestures: DocGesture[] = [];
   const empty = file === "spec" ? WORDS.docs.noSpec : WORDS.docs.noPlan;
+  const addGestures = (): void => {
+    const approve = g?.approve?.[file];
+    if (approve !== undefined) gestures.push({ id: "approve", label: WORDS.follow.gestures.approve(WORDS.ticket.options[file]!, approve), file, revision: approve, primary: true });
+    if (g?.change?.[file] !== undefined) gestures.push({ id: "change", label: WORDS.follow.gestures.change, file, revision: g.change[file], primary: false });
+  };
   let blocks: Block[] | null = null;
   let note: string | null = null;
   let at: string | null = null;
   let message: string | null = null;
+  // A launched ticket's plan is the plan as it runs; a version the host holds for approval is another text: it is read, never labelled with the running one.
+  const pending = !old && file === "split" && mission?.plan?.launched === true && current !== null && g?.approve?.split !== undefined;
+  const wants = pending ? current : null;
+  const readOf = pending ? current : old ? picked : null;
   if (detail === undefined) blocks = null;
-  else if (old) {
-    const read = reads.revision(file, picked);
+  else if (readOf !== null) {
+    const read = reads.revision(file, readOf);
     if (read === undefined || read.phase === "loading") blocks = null;
     else if (read.phase === "failed") { blocks = []; message = WORDS.docs.versionUnreadable; }
     else if (read.value.text === null) { blocks = []; message = WORDS.docs.versionUnreadable; }
     else { blocks = parseDocument(read.value.text); note = read.value.note.trim() === "" ? null : clip(read.value.note, 600); at = read.value.at === "" ? null : read.value.at; }
+    if (pending) addGestures();
   } else {
     const source = file === "spec" ? (mission?.spec === undefined ? null : specSource(mission.spec)) : (mission?.plan === undefined ? null : planSource(mission.plan));
     blocks = source === null || source.trim() === "" ? [] : parseDocument(source);
     const n = file === "spec" ? mission?.spec?.note : mission?.plan?.note;
     note = typeof n === "string" && n.trim() !== "" ? clip(n.trim(), 600) : null;
-    const approve = g?.approve?.[file];
-    if (approve !== undefined) gestures.push({ id: "approve", label: WORDS.follow.gestures.approve(WORDS.ticket.options[file]!, approve), file, revision: approve, primary: true });
-    if (g?.change?.[file] !== undefined) gestures.push({ id: "change", label: WORDS.follow.gestures.change, file, revision: g.change[file], primary: false });
+    addGestures();
   }
   if (!old && detail !== undefined) gestures.push({ id: "talk", label: WORDS.follow.gestures.talk, primary: false });
   return {
-    tab, blocks, versions, shown, current, old, note, at, gestures,
+    tab, blocks, versions, shown, current, old, wants, note, at, gestures,
     approval: old || last === undefined ? null : approvalWords(last.approval),
     options: old ? [] : options(mission, file),
     empty: message ?? (blocks !== null && blocks.length === 0 ? empty : null),
@@ -110,7 +120,7 @@ function fileModel(file: "spec" | "split", detail: IssueDetail | undefined, read
 }
 
 const bare = (tab: DocTab, blocks: Block[] | null, empty: string | null): DocModel =>
-  ({ tab, blocks, versions: [], shown: null, current: null, old: false, approval: null, note: null, options: [], gestures: [], empty, at: null });
+  ({ tab, blocks, versions: [], shown: null, current: null, old: false, wants: null, approval: null, note: null, options: [], gestures: [], empty, at: null });
 
 /** « Besoin »: the ticket's text as the host gave it. Its reprise of the old « Demande » is here; the local clarifications are not (said on the page). */
 export function needModel(detail: IssueDetail | undefined): DocModel {

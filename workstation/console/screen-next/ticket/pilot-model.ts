@@ -32,3 +32,6 @@ export function pilotPanelModel(ticket: string | null, conversation: Conversatio
     consent, sending,
   };
 }
+
+/** The host the Pilot's panel of a ticket's page reads and writes: the open ticket's own, never the rail's (the rail stays clickable on a page). */
+export const panelHost = (open: { host: string } | null, railHost: string | null): string | null => open?.host ?? railHost;

@@ -13,9 +13,14 @@ export type Block =
 /** The most a document draws: the engine bounds the text, this is the screen's own bound for what it builds. */
 export const MAX_BLOCKS = 600;
 
+/** The most of a line the screen reads, and of the text one `plain` scans (an agent's text must not stall the screen). */
+export const MAX_LINE = 2_000;
+const MAX_PLAIN = 8_000;
+
 /** Plain words of a line: no emphasis marks, a link is its words (the address is dropped), an image its alt text, a code span its text. */
 export function plain(text: string): string {
-  return text
+  // The link and image patterns are quadratic on a long run of `[` with no `]`: the text they scan is bounded first (a line by `parseDocument`, a paragraph here).
+  return (text.length > MAX_PLAIN ? text.slice(0, MAX_PLAIN) : text)
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/<(https?:\/\/[^>\s]*)>/g, "$1")
@@ -34,7 +39,7 @@ const isSeparator = (line: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)
 const isRow = (line: string) => line.includes("|");
 
 export function parseDocument(source: string): Block[] {
-  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  const lines = source.replace(/\r\n?/g, "\n").split("\n").map((l) => (l.length > MAX_LINE ? l.slice(0, MAX_LINE) : l));
   const out: Block[] = [];
   let paragraph: string[] = [];
   const flush = () => { if (paragraph.length > 0) { out.push({ kind: "paragraph", text: plain(paragraph.join(" ")) }); paragraph = []; } };
