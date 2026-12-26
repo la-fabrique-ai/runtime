@@ -10,6 +10,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { rolldown, type Plugin } from "rolldown";
+import { parseAst } from "rolldown/parseAst";
 import { APP_MODULES, isRelative, refuseFile, refuseSpecifier, type PackageList } from "./import-rule.ts";
 
 export type AssembleOptions = {
@@ -28,6 +29,41 @@ function lineOf(file: string, specifier: string): number {
     const at = lines.findIndex((l) => l.includes(`"${specifier}"`) || l.includes(`'${specifier}'`));
     return at + 1;
   } catch { return 0; }
+}
+
+type Node = { type: string; start: number; end: number; [key: string]: unknown };
+
+/** A text for a message: cut short, and no raw control byte in it. */
+function printable(text: string): string {
+  const cut = text.length > 80 ? `${text.slice(0, 80)}…` : text;
+  return cut.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/** Every import() of a file, from its syntax tree. A file the parser cannot read throws: a check that cannot decide never passes. */
+function dynamicImports(code: string, file: string): Node[] {
+  const lang = /\.[cm]?jsx?$/.test(file) ? (file.endsWith("x") ? "jsx" : "js") : file.endsWith("x") ? "tsx" : "ts";
+  let program: unknown;
+  try { program = parseAst(code, { lang }, file); } catch (e) {
+    throw new Error(`${file}: the assembly cannot read this file, so it cannot check its imports: ${(e as Error).message.split("\n")[0]}`);
+  }
+  const found: Node[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) { for (const v of value) walk(v); return; }
+    if (value === null || typeof value !== "object") return;
+    const node = value as Node;
+    if (node.type === "ImportExpression") found.push(node);
+    for (const key of Object.keys(node)) if (key !== "parent") walk(node[key]);
+  };
+  walk(program);
+  return found;
+}
+
+/** import("lone string") : a string or a template without substitution, no second argument. */
+function isLoneLiteral(node: Node): boolean {
+  if (node.options !== null && node.options !== undefined) return false;
+  const source = node.source as Node & { value?: unknown; expressions?: unknown[] };
+  if (source.type === "Literal") return typeof source.value === "string";
+  return source.type === "TemplateLiteral" && source.expressions?.length === 0;
 }
 
 export async function assembleScreen(options: AssembleOptions): Promise<string> {
@@ -72,14 +108,24 @@ export async function assembleScreen(options: AssembleOptions): Promise<string> 
   };
 
   // A module chosen while it runs escapes the rule above, which reads literal specifiers only: refused wherever it is written.
+  // What an import() is, is decided on the syntax tree (rolldown's own parser): comments, line breaks and spaces cannot hide one.
+  // The other guards below are still regular expressions, outside this fix (see the report).
   const dynamic: Plugin = {
     name: "console-no-dynamic-module",
     transform(code, id) {
-      const found = /\bimport\s*\((?!\s*(?:"[^"\\\n]*"|'[^'\\\n]*'|`[^`\\$]*`)\s*\))|\brequire\s*\(|\bgetBuiltinModule\b|\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(/.exec(code);
+      const refuseAt = (offset: number, text: string): never => {
+        const line = code.slice(0, offset).split("\n").length;
+        first.refusal ??= new Error(`${shown(id)}:${line}: "${printable(text)}" refused: a module chosen while the screen runs is not read by the rule (only import("…") with a lone string literal is allowed)`);
+        throw first.refusal;
+      };
+      if (!id.endsWith(".json")) {
+        for (const node of dynamicImports(code, id)) {
+          if (!isLoneLiteral(node)) refuseAt(node.start, code.slice(node.start, node.end));
+        }
+      }
+      const found = /\brequire\s*\(|\bgetBuiltinModule\b|\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(/.exec(code);
       if (found === null) return null;
-      const line = code.slice(0, found.index).split("\n").length;
-      first.refusal ??= new Error(`${shown(id)}:${line}: "${found[0].trim()}" refused: a module chosen while the screen runs is not read by the rule (only import("…") with a lone string literal is allowed)`);
-      throw first.refusal;
+      return refuseAt(found.index, found[0].trim());
     },
   };
   const bundle = await rolldown({ input: entry, cwd: repoRoot, platform: "neutral", plugins: [rule, dynamic], logLevel: "silent", experimental: { attachDebugInfo: "simple" } });
