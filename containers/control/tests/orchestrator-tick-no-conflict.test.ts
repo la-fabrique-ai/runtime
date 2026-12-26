@@ -190,3 +190,17 @@ test("after a replacement of a delivered ticket whose QA passed, the ticket come
     assert.equal((await tickets.getTicket({ id: "T-2" })).status, back);
   }
 });
+
+test("exit started: a rebase mission of a real conflict of lines that comes after it is never released by it", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  await note(tickets, OLD);
+  await note(tickets, "[forge replay] T-2 leaves the replacement: no branch of its stack conflicts in text with its base, and the human did not ask for it: nothing is replaced, no QA runs again. The ticket goes back to human-review.\n");
+  await note(tickets, "[forge rebase] agent/T-2.2 goes to an agent: a.txt (conflict), on origin/main, then QA again.\n", "T-2.2");
+  await tickets.setSubtaskStatus({ id: "T-2.2", status: "in-dev", reason: "rebase" });
+  await tickets.setTicketStatus({ id: "T-2", status: "dev" });
+  (host.executors[0] as { mission: unknown }).mission = { kind: "rebase", ticket: "T-2", subtask: "T-2.2", repository: "web", branch: "agent/T-2.2", base: "agent/T-2.1" };
+  host.executors[0]!.session = "working";
+  await turn({ tickets, host, cursor });
+  assert.notEqual(host.executors[0]!.mission, null);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).find((x) => x.id === "T-2.2")!.reason, "rebase");
+});

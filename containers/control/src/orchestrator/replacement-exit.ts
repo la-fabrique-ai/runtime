@@ -77,7 +77,9 @@ async function leave(
   // Une sortie commencée (la note est écrite) et arrêtée plus loin : le tour reprend ce qui manque, sans refaire les contrôles.
   const going = comments.some((c, i) => i > back && c.author === VERDICT_AUTHOR && c.kind === "note" && first(c).startsWith(exitLine(ticket.id)));
   // Les sous-tâches que cette règle avait envoyées à un agent (leur note porte la ligne `Reread:`) ; un conflit de lignes n'en est pas.
-  const out = live(subtasks).filter((s) => s.reason === "rebase" && (s.status === "ready" || s.status === "in-dev"));
+  const rebasing = live(subtasks).filter((s) => s.reason === "rebase" && (s.status === "ready" || s.status === "in-dev"));
+  // Une sortie commencée ne touche jamais un rebase de conflit de lignes venu après elle.
+  const out = going ? rebasing.filter((s) => rereadOf(comments, s.id) !== null) : rebasing;
   if (!going) {
     if (out.some((s) => rereadOf(comments, s.id) === null)) return false;
     // Pas d'autre travail en cours (un correctif, une sous-tâche pas finie) : le ticket est en `dev` pour une autre raison.

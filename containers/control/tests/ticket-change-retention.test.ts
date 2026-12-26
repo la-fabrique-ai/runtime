@@ -106,7 +106,9 @@ for (const status of ["human-review", "pr-review"] as const) {
     assert.equal((await tickets.getTicket({ id: "T-2" })).status, status);
     await close(tickets, "T-2");
     await turn({ tickets, host, cursor });
-    assert.ok(host.calls.some((c) => c.startsWith("replace")) || host.arrivedCalls.length > 0 || host.assigned.length > 0, host.calls.join("\n"));
+    // T-190 : un ticket livré en conflit n'est pas replacé seul : il attend le geste.
+    if (status === "pr-review") assert.ok(!host.calls.some((c) => c.startsWith("replace")), host.calls.join("\n"));
+    else assert.ok(host.calls.some((c) => c.startsWith("replace")) || host.arrivedCalls.length > 0 || host.assigned.length > 0, host.calls.join("\n"));
   });
 }
 
