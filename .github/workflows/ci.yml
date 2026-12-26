@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# The one folder of the pinned collections (host/ansible/requirements.yml), read by
+# ansible-lint and ansible-unit alike. Outside the checkout's tracked files.
+env:
+  ANSIBLE_COLLECTIONS_PATH: ${{ github.workspace }}/.ansible-collections
+
 jobs:
   tests-workstation:
     name: tests-workstation
@@ -97,10 +102,38 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore the pinned collections
+        id: collections-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.ANSIBLE_COLLECTIONS_PATH }}
+          key: ansible-collections-${{ runner.os }}-${{ hashFiles('host/ansible/requirements.yml') }}
+      - name: Install the pinned collections (3 tries)
+        if: steps.collections-cache.outputs.cache-hit != 'true'
+        run: |
+          last=""
+          for delay in 5 15 0; do
+            if last=$(ansible-galaxy collection install -r host/ansible/requirements.yml -p "$ANSIBLE_COLLECTIONS_PATH" 2>&1); then
+              echo "$last"
+              exit 0
+            fi
+            echo "$last"
+            [ "$delay" -gt 0 ] && { echo "Galaxy try failed, next one in ${delay}s"; sleep "$delay"; }
+          done
+          # No cache and no collections: red, never a green job that checked nothing.
+          echo "::error::Galaxy did not answer after 3 tries: $(echo "$last" | tail -n 1)"
+          exit 1
+      - name: Save the pinned collections
+        if: steps.collections-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.ANSIBLE_COLLECTIONS_PATH }}
+          key: ${{ steps.collections-cache.outputs.cache-primary-key }}
+      # No requirements_file: the action would run ansible-galaxy itself, with no cache and no
+      # retry. ansible-lint reads the collections from ANSIBLE_COLLECTIONS_PATH (workflow env).
       - uses: ansible/ansible-lint@9bce2bfb8f4a984e6b13767bc0d6bf0a49492164 # v26.10.1
         with:
           args: host/ansible/
-          requirements_file: host/ansible/requirements.yml
 
   ansible-unit:
     runs-on: ubuntu-26.04
@@ -111,9 +144,34 @@ jobs:
           sudo apt-get update && sudo apt-get install -y pipx
           pipx install 'ansible-core>=2.20,<2.21'
       # Le test du tag forge-deploy liste les tâches de site.yml, qui importe
-      # les rôles de ces collections.
-      - name: Install site.yml's collections
-        run: ansible-galaxy collection install -r host/ansible/requirements.yml
+      # les rôles de ces collections (les mêmes que celles d'ansible-lint).
+      - name: Restore the pinned collections
+        id: collections-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.ANSIBLE_COLLECTIONS_PATH }}
+          key: ansible-collections-${{ runner.os }}-${{ hashFiles('host/ansible/requirements.yml') }}
+      - name: Install the pinned collections (3 tries)
+        if: steps.collections-cache.outputs.cache-hit != 'true'
+        run: |
+          last=""
+          for delay in 5 15 0; do
+            if last=$(ansible-galaxy collection install -r host/ansible/requirements.yml -p "$ANSIBLE_COLLECTIONS_PATH" 2>&1); then
+              echo "$last"
+              exit 0
+            fi
+            echo "$last"
+            [ "$delay" -gt 0 ] && { echo "Galaxy try failed, next one in ${delay}s"; sleep "$delay"; }
+          done
+          # No cache and no collections: red, never a green job that checked nothing.
+          echo "::error::Galaxy did not answer after 3 tries: $(echo "$last" | tail -n 1)"
+          exit 1
+      - name: Save the pinned collections
+        if: steps.collections-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.ANSIBLE_COLLECTIONS_PATH }}
+          key: ${{ steps.collections-cache.outputs.cache-primary-key }}
       - name: Run the controller-only unit tests
         run: ansible-playbook -i host/ansible/tests/unit-inventory.yml host/ansible/tests/unit.yml
 
