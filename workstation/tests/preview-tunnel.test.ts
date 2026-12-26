@@ -156,9 +156,38 @@ test("forge preview refuses a host without a launch list, and a no runs nothing"
   await assert.rejects(cmdPreview(none, "T-24", { host: "forge-local", yes: true, deps }), /no launch list/);
   const no = fakeContext({ rules: hostSays(LAUNCH), answers: [2] });
   assert.equal(await cmdPreview(no, "T-24", { host: "forge-local", deps }), 1);
-  // La base du projet n'a plus d'aperçu : sans ticket, rien.
-  await assert.rejects(cmdPreview(no, undefined, { host: "forge-local", yes: true, deps }), /usage: forge preview <ticket>/);
+  // Sans ticket ni --main, rien.
+  await assert.rejects(cmdPreview(no, undefined, { host: "forge-local", yes: true, deps }), /usage: forge preview/);
   assert.deepEqual(runs, []);
+});
+
+// --main (spec §6) : le premier dépôt du projet, sa liste de lancement, le run avec --main passé à l'hôte.
+test("forge preview --main runs the project's first repository's launch list, with --main to the host", async () => {
+  const project = {
+    project: {
+      repositories: { web: { repo: "o/web", deployKey: false, base: "main" } },
+      executors: { count: 1, memory: null }, control: { memory: null },
+    },
+    vm: false, host: { memoryBytes: 16e9, cpus: 4, reserveBytes: 1e9 }, bases: { web: "main" }, read: {}, studio: null,
+  };
+  const ctx = fakeContext({ rules: [rpcAnswers("project.read", project), rpcAnswers("launch.read", { repository: "web", launch: LAUNCH })] });
+  const runs: string[][] = [];
+  let finish!: (code: number) => void;
+  const browsed: string[] = [];
+  const done = cmdPreview(ctx, undefined, { host: "forge-local", yes: true, main: true, deps: {
+    pipe: pipes().spawn,
+    run: (argv) => { runs.push(argv); return { done: new Promise((r) => { finish = r; }), kill: () => {} }; },
+    probe: async () => true,
+    connected: async () => true,
+    open: (url) => { browsed.push(url); return { close: async () => {} }; },
+  } });
+  await until(() => browsed.length > 0);
+  const line = runs[0]!.join(" ");
+  assert.ok(line.includes("'preview' 'run' '--' '--main'"), line);
+  // The list asked for is the project's first repository's.
+  assert.deepEqual(requests(ctx).filter((r) => r.verb === "launch.read").map((r) => r.params), [{ repository: "web" }]);
+  finish(0);
+  assert.equal(await done, 0);
 });
 
 // Raison 1 : la fenêtre de Voir fermée (un signal) arrête le run, puis ferme le navigateur et son profil.

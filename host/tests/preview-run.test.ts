@@ -2,7 +2,7 @@
 // container d'aperçu, par la liste de lancement de l'hôte ; la sortie des services jusqu'au terminal ; la fin.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
@@ -12,7 +12,7 @@ import { cmdTeam } from "../src/commands/team/index.ts";
 import { repoOriginMirror, repoTeamMirror } from "../src/services/project/project.ts";
 import { PREVIEW } from "../src/services/project/provision.ts";
 import { boundedLines, pauseOrder, type Streamed, type Streamer } from "../src/services/project/preview-run.ts";
-import { previewLockHolder, readPreviewState, takePreviewLock, writePreviewState } from "../src/services/project/preview-state.ts";
+import { markPreviewLockStopping, previewLockHolder, readPreviewState, takePreviewLock, writePreviewState } from "../src/services/project/preview-state.ts";
 import { clonePreview } from "../src/services/project/provision.ts";
 import { PassThrough } from "node:stream";
 import { hasLaunch, migrateLaunch, readLaunch, writeLaunch } from "../src/services/project/launch.ts";
@@ -309,14 +309,37 @@ test("a project with executors.env is told once the preview no longer reads it, 
   assert.equal((await launch()).length, 1);
 });
 
-// Raison 3 : il n'y a plus d'aperçu de la base du projet : sans ticket, ou avec --main, rien ne se lance.
-test("a preview without a ticket is refused: the base branch has none", async () => {
+// Sans argument, rien ne se lance : un ticket ou --main.
+test("a preview without a ticket nor --main is refused", async () => {
   previewProject();
   const fake = host();
   const ctx = fakeContext({ incus: fake, rules: rules() });
-  await assert.rejects(cmdTeam(ctx, ["preview", "run"], { run: { onSignal: noSignal } }), /takes a ticket/);
-  await assert.rejects(cmdTeam(ctx, ["preview", "run", "--main"], { run: { onSignal: noSignal } }), /takes a ticket/);
+  await assert.rejects(cmdTeam(ctx, ["preview", "run"], { run: { onSignal: noSignal } }), /takes a ticket or --main/);
   assert.equal(preview(fake), undefined);
+});
+
+// --main (spec §6.3) : la branche de base du premier dépôt, lue dans le miroir d'origine, lancée par la liste de
+// ce dépôt ; aucune note sur un ticket (record jamais appelé).
+test("--main previews the base branch of the first repository, from the origin mirror, noted on no ticket", async () => {
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
+    project: { repositories: { web: { repo: "o/web", base: "main" } }, executors: { count: 1 } },
+  }));
+  writeFileSync(join(home, "agent-forge", "launch.json"), JSON.stringify(LAUNCH));
+  mkdirSync(repoOriginMirror("web"), { recursive: true });
+  mkdirSync(repoTeamMirror("web"), { recursive: true });
+  const fake = host();
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  const s = streamer({ "pnpm install": { lines: ["installed"] }, "pnpm dev": { lines: ["ready"] }, mailpit: { lines: ["listening"] } });
+  let recorded = 0;
+  const code = await cmdTeam(ctx, ["preview", "run", "--main"], { run: { stream: s.stream, onSignal: noSignal, record: async () => { recorded++; return 0; } } });
+  assert.equal(code, 0);
+  assert.equal(recorded, 0); // --main ne note rien sur un ticket
+  const said = ctx.out_lines.join("\n");
+  assert.ok(said.includes("--main"), said);
+  assert.ok(said.includes(BASE.slice(0, 12)), said);
+  // Le clone vient du miroir d'origine (origin), pas du miroir d'équipe.
+  const clone = flat(ctx).find((c) => c.includes("git clone"));
+  assert.ok(clone !== undefined && clone.includes("/forge/origins/web.git"), clone ?? "no clone");
 });
 
 // Raison 3 : le Mac et l'hôte s'accordent sur le dépôt qu'un ticket lance : le premier, dans l'ordre du ticket, qui a une
@@ -560,15 +583,34 @@ test("while the steps run, before the services, no preview state lets pipe forwa
 
 // Raison 3 : le verrou d'un preview dont le pid est vivant mais d'une autre identité de démarrage (hôte redémarré) se
 // reprend ; celui d'un preview qui est bien lui refuse un second run.
-test("a lock whose pid another process holds after a reboot is taken over; a live one refuses a second preview", () => {
+test("a lock whose pid another process holds after a reboot is taken over; a live one refuses a second preview", async () => {
   previewProject();
   const path = join(mkdtempSync(join(tmpdir(), "preview-lock-")), "lock");
   const A = "11111111-1111-1111-1111-111111111111 5", B = "22222222-2222-2222-2222-222222222222 5";
-  takePreviewLock(4242, path, () => true, () => A);
+  await takePreviewLock(4242, path, () => true, () => A);
   assert.deepEqual(previewLockHolder(path, () => true, () => A), { pid: 4242, identity: A });
-  assert.throws(() => takePreviewLock(4343, path, () => true, () => A), /already runs/);
+  await assert.rejects(takePreviewLock(4343, path, () => true, () => A), /already runs/);
   assert.equal(previewLockHolder(path, () => true, () => B), null);
-  takePreviewLock(4343, path, () => true, (pid) => (pid === 4242 ? B : A));
+  await takePreviewLock(4343, path, () => true, (pid) => (pid === 4242 ? B : A));
+  assert.equal(previewLockHolder(path, () => true, () => A)?.pid, 4343);
+});
+
+// Raison 3 (remplacement) : un run marqué stopping (sa fin de terminal) est attendu borné ; le verrou rendu, le
+// suivant le prend ; non rendu dans le temps, il refuse comme avant.
+test("a stopping holder is waited for: the next run takes the lock when released, and refuses when it is not", async () => {
+  previewProject();
+  const path = join(mkdtempSync(join(tmpdir(), "preview-lock-")), "lock");
+  const A = "11111111-1111-1111-1111-111111111111 5";
+  await takePreviewLock(4242, path, () => true, () => A);
+  markPreviewLockStopping(4242, path);
+  // Le holder rend le verrou après 100 ms (sa fin de terminal, son container arrêté) : le suivant attend et le prend.
+  const released = setTimeout(() => rmSync(path, { force: true }), 100);
+  await takePreviewLock(4343, path, () => true, () => A, { ms: 5000, pollMs: 20 });
+  clearTimeout(released);
+  assert.equal(previewLockHolder(path, () => true, () => A)?.pid, 4343);
+  // Un holder stopping qui ne rend pas le verrou dans le temps refuse le suivant, comme un holder vivant.
+  markPreviewLockStopping(4343, path);
+  await assert.rejects(takePreviewLock(4344, path, () => true, () => A, { ms: 200, pollMs: 20 }), /already runs/);
   assert.equal(previewLockHolder(path, () => true, () => A)?.pid, 4343);
 });
 

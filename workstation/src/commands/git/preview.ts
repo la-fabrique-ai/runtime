@@ -40,9 +40,13 @@ export type PreviewDeps = {
 };
 
 export async function cmdPreview(
-  ctx: Context, ticket: string | undefined, opts: { host?: string; yes?: boolean; deps?: PreviewDeps } = {},
+  ctx: Context, ticket: string | undefined, opts: { host?: string; yes?: boolean; main?: boolean; deps?: PreviewDeps } = {},
 ): Promise<number> {
-  const usage = "usage: forge preview <ticket> [--yes] [--host <name>]";
+  const usage = "usage: forge preview <ticket> [--yes] [--host <name>]\n       forge preview --main [--yes] [--host <name>]";
+  if (opts.main === true) {
+    if (ticket !== undefined) throw new UsageError(usage);
+    return previewMain(ctx, opts, usage);
+  }
   if (ticket === undefined || !isTicketId(ticket)) throw new UsageError(usage);
   const host = await selectHost(ctx, opts.host);
 
@@ -79,6 +83,34 @@ export async function cmdPreview(
   }
 }
 
+// forge preview --main (spec §6): the project's first repository, at its base branch, on the host's preview container.
+async function previewMain(
+  ctx: Context, opts: { host?: string; yes?: boolean; deps?: PreviewDeps }, usage: string,
+): Promise<number> {
+  const host = await selectHost(ctx, opts.host);
+  const read = await callHost(ctx, host, "project.read", {});
+  if (!read.ok) throw new ForgeError(`${host.name}: ${read.error.message}`);
+  const repositories = (read.data.project as { repositories?: Record<string, unknown> }).repositories ?? {};
+  const repository = Object.keys(repositories)[0];
+  if (repository === undefined) throw new ForgeError(`${host.name}: the project has no repository: nothing to show`);
+  const list = await callHost(ctx, host, "launch.read", { repository });
+  if (!list.ok) throw new ForgeError(`${host.name}: ${list.error.message}`);
+  const launch = list.data.launch;
+  if (launch === null) throw new ForgeError(`${repository} has no launch list on ${host.name}: --main cannot be previewed (forge call launch.write, or the console's Prévisualisation settings)`);
+  const label = `main (${repository})`;
+  const asked = `This runs ${label}'s code on ${host.name}, in the project's preview container, by its launch list. Go on?`;
+  if (opts.yes !== true && (await ctx.prompt.pick(asked, ["yes", "no"])) !== 1) {
+    ctx.err("Nothing run.");
+    return 1;
+  }
+  takeMacLock(host);
+  try {
+    return await runPreview(ctx, host, "--main", launch, opts.deps ?? {});
+  } finally {
+    releaseMacLock(host);
+  }
+}
+
 async function runPreview(ctx: Context, host: LaptopHost, target: string, launch: Launch, deps: PreviewDeps): Promise<number> {
   if (deps.open === undefined) sweepProfiles();
   const forwarded = forwardedPorts(launch);
@@ -88,7 +120,8 @@ async function runPreview(ctx: Context, host: LaptopHost, target: string, launch
   const pipeSay = (line: string) => { if (shown) ctx.err(line); };
   const tunnel = await openTunnel(forwarded.map((f) => f.port), deps.pipe ?? sshPipe(host, pipeSay), ctx.err);
   const ports = [...tunnel.mac].map(([c, m]) => `${c}=${m}`).join(",");
-  const argv = ["forge-host", "team", "preview", "run", target, ...(ports === "" ? [] : ["--ports", ports])];
+  // `--main` starts with a dash: a `--` before the target keeps the host's parser from reading it as an option.
+  const argv = ["forge-host", "team", "preview", "run", ...(target.startsWith("-") ? ["--", target] : [target]), ...(ports === "" ? [] : ["--ports", ports])];
   const run = (deps.run ?? attached)(previewSsh(host, argv, { tty: process.stdin.isTTY === true }));
   let over = false;
   const finished = run.done.finally(() => { over = true; });

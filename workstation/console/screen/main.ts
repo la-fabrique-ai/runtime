@@ -3848,7 +3848,14 @@ export default class Console extends View {
    * (its stack state and mark file) and the stack state whose reading ended well. Nothing of it leaks to another ticket.
    */
   /** The window of the last Voir, open until the server's page reaches the browser. */
-  deliveries = new Map<string, { starting?: Gesture; error?: string; terminals: { fetch?: string; ship?: string; preview?: string } }>();
+  deliveries = new Map<string, { starting?: Gesture; error?: string; host?: string; previewTitle?: string; terminals: { fetch?: string; ship?: string; preview?: string } }>();
+  /** Tickets whose Voir autoPreview already started (spec 2026-12-14 §3): once per ticket, never again. */
+  autoPreviewed = new Set<string>();
+  /** A preview gesture held for the operator's yes: another delivery's preview runs on the same host, and starting this one ends it. */
+  previewHeld: { id: string; host: string; kind: "main"; argv: string[] } | { id: string; host: string; kind: "voir"; detail: MissionDetail } | null = null;
+  /** The stop of the running preview, held for the operator's yes, and a stop's failure until the preview ends. */
+  previewStopHeld: { id: string; host: string; address: string; label: string } | null = null;
+  previewStopError: { text: string; host: string } | null = null;
   /** The host of the ticket on screen, as its list gave it; none with a single host. */
   requestedHost: string | undefined = undefined;
   /** The agent's request the operator chose to look at; none: the first one still open. */
@@ -4475,6 +4482,12 @@ export default class Console extends View {
       if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
       if (first) { // the hosts are known: read each of them now
         this.relist(cx);
+        // autoPreview (spec 2026-12-14 §3): the preview of main starts when the console opens.
+        const current = this.projects?.find((p) => p.host === this.serverNow());
+        if (current?.autoPreview === true && current.mainPreview !== undefined && !this.autoPreviewed.has("--main")) {
+          this.autoPreviewed.add("--main");
+          this.deliverMain(current.mainPreview, current.host, cx);
+        }
       }
       this.tellNow();
       cx.notify();
@@ -4522,6 +4535,21 @@ export default class Console extends View {
         lists.issuesProblems = reply.problems ?? [];
         lists.missionsAt = Date.now();
         lists.missionsProblems = reply.problems ?? [];
+        // autoPreview (spec 2026-12-14 §3): a ticket that reaches Validation gets its Voir started, once per ticket.
+        const project = this.projects?.find((p) => p.host === (host ?? ""));
+        if (project?.autoPreview === true) {
+          for (const issue of reply.data) {
+            if (issue.missionStage !== "validate") continue;
+            const id = ticketId(issue.host ?? host, issue.key);
+            if (this.autoPreviewed.has(id)) continue;
+            this.autoPreviewed.add(id);
+            cx.spawn(async (cx) => {
+              const shown = await call("issues.show", { key: issue.key, ...(host ? { host } : {}) });
+              if (!("data" in shown) || !shown.data.mission?.deliveryCommands?.preview) return;
+              this.deliver("preview", shown.data.mission, cx);
+            });
+          }
+        }
         // A mission whose stage was given by a later answer keeps it: this list was read before.
         lists.missions = lists.issues.flatMap((issue) => {
           if (!issue.missionStage) return [];
@@ -7945,8 +7973,20 @@ export default class Console extends View {
       .child(v_flex().id(id).flex_none().w_full().rounded(12).border_1().border_color("#262A33").bg("#1C2029")
         .children(list.error ? [this.note(list.error, "#F1C25B")] : !rows ? [this.note("Chargement…")] : rows.length === 0 ? [this.note(pending?.issues ? "Chargement…" : empty)]
           : rows.map((issue, index) => this.ticketRow(issue, index === 0))));
+    // Lancer main (spec 2026-12-14 §3): the project's base branch in its preview container, when it has a launch list.
+    const mainOf = this.scope === "project" ? this.projects?.find((p) => p.host === this.hostOnScreen()) : undefined;
+    const mainButton = mainOf?.mainPreview !== undefined
+      ? h_flex().id("launch-main").flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(13).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((s) => s.bg("#262B36"))
+        .on_click((_e, cx) => this.deliverMain(mainOf.mainPreview!, mainOf.host, cx)).child("Lancer main")
+      : undefined;
+    const previewChip = this.previewLiveChip();
+    const right = previewChip === undefined && mainButton === undefined ? undefined
+      : h_flex().flex_none().items_center().gap(10)
+        .when(previewChip !== undefined, (el) => el.child(previewChip!))
+        .when(mainButton !== undefined, (el) => el.child(mainButton!));
     return [
-      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), undefined,
+      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), right,
         this.scope === "project" && this.hostOnScreen() ? { label: (this.listName() || this.hostOnScreen()!).toUpperCase(), go: { kind: "project", host: this.hostOnScreen()!, page: "issues" } } : { label: "ISSUES", go: { kind: "show", page: "issues" } }),
       ...this.connectionNotice(),
       ...this.mirrorsNotice(this.hostOnScreen() ?? this.servers()[0]?.host),
@@ -10674,14 +10714,108 @@ export default class Console extends View {
   }
 
   /**
+   * The preview terminal that lives now on that host, with the name and window title its chip and the question show;
+   * null when none does. One preview at a time per host (the host's lock): at most one delivery matches. A delivery of
+   * another host has its own locks (this Mac's and the host's): no conflict with it. `exceptId` skips one's own
+   * delivery: its previous terminal is ended without a question, as before.
+   */
+  livePreviewOn(host: string, exceptId?: string): { id: string; label: string; address: string; title: string | undefined } | null {
+    const list = terminals();
+    for (const [other, delivery] of this.deliveries) {
+      if (other === exceptId && delivery.host === host) continue;
+      if (delivery.host !== undefined && delivery.host !== host) continue;
+      const address = delivery.terminals.preview;
+      if (address !== undefined && browserState(list, address) === "live") {
+        return { id: other, label: other === "--main" ? "main" : other.split("/").at(-1) ?? other, address, title: delivery.previewTitle };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The preview terminal of another delivery that lives now on that host, with the name the question shows; null when
+   * none does. One's own previous terminal is ended without a question, as before.
+   */
+  livePreviewOther(id: string, host: string): { id: string; label: string; address: string } | null {
+    const found = this.livePreviewOn(host, id);
+    return found === null ? null : { id: found.id, label: found.label, address: found.address };
+  }
+
+  /**
+   * The chip of the preview that runs now on the project's host, drawn in the page's header next to « Lancer main »:
+   * one preview at a time per host, so one chip says which ticket (or main) holds it. A click on the chip reopens its
+   * terminal; « Arrêter» asks first, then ends it. Undefined on every other scope and while no preview lives. Only the
+   * previews this console started are known here.
+   */
+  previewLiveChip(): NativeElement | undefined {
+    const host = this.hostOnScreen();
+    if (this.scope !== "project" || host === undefined) return undefined;
+    const live = this.livePreviewOn(host);
+    if (live === null) return undefined;
+    return h_flex().flex_none().items_center().gap(10)
+      .child(h_flex().id("preview-live").flex_none().h(32).px(14).items_center().gap(8).rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(13).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((s) => s.bg("#262B36"))
+        .on_click((_e, _cx) => this.showTerminal(live.address, live.title ?? `Aperçu · ${live.label}`))
+        .child(div().flex_none().w(8).h(8).rounded_full().bg("#4DD4AE"))
+        .child(`Aperçu en cours : ${live.label}`))
+      .child(h_flex().id("preview-stop").flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#6B5218").bg("#2A2112")
+        .text_size(13).font_semibold().text_color("#F1C25B").cursor_pointer().hover((s) => s.bg("#54461F"))
+        .on_click((_e, cx) => this.previewStopAsk(live, host, cx))
+        .child("Arrêter"));
+  }
+
+  /** The stop of the running preview, held for the operator's yes: the question banner asks before anything is ended. */
+  previewStopAsk(live: { id: string; address: string; label: string }, host: string, cx: Context) {
+    this.previewHeld = null;
+    this.previewStopError = null;
+    this.previewStopHeld = { id: live.id, host, address: live.address, label: live.label };
+    cx.notify();
+  }
+
+  /**
+   * The yes of the stop question: end the preview's terminal and wait for its process, then forget it. The host's run
+   * stops its container and releases the lock on its way out (marked stopping, waited for by the next run).
+   */
+  previewStopYes(cx: Context) {
+    const stop = this.previewStopHeld;
+    this.previewStopHeld = null;
+    if (stop === null) return;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const ended = await this.endTerminal(stop.address);
+      if (!ended || !(await this.waitTerminalEnded(stop.address))) {
+        this.previewStopError = { text: `L’aperçu de ${stop.label} ne s’est pas arrêté : fermez sa fenêtre, puis réessayez.`, host: stop.host };
+        cx.notify();
+        return;
+      }
+      const delivery = this.deliveries.get(stop.id);
+      if (delivery !== undefined && delivery.terminals.preview === stop.address) {
+        delivery.terminals.preview = undefined;
+        delivery.previewTitle = undefined;
+      }
+      cx.notify();
+    });
+  }
+
+  /** Waits until that terminal has left Herdr's live list (its process exited, this Mac's preview lock released); false when the bound passes. */
+  async waitTerminalEnded(address: string, attempts = 100): Promise<boolean> {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (browserState(terminals(), address) !== "live") return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return false;
+  }
+
+  /**
    * The gestures of the delivery, each in a terminal the operator sees, in a window over the console:
    * "Relire" runs `fetch` (the branches arrive in the operator's clone), "Voir" runs `preview` (fetch, then the web
    * project run on this machine after a yes, shown in the console's browser), "Livrer" runs `ship`, which asks for
    * confirmation in its terminal before signing. Both only for the ticket on screen; a window that starts once another
    * ticket is shown stays closed. Clicked again, Voir and Relire start afresh in place of the previous terminal; Livrer
-   * shows its terminal again while it lives.
+   * shows its terminal again while it lives. Voir while another delivery's preview runs on the same host asks first
+   * (previewHeldBanner): yes ends that preview, no starts nothing.
    */
-  deliver(gesture: Gesture, detail: MissionDetail, cx: Context) {
+  deliver(gesture: Gesture, detail: MissionDetail, cx: Context, replace = false) {
     const argv = detail.deliveryCommands?.[gesture];
     const id = ticketId(detail.host, detail.issueKey);
     const delivery = this.deliveryOf(id);
@@ -10694,6 +10828,18 @@ export default class Console extends View {
     const stage = this.freshStage(detail);
     const allowed = gesture === "ship" ? canShip(detail, this.detailError !== "", stage) : gesture === "preview" ? canPreview(detail, stage) : canRead(detail, stage);
     if (!allowed) return; // never over a stale page
+    // Voir while another delivery's preview runs on this host: the operator's yes before anything is ended.
+    if (gesture === "preview" && !replace) {
+      const other = this.livePreviewOther(id, detail.host ?? "");
+      if (other !== null) {
+        this.previewStopHeld = null;
+        this.previewStopError = null;
+        this.previewHeld = { id, host: detail.host ?? "", kind: "voir", detail };
+        cx.notify();
+        return;
+      }
+    }
+    delivery.host = detail.host ?? "";
     // Livrer again while its terminal lives: that terminal comes back, never a second ship beside one that may be signing.
     const shipping = gesture === "ship" ? delivery.terminals.ship : undefined;
     if (shipping !== undefined && browserState(terminals(), shipping) === "live") return void this.showTerminal(shipping, this.deliveryTitle("ship", detail));
@@ -10713,6 +10859,7 @@ export default class Console extends View {
         const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
         if (typeof address === "string") {
           delivery.terminals[gesture] = address;
+          if (gesture === "preview") delivery.previewTitle = this.deliveryTitle(gesture, detail);
           if (windowOpens(this.page, this.here(), id)) {
             // Voir: its window stays, the preview's terminal; its page opens in a browser of its own, outside the console.
             this.showTerminal(address, this.deliveryTitle(gesture, detail));
@@ -10723,6 +10870,114 @@ export default class Console extends View {
       }
       delivery.starting = undefined;
       cx.notify();
+    });
+  }
+
+  /**
+   * Lancer main (spec 2026-12-14 §3): `forge preview --main --yes --host <host>` in a terminal over the console,
+   * like Voir. One main preview at a time: the key is fixed, a second click ends the first's terminal. While another
+   * delivery's preview runs on the same host, the operator's yes comes first (previewHeldBanner).
+   */
+  deliverMain(argv: string[], host: string, cx: Context, replace = false) {
+    const id = "--main";
+    const delivery = this.deliveryOf(id);
+    if (delivery.starting) return;
+    if (!replace) {
+      const other = this.livePreviewOther(id, host);
+      if (other !== null) {
+        this.previewStopHeld = null;
+        this.previewStopError = null;
+        this.previewHeld = { id, host, kind: "main", argv };
+        cx.notify();
+        return;
+      }
+    }
+    delivery.host = host;
+    delivery.starting = "preview";
+    delivery.error = undefined;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const failed = "Le terminal de l’aperçu n’a pas démarré : copiez la commande ci-dessous.";
+      try {
+        const previous = delivery.terminals.preview;
+        if (previous !== undefined && await this.endTerminal(previous)) delivery.terminals.preview = undefined;
+        const started = await hc(deliveryStart(argv, home()));
+        const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
+        if (typeof address === "string") {
+          delivery.terminals.preview = address;
+          delivery.previewTitle = `Lancer main · ${argv[argv.length - 1] ?? ""}`;
+          this.showTerminal(address, delivery.previewTitle);
+        } else delivery.error = failed;
+      } catch {
+        delivery.error = failed;
+      }
+      delivery.starting = undefined;
+      cx.notify();
+    });
+  }
+
+  /**
+   * The question a held preview gesture asks (spec 2026-12-14 §3), at the head of every page: another preview runs on
+   * the same host, and starting this one ends it. Drawn only while that other preview still lives; ended by itself,
+   * the question drops. Yes ends that terminal, waits for its process to exit, then starts the held gesture; No
+   * starts nothing.
+   */
+  previewHeldBanner(): NativeElement[] {
+    const button = (id: string, text: string, warn: boolean, act: (cx: Context) => void) =>
+      h_flex().id(id).flex_none().h(28).px(12).items_center().rounded(8).border_1()
+        .border_color(warn ? "#6B5218" : "#262A33").bg(warn ? "#54461F" : "#20242D").text_size(13).font_semibold()
+        .text_color(warn ? "#F1C25B" : "#C0C6CF").cursor_pointer().hover((s) => s.bg("#262B36"))
+        .on_click((_e, cx) => act(cx)).child(text);
+    // The stop of the running preview, held for the operator's yes: drawn only while that preview still lives; ended
+    // by itself, the question drops. Yes ends its terminal and waits for its process; No ends nothing.
+    const stop = this.previewStopHeld;
+    if (stop !== null) {
+      const live = this.livePreviewOn(stop.host);
+      if (live === null || live.address !== stop.address) this.previewStopHeld = null;
+      else return [h_flex().id("preview-stop-held").flex_none().items_center().gap(10).px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112")
+        .child(div().text_size(13.5).text_color("#F1C25B").child(`Arrêter l’aperçu de ${stop.label} ?`))
+        .child(button("preview-stop-yes", "Oui", true, (cx) => this.previewStopYes(cx)))
+        .child(button("preview-stop-no", "Non", false, (cx) => { this.previewStopHeld = null; cx.notify(); }))];
+    }
+    // A stop that failed says so until the preview ends by itself or another stop is asked.
+    const failed = this.previewStopError;
+    if (failed !== null) {
+      if (this.livePreviewOn(failed.host) === null) this.previewStopError = null;
+      else return [h_flex().id("preview-stop-error").flex_none().items_center().gap(10).px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112")
+        .child(div().text_size(13.5).text_color("#F1C25B").child(failed.text))];
+    }
+    const held = this.previewHeld;
+    if (held === null) return [];
+    const other = this.livePreviewOther(held.id, held.host);
+    if (other === null) { this.previewHeld = null; return []; }
+    const label = held.kind === "main" ? "main" : held.detail.issueKey;
+    return [h_flex().id("preview-held").flex_none().items_center().gap(10).px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112")
+      .child(div().text_size(13.5).text_color("#F1C25B").child(`Une preview tourne déjà (${other.label}). L’arrêter et lancer ${label} ?`))
+      .child(button("preview-held-yes", "Oui", true, (cx) => this.previewHeldYes(cx)))
+      .child(button("preview-held-no", "Non", false, (cx) => { this.previewHeld = null; cx.notify(); }))];
+  }
+
+  /** The yes of the held preview question: end the other preview, wait for its process, then start the held gesture. */
+  previewHeldYes(cx: Context) {
+    const held = this.previewHeld;
+    this.previewHeld = null;
+    if (held === null) return;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const other = this.livePreviewOther(held.id, held.host);
+      if (other !== null) {
+        const ended = await this.endTerminal(other.address);
+        const delivery = this.deliveries.get(other.id);
+        if (delivery !== undefined) delivery.terminals.preview = undefined;
+        if (!ended || !(await this.waitTerminalEnded(other.address))) {
+          this.deliveryOf(held.id).error = "L’aperçu précédent ne s’est pas arrêté : fermez sa fenêtre, puis relancez.";
+          cx.notify();
+          return;
+        }
+      }
+      // The host's run of the ended preview is marked stopping: its lock is waited for there, not refused over.
+      if (held.kind === "main") this.deliverMain(held.argv, held.host, cx, true);
+      else this.deliver("preview", held.detail, cx, true);
     });
   }
 
@@ -11957,6 +12212,8 @@ export default class Console extends View {
       : this.page === "settings" ? this.settingsPage() : this.page === "briefs" ? this.briefsPage() : this.page === "notebook" ? this.notebookPage() : this.suiviPage();
     // The urgent entries of the notebook are seen without opening its page: at the head of the home pages.
     if (this.page === "issues" || this.page === "inbox") page.unshift(...this.notebookBanner());
+    // A preview gesture held for the operator's yes is asked at the head of every page.
+    page.unshift(...this.previewHeldBanner());
     // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
     if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);
