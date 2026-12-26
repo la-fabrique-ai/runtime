@@ -1293,7 +1293,11 @@ case.
   still read by `forge sync`. Before replacing a branch that has a pull
   request, the orchestrator asks the host's repository whether it is already in
   its base (its tip is there, or replaying it gives nothing: a squash merge
-  too); such a branch is not sent to an agent, it is noted merged, the mission
+  too; or, T-190, merging it into the base changes nothing in the base's tree,
+  whatever the commit ids: a stack replayed by the program, then merged with
+  the original commits, is recognised; the branch must have at least one
+  commit of its own that changes its tree, and the base must be one of the
+  host's `origin/` mirrors); such a branch is not sent to an agent, it is noted merged, the mission
   replacing it is withdrawn and its executor released, and a ticket whose
   sub-tasks are all merged is `done`, without passing the QA again. When
   nothing reads the pull requests, `forge ticket <id> merged` is the same
