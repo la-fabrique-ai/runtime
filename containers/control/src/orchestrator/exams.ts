@@ -76,7 +76,10 @@ import { acceptancesOf, awaitsDossier, defectsOfVerdict, stoppedOf } from "../..
 import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
 import {
   noObjectsOf,
+  REPORT_AUTHOR,
+  reviewOf,
   toShip,
+  withAttention,
 } from "../../../../shared/src/ticket/review.ts";
 import {
   pendingReviews,
@@ -85,10 +88,8 @@ import {
   stackedOn,
 } from "./waits.ts";
 import {
+  behindAttention,
   findingOf,
-  reachedText,
-  unreachedAt,
-  unreachedText,
   verifiedPoint,
   verifiedText,
 } from "./advance.ts";
@@ -97,12 +98,10 @@ import {
   fromDeveloper,
 } from "../../../../shared/src/ticket/waiting.ts";
 import {
+  noteMergedByHost,
   replaceFrom,
-  sendReread,
 } from "./stacks.ts";
-import {
-  backToQaText,
-} from "./reread.ts";
+import { branchInBase } from "./merge-learned.ts";
 import {
   codeOf,
   createPending,
@@ -188,14 +187,20 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
       const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
       if (stale < 0) {
         // Un ticket tenu sur la branche d'un ticket qui n'a pas repassé sa QA n'est pas dit vérifié.
-        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report, { touched, held, settled, t });
+        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report);
         continue;
       }
       // Entre deux fusions d'une même pile (T-126) : en `pr-review`, la pile dont le bas vient d'être fusionné ne
       // repart ni en QA ni au replacement avant un court délai après la dernière fusion notée. L'hôte et son miroir
       // d'origine apprennent les fusions l'une après l'autre ; une pile jugée en conflit avec la base dans cet
-      // intervalle l'est sur un état qui bouge. Le tour suivant la relit (un conflit qui reste est replacé alors).
+      // intervalle l'est sur un état qui bouge. Le tour suivant la relit.
       if (q.ticket.status === "pr-review" && t - lastMerge < MERGE_SETTLE_MS) continue;
+      // T-190 : un ticket livré en conflit de texte n'est pas replacé seul : sa branche porte une pull request ouverte.
+      // La forge le dit (une note, un point d'attention) et attend le geste de l'humain (`forge ticket <id> replace`).
+      if (q.ticket.status === "pr-review") {
+        await awaitGesture(tickets, host, q, stale, report);
+        continue;
+      }
       touched.add(q.ticket.id);
       // La QA repasse toujours : le ticket retourne en `qa` AVANT le replacement, pour
       // qu'un arrêt au milieu ne laisse pas une pile à jour dans `human-review`, sans QA.
@@ -221,21 +226,52 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
   }
 }
 
-// Un ticket relu dont la base a seulement avancé et qui n'entre pas en conflit (T-56). L'hôte dit, en lecture
-// seule, ce qui est arrivé depuis le point vérifié et si la pile en change un fichier :
-// - aucun fichier en commun (cas 1) : rien ne se passe (ni mission, ni replacement, ni QA, le statut reste,
-//   le ticket est affiché en retard) ; le point vérifié avance, par une note : une avance de plus ne regarde que
-//   ce qui est arrivé depuis ;
-// - des fichiers en commun (cas 2, T-154) : le ticket repasse en QA, la pile est replacée par le programme, puis la
-//   sous-tâche du haut va à un agent, par la même mission que pour un conflit de lignes (`sendReread`). La mission
-//   `recheck` n'existe plus ;
-// - une base réécrite, un hôte qui ne sait pas répondre : le chemin d'avant, rien de plus.
-// Le conflit de texte (cas 3) n'arrive jamais ici : `staleIndex` l'a déjà envoyé au replacement.
-// Le code du ticket n'a pas changé ici.
-type Judging = { touched: Set<string>; held: Set<string>; settled: Set<string>; t: number };
+// Un ticket livré (`pr-review`) dont une branche entre en conflit de texte avec sa base (T-190) : la forge ne réécrit pas seule une
+// branche qui porte une pull request ouverte. Une note et un point d'attention du compte rendu, écrits une fois depuis le dernier
+// verdict de la QA ; le geste `replace` de l'humain remet la pile en revue.
+async function awaitGesture(tickets: Connector, host: HostApi, q: QaCandidate, stale: number, report: TickReport): Promise<void> {
+  const id = q.ticket.id;
+  const b = q.stack[stale]!;
+  // Une branche livrée dont la pull request est fusionnée n'est pas en conflit : l'hôte le prouve (T-72), la fusion est notée.
+  if (q.subtasks[stale]!.pr !== null && b.base.startsWith("origin/")) {
+    try {
+      if ((await branchInBase(host, q.ticket, q.subtasks[stale]!)).merged) {
+        await noteMergedByHost(tickets, host, q, stale, report);
+        return;
+      }
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      say(report, "host-error", `${id}: merged? ${b.branch}: ${e.message}`);
+      return;
+    }
+  }
+  const line = `[forge replay] ${id} waits for the human's replace gesture: ${b.branch} conflicts in text with ${b.base}; the stack is not replaced by forge while its pull requests are open.`;
+  try {
+    const { comments } = await tickets.listComments({ ticket: id });
+    const verdict = comments.findLastIndex((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
+    if (comments.some((c, i) => i > verdict && c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.split("\n", 1)[0] === line)) return;
+    const stored = reviewOf(comments);
+    if (stored !== null) {
+      const next = withAttention(stored.text, `Conflict in text with the base (${b.branch} on ${b.base}), waiting for your replace gesture: forge ticket ${id} replace. Forge does not rewrite a delivered stack alone.`);
+      if (next !== stored.text) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: next });
+    }
+    await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: q.subtasks[stale]!.id, text: `${line}\n` });
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${id}: waits for the gesture: ${message(e)}`);
+  }
+}
 
+// Un ticket relu dont la base a seulement avancé, sans conflit de texte (T-56, T-190) : rien ne bouge, jamais : ni rejeu de la
+// pile, ni mission, ni QA, ni statut, dans tout état du ticket. L'hôte dit, en lecture seule, ce qui est arrivé depuis le point
+// vérifié et si la pile en change un fichier :
+// - aucun fichier en commun : le point vérifié avance, par une note : une avance de plus ne regarde que ce qui est arrivé depuis ;
+// - des fichiers en commun : de même, et le compte de relecture porte en plus un point d'attention (la base a avancé sur des fichiers
+//   que la pile change aussi, depuis tel commit), une fois par état de la base : le point qui avance retient la ligne ;
+// - une base réécrite, un hôte qui ne sait pas répondre : rien de plus (aucun délai, aucun retour en QA).
+// Le conflit de texte n'arrive jamais ici : `staleIndex` l'a déjà envoyé au replacement (ou au geste, pour un ticket livré).
 async function judgeAdvance(
-  tickets: Connector, host: HostApi, q: QaCandidate, first: { behind: boolean; current: boolean; builtOn: string | null } | undefined, report: TickReport, j: Judging,
+  tickets: Connector, host: HostApi, q: QaCandidate, first: { behind: boolean; current: boolean; builtOn: string | null } | undefined, report: TickReport,
 ): Promise<void> {
   if (first === undefined || !first.behind || !first.current || first.builtOn === null) return;
   const base = q.stack[0]!;
@@ -244,66 +280,29 @@ async function judgeAdvance(
     const { comments } = await tickets.listComments({ ticket: q.ticket.id });
     const since = verifiedPoint(comments, base.base, builtOn);
     const a = await host.arrived(base.repository, base.base, `agent/${q.top.id}`, since);
-    // Une réponse de l'hôte, même sans avance, termine le silence noté : une erreur plus tard repart de zéro.
-    if (unreachedAt(comments, base.base, builtOn) !== null) {
-      await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: reachedText(q.ticket.id, base.base) });
-    }
     if (!a.advanced || a.tip === since) return;
+    // Le point d'attention d'abord (il se réécrit sans doublon), la note du point ensuite : un tour rejoué ne le double pas.
     if (a.sharedCount > 0) {
-      // La note d'abord (elle porte ce que la mission relira), le statut ensuite, puis le replacement : un tour rejoué
-      // retrouve la note et ne la double pas ; `sendReread` envoie l'agent quand la pile est replacée.
-      j.touched.add(q.ticket.id);
-      const text = backToQaText(q.ticket.id, { since, tip: a.tip, base: base.base });
-      if (comments.at(-1)?.text !== text) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.top.id, text });
-      await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
-      q.ticket.status = "qa";
-      if ((await replaceFrom(tickets, host, q, 0, report, j.held, j.settled)) === "all") await sendReread(tickets, q, report);
-      return;
+      const stored = reviewOf(comments);
+      if (stored !== null) {
+        const next = withAttention(stored.text, behindAttention(base.base, a.tip, a.sharedCount));
+        if (next !== stored.text) await tickets.addComment({ ticket: q.ticket.id, author: REPORT_AUTHOR, kind: "note", text: next });
+      }
     }
     await tickets.addComment({
       ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null,
       text: verifiedText(q.ticket.id, base.base, a.tip, builtOn, a),
     });
   } catch (e) {
-    if (e instanceof HostError) {
-      say(report, "host-error", `${q.ticket.id}: arrived: ${e.message}`);
-      return await unreached(tickets, host, q, builtOn, report, j);
-    }
+    if (e instanceof HostError) return say(report, "host-error", `${q.ticket.id}: arrived: ${e.message}`);
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: verified point: ${message(e)}`);
   }
 }
 
-// T-71 : l'hôte ne sait pas dire ce qui est arrivé. Le premier silence est noté (le point de départ du délai) ; un
-// silence qui dure plus de UNREACHED_MAX_MS repasse le ticket par le replacement, le chemin d'aujourd'hui.
-export const UNREACHED_MAX_MS = 20 * 60_000;
-async function unreached(tickets: Connector, host: HostApi, q: QaCandidate, builtOn: string, report: TickReport, j: Judging): Promise<void> {
-  const base = q.stack[0]!;
-  try {
-    const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
-    const since = unreachedAt(comments, base.base, builtOn);
-    if (since === null) {
-      await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: unreachedText(q.ticket.id, base.base, verifiedPoint(comments, base.base, builtOn), builtOn) });
-      return;
-    }
-    if (j.t - since <= UNREACHED_MAX_MS) return;
-    j.touched.add(q.ticket.id);
-    const line = `[forge replay] ${q.ticket.id} goes back to QA: the host could not say what arrived on ${base.base} for too long, the stack is replaced first.\n`;
-    await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.top.id, text: line });
-    await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
-    q.ticket.status = "qa";
-    await replaceFrom(tickets, host, q, 0, report, j.held, j.settled);
-  } catch (e) {
-    if (e instanceof HostError) return say(report, "host-error", `${q.ticket.id}: replace after arrived: ${e.message}`);
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${q.ticket.id}: arrived stays silent: ${message(e)}`);
-  }
-}
-
 // T-154, migration : une mission `recheck` tenue à la mise à jour (le genre n'est plus écrit, mais l'hôte peut encore en tenir une)
-// est libérée, sans verdict ni note. Elle ne portait aucun commit : rien ne se perd. Ses notes `[forge recheck] started` / `running`
-// restent dans le ticket, lues comme sans effet ; le ticket, toujours en revue avec une base qui a touché ses fichiers, repart par la
-// mission unique au même tour (`watchStacks` passe après). Un exécuteur en pause garde sa mission : l'humain la reprend ou la libère.
+// est libérée, sans verdict ni note. Elle ne portait aucun commit : rien ne se perd. Ses notes `[forge recheck] …` restent dans le
+// ticket, sans effet. Un exécuteur en pause garde sa mission : l'humain la reprend ou la libère.
 export async function releaseRechecks(tickets: Connector, host: HostApi, executors: ExecutorStatus[], report: TickReport, held: Set<string>): Promise<void> {
   for (const ex of executors) {
     const m = ex.mission;
@@ -312,7 +311,7 @@ export async function releaseRechecks(tickets: Connector, host: HostApi, executo
       await releaseRun(tickets, host, report, ex.name, m.ticket);
       ex.mission = null;
       held.delete(m.subtask);
-      say(report, "notice", `${m.ticket}: the recheck mission no longer exists: ${ex.name} released, the stack goes to the replacement mission if the base touched its files`);
+      say(report, "notice", `${m.ticket}: the recheck mission no longer exists: ${ex.name} released, the ticket goes on as its state says`);
     } catch (e) {
       if (e instanceof HostError) { say(report, "host-error", `${m.ticket}: recheck on ${ex.name}: ${e.message}`); continue; }
       if (!local(e)) throw e;

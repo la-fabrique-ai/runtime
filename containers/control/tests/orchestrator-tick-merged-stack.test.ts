@@ -15,7 +15,7 @@ const noteBottomMerged = (tickets: Connector) =>
 const merged = { kind: "no-object", onto: "a".repeat(40), commits: 1 } as const;
 const later = () => Date.now() + 10 * 60_000;
 
-test("pr-review: right after the bottom merge the rest of the stack is not sent back to QA nor replaced; after the delay a conflict is replaced", async () => {
+test("pr-review: right after the bottom merge the rest of the stack is not sent back to QA nor replaced; after the delay a conflict waits for the human's gesture", async () => {
   const { tickets, host, cursor } = await finished("pr-review");
   await withPrs(tickets);
   await noteBottomMerged(tickets);
@@ -24,10 +24,10 @@ test("pr-review: right after the bottom merge the rest of the stack is not sent 
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
   assert.ok(!host.calls.some((c) => c.startsWith("replace ")));
   assert.deepEqual(host.assigned, []);
-  // Le conflit demeure une fois le délai passé : la pile est replacée, et la QA repasse.
+  // Le conflit demeure une fois le délai passé : un ticket livré n'est pas replacé seul (T-190), il attend le geste.
   await turn({ tickets, host, cursor, now: later });
-  assert.ok(host.calls.includes("replace agent/T-2.2"));
-  assert.notEqual((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
+  assert.ok(!host.calls.some((c) => c.startsWith("replace ")));
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
 });
 
 test("a replacement the host refuses because the bottom is not proven merged opens no mission and is asked again next turn", async () => {

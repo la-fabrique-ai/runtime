@@ -145,7 +145,7 @@ export async function replaceFrom(
 // la sous-tâche `done`, son passage clos et son exécuteur libéré ; le ticket `done` sans QA quand toutes
 // ses sous-tâches le sont. Rien d'une parole d'agent ni du poste : le rejeu est celui du programme de l'hôte.
 // Le reste de la pile n'est pas touché ici : le tour suivant la relit sur sa nouvelle base (`closed`).
-async function noteMergedByHost(tickets: Connector, host: HostApi, q: QaCandidate, i: number, report: TickReport): Promise<Replaced> {
+export async function noteMergedByHost(tickets: Connector, host: HostApi, q: QaCandidate, i: number, report: TickReport): Promise<Replaced> {
   const s = q.subtasks[i]!;
   try {
     const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
