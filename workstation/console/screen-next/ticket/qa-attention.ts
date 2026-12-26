@@ -7,11 +7,11 @@ const MAX_POINTS = 30;
 
 export function attentionPoints(report: string | undefined): string[] {
   if (report === undefined) return [];
-  const start = HEADING.exec(report);
-  if (start === null) return [];
+  const start = report.match(HEADING);
+  if (start === null || start.index === undefined) return [];
   const rest = report.slice(start.index + start[0].length);
-  const next = /^##\s/m.exec(rest);
-  const body = next === null ? rest : rest.slice(0, next.index);
+  const next = rest.match(/^##\s/m);
+  const body = next === null || next.index === undefined ? rest : rest.slice(0, next.index);
   const points: string[] = [];
   for (const b of parseDocument(body)) {
     if (b.kind === "list") points.push(...b.items.filter((i) => i.depth === 0).map((i) => i.text));
