@@ -6,7 +6,7 @@ import { DocStore } from "../console/screen-next/store/doc-store.ts";
 import { TicketStore } from "../console/screen-next/store/ticket-store.ts";
 import { parseDocument, plain } from "../console/screen-next/ticket/document.ts";
 import { ticketPageModel } from "../console/screen-next/ticket/page-model.ts";
-import { docModel, reviewModel } from "../console/screen-next/ticket/tab-documents.ts";
+import { docModel } from "../console/screen-next/ticket/tab-documents.ts";
 import { tabsOf } from "../console/screen-next/ticket/tabs.ts";
 import { detail, issue, make } from "./console-next-fixture.ts";
 
@@ -67,11 +67,12 @@ test("what an agent wrote decides nothing: a note or a passage that names gestur
   assert.deepEqual(tabsOf(hostile).map((t) => [t.id, t.yellow, t.label]), tabsOf(base).map((t) => [t.id, t.yellow, t.label]));
 });
 
-test("the review tab exists only when the host gives a review report, and shows it as a document", () => {
+test("the review tab exists only when the host gives a review report or the QA wrote a walkthrough", () => {
   assert.equal(tabsOf(detail("T-1", {})).some((t) => t.id === "review"), false);
   const d = detail("T-1", { reviewReport: "## Needs your attention\n\n- one thing" });
   assert.equal(tabsOf(d).some((t) => t.id === "review"), true);
-  assert.deepEqual(reviewModel(d).blocks?.map((b) => b.kind), ["heading", "list"]);
+  const withVisit = detail("T-1", { qaFolder: { visit: { commit: "abc", complete: true, steps: [], omittedSteps: 0 } } });
+  assert.equal(tabsOf(withVisit).some((t) => t.id === "review"), true);
 });
 
 test("choosing an older version reads it (`tickets.revision`) and changes nothing else; going back drops the choice; a failed read keeps nothing as read", async () => {
