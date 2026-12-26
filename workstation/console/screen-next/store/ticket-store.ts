@@ -1,0 +1,365 @@
+// What the page of a ticket knows: which ticket is open and which tab, what the engine read of it (the detail, kept on screen while a read is
+// under way, marked old when one fails), the « Plus » menu and the priority list (open or not, the cursor), the panel of a gesture that asks
+// first (cancel, pass now, wait, approve alone, change the version, decide the brief, withdraw, replace), and the Pilot's panel. No Herdr here:
+// the engine is reached through `Reader` and `Writer`, so a test drives it with stand-ins. What is kept between pages goes out through `keep`.
+import type { IssueDetail, IssueSummary, TicketOption } from "../../engine/contract.ts";
+import { Writes } from "../engine/writes.ts";
+import { arrived, missed, type Loadable } from "../state/loadable.ts";
+import { isTab, type Tab } from "../ticket/tabs.ts";
+import { plusEntries, type PlusEntry, type PlusKind } from "../ticket/plus.ts";
+import { WORDS } from "../words.ts";
+import type { Reader, ShellStore } from "./shell-store.ts";
+import { rowId } from "../you/rows.ts";
+
+export const TICKET_NOTICE = "ticket-gesture";
+const DETAIL_EVERY_MS = 6_000;
+
+export type Choice = { id: string; label: string };
+/** A gesture that asks first: what it says, what it lets choose, whether it takes a text, and where it stands. */
+export type Panel = {
+  kind: PlusKind;
+  title: string;
+  lines: string[];
+  choices: Choice[];
+  chosen: string | null;
+  text: boolean;
+  yes: string;
+  phase: "asking" | "reading" | "sending";
+  /** The versions the host offered a change on when the panel opened: the change goes with the one named, and nothing is sent if the host offers another now. */
+  versions: Partial<Record<"spec" | "split", number>>;
+};
+export type Kept = { ticket: Record<string, string>; tabs: Record<string, string>; pilot: { open: boolean; host: string | null; ticket: string | null } };
+export type Keep = (kept: Kept) => void;
+
+const failure = (error: unknown): string => (error instanceof Error ? error.message : "Lecture impossible.");
+const asRecord = (value: unknown): Record<string, string> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([k, v]) => typeof v === "string" && k.length <= 80 && v.length <= 80)) as Record<string, string>;
+};
+
+export class TicketStore {
+  /** The ticket the page shows; null: the page is « À vous ». */
+  open: { host: string; key: string } | null = null;
+  private tabs: Record<string, string>;
+  private lastTicket: Record<string, string>;
+  plusOpen = false;
+  plusIndex = 0;
+  priorityOpen = false;
+  priorityIndex = 0;
+  panel: Panel | null = null;
+  pilot: { open: boolean; host: string | null; ticket: string | null };
+  /** The gesture under way (a priority too): the buttons wait for its issue. */
+  busy: PlusKind | "priority" | null = null;
+  private details = new Map<string, { loadable: Loadable<IssueDetail>; at: number }>();
+  private reading = new Map<string, Promise<void>>();
+  private writes = new Writes();
+  /** What a panel read from the host before its gesture (the effect of « faire passer »): kept for the confirmation. */
+  private passRead: { host: string; key: string } | null = null;
+
+  private shell: ShellStore;
+  private read: Reader;
+  private write: Reader;
+  private now: () => number;
+  private changed: () => void;
+  private keep: Keep;
+  private notice: (text: string, tone: "info" | "warning") => void;
+
+  constructor(shell: ShellStore, read: Reader, write: Reader, now: () => number, changed: () => void, kept: unknown, keep: Keep, notice: (text: string, tone: "info" | "warning") => void) {
+    this.shell = shell; this.read = read; this.write = write; this.now = now; this.changed = changed; this.keep = keep; this.notice = notice;
+    const k = (typeof kept === "object" && kept !== null ? kept : {}) as Partial<Record<keyof Kept, unknown>>;
+    this.lastTicket = asRecord(k.ticket);
+    this.tabs = asRecord(k.tabs);
+    const p = (typeof k.pilot === "object" && k.pilot !== null ? k.pilot : {}) as { open?: unknown; host?: unknown; ticket?: unknown };
+    this.pilot = { open: p.open === true, host: typeof p.host === "string" ? p.host : null, ticket: typeof p.ticket === "string" ? p.ticket : null };
+  }
+
+  private persist(): void { this.keep({ ticket: this.lastTicket, tabs: this.tabs, pilot: this.pilot }); }
+
+  /** The last ticket opened on this host, if one was kept: the menu names it. */
+  lastOf(host: string | null): string | null { return host === null ? null : this.lastTicket[host] ?? null; }
+
+  get tab(): Tab {
+    const o = this.open;
+    const kept = o === null ? undefined : this.tabs[rowId(o.host, o.key)];
+    return isTab(kept) ? kept : "follow";
+  }
+
+  setTab(tab: Tab): void {
+    const o = this.open;
+    if (o === null) return;
+    this.tabs[rowId(o.host, o.key)] = tab;
+    this.persist();
+    this.changed();
+  }
+
+  openTicket(host: string, key: string): void {
+    this.open = { host, key };
+    this.lastTicket[host] = key;
+    this.closeMenus();
+    this.panel = null;
+    this.persist();
+    this.changed();
+    void this.readDetail(true);
+  }
+
+  /** Back to « À vous »; the ticket stays the last one opened. */
+  close(): void { this.open = null; this.closeMenus(); this.panel = null; this.changed(); }
+
+  closeMenus(): void { this.plusOpen = false; this.priorityOpen = false; }
+
+  // ---- what is read -------------------------------------------------------------------------------------------------------------
+
+  summary(): IssueSummary | undefined {
+    const o = this.open;
+    if (o === null) return undefined;
+    const list = this.shell.issues.get(o.host);
+    return list?.phase === "ready" ? list.value.find((i) => i.key === o.key) : undefined;
+  }
+
+  list(): readonly IssueSummary[] {
+    const o = this.open;
+    const list = o === null ? undefined : this.shell.issues.get(o.host);
+    return list?.phase === "ready" ? list.value : [];
+  }
+
+  /** The detail of the open ticket: `loading` until the first read; the old one stays while a read is under way or after one that failed. */
+  detail(): Loadable<IssueDetail> {
+    const o = this.open;
+    return (o === null ? undefined : this.details.get(rowId(o.host, o.key))?.loadable) ?? { phase: "loading" };
+  }
+
+  tick(): void {
+    if (this.open !== null) void this.readDetail(false);
+  }
+
+  /** One read of the open ticket's detail at a time: a second ask waits for the one under way. */
+  readDetail(force: boolean): Promise<void> {
+    const o = this.open;
+    if (o === null) return Promise.resolve();
+    const id = rowId(o.host, o.key);
+    const under = this.reading.get(id);
+    if (under !== undefined) return under;
+    const held = this.details.get(id);
+    if (!force && held !== undefined && this.now() - held.at < DETAIL_EVERY_MS) return Promise.resolve();
+    const one = this.fetchDetail(o.host, o.key, id, held?.loadable).finally(() => { this.reading.delete(id); });
+    this.reading.set(id, one);
+    return one;
+  }
+
+  private async fetchDetail(host: string, key: string, id: string, held: Loadable<IssueDetail> | undefined): Promise<void> {
+    try {
+      const reply = await this.read("issues.show", { host, key });
+      this.details.set(id, { loadable: "data" in reply ? arrived(reply.data as IssueDetail) : missed(held, reply.error.message), at: this.now() });
+    } catch (error) {
+      this.details.set(id, { loadable: missed(held, failure(error)), at: this.now() });
+    }
+    this.changed();
+  }
+
+  private async reread(host: string, key: string): Promise<IssueDetail | null> {
+    const reply = await this.read("issues.show", { host, key });
+    if (!("data" in reply)) return null;
+    this.details.set(rowId(host, key), { loadable: arrived(reply.data as IssueDetail), at: this.now() });
+    return reply.data as IssueDetail;
+  }
+
+  entries(): PlusEntry[] {
+    const summary = this.summary();
+    const d = this.detail();
+    return summary === undefined || d.phase !== "ready" ? [] : plusEntries(summary, d.value);
+  }
+
+  // ---- the menus ----------------------------------------------------------------------------------------------------------------
+
+  togglePlus(): void { this.priorityOpen = false; this.plusOpen = !this.plusOpen; this.plusIndex = 0; this.changed(); }
+  togglePriority(current: number | null): void { this.plusOpen = false; this.priorityOpen = !this.priorityOpen; this.priorityIndex = current ?? 0; this.changed(); }
+
+  // ---- the Pilot's panel (its content comes with a later piece: here it opens, closes and keeps its state) ---------------------------
+
+  setPilot(open: boolean, ticket: string | null): void {
+    const host = this.open?.host ?? this.shell.host;
+    this.pilot = { open, host: open ? host : this.pilot.host, ticket: open ? ticket : this.pilot.ticket };
+    this.persist();
+    this.changed();
+  }
+  togglePilot(): void { this.setPilot(!this.pilot.open, this.open?.key ?? null); }
+  /** « Demander des correctifs »: the panel opens on this ticket and creates nothing. */
+  askFixes(): void { this.setPilot(true, this.open?.key ?? null); }
+
+  // ---- the gestures ---------------------------------------------------------------------------------------------------------------
+
+  /** A line of the « Plus » menu was chosen: a gesture with nothing to ask goes now; the others open their panel. */
+  choose(kind: PlusKind): void {
+    const o = this.open, summary = this.summary(), d = this.detail();
+    this.closeMenus();
+    if (o === null || summary === undefined || d.phase !== "ready") return this.changed();
+    const m = WORDS.ticket.panel;
+    const base = { kind, choices: [] as Choice[], chosen: null, text: false, yes: m.yes, phase: "asking" as const, versions: {} as Panel["versions"] };
+    switch (kind) {
+      case "pause": case "resume": this.panel = null; void this.send(kind, {}); return;
+      case "cancel": {
+        const counts = summary.subtasks;
+        const live = counts ? counts.ready + counts.inDev : 0;
+        this.panel = { ...base, title: m.cancelTitle(o.key), lines: [m.cancelLost(live)] };
+        break;
+      }
+      case "pass": this.panel = { ...base, title: m.passTitle(o.key), lines: [m.passRead], phase: "reading" }; void this.readPass(); break;
+      case "approve-spec": case "approve-plan": case "approve-launch": {
+        const what = WORDS.ticket.options[kind === "approve-spec" ? "spec" : kind === "approve-plan" ? "split" : "launch"]!;
+        this.panel = { ...base, title: m.approveTitle(what), lines: [m.approveLine] };
+        break;
+      }
+      case "wait": {
+        const others = this.list().filter((i) => i.key !== o.key && !["done", "cancelled"].includes(i.ticketStage ?? ""));
+        this.panel = { ...base, title: m.waitTitle, lines: others.length === 0 ? [m.waitNone] : [], choices: others.slice(0, 40).map((i) => ({ id: i.key, label: `${i.key} · ${i.title}` })), yes: m.waitSend };
+        break;
+      }
+      case "change": {
+        const offered = d.value.mission?.gestures?.change ?? {};
+        const choices = (["spec", "split"] as const).flatMap((file) => offered[file] === undefined ? [] : [{ id: file, label: m.version(file, offered[file]!) }]);
+        this.panel = { ...base, title: m.changeTitle, lines: [m.changeWhich], choices, chosen: choices[0]?.id ?? null, text: true, yes: m.changeSend, versions: { ...offered } };
+        break;
+      }
+      case "brief": this.panel = { ...base, title: m.briefTitle, lines: [m.briefLine], yes: m.briefYes }; break;
+      case "withdraw": this.panel = { ...base, title: m.withdrawTitle, lines: [m.withdrawLine] }; break;
+      case "replace": this.panel = { ...base, title: m.replaceTitle, lines: [m.replaceLine] }; break;
+    }
+    this.changed();
+  }
+
+  pick(id: string): void {
+    if (this.panel === null || this.panel.phase !== "asking") return;
+    this.panel = { ...this.panel, chosen: id };
+    this.changed();
+  }
+
+  /** « Non » or « Fermer »: nothing was sent, nothing is. */
+  no(): void { this.panel = null; this.passRead = null; this.changed(); }
+
+  /** « Oui »: the panel's gesture, for the version and the ticket the screen shows. */
+  async yes(text: string): Promise<void> {
+    const panel = this.panel;
+    if (panel === null || panel.phase !== "asking") return;
+    if (panel.kind === "wait" && panel.chosen === null) return;
+    if (panel.kind === "change" && (panel.chosen === null || text.trim() === "")) return;
+    this.panel = { ...panel, phase: "sending" };
+    this.changed();
+    await this.send(panel.kind, { chosen: panel.chosen, text });
+  }
+
+  /** « Faire passer maintenant »: the host first says what it would do (a read, nothing written); the panel shows it before the « Oui ». */
+  private async readPass(): Promise<void> {
+    const o = this.open;
+    if (o === null) return;
+    this.passRead = { host: o.host, key: o.key };
+    const reply = await this.read("tickets.pass", { host: o.host, issueKey: o.key, on: true }).catch(() => null);
+    const effect = reply !== null && "data" in reply ? (reply.data as { effect?: unknown }).effect : undefined;
+    if (this.panel?.kind !== "pass") return;
+    this.panel = typeof effect === "string" && effect.trim() !== "" ? { ...this.panel, lines: [effect.trim().slice(0, 600)], phase: "asking" } : { ...this.panel, lines: [WORDS.ticket.panel.passUnread], phase: "asking", yes: WORDS.ticket.panel.close };
+    this.changed();
+  }
+
+  /** The priority, from the list: one write, then the lists are read again. */
+  async setPriority(value: number): Promise<void> {
+    const o = this.open;
+    this.priorityOpen = false;
+    if (o === null || this.busy !== null) return this.changed();
+    this.busy = "priority";
+    this.changed();
+    try {
+      const outcome = await this.writes.send({
+        send: () => this.write("tickets.priority", { host: o.host, issueKey: o.key, priority: value }),
+        settle: async () => { await this.shell.refresh(); const s = this.summary(); return s === undefined ? null : s.priority === value; },
+      });
+      this.say(outcome, WORDS.ticket.panel.doneWords.priority ?? "");
+      if (outcome.kind === "done") await this.shell.refresh();
+    } finally { this.busy = null; this.changed(); }
+  }
+
+  private say(outcome: Awaited<ReturnType<Writes["send"]>>, done: string): void {
+    const m = WORDS.ticket.panel;
+    const key = this.open?.key ?? "";
+    switch (outcome.kind) {
+      case "done": return this.notice(m.done(done, key), "info");
+      case "refused": return this.notice(m.refused(outcome.message), "warning");
+      case "unknown": return this.notice(m.unknown, "warning");
+      case "busy": return this.notice(WORDS.gesture.busy, "warning");
+      case "settled": return this.notice(outcome.happened ? WORDS.gesture.settledYes : WORDS.gesture.settledNo, "info");
+    }
+  }
+
+  /** The payload and the engine action of a gesture; null: nothing to send (a version that changed, a choice missing). */
+  private async prepare(kind: PlusKind, detail: IssueDetail, more: { chosen?: string | null; text?: string }): Promise<{ action: string; payload: Record<string, unknown> } | "changed" | null> {
+    const o = this.open!;
+    const base = { host: o.host, issueKey: o.key };
+    const g = detail.mission?.gestures;
+    switch (kind) {
+      case "pause": return g?.pause === true ? { action: "tickets.pause", payload: base } : "changed";
+      case "resume": return g?.resume === true ? { action: "tickets.resume", payload: base } : "changed";
+      case "cancel": return g?.cancel === true ? { action: "tickets.cancel", payload: base } : "changed";
+      case "pass": return g?.pass?.on === true ? { action: "tickets.pass", payload: { ...base, on: true, confirm: true } } : "changed";
+      case "replace": return g?.replace === true ? { action: "tickets.replace", payload: base } : "changed";
+      case "withdraw": return g?.withdrawChange === true ? { action: "tickets.withdrawChange", payload: base } : "changed";
+      case "brief": return g?.decideBrief === true ? { action: "tickets.decideBrief", payload: { ...base, decision: "continue" } } : "changed";
+      case "wait": return more.chosen ? { action: "tickets.depend", payload: { ...base, on: more.chosen } } : null;
+      case "approve-spec": case "approve-plan": case "approve-launch": {
+        const option: TicketOption = kind === "approve-spec" ? "approve-spec" : kind === "approve-plan" ? "approve-plan" : "launch";
+        return { action: "plan.option", payload: { ...base, option, on: true } };
+      }
+      case "change": {
+        // The change goes with the version the panel named: if the host offers another one now, nothing is sent.
+        const file = more.chosen === "spec" || more.chosen === "split" ? more.chosen : null;
+        const revision = file === null ? undefined : g?.change?.[file];
+        const shown = file === null ? undefined : this.panel?.versions[file];
+        if (file === null || revision === undefined || shown !== revision) return "changed";
+        return { action: file === "spec" ? "spec.change" : "plan.change", payload: { ...base, text: more.text ?? "", revision } };
+      }
+    }
+  }
+
+  /** One gesture, for the ticket and the version shown: the ticket is read again first; a gesture the host no longer offers sends nothing. One at a time; an unknown outcome is read back first. */
+  async send(kind: PlusKind, more: { chosen?: string | null; text?: string }): Promise<void> {
+    const o = this.open;
+    if (o === null) return;
+    if (this.busy !== null) return this.notice(WORDS.gesture.busy, "warning");
+    this.busy = kind;
+    this.changed();
+    const m = WORDS.ticket.panel;
+    try {
+      const reread = await this.reread(o.host, o.key).catch(() => null);
+      if (reread === null) { this.panel = null; return this.notice(WORDS.gesture.unreadable, "warning"); }
+      const prepared = await this.prepare(kind, reread, more);
+      if (prepared === null) { this.panel = null; return; }
+      if (prepared === "changed") { this.panel = null; return this.notice(kind === "change" ? m.staleVersion : WORDS.gesture.changed, "warning"); }
+      const outcome = await this.writes.send({
+        send: () => this.write(prepared.action, prepared.payload),
+        settle: async () => { const again = await this.reread(o.host, o.key).catch(() => null); return again === null ? null : happened(kind, again, more); },
+      });
+      this.panel = null;
+      this.say(outcome, m.doneWords[kind === "approve-spec" || kind === "approve-plan" || kind === "approve-launch" ? "option" : kind] ?? "");
+      if (outcome.kind === "done" || outcome.kind === "settled") { await this.reread(o.host, o.key).catch(() => null); void this.shell.refresh(); }
+    } finally {
+      this.busy = null;
+      this.changed();
+    }
+  }
+}
+
+/** Whether a gesture happened, from the ticket read back: the offer it used is gone, or its mark is there. */
+export function happened(kind: PlusKind, detail: IssueDetail, more: { chosen?: string | null }): boolean {
+  const g = detail.mission?.gestures ?? {};
+  switch (kind) {
+    case "pause": return detail.ticketState === "paused" || g.resume === true;
+    case "resume": return g.pause === true || detail.ticketState !== "paused";
+    case "cancel": return detail.ticketStage === "cancelled";
+    case "pass": return g.pass?.on === false;
+    case "wait": return (detail.dependsOn ?? []).some((d) => d.key === more.chosen);
+    case "approve-spec": return (detail.mission?.options ?? []).some((o) => o.option === "approve-spec");
+    case "approve-plan": return (detail.mission?.options ?? []).some((o) => o.option === "approve-plan");
+    case "approve-launch": return (detail.mission?.options ?? []).some((o) => o.option === "launch");
+    case "change": return g.withdrawChange === true;
+    case "withdraw": return g.withdrawChange !== true;
+    case "brief": return g.decideBrief !== true;
+    case "replace": return g.replace !== true;
+  }
+}

@@ -159,6 +159,61 @@ under 1200 px, where a row's gestures also go below its text).
   its page and leaves the rail, the other hosts and the column as they are; no host sends to the old console (the first
   launch is made there).
 
+### The page of a ticket in the new console (T-171)
+
+A click on the text of a row of « À vous », its « Ouvrir le ticket » gesture, or the line under « Tickets » in the menu (the ticket last opened on
+this host, kept in the shared key `next.ticket`) opens the page of the ticket. The other gestures of a row (« Lire et valider », « Répondre »…)
+still open the old console until the tabs of the page take them over. The page is built in pieces: this one is the **frame**; each tab keeps its
+place and says that its content comes with a later piece.
+
+- **The rule: the screen shows what exists.** What the host gives or does is shown; what it does not is not, and is not invented (see « What the
+  page does not have » below).
+- **The header.** Above the title, pills: the **stage** (the host's `ticketStage`; from its status word for an older host), the **state when it asks
+  something** (« À vous », « Attend n tickets », « Replacement », « En pause »), and the **priority**, which opens a list of the five levels
+  and is changed by `tickets.priority` (always offered, the engine's action; the host's adapter may refuse, and its sentence is said). Then the
+  title and a line: the number, the **brief it comes from** (`briefs` of the host's reading, as the entry's name), the **sensitivity in the host's word**
+  (`sensitivity`, only when it gives one; never a level this screen invents), « T-47 attend ce ticket » (calculated from the list's `dependsOn`),
+  and, only when the host offers `ticket.decide-brief`, « décider du brief changé ». Two buttons at every width, **« Pilote »** and **« Plus »**,
+  and a third only for the stage's gesture: **« Voir tourner »** (review and pull request, **only after a QA whose last pass is `ok`** and when the
+  host gives the preview command; it opens the ticket in the old console, where the run is done) and **« Demander des correctifs »** (review and
+  pull request; it opens the Pilot's panel on the ticket and **creates nothing**).
+- **« Plus ».** A list drawn here (Herdr has no menu component) that opens under its button, takes the keyboard (down, up, home, end, enter,
+  escape; a press outside closes it) and moves nothing. Its entries, in the brief's order and groups: **faire passer maintenant**, **attendre un
+  ticket**, **approuver seul** (spec, plan, départ) — **mettre en pause** or **reprendre**, **demander un changement** (or **retirer le changement
+  demandé** while one is open), **décider du brief changé**, **replacer la pile** — **annuler le ticket**, apart. **An entry the host does not
+  offer is not shown.** The engine relays the host's `actions` as `MissionDetail.gestures`; « attendre un ticket » needs an unlaunched, open
+  ticket; « approuver seul » only a ticket in preparation, for an option not set, and says it counts for the **next version** only (the screen
+  never ticks an option by itself: it asks first). A gesture that asks first (cancel, go now, approve alone, wait, ask a change, decide the brief,
+  withdraw, replace) opens a panel in the page's flow: **« Non » sends nothing**; the ticket is read again before « Oui » and nothing goes if
+  the host no longer offers the gesture; a change goes with the version the panel named and is refused if the host offers another one now; one
+  gesture at a time, an unknown outcome read back first. « Faire passer maintenant » first asks the host what it would do (the read without
+  `confirm`) and shows its words before the « Oui ».
+- **The thread of steps**: demande, besoin, spec, plan, prêt, développement, QA, votre revue, pull request, terminé, in the order of
+  `shared/src/ticket/stage-state.ts`. Past steps are ticked, with the **version of the spec and of the plan only when the engine gives it**
+  (`versions`, read from the revisions of the ticket's preparation; the old fixed « version 1 » is never named); the current one says where it
+  stands (« 2 sur 3 », « attend 2 tickets »); a **replacement is inserted after the development** when there is one. A stage this screen
+  does not know marks no step.
+- **The tabs**: Suivi, Besoin, Spec, Plan, QA, Questions, and Revue when the host gives a review report. No tab for the Pilot (a panel). A tab turns
+  **yellow** when something there waits for the human: a question or an executor's request without an answer, a version of the spec or the plan the
+  host offers to approve. The current tab is kept per ticket (`next.tabs`).
+- **The Pilot's panel** opens and closes by the button, keeps its state from one page to the next (`next.pilotPanel`) and says on which ticket it is
+  open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation comes with a later piece.
+- **Reading and widths.** The frame (the labels of the steps, the tabs) is drawn at once; the header's pills, title and line are grey shapes of their
+  size until the list is read; a detail that arrives moves nothing; a read that fails keeps what was shown, marked old. The same two widths as the rest
+  of the shell: at 960 px the thread and the line fold onto a second line, the buttons keep their place.
+- **« Ouvrir dans l'ancienne console »** is a quiet link at the end of the header's line, outside the « Plus » menu: it opens this ticket in the
+  old console (the target key above) for what the page does not take over (the Pilot's terminal, the preparation, the gestures of a terminal).
+- **What the engine gives for it (nothing needed a new field of the host).** `MissionDetail.gestures` (every gesture of `actions`, with the version
+  a spec or plan gesture names, and for a sub-task the consequences the host lists), `MissionDetail.versions` (the revisions of the preparation and
+  how the last was approved: `approval` `gesture` or `automatic` — an approval made by the option of the ticket is said as such, never as « approuvée
+  par vous »), `IssueSummary.briefs` and `sensitivity` (from `tickets` and `ticket.read`, cleaned), and the actions `tickets.withdrawChange`
+  (`ticket.withdraw-change`), `tickets.decideBrief` (`ticket.decide-brief`, `continue` only) and `tickets.revision` (`ticket.revision`, read only; an
+  older version's text, cleaned). A host that gives none of it gives the page as it can: no entry, no version, no button, nothing broken.
+- **What the page does not have** (the host does not know it; each is a brief of its own): the number of commits of a sub-task, the CI and the
+  approval of a pull request, a journal with the moment of the departure or of a priority change, the date, author and stage of a question, the
+  whole QA dossier, the files in conflict of a replacement, a replacement sub-task, a terminal of an executor, a sensitivity level the host does not
+  give. « Faire passer maintenant » and the option « enchaîner » are offered because the host now lists `ticket.pass` and `ticket.chain`.
+
 ### The target left for the old console
 
 Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`pilot`, `issues`,
@@ -627,6 +682,9 @@ announces for these gestures; the screen's buttons come with the console's brief
 | `tickets.chain` | `{ host?, issueKey, on, confirm? }` | `ticket.chain` (`ticket.chain`) | `{ ticket, already, confirmed, chain, waits, effect, price, phase }` |
 | `tickets.pass` | `{ host?, issueKey, on, confirm? }` | `ticket.pass` (`ticket.pass`) | `{ ticket, already, confirmed, pass, effect, interrupts, phase }` |
 | `tickets.merged` | `{ host?, issueKey, confirm? }` | `ticket.merged` (`ticket.merged`) | `{ ticket, already, confirmed, undoes, merged?, phase }` |
+| `tickets.withdrawChange` | `{ host?, issueKey }` | `ticket.withdraw-change` | `null` (T-171: only on the host's offer) |
+| `tickets.decideBrief` | `{ host?, issueKey, decision: "continue" }` | `ticket.decide-brief` | `null` (T-171: `continue` only; the other decisions are a version asked or the cancel) |
+| `tickets.revision` | `{ host?, issueKey, file: "spec" \| "split", revision }` | `ticket.revision` | `{ issueKey, file, revision, text, note, at }` (T-171: read only, text cleaned) |
 | `briefs.remove` | `{ host?, set, brief? }` | `briefs.remove` (`briefs.protocol`) | `{ host, set, brief?, removed, tickets }` |
 | `briefs.sent` | `{ host?, set, files: [{ path, hash }] }` | `briefs.sent` (`briefs.protocol`) | `{ host, set, files }` |
 | `briefs.versions` | `{ host?, set }` | `briefs.versions` (`briefs.protocol`) | `{ host, entries }` |

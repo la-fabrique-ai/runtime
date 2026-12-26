@@ -6,6 +6,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
+import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { CommandError, type Action, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
 import { OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
@@ -322,7 +323,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const [whole, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
         const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
-        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, stage: whole.stage, state: whole.state, stateReason: whole.stateReason, stateSince: whole.stateSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, stage: whole.stage, state: whole.state, stateReason: whole.stateReason, stateSince: whole.stateSince, briefs: whole.briefs?.map((b) => b.path), sensitivity: whole.tour?.sensitivity ?? undefined, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         const mission = await missionOf_(key, whole, team).catch(() => undefined);
         // Who waits for it is in the list, not in the ticket: a list that fails leaves the own priority.
         const waited = await tickets(forge).then((l) => shownEffective(l.tickets).get(key), () => undefined);
@@ -370,6 +371,25 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "tickets.replace": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.replace", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // T-171 : retirer le changement demandé d'un ticket parti, décider d'un brief changé (« continuer », la seule décision que cet écran porte :
+      // les deux autres sont une version demandée ou l'annulation, par leurs gestes) ; l'hôte les offre dans `actions`, il les revérifie.
+      "tickets.withdrawChange": async ({ issueKey }) => {
+        const { warnings } = await gesture(forge, "ticket.withdraw-change", { id: id(issueKey) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      "tickets.decideBrief": async ({ issueKey, decision }) => {
+        if (decision !== "continue") throw new CommandError("Décision invalide.");
+        const { warnings } = await gesture(forge, "ticket.decide-brief", { id: id(issueKey), decision: "continue" });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // Une version plus ancienne de la spec ou du plan (T-171) : lecture seule ; le texte est celui d'un agent, nettoyé ici comme les autres.
+      "tickets.revision": async ({ issueKey, file, revision }) => {
+        if ((file !== "spec" && file !== "split") || !Number.isSafeInteger(revision) || revision < 1) throw new CommandError("Version introuvable.");
+        const { data } = await call(forge.host, "ticket.revision", { id: id(issueKey), file, revision });
+        const v = data as unknown as { text: string | null; note?: unknown; at?: unknown };
+        const line = (x: unknown, max: number) => stripHidden(String(x ?? "").replace(/\s+/g, " ")).trim().slice(0, max);
+        return { data: { issueKey: id(issueKey), file, revision, text: typeof v.text === "string" ? printableText(v.text.replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, 262_144) : null, note: line(v.note, 8_192), at: line(v.at, 40) } };
       },
       // La pause, la reprise et le commentaire (T-151), les gestes de l'humain, offerts par l'hôte à tout ticket ouvert. Un refus garde la
       // phrase de l'hôte ; une issue inconnue relit le ticket une fois : la marque de pause, ou le commentaire de ce geste, y est ou non.

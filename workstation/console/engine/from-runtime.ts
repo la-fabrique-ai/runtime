@@ -9,11 +9,12 @@ import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { stageFieldsOk, type NotebookReply } from "../../src/services/host/reading.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
+import { isBriefPath } from "../../../shared/src/ticket/brief-links.ts";
 import { isCommentId, OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
 import { itemFateLine, summaryLines } from "../../../shared/src/ticket/plan-summary.ts";
 import { planView } from "../../src/services/host/plan-view.ts";
-import type { Development, PlanChange, IssueSummary, TicketOption, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, RoundView, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
+import type { CancellableSubtask, Development, LastVersion, PlanChange, TicketGestures, VersionApproval, IssueSummary, TicketOption, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, RoundView, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
 import { replacementsOf } from "../../../shared/src/ticket/replacement.ts";
 import type { PrLine } from "../../src/services/git/sync-notes.ts";
@@ -83,6 +84,8 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
 
 export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "stage" | "state" | "stateReason" | "stateSince" | "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "paused">>, opened = false): IssueSummary {
   const host = hostStageOf(line);
+  const origin = briefsOf((line as { briefs?: unknown }).briefs);
+  const sensitivity = sensitivityOf((line as { sensitivity?: unknown }).sensitivity);
   // The state "you" of the host, with its reason, says what the human waits for; an older host, or a state it does not give, leaves forge's own rule.
   const said = host.ticketState === "you" && host.stateReason && !NOT_AWAITS.has(host.stateReason.code) ? host.stateReason.code : undefined;
   const waits = said ?? waitsOf(line);
@@ -95,8 +98,21 @@ export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "prob
     ...(line.sprint ? { sprint: { name: line.sprint.name, state: line.sprint.state } } : {}), ...(line.rank ? { rank: line.rank } : {}),
     ...(line.dependsOn?.length ? { dependsOn: line.dependsOn.map((x) => ({ key: x.id, status: STATUS[x.status] ?? x.status, satisfied: x.satisfied })), retained: line.retained === true, ...(line.startsFrom ? { startsFrom: line.startsFrom.ticket } : {}) } : {}),
     ...(typeof line.priority === "number" ? { priority: line.priority } : {}),
+    ...(origin !== undefined ? { briefs: origin } : {}), ...(sensitivity !== undefined ? { sensitivity } : {}),
     // forge's time is the one of its own `awaits`: kept only when that is the reason given here (a held ticket's is its verdict's).
     ...(waits ? { waits, ...(waits === said && host.stateSince ? { waitingSince: host.stateSince } : line.waitingSince && (waits === line.awaits || waits === "held") ? { waitingSince: line.waitingSince } : {}) } : {}) };
+}
+
+/** The brief files of a ticket, as `<set>/<file>` paths the host gave: only those of the closed form; undefined when the host does not say (not the same as none). */
+export function briefsOf(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((path): path is string => typeof path === "string" && isBriefPath(path)).slice(0, 50);
+}
+/** The sensitivity in the host's own word, one line, bounded (a word of a newer host is kept as it is). */
+export function sensitivityOf(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const word = stripHidden(value.replace(/\s+/g, " ")).trim().slice(0, 40);
+  return word === "" ? undefined : word;
 }
 
 /**
@@ -328,6 +344,72 @@ function ticketOffersOf(actions: TicketWhole["actions"]): NonNullable<MissionDet
   return offers;
 }
 
+/**
+ * Every gesture the host lists in `actions` (T-171), as keys: nothing the host did not list, and a verb this screen does not know is ignored.
+ * Numbers, ids and flags only: a sub-task's id is the host's, bounded to the form of an id. The screen draws the words.
+ */
+const SUBTASK_ID = /^[A-Za-z0-9._-]{1,40}$/;
+const ids = (value: unknown): string[] | undefined => {
+  if (typeof value !== "string") return undefined;
+  const list = value.split(",").map((x) => x.trim()).filter((x) => SUBTASK_ID.test(x)).slice(0, 20);
+  return list.length > 0 ? list : undefined;
+};
+export function gesturesOf(actions: TicketWhole["actions"]): TicketGestures {
+  const out: TicketGestures = {};
+  for (const action of actions ?? []) {
+    const params = (action?.params ?? {}) as Record<string, unknown>;
+    const { file, revision } = params;
+    const versioned = (file === "spec" || file === "split") && Number.isSafeInteger(revision) && (revision as number) >= 1;
+    switch (action?.verb) {
+      case "ticket.approve": if (versioned) out.approve = { ...out.approve, [file as PreparedFile]: revision as number }; break;
+      case "ticket.request-change": if (versioned) out.change = { ...out.change, [file as PreparedFile]: revision as number }; break;
+      case "ticket.withdraw-change": out.withdrawChange = true; break;
+      case "ticket.decide-brief": out.decideBrief = true; break;
+      case "request.answer": out.answer = true; break;
+      case "ticket.retry": out.retry = true; break;
+      case "ticket.replace": out.replace = true; break;
+      case "ticket.cancel": out.cancel = true; break;
+      case "ticket.pause": out.pause = true; break;
+      case "ticket.resume": out.resume = true; break;
+      case "ticket.comment": out.comment = true; break;
+      case "ticket.merged": out.merged = true; break;
+      case "ticket.launch": out.launch = true; break;
+      case "ticket.chain": if (typeof params.on === "boolean") out.chain = { on: params.on }; break;
+      case "ticket.pass": if (typeof params.on === "boolean") out.pass = { on: params.on }; break;
+      case "ticket.cancel-subtask": {
+        const subtask = typeof params.subtask === "string" && SUBTASK_ID.test(params.subtask) ? params.subtask : undefined;
+        if (subtask === undefined) break;
+        const stacked = ids(params.stacked), partial = ids(params.partial);
+        const one: CancellableSubtask = { subtask, ...(params.confirm === true ? { confirm: true as const } : {}), ...(stacked ? { stacked } : {}),
+          ...(typeof params.pr === "string" && /^[0-9]{1,9}$/.test(params.pr) ? { pr: params.pr } : {}), ...(partial ? { partial } : {}) };
+        out.cancelSubtasks = [...(out.cancelSubtasks ?? []), one];
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** How a version was approved, from the host's `approval`: its words are cleaned and bounded here; absent (not approved, an older host): nothing. */
+function approvalOfLine(line: { approval?: { kind: string; by?: string | null; at?: string } | null } | undefined): VersionApproval | undefined {
+  const a = line?.approval;
+  if (a === undefined || a === null || (a.kind !== "gesture" && a.kind !== "automatic")) return undefined;
+  const said = (text: unknown) => stripHidden(String(text ?? "").replace(/\s+/g, " ")).trim().slice(0, 80);
+  return { kind: a.kind, by: typeof a.by === "string" ? said(a.by) : null, at: said(a.at) };
+}
+/** The last version of the spec and of the plan as the host numbers them; undefined for a file with no revision. */
+function lastVersionsOf(prep: Preparation | null): MissionDetail["versions"] {
+  if (prep === null) return undefined;
+  const one = (file: "spec" | "split"): LastVersion | undefined => {
+    const last = prep[file].revisions.at(-1);
+    if (last === undefined) return undefined;
+    const approval = approvalOfLine(last);
+    return { version: last.revision, ...(approval !== undefined ? { approval } : {}) };
+  };
+  const spec = one("spec"), plan = one("split");
+  return spec === undefined && plan === undefined ? undefined : { ...(spec ? { spec } : {}), ...(plan ? { plan } : {}) };
+}
+
 // The thread: the words people put on the ticket (the human's comments and messages, a change asked, a note of a peer), not the
 // QA's reports, the links or the orchestrator's own notes (those have a place of their own). Texts are data: cleaned here,
 // as the screen cleans nothing, and bounded; the last THREAD_MAX are kept, so a comment just sent is always among them.
@@ -377,6 +459,9 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
     qaRuns: qaRunsOf(whole), replacements: replacementsOf(whole.comments), problems: screenProblems(whole.problems),
   };
   detail.ticketOffers = ticketOffersOf(whole.actions);
+  detail.gestures = gesturesOf(whole.actions);
+  const versions = lastVersionsOf(whole.preparation ?? null);
+  if (versions !== undefined) detail.versions = versions;
   detail.comments = threadOf(whole.comments);
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
   if (detail.delivery === "held") detail.lastRound = lastRoundOf(whole, true);

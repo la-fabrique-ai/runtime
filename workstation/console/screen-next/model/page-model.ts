@@ -2,19 +2,22 @@
 // page without emptying the rest (the rail keeps the other hosts, the column keeps what it read).
 import { noRows, type YouRows } from "../you/rows.ts";
 import type { ShellStore } from "../store/shell-store.ts";
+import type { TicketStore } from "../store/ticket-store.ts";
 import type { YouStore } from "../store/you-store.ts";
 
 export type PageModel =
   | { state: "reading" }
   | { state: "no-host" }
   | { state: "engine-unreadable"; error: string }
+  | { state: "ticket" }
   | { state: "you"; reading: boolean; unreadable: string | null; stale: string | null; rows: YouRows; empty: boolean };
 
-export function pageModel(store: ShellStore, you: YouStore): PageModel {
+export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore): PageModel {
   const { projects } = store;
   if (projects.phase === "loading") return { state: "reading" };
   if (projects.phase === "failed") return { state: "engine-unreadable", error: projects.error };
   if (projects.value.length === 0) return { state: "no-host" };
+  if (ticket !== undefined && ticket.open !== null) return { state: "ticket" };
   const host = store.host;
   const issues = host === null ? undefined : store.issues.get(host);
   if (issues === undefined || issues.phase === "loading") return { state: "you", reading: true, unreadable: null, stale: null, rows: noRows, empty: false };

@@ -1,0 +1,70 @@
+// The page of a ticket: the header, the thread of steps, the tabs, then the page of the tab (empty in this piece: each tab keeps its place and says
+// so), the Pilot's panel on the right when it is open. The frame (header, steps, tabs) is drawn at once; only the blocks that wait are grey.
+import { div } from "gpui-kit";
+import type { FocusHandle } from "gpui-kit";
+import type { TextareaState } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
+import type { ShellWidths } from "../state/widths.ts";
+import type { TicketPageModel } from "../ticket/page-model.ts";
+import type { Tab } from "../ticket/tabs.ts";
+import { COLORS } from "../theme.ts";
+import { WORDS } from "../words.ts";
+import { gesturePanel, type PanelHandlers } from "./gesture-panel.ts";
+import { listMenu } from "./list-menu.ts";
+import { pilotPanel } from "./pilot-panel.ts";
+import { shape } from "./skeleton.ts";
+import { ticketHeader, type TicketHeaderHandlers } from "./ticket-header.ts";
+import { ticketSteps } from "./ticket-steps.ts";
+import { ticketTabs } from "./ticket-tabs.ts";
+
+export type TicketView = {
+  page: TicketPageModel;
+  widths: ShellWidths;
+  header: TicketHeaderHandlers;
+  panel: PanelHandlers;
+  panelField: TextareaState | null;
+  menuFocus: FocusHandle | null;
+  onTab(tab: Tab): void;
+  onPlusChoose(id: string): void;
+  onPlusClose(): void;
+  onPlusKey(keystroke: string): void;
+  onPriorityChoose(id: string): void;
+  onPriorityClose(): void;
+  onPriorityKey(keystroke: string): void;
+  onClosePilot(): void;
+};
+
+const PRIORITIES = [0, 1, 2, 3, 4];
+
+function body(view: TicketView) {
+  const { page } = view;
+  const notes: ReturnType<typeof div>[] = [];
+  if (page.frame === "missing") notes.push(div().text_size(13).text_color(COLORS.warning).child(WORDS.ticket.notFound));
+  if (page.detail === "failed") notes.push(div().text_size(12.5).text_color(COLORS.warning).child(`${WORDS.ticket.unreadable} ${page.detailError ?? ""}`));
+  if (page.detail === "stale") notes.push(div().text_size(12.5).text_color(COLORS.warning).child(`${WORDS.ticket.staleDetail}`));
+  const reading = page.frame === "reading" || (page.detail === "loading" && page.frame === "ready");
+  return v_flex().id("ticket-body").flex_1().min_h_0().overflow_y_scrollbar().p(24).gap(12)
+    .children(notes)
+    .children(reading ? [shape(640, 90), shape(640, 56), shape(640, 56)] : [div().text_size(13).text_color(COLORS.faint).child(WORDS.ticket.empty)]);
+}
+
+export function ticketPage(view: TicketView) {
+  const { page } = view;
+  const priorityLines = PRIORITIES.map((p) => ({ id: String(p), label: WORDS.ticket.priority[p]!, selected: page.header?.priority === p }));
+  const header = ticketHeader(page.header, page.key, { pilotOpen: page.pilot.open, plusOpen: page.plus.open, priorityOpen: page.priority.open, busy: page.busy, plusReading: page.plus.reading }, view.widths, view.header);
+  // The menus hang under their buttons, placed absolutely in a box of the header's own size: opening one moves nothing.
+  const menus = [
+    ...(page.plus.open ? [listMenu("plus-menu", page.plus.entries.map((e) => ({ id: e.kind, label: e.label, group: e.group, danger: e.kind === "cancel" })), page.plus.index, view.menuFocus, { top: 74, right: 24 },
+      { onChoose: view.onPlusChoose, onClose: view.onPlusClose, onKey: view.onPlusKey }, page.plus.reading ? WORDS.reading : WORDS.ticket.noEntries)] : []),
+    ...(page.priority.open ? [listMenu("priority-menu", priorityLines, page.priority.index, view.menuFocus, { top: 50, left: 100 },
+      { onChoose: view.onPriorityChoose, onClose: view.onPriorityClose, onKey: view.onPriorityKey }, "")] : []),
+  ];
+  const main = v_flex().id("ticket-main").flex_1().min_w_0().h_full().relative()
+    .child(header)
+    .child(ticketSteps(page.steps))
+    .child(ticketTabs(page.tabs, page.tab, view.onTab))
+    .children(page.panel === null ? [] : [gesturePanel(page.panel, view.panelField, view.panel)])
+    .child(body(view))
+    .children(menus);
+  return h_flex().id("ticket-page").flex_1().min_h_0().child(main).children(page.pilot.open ? [pilotPanel(page.pilot.ticket, view.onClosePilot)] : []);
+}

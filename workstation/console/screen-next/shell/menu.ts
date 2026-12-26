@@ -11,7 +11,7 @@ import { pastille } from "./rail.ts";
 export type MenuHandlers = { onOpen(entry: MenuEntry): void };
 
 function entryRow(entry: MenuEntry, icons: boolean, handlers: MenuHandlers) {
-  const label = WORDS.menu[entry.key as keyof typeof WORDS.menu];
+  const label = entry.label ?? WORDS.menu[entry.key as keyof typeof WORDS.menu];
   const counted = entry.count !== null;
   const row = h_flex().id(`menu-${entry.key}`).flex_none().h(36).px(icons ? 0 : 10).gap(10).items_center().rounded(8).cursor_pointer()
     .bg(entry.selected ? COLORS.accentSoft : "#00000000").hover((style) => style.bg(entry.selected ? COLORS.accentSoft : COLORS.card))

@@ -11,7 +11,7 @@ import { icon } from "./icon.ts";
 import { shape } from "./skeleton.ts";
 
 export const CONTEXT_PX = 36;
-export type RowHandlers = { onGesture(row: YouRow, gesture: Gesture): void; busy: { id: string; kind: string } | null };
+export type RowHandlers = { onGesture(row: YouRow, gesture: Gesture): void; /** A click on the row's text (not on a gesture) opens the ticket's page. */ onOpen(row: YouRow): void; busy: { id: string; kind: string } | null };
 
 export function gestureLabel(row: YouRow, gesture: Gesture): string {
   if (gesture.kind === "start") return WORDS.gestures.start(row.key, row.version);
@@ -33,7 +33,7 @@ export function youRow(row: YouRow, below: boolean, handlers: RowHandlers) {
     ? v_flex().h(CONTEXT_PX).gap(6).pt(3).child(shape(380, 10)).child(shape(260, 10))
     : div().h(CONTEXT_PX).overflow_hidden().text_size(12.5).text_color(COLORS.muted).child(row.context.kind === "text" ? row.context.text : "");
   const gestures = h_flex().flex_none().gap(8).items_center().children(row.gestures.map((g) => gestureButton(row, g, handlers)));
-  const text = v_flex().flex_1().min_w_0().gap(4)
+  const text = v_flex().id(`row-open-${row.id}`).flex_1().min_w_0().gap(4).cursor_pointer().on_click(() => handlers.onOpen(row))
     .child(h_flex().gap(8).items_center()
       .child(div().flex_none().text_size(12).font_semibold().text_color(tone.fg).child(row.verb))
       .child(div().flex_none().text_size(12).text_color(COLORS.faint).child(row.key))

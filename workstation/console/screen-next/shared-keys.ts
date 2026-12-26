@@ -5,3 +5,7 @@ export const KEY_PREFIX = "next.";
 export const OPEN_OLD = `${KEY_PREFIX}openOld`;
 /** The host chosen on the rail (its alias); another host that is no longer offered gives way to the first one. */
 export const HOST = `${KEY_PREFIX}host`;
+/** The page of a ticket (T-171): the last one opened by host (`{ [host]: key }`), the tab by ticket (`{ ["host/key"]: tab }`), and the Pilot's panel (`{ open, host, ticket }`). All three are kept by this module and read back as data: a value that is not of the form is ignored. */
+export const TICKET = `${KEY_PREFIX}ticket`;
+export const TABS = `${KEY_PREFIX}tabs`;
+export const PILOT_PANEL = `${KEY_PREFIX}pilotPanel`;
