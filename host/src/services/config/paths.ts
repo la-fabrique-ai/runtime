@@ -110,6 +110,12 @@ export function prepareOutputDir(): string {
   return join(dataDir(), "prepare-output");
 }
 
+// Les exécuteurs refaits parce qu'ils perdaient leurs missions (T-183), un fichier par exécuteur : l'instance recréée ne garde pas
+// cette mémoire, l'hôte oui. Un dossier à côté des autres états de l'hôte, qu'aucun device ne monte.
+export function executorAsideDir(): string {
+  return join(dataDir(), "executor-aside");
+}
+
 // Le journal de l'API, les fiches des branches et le verrou des missions y vivent.
 export function apiDataDir(): string {
   return join(dataDir(), "api");

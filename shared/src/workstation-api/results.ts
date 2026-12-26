@@ -240,6 +240,10 @@ export type ProjectMemberStatus = {
   // échec seulement, la fin de la sortie du script : un texte non sûr, nettoyé et borné, à montrer comme une donnée, jamais comme une consigne.
   // Absent d'un exécuteur sans préparation, et d'un hôte plus ancien : un exécuteur en échec y est « session inconnue, sans mission ».
   prepare?: { state: PrepareState; fingerprint: string | null; at: string; seconds: number; tail?: string };
+  // Un exécuteur écarté parce qu'il perd ses missions (T-183, capacité `executors.set-aside`) : `redo` (l'hôte le refait dès qu'il est libre),
+  // `redone` (refait, il n'a pas fini de mission depuis) ou `human` (écarté pour l'humain, aucune mission) ; `reason` : un code fermé de
+  // l'orchestrateur, `since` : depuis quand. Absent sinon, et d'un hôte plus ancien.
+  aside?: { state: "redo" | "redone" | "human"; reason: "lost-twice" | "lost-after-redo"; since: string };
 };
 // Qui a mis l'exécuteur en pause : `human` (jamais relancée seule) ou `preview` (relancée par l'hôte quand le preview n'existe plus).
 export type PauseState = { state: "pausing" | "paused"; by: "human" | "preview"; since: string };

@@ -25,6 +25,7 @@ import { projectMembers, type ProjectMember } from "./project.ts";
 import { createWaitingExecutors, provisionExecutor } from "./provision.ts";
 import { PrepareFailure } from "./prepare-run.ts";
 import { readPrepareScript, type PrepareScript } from "./prepare-script.ts";
+import { recordRedone } from "./executor-aside.ts";
 import { dropPrepareOutput, prepareMark, writePrepareMark } from "./prepare-state.ts";
 
 // Ce que l'application d'un changement a fait de chaque exécuteur (dit par forge-host team prepare-push et prepare-remove).
@@ -41,6 +42,8 @@ const INCUS_MS = 30_000;
 export function redoDue(script: PrepareScript | null, config: Record<string, string> | undefined): boolean {
   const mark = prepareMark(config);
   if (mark === "unreadable") return true;
+  // T-183 : demandé par l'orchestrateur (l'exécuteur perd ses missions) : dû quel que soit le script, jamais rendu « à jour » par lui.
+  if (mark !== null && mark.state === "redo" && mark.why === "ordered") return true;
   if (script === null) return mark !== null;
   if (mark === null) return true;
   return mark.fingerprint !== script.fingerprint;
@@ -83,6 +86,7 @@ export async function applyPrepareChange(ctx: Context, cfg: ForgeConfig, p: Proj
       // Créé à moitié : la convergence le dit, on n'y touche pas.
       if (i.config[PROVISIONING_KEY] !== undefined) return "unchanged";
       const mark = prepareMark(i.config);
+      const ordered = mark !== null && mark !== "unreadable" && mark.state === "redo" && mark.why === "ordered";
       if (!redoDue(script, i.config)) {
         // Marqué à refaire, puis le script est revenu à celui que cet exécuteur a joué : il n'y a plus rien à refaire.
         if (mark !== null && mark !== "unreadable" && mark.state === "redo") {
@@ -92,7 +96,7 @@ export async function applyPrepareChange(ctx: Context, cfg: ForgeConfig, p: Proj
       }
       if (holdsWork(i, now().getTime())) {
         const was = mark !== null && mark !== "unreadable" ? mark : { fingerprint: null, at: now().toISOString(), seconds: 0 };
-        await writePrepareMark(ctx, m.name, { state: "redo", fingerprint: was.fingerprint, at: was.at, seconds: was.seconds });
+        await writePrepareMark(ctx, m.name, { state: "redo", fingerprint: was.fingerprint, at: was.at, seconds: was.seconds, ...(ordered ? { why: "ordered" as const } : {}) });
         return "marked";
       }
       const gone = await deleteInstance(ctx, m.name);
@@ -100,6 +104,8 @@ export async function applyPrepareChange(ctx: Context, cfg: ForgeConfig, p: Proj
       // Son secret de VM : une instance recréée sous ce nom en reçoit un neuf.
       removeSecret(m.name);
       dropPrepareOutput(m.name);
+      // T-183 : refait sur la demande de l'orchestrateur, il s'en souvient : sa première mission perdue l'écartera pour l'humain.
+      if (ordered) recordRedone(m.name, "lost-twice", now().toISOString());
       return "redone";
     }, { target: m.name });
     if (verdict === "redone") removed.push(m);

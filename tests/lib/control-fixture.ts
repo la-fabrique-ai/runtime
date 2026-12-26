@@ -63,6 +63,8 @@ export const RULES: ExecRule[] = [
   { match: "index.lock", stdout: "[]" },
   { match: "git config --global --includes user.name", stdout: "Host User\n" },
   { match: "git config --global --includes user.email", stdout: "host@example.com\n" },
+  // Avant une mission neuve, le contrôle de sortie (T-183) : l'exécuteur atteint le fournisseur, sauf quand un test dit autre chose.
+  { match: "api.anthropic.com", stdout: '{"ok":true}\n' },
 ];
 
 export const PROJECT = { limits: { memory: "1GiB" }, project: { repositories: { web: { repo: "o/web" }, api: { repo: "o/API" } }, executors: { count: 2 } } };

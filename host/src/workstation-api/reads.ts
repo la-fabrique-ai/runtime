@@ -19,6 +19,7 @@ import { pilotRestartReading } from "../services/sessions/pilot-stale.ts";
 import { listInstances, type Instance } from "../services/incus/incus.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
 import { prepareMark, readPrepareOutput } from "../services/project/prepare-state.ts";
+import { asideOf } from "../services/project/executor-aside.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { originsOf, repairOf } from "../../../shared/src/ticket/fix-origin.ts";
@@ -164,10 +165,18 @@ export async function memberStatuses(
     const prepared = m.kind === "executor" ? prepareMark(inst?.config) : null;
     if (prepared !== null) {
       const mark = prepared === "unreadable" ? { state: "failed" as const, fingerprint: null, at: "", seconds: 0 } : prepared;
-      const tail = mark.state === "failed" ? (prepared === "unreadable" ? "its preparation record cannot be read" : readPrepareOutput(m.name)?.tail) : undefined;
-      row.prepare = { ...mark, ...(tail === undefined ? {} : { tail }) };
+      const tail = mark.state === "failed" && mark.why !== "lost" ? (prepared === "unreadable" ? "its preparation record cannot be read" : readPrepareOutput(m.name)?.tail) : undefined;
+      const { why: _why, ...shown } = mark;
+      row.prepare = { ...shown, ...(tail === undefined ? {} : { tail }) };
       text = `${text}; preparation ${mark.state === "failed" ? "failed: out of service" : mark.state === "redo" ? "to redo" : `done (${mark.seconds} s)`}`;
       if (mark.state === "failed") warn2(`WARNING: ${m.name} is out of service: the project's preparation script failed on it; it gets no mission. Fix the script (forge project), or forge team remove ${m.name}.`);
+    }
+    // T-183 : écarté parce qu'il perd ses missions (la marque ordonnée, la marque « perdu », ou le fichier de l'exécuteur refait).
+    const aside = m.kind === "executor" ? asideOf(m.name, prepared) : null;
+    if (aside !== null) {
+      row.aside = aside;
+      text = `${text}; set aside, ${aside.state === "redo" ? "to be redone" : aside.state === "redone" ? "redone, on probation" : "waiting for the human"} (${aside.reason})`;
+      if (aside.state === "human") warn2(`WARNING: ${m.name} is set aside for the human: it lost the first mission it was given after being redone. Look at the machine, then forge team remove ${m.name} and forge team converge.`);
     }
     if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
     if (pause !== null) text = `${text}; ${pauseText(pause)}`;
