@@ -104,12 +104,12 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
     const configuredBin = settings.forge || join(import.meta.dirname, "..", "..", "..", "cli", "forge");
     const autoPreview = settings.autoPreview === true;
     const inventoryFile = join(home, "hosts.json");
-    const discover = async () => {
+    const discover = async (withPreview = false) => {
       const installed = await projects(names);
       // Lancer main (spec 2026-12-14 §3): the command goes with every project whose first repository has a launch
       // list, whether or not autoPreview is on — the button is a manual gesture. autoPreview only decides whether
       // the screen starts it by itself when the console opens.
-      await Promise.all(installed.map(async (project) => {
+      if (withPreview) await Promise.all(installed.map(async (project) => {
         if (autoPreview) project.autoPreview = true;
         try {
           const forge = { host: project.host, bin: configuredBin };
@@ -124,7 +124,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
     const agents = (): never => { throw new CommandError(AGENTS); };
     const local = {
       "projects.list": async (): Promise<Reply<"projects.list">> => {
-        try { return { data: await discover() }; } catch (error) {
+        try { return { data: await discover(true) }; } catch (error) {
           let aliases: unknown;
           try { aliases = JSON.parse(readFileSync(inventoryFile, "utf8")); } catch { throw error; }
           if (!Array.isArray(aliases) || aliases.length === 0 || !aliases.every(isHostAlias)) throw error;
