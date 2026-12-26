@@ -16,7 +16,7 @@ const STAND_IN = (names: string[]) => "const H = globalThis.__next;"
   + names.map((n) => `export const ${n} = (...args) => { H.calls.push(${JSON.stringify(n)} + ' ' + JSON.stringify(args)); return H.values[${JSON.stringify(n)}] ?? ${n === "checking" ? "false" : "undefined"}; };`).join("")
   + "export class View {}";
 const PACKAGES: Record<string, string[]> = {
-  herdr: ["appHome", "checking", "exec", "pickFolder", "props", "readTextFile", "run", "setShared", "shared", "writeTextFile"],
+  herdr: ["appHome", "checking", "exec", "hc", "home", "openOverlay", "pickFolder", "props", "readTextFile", "run", "setShared", "shared", "terminals", "writeTextFile"],
   "gpui-kit": ["div", "image", "svg"],
   "gpui-base": ["Input", "InputState", "Textarea", "TextareaState", "h_flex", "v_flex"],
 };

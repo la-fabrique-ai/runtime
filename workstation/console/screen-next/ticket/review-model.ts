@@ -24,10 +24,17 @@ export type ReviewReads = {
   fileOpen(ticket: string, key: string, fallback: boolean): boolean;
   linesDrawn(ticket: string, key: string): number;
   movedAccepted(ticket: string): boolean;
+  /** « Visite » or « Fichiers »: the human's choice, null before any. */
+  kind(ticket: string): "tour" | "files" | null;
+  /** What the human typed in the filter of « Fichiers »: text, never a pattern. */
+  filter(ticket: string): string;
+  /** The file opened from the list: its sub-task and its path. */
+  selected(ticket: string): { subtask: string; path: string } | null;
 };
 export const NO_REVIEW_READS: ReviewReads = {
   seenSteps: () => new Set(), seenReset: () => false, step: () => 0, slide: () => null, bannerOpen: () => true, mode: () => null, fetched: () => null,
   readOf: () => undefined, fileOpen: (_t, _k, fallback) => fallback, linesDrawn: () => 300, movedAccepted: () => false,
+  kind: () => null, filter: () => "", selected: () => null,
 };
 
 export type Pill = { index: number; n: number; title: string; sensitivity: "high" | "normal" | "low" | null; seen: boolean; current: boolean; generated: boolean };
@@ -42,6 +49,15 @@ export type Note =
   | { kind: "omitted-steps"; n: number };
 /** Why no code is drawn for a repository: no clone set (the project's setting says where), the clone never fetched this team, or the ticket moved and the human has not asked for what is there. */
 export type Blocked = { kind: "no-clone"; why: "not-set" | "not-a-clone"; repository: string } | { kind: "no-remote"; repository: string } | { kind: "moved" } | { kind: "unreadable"; error: string };
+
+/** One line of the list of « Fichiers »: a file the ticket changes, in a sub-task, with the numbers of the steps that name it. */
+export type FileRow = { subtask: string; path: string; status: FileView["status"]; added: number | null; removed: number | null; state: FileView["state"]; steps: number[]; selected: boolean };
+export type FileGroup = { repository: string; subtasks: { id: string; title: string; state: "loading" | "ready" | "blocked"; rows: FileRow[]; /** Rows that match and are not listed (the list is bounded, never cut in silence). */ more: number }[] };
+export type FilesModel = { filter: string; groups: FileGroup[]; matching: number; total: number; selected: { subtask: string; path: string } | null };
+/** The most rows listed for one sub-task: the rest is said. */
+export const MAX_ROWS = 200;
+/** The most characters of a filter that count. */
+export const MAX_FILTER = 100;
 
 export type FileCard = {
   key: string; path: string; oldPath: string | null; status: FileView["status"]; added: number | null; removed: number | null; state: FileView["state"];
@@ -70,6 +86,10 @@ export type ReviewModel = {
   notes: Note[];
   /** `tour`: the QA's walkthrough; `files`: no walkthrough, the ticket's files by sub-task. */
   mode: "tour" | "files";
+  /** The walkthrough exists: « Visite » can be chosen. */
+  canVisit: boolean;
+  /** « Fichiers »: the ticket's files by repository and sub-task; null in the walkthrough. */
+  files: FilesModel | null;
   pills: Pill[];
   row: Carousel;
   current: number;
@@ -98,12 +118,13 @@ export function reviewModel(detail: IssueDetail | undefined, key: string, reads:
   const done = live.filter((l) => l.status === "done");
   const view = reads.mode() ?? (width >= SPLIT_FROM_PX && widths.sideBeside ? "split" : "unified");
   const empty: ReviewModel = {
-    reading: detail === undefined, fetching: false, ticket: key, notes: [], mode: "tour", pills: [], row: carousel([], 0, 0, null), current: 0, banner: null, blocked: null, blocks: [], view,
+    reading: detail === undefined, fetching: false, ticket: key, notes: [], mode: "tour", canVisit: false, files: null, pills: [], row: carousel([], 0, 0, null), current: 0, banner: null, blocked: null, blocks: [], view,
     foot: { canPrev: false, canNext: false, canMark: false, seen: 0, total: 0, atLast: false, busy: true }, wants: { fetch: null, reads: [] }, commit: null,
   };
   if (detail === undefined) return empty;
   const steps: VisitStepView[] = visit?.steps ?? [];
-  const mode: "tour" | "files" = steps.length > 0 ? "tour" : "files";
+  const mode: "tour" | "files" = steps.length > 0 ? reads.kind(key) ?? "tour" : "files";
+  const tourSteps = steps.length;
   const commit = visit?.commit ?? null;
   const seen = commit === null ? new Set<number>() : reads.seenSteps(key, commit);
   const current = Math.min(reads.step(key), Math.max(steps.length - 1, 0));
@@ -111,7 +132,7 @@ export function reviewModel(detail: IssueDetail | undefined, key: string, reads:
   const row = carousel(pills.map((p) => pillWidth(p.generated ? "Divers" : p.title, p.seen)), rowRoom(width, widths, pilotOpen), current, reads.slide(key));
 
   const notes: Note[] = [];
-  if (mode === "files") notes.push({ kind: "no-visit" });
+  if (tourSteps === 0) notes.push({ kind: "no-visit" });
   if (visit !== null && !visit.complete) notes.push({ kind: "incomplete" });
   if (commit !== null && reads.seenReset(key, commit)) notes.push({ kind: "reset" });
   if (visit !== null && visit.omittedSteps > 0) notes.push({ kind: "omitted-steps", n: visit.omittedSteps });
@@ -143,19 +164,24 @@ export function reviewModel(detail: IssueDetail | undefined, key: string, reads:
   if (moved && !reads.movedAccepted(key) && blocked === null) blocked = { kind: "moved" };
   if (moved) notes.push({ kind: "moved" });
 
-  const files = steps.length === 0 || (step?.files.length ?? 0) === 0 ? undefined : step!.files;
+  const files = mode === "files" || steps.length === 0 || (step?.files.length ?? 0) === 0 ? undefined : step!.files;
+  const picked = mode === "files" ? reads.selected(key) : null;
+  const needle = mode === "files" ? reads.filter(key).slice(0, MAX_FILTER).toLowerCase() : "";
+  const rows: { line: (typeof shown)[number]; reply: Loadable<CodeReadReply> | undefined }[] = [];
   const wants: Want[] = [];
   const blocks: CodeBlock[] = shown.map((line) => {
     const readKey = `${line.id}|${files === undefined ? "*" : files.join("\n")}`;
     const title = shown.length === 1 && mode === "tour" ? null : `${line.id} · ${line.title}`;
     if (blocked !== null || fetching) return { subtask: line.id, title, state: blocked !== null ? "blocked" : "loading", files: [], hit: [], missing: null, error: null } as CodeBlock;
     const loaded = reads.readOf(key, readKey);
+    rows.push({ line, reply: loaded });
     if (loaded === undefined) wants.push({ key: readKey, repository: line.repository, subtask: line.id, files });
     const reply = unwrap(loaded);
     if (loaded?.phase === "failed") return { subtask: line.id, title, state: "failed", files: [], hit: [], missing: null, error: loaded.error } as CodeBlock;
     if (reply === undefined) return { subtask: line.id, title, state: "loading", files: [], hit: [], missing: null, error: null } as CodeBlock;
     if (reply.state !== "read") return { subtask: line.id, title, state: reply.state === "not-fetched" ? "ready" : "blocked", files: [], hit: [], missing: reply.state === "not-fetched" ? reply.missing : null, error: null } as CodeBlock;
-    const cards = reply.files.map((f, i): FileCard => {
+    const listed = mode === "files" ? reply.files.filter((f) => picked !== null && picked.subtask === line.id && picked.path === f.path) : reply.files;
+    const cards = listed.map((f, i): FileCard => {
       const fileKey = `${key}|${readKey}|${f.path}`;
       const open = reads.fileOpen(key, fileKey, i === 0);
       const drawn = reads.linesDrawn(key, fileKey);
@@ -173,14 +199,40 @@ export function reviewModel(detail: IssueDetail | undefined, key: string, reads:
   const busy = fetching || blocks.some((b) => b.state === "loading");
   const total = steps.length;
   return {
-    reading: false, fetching, ticket: key, notes, mode, pills, row, current,
-    banner: step === undefined ? null : {
+    reading: false, fetching, ticket: key, notes, mode, canVisit: tourSteps > 0, files: mode === "files" ? filesModel(shown, steps, rows, reads.filter(key).slice(0, MAX_FILTER), needle, picked, blocked !== null || fetching) : null, pills, row, current,
+    banner: step === undefined || mode === "files" ? null : {
       n: current + 1, title: step.generated ? "" : step.title, generated: step.generated, sensitivity: step.sensitivity, subtasks: step.subtasks, files: step.files.length,
       text: step.text, reason: step.reason, open: reads.bannerOpen(),
     },
     blocked, blocks, view,
-    foot: { canPrev: current > 0 && !busy, canNext: current < total - 1, canMark: mode === "tour" && !busy, seen: seen.size, total, atLast: current >= total - 1, busy },
+    foot: { canPrev: mode === "tour" && current > 0 && !busy, canNext: mode === "tour" && current < total - 1, canMark: mode === "tour" && !busy, seen: seen.size, total, atLast: current >= total - 1, busy },
     wants: { fetch: fetched === null && repositories.length > 0 ? repositories : null, reads: wants },
     commit,
   };
+}
+
+/** The list of « Fichiers »: every file the ticket changes as the engine read them, by repository then by sub-task, with the numbers of the steps that name the file. The filter is a lower-case piece of text a path must contain, never a pattern. */
+function filesModel(
+  shown: { id: string; title: string; repository: string }[], steps: VisitStepView[],
+  rows: { line: { id: string }; reply: Loadable<CodeReadReply> | undefined }[], filter: string, needle: string, picked: { subtask: string; path: string } | null, waiting: boolean,
+): FilesModel {
+  const inSteps = new Map<string, number[]>();
+  steps.forEach((st, i) => { for (const path of st.files) inSteps.set(path, [...(inSteps.get(path) ?? []), i + 1]); });
+  const byRepository = new Map<string, FileGroup["subtasks"]>();
+  let matching = 0, total = 0;
+  for (const line of shown) {
+    const reply = rows.find((r) => r.line.id === line.id)?.reply;
+    const read = reply?.phase === "ready" && reply.value.state === "read" ? reply.value : null;
+    const all = read === null ? [] : read.files;
+    const found = all.filter((f) => needle === "" || f.path.toLowerCase().includes(needle));
+    total += all.length; matching += found.length;
+    const state = read !== null ? "ready" : waiting || reply === undefined || reply.phase === "loading" ? "loading" : reply.phase === "ready" && reply.value.state === "not-fetched" ? "ready" : "blocked";
+    const entry = {
+      id: line.id, title: line.title, state: state as "loading" | "ready" | "blocked", more: Math.max(0, found.length - MAX_ROWS),
+      rows: found.slice(0, MAX_ROWS).map((f): FileRow => ({ subtask: line.id, path: f.path, status: f.status, added: f.added, removed: f.removed, state: f.state, steps: inSteps.get(f.path) ?? [],
+        selected: picked !== null && picked.subtask === line.id && picked.path === f.path })),
+    };
+    byRepository.set(line.repository, [...(byRepository.get(line.repository) ?? []), entry]);
+  }
+  return { filter, groups: [...byRepository].map(([repository, subtasks]) => ({ repository, subtasks })), matching, total, selected: picked };
 }

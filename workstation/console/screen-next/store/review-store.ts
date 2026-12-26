@@ -27,7 +27,7 @@ const readKept = (value: unknown): SeenKept => {
 };
 
 type Fetched = { phase: "fetching" } | { phase: "done"; replies: Map<string, Loadable<CodeFetchReply>> };
-type Per = { step: number; slide: number | null; fetched: Fetched | null; reads: Map<string, Loadable<CodeReadReply>>; folds: Map<string, boolean>; drawn: Map<string, number>; moved: boolean };
+type Per = { step: number; slide: number | null; fetched: Fetched | null; reads: Map<string, Loadable<CodeReadReply>>; folds: Map<string, boolean>; drawn: Map<string, number>; moved: boolean; kind: "tour" | "files" | null; filter: string; selected: { subtask: string; path: string } | null };
 
 const failure = (error: unknown): string => (error instanceof Error ? error.message : "Lecture impossible.");
 
@@ -46,7 +46,7 @@ export class ReviewStore implements ReviewReads {
 
   private of(ticket: string): Per {
     let p = this.per.get(ticket);
-    if (p === undefined) { p = { step: 0, slide: null, fetched: null, reads: new Map(), folds: new Map(), drawn: new Map(), moved: false }; this.per.set(ticket, p); }
+    if (p === undefined) { p = { step: 0, slide: null, fetched: null, reads: new Map(), folds: new Map(), drawn: new Map(), moved: false, kind: null, filter: "", selected: null }; this.per.set(ticket, p); }
     return p;
   }
 
@@ -63,6 +63,9 @@ export class ReviewStore implements ReviewReads {
   fileOpen(ticket: string, key: string, fallback: boolean): boolean { return this.of(ticket).folds.get(key) ?? fallback; }
   linesDrawn(ticket: string, key: string): number { return this.of(ticket).drawn.get(key) ?? LINES_PER_PAGE; }
   movedAccepted(ticket: string): boolean { return this.of(ticket).moved; }
+  kind(ticket: string): "tour" | "files" | null { return this.of(ticket).kind; }
+  filter(ticket: string): string { return this.of(ticket).filter; }
+  selected(ticket: string): { subtask: string; path: string } | null { return this.of(ticket).selected; }
 
   // ---- the human's moves ---------------------------------------------------------------------------------------------------------
   /** A step in hand: the row is centred on it again. */
@@ -73,6 +76,16 @@ export class ReviewStore implements ReviewReads {
   }
   /** An arrow: the row slides to start at `first`; the step in hand stays. */
   slideTo(ticket: string, first: number): void { this.of(ticket).slide = Math.max(0, first); this.changed(); }
+  /** « Visite / Fichiers ». */
+  setKind(ticket: string, kind: "tour" | "files"): void { this.of(ticket).kind = kind; this.changed(); }
+  /** The filter of « Fichiers »: kept as typed (bounded), compared as plain text by the model. */
+  setFilter(ticket: string, text: string): void { const p = this.of(ticket); if (p.filter === text) return; p.filter = text.slice(0, 200); this.changed(); }
+  /** A click on a file of the list opens its diff; a click on the open one closes it. Which file is the human's own pick of a path the engine listed. */
+  selectFile(ticket: string, subtask: string, path: string): void {
+    const p = this.of(ticket);
+    p.selected = p.selected !== null && p.selected.subtask === subtask && p.selected.path === path ? null : { subtask, path };
+    this.changed();
+  }
   toggleBanner(): void { this.banner = !this.banner; this.changed(); }
   setMode(mode: "split" | "unified"): void { this.chosen = mode; this.changed(); }
   toggleFile(ticket: string, key: string, now: boolean): void { this.of(ticket).folds.set(key, !now); this.changed(); }
