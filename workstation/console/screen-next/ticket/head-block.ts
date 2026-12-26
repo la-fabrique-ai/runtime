@@ -55,16 +55,22 @@ function approvalBlock(file: "spec" | "split", detail: IssueDetail | undefined, 
   const change = file === "split" ? mission?.planChange : undefined;
   const lines = [...optionLines(mission)];
   const quoted = change === undefined ? [typeof note === "string" && note.trim() !== "" ? clip(note.trim()) : WORDS.follow.head.nothingProposed] : [];
+  let title = what;
   if (change !== undefined) {
-    lines.unshift(WORDS.follow.head.changedPlan);
-    quoted.push(...change.summary.map((s) => clip(s, 300)), ...change.items.map((i) => clip(`${i.title} — ${i.fate}`, 300)));
+    // A plan changed after the start: what changes (forge's own sentences), what happens while the human reads, what the agreement stops. The Pilot's note is a quote.
+    const w = WORDS.follow.planChange;
+    title = w.title(change.version);
+    lines.unshift(...change.summary.map((x) => clip(x, 300)), w.during, (change.stopped ?? []).length > 0 ? w.stops(change.stopped!) : w.stopsNone);
     if (change.confirm) lines.push(WORDS.follow.head.changedPlanConfirm);
+    if (typeof note === "string" && note.trim() !== "") { lines.push(w.why); quoted.push(clip(note.trim())); }
   }
   const gestures: HeadGesture[] = [one("read", file === "spec" ? WORDS.follow.gestures.readSpec : WORDS.follow.gestures.readPlan, false, { tab: file === "spec" ? "spec" : "plan" })];
   if (revision !== undefined) gestures.push(one("approve", WORDS.follow.gestures.approve(WORDS.ticket.options[file]!, revision), true, { file, revision }));
-  // « Demander un changement » is not offered while a change is open: the host offers « retirer » then.
+  // « Demander un changement » is not offered while a change is open: the host offers « retirer » then, and the page says why.
   if (g?.change?.[file] !== undefined) gestures.push(one("change", WORDS.follow.gestures.change, false, { file }));
-  return { ...base, title: what, lines, quoted, gestures };
+  else if (g?.withdrawChange === true) { gestures.push(one("withdraw", WORDS.follow.gestures.withdraw, false)); lines.push(WORDS.follow.head.changeNoMore); }
+  if (change !== undefined) gestures.push(one("talk", WORDS.follow.gestures.talk, false));
+  return { ...base, title, lines, quoted, gestures };
 }
 
 function openQuestion(mission: MissionDetail | undefined, code: string): HeadQuestion | null {
