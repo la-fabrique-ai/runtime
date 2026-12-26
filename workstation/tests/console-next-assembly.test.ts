@@ -132,6 +132,10 @@ test("a path into node_modules does not reach a package the list does not name",
 
 test("a module chosen while the screen runs is refused", async () => {
   await assert.rejects(assemble(screen('export const m = (name: string) => import(name);')), /import\s*\(.*refused: a module chosen while the screen runs/);
+  await assert.rejects(assemble(screen('export const e = (n: string) => import("node:" + n);')), /refused: a module chosen while the screen runs/);
+  await assert.rejects(assemble(screen('export const e = (n: string) => import("a" + n);')), /refused: a module chosen while the screen runs/);
+  await assert.rejects(assemble(screen('export const e = (s: string) => eval(s);')), /refused: a module chosen while the screen runs/);
+  await assert.rejects(assemble(screen('export const e = (s: string) => new Function(s);')), /refused: a module chosen while the screen runs/);
   await assert.rejects(assemble(screen('export const f = globalThis.process.getBuiltinModule("node:fs");')), /getBuiltinModule.*refused/);
 });
 

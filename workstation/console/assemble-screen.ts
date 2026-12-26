@@ -75,10 +75,10 @@ export async function assembleScreen(options: AssembleOptions): Promise<string> 
   const dynamic: Plugin = {
     name: "console-no-dynamic-module",
     transform(code, id) {
-      const found = /\bimport\s*\(\s*(?!["'`])|\brequire\s*\(|\bgetBuiltinModule\b|\bimport\s*\(\s*`[^`]*\$\{/.exec(code);
+      const found = /\bimport\s*\((?!\s*(?:"[^"\\\n]*"|'[^'\\\n]*'|`[^`\\$]*`)\s*\))|\brequire\s*\(|\bgetBuiltinModule\b|\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(/.exec(code);
       if (found === null) return null;
       const line = code.slice(0, found.index).split("\n").length;
-      first.refusal ??= new Error(`${shown(id)}:${line}: "${found[0].trim()}" refused: a module chosen while the screen runs is not read by the rule (only a literal import("…") is allowed)`);
+      first.refusal ??= new Error(`${shown(id)}:${line}: "${found[0].trim()}" refused: a module chosen while the screen runs is not read by the rule (only import("…") with a lone string literal is allowed)`);
       throw first.refusal;
     },
   };
