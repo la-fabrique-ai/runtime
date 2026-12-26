@@ -214,6 +214,47 @@ place and says that its content comes with a later piece.
   whole QA dossier, the files in conflict of a replacement, a replacement sub-task, a terminal of an executor, a sensitivity level the host does not
   give. « Faire passer maintenant » and the option « enchaîner » are offered because the host now lists `ticket.pass` and `ticket.chain`.
 
+#### « Suivi », the first tab (T-171.2)
+
+The tab opens on **a block that says what the ticket waits for**, then the sub-tasks on the left and « Vos gestes et l'équipe » with « Commenter »
+on the right (under the sub-tasks at 960 px, where a sub-task's gestures also go under its text). While the list or the detail is read, grey shapes of
+the size of what is coming hold the places.
+
+- **The head block: one per reason the host calculates** (`stateReason`, a closed code). The code alone chooses the title, the colour (the table of the
+  reasons of « À vous », extended) and the gestures; **a text an agent or the host wrote** (a question, the note of a version, a problem's sentence) is
+  shown **apart, as a quote**, and changes no label, no gesture and no colour of alert. A gesture is shown **only when the host offers it**
+  (`MissionDetail.gestures`).
+  - *a question* (the Pilot's, or an executor's request): its text, the answers it proposes, a zone of answer and **« Répondre »** when the host offers
+    `request.answer` (the Pilot's question goes with its revision, `questions.reply`; an executor's request with its id, `requests.answer`), **« En
+    parler au Pilote »** (opens the Pilot's panel on the ticket);
+  - *a spec or a plan to approve*: what the version proposes (its note, a quote), **« Lire »** (opens the tab), **« Approuver la spec v2 »** which **names
+    the version the host offered and goes with it** (`spec.validate`, `plan.launch`: the host refuses a version that is no longer the last, the page reads
+    the ticket again and says the version changed), **« Demander un changement »** only when the host offers it (not while a change is open), and the
+    reminder of the option « approuver seul » when it is set (**for the next version only**; the screen never ticks or unticks it — it is set by « Plus »).
+    For a plan changed after the launch the block adds what approving does, in the words of the forge's own table (`planChange`);
+  - *the start*: the versions it names, each with how it was approved, and **« Donner le départ »** when the host offers `ticket.launch`;
+  - *the pause*: since when, who, what is kept, **« Reprendre »**; *the review*: « Lire le compte rendu » when there is one; *the merge*; *a refused review*
+    and *a held ticket* (the defects of the last QA round, quoted); *a problem* (the host's sentences, quoted, **« Réessayer »** when offered); *a change
+    open* (who asked, on what; **« Retirer le changement »** and **« Décider du brief changé »** only when offered);
+  - *a reason the screen does not know* (a newer host): the forge's phrase, quoted, **no gesture of ours**;
+  - *nothing waits for the human*: what the forge does (works, waits for tickets, for an executor, replaces the stack, is done or cancelled).
+- **Sub-tasks, one line each**: number and title, repository, executor, **duration** (the sum of the runs the host ended, plus the one still open), state,
+  **« Compte rendu »** (the report the forge filed under the sub-task: a note of the forge whose first line is `[forge report] <sub-task>`; **a text of a
+  person or a peer with that line is not one**; a report no sub-task is named by stays in the comments), **« Annuler la sous-tâche »** when the host
+  lists it. It opens a panel that **names what the host says is lost** (the sub-tasks stacked on it, its pull request, its partial work) and asks the
+  reason; **« Non » sends nothing**. A fix or a resolution of a replacement is a sub-task like the others, with what the host says of it (`resolves`).
+  **No count of commits**: the host does not give it.
+- **« Vos gestes et l'équipe »** is built **only from what the engine can date**: the versions (written, approved — **« approuvée par l'option du ticket,
+  sans lecture »** when the host says it was the option, « approuvée par vous » only for a gesture; the thread of steps says « sans lecture » too), the
+  options with who and when, the pause, the change asked, the « pass now », the QA passes, the reports and the comments. A line without a readable date
+  is not written. **What it does not contain** (said under the list): the moment of the launch, of a priority change, of an answer, a replacement's own
+  notes (the host dates none of them).
+- **« Commenter »** (`tickets.comment`, when the host offers it): read by the agent at its next mission; nothing stops. Sent once, with an id made for this
+  send. At the **pull-request stage and in the replacement**, « Suivi » keeps the head block alone: no sub-tasks, no journal, no « Commenter » (the
+  mock-ups of those two steps).
+- **What the engine reads more** (nothing new from the host): `MissionDetail.subtaskLines` (the sub-tasks with executor, duration and filed report),
+  `MissionDetail.marks` (who and when of the pause, the change asked, the « pass now ») and `LastVersion.writtenAt`.
+
 ### The target left for the old console
 
 Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`pilot`, `issues`,
