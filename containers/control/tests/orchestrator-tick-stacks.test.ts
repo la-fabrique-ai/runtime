@@ -129,7 +129,8 @@ test("a ticket in qa whose base moved but merges cleanly gets its QA, no rebase"
   assert.ok(stack !== undefined);
 });
 
-for (const status of ["human-review", "pr-review"] as const) {
+// T-190 : en `pr-review`, un conflit n'est plus replacé seul (orchestrator-tick-no-conflict.test.ts).
+for (const status of ["human-review"] as const) {
   test(`a ticket in ${status} with a branch that conflicts goes back to dev, its bottom sub-task to rebase, with one comment`, async () => {
     const { tickets, host, cursor } = await finished(status);
     host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
@@ -267,7 +268,7 @@ test("a conflict in the middle: the branches below are replaced, only that one g
   assert.ok(note!.text.includes("agent/T-2.2 goes to an agent: abc123def456 changes nothing on 0123456789ab (empty-commit)"), note!.text);
 });
 
-for (const status of ["human-review", "pr-review"] as const) {
+for (const status of ["human-review"] as const) {
   test(`a ticket in ${status} whose stack the program replaces goes back to qa, not to dev, with no mission`, async () => {
     const { tickets, host, cursor } = await finished(status);
     host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
@@ -665,7 +666,7 @@ test("two merges a second apart, a turn between the two reads: the ticket ends d
   await withPrs(tickets);
   await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", subtask: "T-2.1", text: "[forge pr] merged: T-2.1\n" });
   host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: true });
-  host.replies.set("agent/T-2.2", empty);
+  host.inBaseReplies.set("agent/T-2.2", empty);
   // Le délai après la dernière fusion notée (T-126) est passé : la pile est relue, et le haut se trouve fusionné.
   await turn({ tickets, host, cursor, now: () => Date.now() + 10 * 60_000 });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "done");

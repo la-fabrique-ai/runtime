@@ -59,6 +59,8 @@ import { pilotPass, queueLines, resetAllAsks, resetAsks } from "./pilot-line.ts"
 import { pilotQueue, rankOf } from "../../../../shared/src/ticket/pilot-queue.ts";
 import { gaveUpOf } from "../../../../shared/src/ticket/pilot-asks.ts";
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { verifiedPoint } from "./advance.ts";
+import { gestureText, type Reread } from "./reread.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { lastRound, lastRoundLines } from "../../../../shared/src/ticket/last-round.ts";
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
@@ -649,6 +651,27 @@ async function notBehind(d: ChannelDeps, ticket: Ticket): Promise<boolean> {
     return states.length > 0 && states.every((x) => x.current) && states[0]!.behind === false;
   } catch (e) {
     if (e instanceof HostError || e instanceof ConnectorError || e instanceof RuleError) return false;
+    throw e;
+  }
+}
+
+// T-190 : ce qui est arrivé sur la base d'un ticket relu depuis le point vérifié de sa pile (le dernier `[forge verified]`, sinon le commit
+// sur lequel la pile est posée), lu par l'hôte ; null quand la base n'a rien gagné, ou que l'hôte ne sait pas le dire.
+async function baseArrived(d: ChannelDeps, ticket: Ticket): Promise<Reread | null> {
+  if (!d.host) return null;
+  try {
+    const subtasks = await d.tickets.listSubtasks({ ticket: ticket.id });
+    const comments = (await d.tickets.listComments({ ticket: ticket.id })).comments;
+    const q = stacksToWatch([{ ticket, subtasks, merged: mergedOf(comments), from: await stackedOn(d.tickets, ticket, true) }]).candidates[0];
+    if (q === undefined) return null;
+    const first = (await d.host.stack(q.stack))[0];
+    if (first === undefined || first.builtOn === null) return null;
+    const base = q.stack[0]!;
+    const since = verifiedPoint(comments, base.base, first.builtOn);
+    const a = await d.host.arrived(base.repository, base.base, `agent/${q.top.id}`, since);
+    return a.advanced && a.tip !== since ? { since, tip: a.tip, base: base.base } : null;
+  } catch (e) {
+    if (e instanceof HostError || e instanceof ConnectorError || e instanceof RuleError) return null;
     throw e;
   }
 }
@@ -1276,13 +1299,14 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       if (t.status === "qa") return { ok: true, already: true, phase, wake: false };
       // T-71 : un ticket à jour (sa base n'a rien gagné depuis le point de sa pile) n'a rien à replacer : le geste
       // reste ce qu'il était (il relance la QA), mais l'humain le sait, par un avertissement de la réponse.
-      const warnings = (await notBehind(d, t)) ? [{ code: "not-behind", message: `${id} is not behind its base: nothing is replaced, only its QA and review run again` }] : [];
-      await tickets.addComment({
-        ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null,
-        text: `[forge replay] ${id} goes back to QA: the human asked for the stack to be replaced on its base, the stack is replaced first.\n`,
-      });
+      const warnings: { code: string; message: string }[] = (await notBehind(d, t)) ? [{ code: "not-behind", message: `${id} is not behind its base: nothing is replaced, only its QA and review run again` }] : [];
+      // T-190 : ce qui est arrivé sur la base, lu par l'hôte (lecture seule), est ce que l'agent relira contre ce que fait la pile : la note
+      // porte la ligne `Reread:` que la mission lit. Sans lecture (base à jour, hôte muet), la pile est replacée et la QA repart seule.
+      const reread = warnings.length > 0 ? null : await baseArrived(d, t);
+      if (warnings.length === 0 && reread === null) warnings.push({ code: "not-read", message: `${id}: nothing new to read on its base (or the host could not say): the stack is replaced and the QA runs, no agent reads the base` });
+      await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: gestureText(id, reread) });
       await tickets.setTicketStatus({ id, status: "qa" });
-      d.log(`replace ${id}: back to QA on the human's request${warnings.length > 0 ? " (not behind its base)" : ""}`);
+      d.log(`replace ${id}: back to QA on the human's request${warnings.length > 0 ? ` (${warnings[0]!.code})` : ""}`);
       return { ok: true, already: false, phase, wake: false, ...(warnings.length > 0 ? { warnings } : {}) };
     }
     case "pilot-pass": {

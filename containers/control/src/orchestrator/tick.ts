@@ -72,6 +72,7 @@ import {
   watchExit,
   type ExecutorLoss,
 } from "./executor-lost.ts";
+import { leaveNoConflictReplacements } from "./replacement-exit.ts";
 import {
   alignShipped,
   closeMergedTickets,
@@ -79,9 +80,6 @@ import {
   sendReread,
   settleLostReplays,
 } from "./stacks.ts";
-export {
-  UNREACHED_MAX_MS,
-} from "./exams.ts";
 export {
   convertAllPending,
   convertPendingProposals,
@@ -1128,6 +1126,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // le contrôle d'ancienneté lit alors des branches alignées, et ne replace pas ce qui n'a qu'un autre identifiant.
   await alignShipped(tickets, host, report);
   await releaseRechecks(tickets, host, executors, report, held);
+  // T-190 : un ticket que l'ancienne règle avait mis en replacement sans conflit de texte retrouve son état d'avant.
+  for (const id of await leaveNoConflictReplacements(tickets, host, executors, report, held)) touched.add(id);
   await watchStacks(tickets, host, report, touched, held, settled, now());
   await closeMergedTickets(tickets, host, report, d.mergeChecked ?? new Map<string, number>(), now());
 
@@ -1161,7 +1161,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Les tickets que « faire passer maintenant » met devant tous les rangs (T-134) : marqués, ou attendus par un marqué.
   const passed = await passedOf(d, report);
   const order = { effective, remaining, passed };
-  const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !onHold.has(p.ticket.id)));
+  const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !onHold.has(p.ticket.id) && !touched.has(p.ticket.id)));
   qa.candidates = queueOrder(qa.candidates, () => RANK.qa, order);
   say(report, "ticket-invalid", ...qa.problems);
   // Un ticket préparé qui attend d'autres tickets (T-12) reste retenu : aucun candidat tant qu'une

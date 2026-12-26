@@ -19,11 +19,23 @@ const POINT = /^Point: (\S+) ([0-9a-f]{40}) built-on ([0-9a-f]{40})$/;
 const first = (c: Comment): string => c.text.split("\n", 1)[0] ?? "";
 
 // Le texte de la note : ce que l'humain lit (le nombre de commits et de fichiers arrivés, jamais un chemin :
-// ils viennent d'un dépôt), puis la ligne `Point:` que `verifiedPoint` relit.
-export function verifiedText(ticket: string, base: string, tip: string, builtOn: string, arrived: { commits: number; files: number }): string {
+// ils viennent d'un dépôt), puis la ligne `Point:` que `verifiedPoint` relit. Des fichiers en commun (T-190) ne changent rien :
+// rien n'est replacé ni relancé ; la note le dit, le point d'attention du compte rendu aussi.
+export function verifiedText(ticket: string, base: string, tip: string, builtOn: string, arrived: { commits: number; files: number; sharedCount?: number }): string {
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
-  return `${VERIFIED_MARK}${ticket} is still verified on ${base} up to ${tip.slice(0, 12)}: ${plural(arrived.commits, "commit")} arrived (${plural(arrived.files, "file")}) and none touches a file of its stack, no replacement and no QA.\n` +
+  const shared = arrived.sharedCount ?? 0;
+  const what = shared === 0
+    ? `none touches a file of its stack, no replacement and no QA.`
+    : `${plural(shared, "file")} of its stack changed too, but no conflict in text: no replacement and no QA.`;
+  return `${VERIFIED_MARK}${ticket} is still verified on ${base} up to ${tip.slice(0, 12)}: ${plural(arrived.commits, "commit")} arrived (${plural(arrived.files, "file")}) and ${what}\n` +
     `Point: ${base} ${tip} built-on ${builtOn}\n`;
+}
+
+// Le point d'attention du compte rendu de relecture (T-190) : la base a avancé sur des fichiers que la pile change aussi. Une
+// information, jamais une attente ; chaque état de la base (la pointe) a sa ligne, écrite une fois.
+export function behindAttention(base: string, tip: string, sharedCount: number): string {
+  return `${base} advanced to ${tip.slice(0, 12)} on ${sharedCount} file${sharedCount === 1 ? "" : "s"} that the stack changes too, without a conflict in text: ` +
+    `nothing was replaced and nothing ran again; if what arrived could matter to what the ticket does, ask for a replacement (forge ticket replace).`;
 }
 
 // Le point que la dernière avance a regardé : le commit de la base dont la note dit qu'il est vérifié, ou
@@ -39,44 +51,7 @@ export function verifiedPoint(comments: Comment[], base: string, builtOn: string
   return builtOn;
 }
 
-// ---------------------------------------------------------------------------------------------------------
-// Les notes `[forge recheck] …` : T-154 a retiré la mission `recheck` (l'examen en lecture seule d'un ticket relu, T-56) ;
-// ses notes ne s'écrivent plus. Une pile dont la base a touché des fichiers du ticket va à la mission de replacement
-// (`reread.ts`). Les trois premières restent LUES, pour un ticket qui les porte déjà : elles ne disent rien d'un passage de code,
-// et aucun résultat n'en est plus attendu.
-export const RECHECK_STARTED = "[forge recheck] started";
-export const RECHECK_RUNNING = "[forge recheck] running";
-export const RECHECK_RESULT = "[forge recheck] result";
-// T-71 : l'hôte ne sait pas dire ce qui est arrivé (`arrived` en erreur) : le début de ce silence, écrit une fois.
-export const RECHECK_UNREACHED = "[forge recheck] unreached";
-// L'hôte a répondu après un silence noté : elle l'efface, pour qu'une erreur isolée plus tard ne soit pas jugée par un silence terminé. Écrite seulement quand une note `unreached` attend.
-export const RECHECK_REACHED = "[forge recheck] reached";
-
 const note = (c: Comment): boolean => c.author === VERDICT_AUTHOR && c.kind === "note";
-// Une note qui ne dit rien d'un passage de code : elle n'annule pas la clôture des vérifications.
-export const isPointNote = (c: Comment): boolean => isVerifiedNote(c) || (note(c) && (first(c) === RECHECK_STARTED || first(c) === RECHECK_RUNNING || first(c) === RECHECK_RESULT || first(c) === RECHECK_UNREACHED || first(c) === RECHECK_REACHED));
-
-export function reachedText(ticket: string, base: string): string {
-  return `${RECHECK_REACHED}\n${ticket}: the host answered again on ${base}; the silence is over.\n`;
-}
-
-export function unreachedText(ticket: string, base: string, since: string, builtOn: string): string {
-  return `${RECHECK_UNREACHED}\n${ticket}: the host could not say what arrived on ${base}; the stack goes back to the replacement if it stays silent.\n` +
-    `Point: ${base} ${since} built-on ${builtOn}\n`;
-}
-
-// Le début du silence de l'hôte sur ce point (ms), ou null : la note `unreached` de ce point, écrite après le dernier
-// verdict de la QA et après le dernier mouvement du point (une avance, un examen), qui l'effacent.
-export function unreachedAt(comments: Comment[], base: string, builtOn: string): number | null {
-  const moves = (c: Comment) => note(c) && (VERDICT_LINE.test(first(c)) || first(c).startsWith(VERIFIED_MARK) || first(c) === RECHECK_STARTED || first(c) === RECHECK_REACHED);
-  const from = comments.reduce((n, c, i) => (moves(c) ? i : n), -1);
-  for (const c of comments.slice(from + 1)) {
-    if (!note(c) || first(c) !== RECHECK_UNREACHED) continue;
-    const m = c.text.split("\n").map((l) => POINT.exec(l)).find((x) => x !== null);
-    if (m && m[1] === base && m[3] === builtOn) return Date.parse(c.at);
-  }
-  return null;
-}
 
 // Un ticket renvoyé en QA par une note « goes back to QA » (le geste de l'humain, une base qui a touché des fichiers de la pile, la
 // cascade) et pas encore passé par une QA depuis : sa pile doit être replacée avant que la QA parte, même si l'hôte

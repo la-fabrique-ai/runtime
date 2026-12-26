@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment } from "../../../shared/src/ticket/model.ts";
-import { findingOf, isPointNote } from "../src/orchestrator/advance.ts";
+import { findingOf, verifiedPoint } from "../src/orchestrator/advance.ts";
 import { nothingReasons } from "../../../shared/src/ticket/verified.ts";
 
 const B = "1".repeat(40), T = "2".repeat(40);
@@ -19,6 +19,7 @@ test("the QA still reads the finding of an older examination written since its l
   assert.deepEqual(nothingReasons([VERDICT, ok]).map((r) => r.reason), ["unrelated"]);
 });
 
-test("the notes of a recheck in progress at the update say nothing of the code: they do not void a verified point", () => {
-  for (const first of ["[forge recheck] started", "[forge recheck] running", "[forge recheck] result", "[forge recheck] unreached", "[forge recheck] reached"]) assert.equal(isPointNote(note(`${first}\nBy: x\n`)), true, first);
+test("the old notes of a recheck or of a silence of the host are neither read nor written: the verified point ignores them", () => {
+  const p = (c: Comment) => verifiedPoint([c], "origin/main", B);
+  for (const first of ["[forge recheck] started", "[forge recheck] unreached", "[forge recheck] reached"]) assert.equal(p(note(`${first}\nPoint: origin/main ${T} built-on ${B}\n`)), B, first);
 });

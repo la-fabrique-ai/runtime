@@ -808,9 +808,8 @@ the preceding verdict. A report awaiting a verdict is visible on its own.
 
 **Replace a reviewed ticket's stack.** **Replacer la pile**, beside **Priority** in the header of a ticket in
 review (`À relire`, `PR à fusionner`), asks first (`Replacer T-7 ? …`) and, on **Oui, replacer**, sends
-`ticket.replace`: the stack is replaced on its base, then the QA runs again. **Non** sends nothing. forge leaves
-a reviewed ticket where it is when what arrived on its base does not touch its files (or an agent found nothing to
-do); this is the human's way to ask for the replacement anyway, and Pilot has no such gesture.
+`ticket.replace`: the stack is replaced on its base, an agent reads what arrived, then the QA runs again. **Non** sends nothing. forge leaves
+a reviewed ticket where it is when its base moved without a text conflict, and a delivered ticket in conflict waits for this gesture (T-190); this is the human's way to ask for the replacement, and Pilot has no such gesture.
 
 **Pass a ticket now.** The console has no screen for this gesture yet: it is `forge ticket <id> pass on|off`
 ([the order of the queue](queue-order.md#pass-now-the-gesture-of-the-human)), capability `ticket.pass`. When

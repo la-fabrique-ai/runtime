@@ -130,6 +130,7 @@ import {
   FORGE_ANSWERER,
   fromDeveloper,
 } from "../../../../shared/src/ticket/waiting.ts";
+import { reviewStatusOf } from "../../../../shared/src/ticket/delivered.ts";
 import {
   closeRuns,
   keep,
@@ -684,7 +685,8 @@ export async function enterHumanReview(
   const approvals = (await tickets.listRevisions({ ticket })).flatMap((r) => (approvalOf(r)?.kind === "automatic" ? [approvalLine(r.file, r.revision, r)!] : []));
   const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...missingPiecesNotes(subs, comments), ...acceptedNotes(comments), ...noCommitNotes(comments), ...tourStateNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments, toShip(subs, mergedOf(comments)).map((id) => `agent/${id}`)), approvals, dossier: dossierOf(comments), dossierWritten: dossierWrittenOf(comments), record: recordReading(recordOf(comments, ticket)) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
-  await tickets.setTicketStatus({ id: ticket, status: "human-review" });
+  // Le statut d'où le ticket est venu (T-190) : un ticket livré dont la pile vient d'être replacée revient en `pr-review`.
+  await tickets.setTicketStatus({ id: ticket, status: reviewStatusOf(subs, comments, mergedOf(comments)) });
 }
 
 // Un `ask` (décision 35) : le développeur a rendu son travail en cours avec une

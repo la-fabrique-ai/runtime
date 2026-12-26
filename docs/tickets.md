@@ -760,24 +760,36 @@ its questions, also names any red branch, and says "not verified on the current 
 commit than the branch's tip now; it refuses nothing more and asks nothing more. The state comes only from the host, on a
 commit; no agent's report gives it.
 
-### A reviewed ticket is replaced only when what arrived asks for it (T-56)
+### Without a text conflict, forge touches nothing (T-56, T-154, T-190)
 
-A ticket that passed its QA (`human-review`, `pr-review`) is not replaced and sent back to the QA each time the base
-branch moves. forge compares the files that changed on the base since the point where the ticket was last verified
-with the files its stack changes (the host computes it, read only), and only when the base has just moved forward (a
-branch below that was rewritten is replaced as before):
+One rule, decided by the maintainer on 26 December 2026: **if there is no text conflict, there is no conflict.** When the
+base branch moves, a ticket is never replaced, sent back to QA or read by an agent because of it, in any state (development
+done, QA, review, pull request open). The host compares, read only, the files that changed on the base since the point where
+the ticket was last verified with the files its stack changes:
 
-1. **No file in common**: nothing happens. No mission, no replacement, no QA; the ticket keeps its status and the
-   console shows it behind its base. forge writes a note `[forge verified]` with the commit of the base it looked at.
-2. **Files in common, no text conflict** (T-154): the ticket goes back to QA, the program replays the whole stack on the
-   new base, then the top sub-task goes to an agent as a **rebase** mission, the same one as for a conflict of lines
-   (there is no `recheck` mission any more). The mission says it is this case, names the range of the base's commits and the
-   files in common, and asks the agent to read what arrived against what the stack does, and to run the repository's test
-   command on the top of each branch within a time budget. A host that cannot say what arrived for 20 minutes (a note
-   `[forge recheck] unreached` starts that clock; any answer from the host ends it, by a note `[forge recheck] reached`)
-   sends the ticket back to the replacement, as before. A ticket held in a `recheck` mission when forge is updated has it
-   released: nothing is lost (that mission committed nothing), its notes stay, and the ticket goes on through this path.
-3. **A text conflict**: as before, an agent replaces the branch in conflict, reads what the base changed under it, then the QA runs.
+1. **No text conflict** (with or without files in common): nothing happens. No replay of the stack (the team's branch is
+   not rewritten), no mission, no QA, no change of status. The ticket says it is behind its base (`behind main`, which
+   holds nothing back). forge writes a note `[forge verified]` with the commit of the base it looked at, once for each state of
+   the base. When the stack changes some of the same files, the review report also carries a point in "Needs your attention":
+   the base advanced on N files the stack changes too, up to that commit, nothing was replaced or run again. A conflict of
+   substance between two changes that are compatible line by line is for the one who develops and the one who reads to
+   catch, afterwards, by the CI or by a fix; the human's gesture below asks for the reading. A host that cannot say what
+   arrived changes nothing either: there is no delay after which the ticket goes back to QA.
+2. **A text conflict**: as before, an agent replaces the branch in conflict, reads what the base changed under it, then the QA
+   runs (a ticket in development done, in QA or in `human-review`). **Exception, a delivered ticket** (`pr-review`): its
+   branches carry open pull requests, so forge does not rewrite them alone. It writes a note (`[forge replay] … waits for the
+   human's replace gesture`) and a point of attention ("waiting for your replace gesture"), once, and waits. A branch whose
+   pull request is merged is not a conflict: the host proves it (see below) and forge notes the merge.
+3. **The gesture** (`forge ticket <id> replace`, below) is the only other way a replacement starts.
+
+A ticket that the earlier rule had put in a replacement without a text conflict (a base that touched files of its stack, or a
+host silent for 20 minutes) leaves it at the first turn after the update, when the host finds no text conflict on any branch of
+its stack and the human did not ask for the replacement: the sub-task ready for a rebase is withdrawn, the rebase mission held
+is released (`release` without `publish`: it copies nothing into the team's mirror, and the executor's clone is not touched),
+the ticket goes back to `pr-review` when it was delivered (a `[forge ship]` note and a pull request on each sub-task), else to
+`human-review`, and a note says why. A resolution already settled and a QA already started are finished work: they go to their
+end. A replacement the human asked for, or with a real text conflict, stays under way. After a replacement a delivered ticket
+comes back to `pr-review`, not to `human-review`, when its stack has no sub-task without a pull request.
 
 ### What a replacement mission may change, and what the host checks (T-154)
 
@@ -883,9 +895,11 @@ one more advance looks only at what arrived since. One examination at a time per
 your answer. Nothing changes before a QA or at the QA. What this page says of the parts that touch you:
 
 - **You can always ask for the replacement.** `forge ticket <id> replace` (or **Replacer la pile** in the console)
-  sends `ticket.replace`: the ticket goes back to `qa`, its stack is replaced on its base first, then the QA runs
-  again, the path a stack that moved always took. It is yours alone: the Pilot has no such verb, and a ticket that is
-  not in review is refused.
+  sends `ticket.replace`: the ticket goes back to `qa`, its stack is replaced on its base first, then an agent reads what
+  arrived on the base against what the stack does, text conflict or not (the note of the gesture carries the `Reread:` line
+  that the rebase mission reads), then the QA runs again. It never starts alone: it is yours alone, the Pilot has no such verb,
+  and a ticket that is not in review is refused. When the base has nothing new to read, the answer says so (`warnings`) and
+  only the replacement and the QA run.
 - **`forge ship` says what it ships.** Before it asks, it says that the stack is behind its base and by how many
   commits since its last QA, and the reasons "nothing to do" an agent gave since then. It refuses nothing: GitHub
   merges a pull request without a text conflict and its CI tests the merged result. The reasons are an agent's words,
@@ -1182,7 +1196,7 @@ requests of its own; their pull requests may conflict, and that is the normal
 case.
 
 - **A ticket is rebased only when it conflicts with its base**, never because
-  the base moved. At each turn the host tries the merge of the top of each
+  the base moved (and a delivered ticket in conflict waits for your replace gesture). At each turn the host tries the merge of the top of each
   stack with the tip of its base (in its own mirrors, without moving anything
   a container reads). A clean merge changes nothing: `forge tickets` says
   `(behind main)`. A conflict sends the ticket back to development, in `qa`,
