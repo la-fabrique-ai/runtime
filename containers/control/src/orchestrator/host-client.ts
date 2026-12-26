@@ -1,4 +1,5 @@
 import { isRedoState, REBUILD_CAPABILITY } from "../../../../shared/src/container-api/rebuild.ts";
+import { CI_STATE_CAPABILITY, isCiPass } from "../../../../shared/src/container-api/ci-state.ts";
 import { ASIDE_STATES, type AsideAction, type AsideEffect, type AsideReason, type AsideState } from "../../../../shared/src/container-api/aside.ts";
 import { connect } from "node:net";
 import { parseResearchQuestions, type ResearchQuestion } from "../../../../shared/src/ticket/research-questions.ts";
@@ -258,13 +259,14 @@ function parseExecutors(v: unknown): ExecutorStatus[] {
   if (!Array.isArray(v)) throw new Error("executors n'est pas un tableau");
   return v.map((e) => {
     if (
-      !exact(e, ["name", "mission", "session"], ["aside", "redo"]) || !isStr(e.name) || !isStr(e.session) || !SESSIONS.includes(e.session) ||
+      !exact(e, ["name", "mission", "session"], ["aside", "redo", "ci"]) || !isStr(e.name) || !isStr(e.session) || !SESSIONS.includes(e.session) ||
       (e.aside !== undefined && !(isStr(e.aside) && (ASIDE_STATES as readonly string[]).includes(e.aside))) ||
-      (e.redo !== undefined && !isRedoState(e.redo))
+      (e.redo !== undefined && !isRedoState(e.redo)) ||
+      (e.ci !== undefined && !isCiPass(e.ci))
     ) {
       throw new Error("exécuteur invalide");
     }
-    return { name: e.name, mission: parseHeld(e.mission), session: e.session as SessionState, ...(e.aside === undefined ? {} : { aside: e.aside as AsideState }), ...(e.redo === undefined ? {} : { redo: e.redo }) };
+    return { name: e.name, mission: parseHeld(e.mission), session: e.session as SessionState, ...(e.aside === undefined ? {} : { aside: e.aside as AsideState }), ...(e.redo === undefined ? {} : { redo: e.redo }), ...(e.ci === undefined ? {} : { ci: { repository: e.ci.repository, branch: e.ci.branch } }) };
   });
 }
 
@@ -600,7 +602,8 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
   return {
     // T-184 : `marks` (le champ `redo` de chaque exécuteur) n'est demandé qu'à un hôte qui a annoncé REBUILD_CAPABILITY à une lecture d'avant ; la
     // première lecture, et celle d'un hôte plus ancien, n'en portent pas : l'hôte plus ancien refuserait un champ qu'il ne connaît pas.
-    status: () => run(announced.includes(REBUILD_CAPABILITY) ? { op: "status", marks: true } : { op: "status" }, (r) => {
+    // T-189 : `ci` (le passage de CI de chaque exécuteur) se demande de même, à part, après CI_STATE_CAPABILITY : un hôte de T-184 refuserait la clé.
+    status: () => run({ op: "status", ...(announced.includes(REBUILD_CAPABILITY) ? { marks: true } : {}), ...(announced.includes(CI_STATE_CAPABILITY) ? { ci: true } : {}) }, (r) => {
       const rows = parseExecutors(r.executors);
       // Les capacités : une liste de noms courts, bornée ; une autre forme n'annonce rien.
       announced = Array.isArray(r.capabilities) ? r.capabilities.filter((c): c is string => isStr(c) && c.length <= 64).slice(0, 200) : [];

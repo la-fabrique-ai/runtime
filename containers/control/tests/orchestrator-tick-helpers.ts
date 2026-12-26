@@ -10,6 +10,8 @@ import {
   HostTimeout,
   type BriefSynced,
 } from "../src/orchestrator/host-client.ts";
+import { CI_STATE_CAPABILITY } from "../../../shared/src/container-api/ci-state.ts";
+import { NOT_READY_CODE } from "../../../shared/src/container-api/rebuild.ts";
 import type { CiState } from "../../../shared/src/container-api/ci.ts";
 import type { StackComparison } from "../../../shared/src/ticket/stack-comparison.ts";
 import type {
@@ -48,6 +50,11 @@ export class FakeHost implements HostApi {
   loseReply: ((m: MissionSpec) => boolean) | null = null;
   failStatus: Error | null = null;
   failEvents = false;
+  // T-189 : les exécuteurs en passage de CI selon l'hôte (nom -> branche, la marque `user.forge.ci`). L'hôte refuse leur assign par la phrase de
+  // toujours, avec le code `executor-not-ready` seulement s'il annonce la capacité (`hostCapabilities`) ; il ne dit `ci` de l'état qu'alors.
+  ciPass = new Map<string, string>();
+  hostCapabilities: string[] = [];
+  capabilities(): readonly string[] { return this.hostCapabilities; }
   // L'état de chaque branche que rend `stack` (par défaut : à jour, jamais enregistrée).
   stackStates = new Map<string, { current: boolean; builtOn: string | null; behind?: boolean }>();
   // Le plus grand id du journal ; `null` : celui du dernier évènement.
@@ -60,12 +67,14 @@ export class FakeHost implements HostApi {
   async status(): Promise<ExecutorStatus[]> {
     this.calls.push("status");
     if (this.failStatus) throw this.failStatus;
-    return this.executors.map((e) => ({ ...e, mission: e.mission ? { ...e.mission } : null }));
+    const says = this.hostCapabilities.includes(CI_STATE_CAPABILITY);
+    return this.executors.map((e) => ({ ...e, mission: e.mission ? { ...e.mission } : null, ...(says && this.ciPass.has(e.name) ? { ci: { repository: "web", branch: this.ciPass.get(e.name)! } } : {}) }));
   }
   // Les verrous git orphelins que l'hôte dit avoir levés à l'assign.
   cleared: string[] | null = null;
   async assign(to: string, mission: MissionSpec): Promise<{ cleared?: string[] } | void> {
     this.calls.push(`assign ${to} ${mission.subtask}`);
+    if (this.ciPass.has(to)) throw new HostError(`${to} runs a CI check of ${this.ciPass.get(to)}: the next tick retries`, this.hostCapabilities.includes(CI_STATE_CAPABILITY) ? NOT_READY_CODE : undefined);
     const err = this.failAssign?.(mission, to);
     if (err) throw err;
     const e = this.executors.find((x) => x.name === to)!;

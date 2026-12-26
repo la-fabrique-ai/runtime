@@ -26,6 +26,7 @@ import { pendingReviews, type Review } from "../../../../shared/src/ticket/depos
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { replayPending } from "./advance.ts";
 import { ciGate, ciHeldExecutors, type CiBusy } from "./ci-check.ts";
+import { CI_STATE_CAPABILITY } from "../../../../shared/src/container-api/ci-state.ts";
 import { fromDeveloper, isLegacyChecksRequest } from "../../../../shared/src/ticket/waiting.ts";
 import {
   heldOf,
@@ -1079,8 +1080,12 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       f.skip = (f.skip ?? 0) - 1;
     }
   }
-  const ciHeld = ciHeldExecutors(ciBusy, t);
-  const free = executors.filter((e) => e.mission === null && !ciHeld.has(e.name) && e.session !== "unknown" && e.session !== "paused" && e.redo === undefined && !failed.has(unansweredBy(e.name)) && !aside(e.name) && !skipped.has(e.name) && !health.held(e.name)).map((e) => e.name).sort();
+  // T-189 : un hôte qui annonce CI_STATE_CAPABILITY dit lui-même quel exécuteur fait un passage de CI (`ci`), quelle que soit la mémoire du
+  // orchestrateur (redémarré, ou passage lancé avant) : un exécuteur n'est pas gardé plus longtemps que ce que l'hôte dit, et la table ne sert pas.
+  // Sans la capacité, elle reste le repli (au plus CI_BUSY_MS).
+  const hostSaysCi = (host.capabilities?.() ?? []).includes(CI_STATE_CAPABILITY);
+  const ciHeld = hostSaysCi ? new Set<string>() : ciHeldExecutors(ciBusy, t);
+  const free = executors.filter((e) => e.mission === null && !ciHeld.has(e.name) && e.ci === undefined && e.session !== "unknown" && e.session !== "paused" && e.redo === undefined && !failed.has(unansweredBy(e.name)) && !aside(e.name) && !skipped.has(e.name) && !health.held(e.name)).map((e) => e.name).sort();
   // La consolidation du carnet (T-128.3), à la demande de l'humain : le premier exécuteur libre, devant tous les rangs.
   const consolidate = (): Promise<boolean> =>
     startConsolidation({ tickets, host, notebook: d.notebook!, control: d.consolidation!, store: d.briefs ?? null, free, failed, report, now: t, retryMs: RETRY_AFTER_REFUSAL_MS });
