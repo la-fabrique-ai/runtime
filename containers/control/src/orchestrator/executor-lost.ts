@@ -32,7 +32,7 @@ export const countsForExecutor = (kind: LostKind | "exit-check"): kind is Execut
 export type ExecutorLoss = { executor: string; ticket: string | null; mission: string | null; kind: ExecutorLossKind; at: number; noted: boolean; aside: boolean; counted?: true };
 
 type Phase = "ok" | "suspect" | "redoing" | "redone" | "human" | "stuck";
-type Entry = { streak: ExecutorLoss[]; last: { at: number; lost: boolean } | null; phase: Phase; reason: AsideReason | null };
+type Entry = { streak: ExecutorLoss[]; last: { at: number; lost: boolean } | null; phase: Phase; reason: AsideReason | null; gone?: true };
 
 const entryOf = (m: Map<string, Entry>, name: string): Entry => {
   let e = m.get(name);
@@ -87,6 +87,9 @@ export class ExecutorHealth {
     const e = this.entries.get(name);
     return e !== undefined && (e.phase === "redone" || (e.phase === "suspect" && e.reason === "lost-after-redo"));
   }
+  reasonOf(name: string): AsideReason | null {
+    return this.entries.get(name)?.reason ?? null;
+  }
   streakOf(name: string): number {
     return this.entries.get(name)?.streak.length ?? 0;
   }
@@ -100,8 +103,22 @@ export class ExecutorHealth {
 
   // Ce que dit l'hôte (`aside` de l'état des exécuteurs), relu à chaque tour : il garde ce que ce processus a oublié.
   sync(executors: ExecutorStatus[]): void {
+    // Un hôte sans la capacité ne marque rien : un exécuteur « stuck » n'a pas de marque qui disparaisse. Son retour se lit à l'instance :
+    // absente de l'état, ou en session inconnue, puis de nouveau là (forge team remove, puis converge).
+    const present = new Set(executors.map((x) => x.name));
+    for (const [name, e] of this.entries) if (e.phase === "stuck" && !present.has(name)) e.gone = true;
     for (const ex of executors) {
       const e = entryOf(this.entries, ex.name);
+      if (e.phase === "stuck") {
+        if (ex.session === "unknown") e.gone = true;
+        else if (e.gone) {
+          e.phase = "ok";
+          e.streak = [];
+          e.reason = null;
+          delete e.gone;
+        }
+        continue;
+      }
       if (ex.aside === "human") {
         e.phase = "human";
         e.reason = "lost-after-redo";
@@ -228,6 +245,8 @@ export async function settleExecutors(
     }
     const verdict = health.verdict(name, executors);
     if (verdict === "all" || verdict === "alone") {
+      // Un exécuteur tenu « suspect » (indéterminé, ou le verbe a échoué) n'est plus à écarter : tous perdent, il reprend des missions.
+      if (phase === "suspect") health.setPhase(name, probation && health.reasonOf(name) === "lost-after-redo" ? "redone" : "ok", null);
       // Tous perdent : ce n'est pas un exécuteur cassé. Rien n'est refait, rien n'est écarté, et la forge le dit.
       health.markAll(name, now);
       say(report, "executor-aside",
