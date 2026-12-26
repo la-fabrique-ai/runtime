@@ -265,7 +265,10 @@ export class TicketStore {
 
   /** What the host says it would do (a read, nothing written), shown in the panel of `kind` before the « Oui »; no word from it means nothing is sent. */
   private async readEffect(action: "tickets.pass" | "tickets.chain", payload: Record<string, unknown>, kind: "pass" | "chain"): Promise<void> {
+    const asked = { host: payload.host, key: payload.issueKey };
     const reply = await this.read(action, payload).catch(() => null);
+    // A late reply belongs to the ticket it was asked for: if another one is open now, it is dropped and that ticket's panel stays as it is.
+    if (this.open?.host !== asked.host || this.open?.key !== asked.key) return;
     const effect = reply !== null && "data" in reply ? (reply.data as { effect?: unknown }).effect : undefined;
     if (this.panel?.kind !== kind) return;
     const unread = kind === "pass" ? WORDS.ticket.panel.passUnread : WORDS.follow.waits.chainUnread;
