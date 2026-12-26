@@ -70,6 +70,19 @@ test("an answer that comes after a more recent request is ignored: only the last
   assert.equal(x.s.model(T0).phrase?.text, "expo");
 });
 
+test("an answer for an older text that comes during the silence after a keystroke is ignored", async () => {
+  const x = await ready(setup());
+  x.s.typeSearch("exp"); x.pass(SEARCH_AFTER_MS);
+  x.s.typeSearch("expo"); // the new timer has not fired yet
+  x.asked[0]!.answer(reply("exp", ["T-2", "T-3"]));
+  await x.settle();
+  assert.equal(x.s.model(T0).phrase, null, "nothing of the older text is shown");
+  x.pass(SEARCH_AFTER_MS);
+  x.asked[1]!.answer(reply("expo", ["T-1"]));
+  await x.settle();
+  assert.deepEqual(x.s.model(T0).rows.map((r) => r.key), ["T-1"]);
+});
+
 test("the filter and the search combine: a filter chosen during a search asks again, with the filter", async () => {
   const x = await ready(setup());
   x.s.typeSearch("export"); x.pass(SEARCH_AFTER_MS);

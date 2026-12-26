@@ -347,7 +347,7 @@ The menu's « Tickets » opens the project's whole list, **done and cancelled ti
   `issues.search` (`text`, optional `filter` and `brief`; `host`) answers with the tickets found **in the order of relevance**, each with the passages found
   (to mark them), the number of tickets the project has, and **the count of each filter** (the filter itself is not applied to the counts). Nothing is added to the
   host, the connector or the protocol: the engine answers from the list it read for the page (`tickets.list`, every status), or reads it once when it has none
-  or an old one (over 20 s); a connector that can search could answer in its place without the screen changing.
+  or an old one (over 20 s); the daemon keeps that list between requests; a connector that can search could answer in its place without the screen changing.
   - **Fields.** The search looks in **three fields only**: the ticket's number, its title (the heaviest) and the name of the brief it comes from. These are the only
     fields given to the library, a closed list in `engine/ticket-search.ts`: never the spec, the plan, the reports, the description, the comments or the sub-tasks'
     names. A number typed (« 38 », « T-38 ») puts that ticket first.

@@ -125,6 +125,7 @@ export class TicketsStore {
     const typed = text.slice(0, SEARCH_MAX).trim();
     if (typed === this.view.search) return;
     this.cancelWait?.(); this.cancelWait = null;
+    this.requests++; // an answer for the older text, still on its way, is ignored
     if (typed === "") return this.clearSearch();
     this.view = { ...this.view, search: typed, limit: PAGE_SIZE };
     this.cancelWait = this.later(SEARCH_AFTER_MS, () => { this.cancelWait = null; this.ask(); });
