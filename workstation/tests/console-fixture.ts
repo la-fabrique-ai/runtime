@@ -59,7 +59,9 @@ const serve = (req, before = () => {}) => {
       answer = answer[Math.min(n, answer.length - 1)];
     }
     if (answer && typeof answer === "object" && !("v" in answer) && !("exit" in answer)) answer = ok(answer);
-  } else if (req.verb === "tickets.list") answer = ok(read("tickets"));
+  } else if (req.verb === "project.read") answer = ok({ project: { repositories: {}, executors: { count: 1, memory: null }, control: { memory: null } },
+    vm: false, host: { memoryBytes: 1, cpus: 1, reserveBytes: 0 }, bases: {}, read: {}, studio: null });
+  else if (req.verb === "tickets.list") answer = ok(read("tickets"));
   else if (req.verb === "status") answer = ok(read("status"));
   else if (req.verb === "ticket.read") {
     answer = fs.existsSync(file("ticket-" + req.params.id)) ? ok(read("ticket-" + req.params.id))

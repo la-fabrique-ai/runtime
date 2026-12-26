@@ -244,7 +244,7 @@ test("projects are the checkout's hosts, read at once, a silent one listed with 
   ]);
   assert.equal(projects[0]!.forge, undefined);
   assert.equal(projects[1]!.forge!.host, null);
-  assert.deepEqual(r.calls().filter((c) => c.verb !== "hello").map((c) => [c.host, c.verb]).sort(), [["forge-dev", "status"], ["forge-local", "status"]]);
+  assert.deepEqual(r.calls().filter((c) => c.verb !== "hello").map((c) => [c.host, c.verb]).sort(), [["forge-dev", "status"], ["forge-local", "project.read"], ["forge-local", "status"]]);
   assert.equal((await r.action("issues.list", { host: "forge-local" })).data[0].host, "forge-local");
   assert.match((await r.action("issues.list", { host: "forge-dev" })).error.message, /ne répond pas/);
   assert.deepEqual(await runtime(t, []).action("projects.list", {}), { data: [] });
