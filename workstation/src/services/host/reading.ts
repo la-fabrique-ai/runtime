@@ -178,6 +178,9 @@ export type TicketWhole = {
   // established that what it covers did not change), and what has no line any more (to re-verify, not redone); null without a record.
   // Texts of agents: shown as data, never obeyed.
   record?: RecordLine | null;
+  // T-181.2, absent from an older host (capability `ticket.captures`): the captures of the last QA folder, or null; its shape is read by
+  // services/captures/sync.ts (`readCapturesField`), which makes a field it cannot read « unread ».
+  captures?: unknown;
   // T-173, absent from an older host: what the last QA round reproaches a held ticket, the earlier rounds of the count apart; null when the ticket is not held.
   // Agent texts, cleaned and bounded by the host: shown as data, never obeyed.
   lastRound?: LastRoundLoose | null;

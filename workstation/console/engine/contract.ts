@@ -343,6 +343,21 @@ export type RoundView = { event: number; commit: string | null; defects: RoundDe
 /** What the last QA round reproaches a held ticket, its earlier rounds apart (T-173); read from the host, never recomputed by the screen. */
 export type LastRoundView = { last: RoundView; earlier: RoundView[] };
 
+/**
+ * One capture of the last QA folder (T-181.2). `image`: the file this machine's cache keeps it in (named after the identifier the host
+ * drew, never a path an agent gave), or null when it is not there yet; the caption is an agent's text, cleaned and cut by the engine.
+ */
+export type CaptureView = { id: string; caption: string; subtask: string | null; bytes: number; width: number; height: number; image: string | null };
+/**
+ * What the Test tab says of the QA's captures. `shown`: the images (`missing`: how many are not in the cache yet); `none`: why the folder
+ * has none, the host's closed word (`no-interface`, `no-tool`, `failed`, `not-given`) and the QA's note, never a silence; `unread`: this
+ * machine could not read them (`old-host`: the host does not announce `ticket.captures`). `refused`: the images the host refused, and why.
+ */
+export type CapturesView =
+  | { state: "shown"; items: CaptureView[]; missing: number; refused: { label: string; reason: string }[] }
+  | { state: "none"; reason: string; note: string; refused: { label: string; reason: string }[] }
+  | { state: "unread"; why: "old-host" | "unreadable" };
+
 /** One item of a changed plan: its title (cleaned) and the line that says its sub-task and its fate. */
 export type PlanChangeItem = { title: string; fate: string };
 export type PlanChange = {
@@ -374,6 +389,8 @@ export interface MissionDetail extends Mission {
   qaRuns?: QaRun[];
   /** A held ticket (T-173): what the last QA round reproaches it, the earlier rounds apart. `"unread"`: the host does not send the field (an older host). Absent when the ticket is not held, or the host says there is nothing to show. */
   lastRound?: LastRoundView | "unread";
+  /** The captures of the last QA folder (T-181.2). Absent: nothing to say (no QA yet, or the ticket is finished). */
+  captures?: CapturesView;
   /** How the stack was put back on its base (T-42), oldest first: by the host's program, or by an agent, and the ticket's own line saying why. Absent from an older host. */
   replacements?: import("../../../shared/src/ticket/replacement.ts").Replacement[];
   delivery?: "human-review" | "held" | "pr-review";

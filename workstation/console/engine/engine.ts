@@ -18,6 +18,9 @@ import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { consoleTicketText } from "./ticket-text.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
+import { capturesOf } from "./captures-view.ts";
+import { CapturesCache } from "../../src/services/captures/cache.ts";
+import { decodeCapture } from "../../src/services/captures/sync.ts";
 import { issueOf, missionOf, offersSplitApproval, planChangeOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
 import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
@@ -157,6 +160,10 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       if (!TICKET.test(key)) return;
       saveSnapshot(join(dir, key + ".json"), value);
     };
+    // T-181.2: the cache of the QA's captures, one folder per host (two hosts have a T-1 each), in the console's own folder.
+    // `image()` of the screen resolves under the Herdr App's folder, which the engine inherits (HERDR_APP_HOME): the cache lives there.
+    const appRoot = process.env.HERDR_APP_HOME ?? null;
+    const capturesCache = () => new CapturesCache(join(appRoot ?? home, "captures", forge.host));
     // The mission of a ticket already read: `read` and `team` come from one `ticket.read` and one `status`, which start together.
     const missionOf_ = async (key: string, read: Awaited<ReturnType<typeof ticket>>, team: Awaited<ReturnType<typeof members>> | undefined): Promise<MissionDetail> => {
       const notes = readSyncNotes(host)[key];
@@ -175,6 +182,17 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       }
       if (team === undefined) mission.team = "unavailable";
       else mission.crew = crewOf(team);
+      // T-181.2: the captures of the last QA folder, from the cache of this machine (a host that does not announce them is said, never guessed).
+      const captures = await capturesOf({
+        ticket: key, status: whole.ticket.status, qaPasses: (whole.qa ?? []).length, reading: (read as { captures?: unknown }).captures,
+        announced: () => hostAnnounces(forge, home, "ticket.captures"), cache: capturesCache(), appRoot,
+        fetchImage: async (capture) => {
+          const got = decodeCapture((await call(forge.host, "capture.read", { id: key, capture })).data, capture);
+          if (got === null) throw new Error("the host's image is not the one asked for");
+          return got;
+        },
+      }).catch(() => undefined);
+      if (captures !== undefined) mission.captures = captures;
       if (whole.ticket.status === "pr-review" && notes?.length) {
         mission.pullRequests = notes.map(({ subtask, state, url, mergedInto, base, openInto }) =>
           ({ subtask, state, url, mergedInto, base, ...(openInto ? { openInto } : {}) }));
@@ -292,6 +310,8 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "notebook.consolidate": async () => ({ data: await consolidateNotebook(forge) }),
       "issues.list": async () => {
         const list = await tickets(forge);
+        // The captures kept for a ticket that is not in the list (finished or cancelled) go with it.
+        try { capturesCache().prune(new Set(list.tickets.map((t) => t.id))); } catch { /* the list does not depend on the cache */ }
         const notes = readSyncNotes(host);
         // The effective priority (T-79), by the hand-out's own calculation, ; the list keeps the host's order (the screen orders it by sprint and rank).
         const effective = shownEffective(list.tickets);

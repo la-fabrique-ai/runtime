@@ -3,9 +3,14 @@
 // It imports serve() and the pure functions of the real engine, never engine.ts, forge.ts or rpc.ts (those reach the host);
 // tests/console-sample-engine.test.ts keeps it so.
 import { readFileSync, unlinkSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { serve } from "../engine/daemon.ts";
 import type { Action, AgentsView, HostSize, Reply } from "../engine/contract.ts";
 import { issueOf, missionOf, observe, stageOf } from "../engine/from-runtime.ts";
+import { capturesOf } from "../engine/captures-view.ts";
+import { CapturesCache } from "../../src/services/captures/cache.ts";
+import { IMAGES, T2_CAPTURES } from "./captures.ts";
 import { consoleTicketText } from "../engine/ticket-text.ts";
 import { HOST, LINES, PROJECT, TEAM, WHOLES } from "./data.ts";
 
@@ -19,12 +24,23 @@ const AGENTS: AgentsView = { host: HOST, roles: { pilot: profile, dev: profile, 
 const crew = TEAM.map(({ name, kind, present, session, mission, orchestrator }) => ({ name, kind, present, session,
   mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null, ...(orchestrator ? { orchestrator } : {}) }));
 
-function mission(key: string) {
+// The QA's captures of T-2, through the real engine's own function and cache (in the test console's folder); the images are drawn in captures.ts.
+async function captures(key: string) {
+  if (key !== "T-2") return undefined;
+  const appRoot = process.env.HERDR_APP_HOME ?? null;
+  const home = process.env.FORGE_CONSOLE_HOME ?? process.env.MISSION_CONTROL_HOME ?? join(homedir(), ".config", "agent-forge", "console");
+  return capturesOf({ ticket: key, status: "human-review", qaPasses: 1, reading: T2_CAPTURES, announced: async () => true, cache: new CapturesCache(join(appRoot ?? home, "captures", HOST)), appRoot,
+    fetchImage: async (id) => ({ format: "png", bytes: IMAGES[id]! }) });
+}
+
+async function mission(key: string) {
   const whole = WHOLES[key];
   if (whole === undefined) return undefined;
   const stage = stageOf(whole.ticket.status);
   if (stage === undefined) return undefined;
-  return missionOf({ ...whole, status: whole.ticket.status } as never, stage, observe({}, whole.subtasks, "2026-01-02T10:00:00Z"), TEAM, HOST);
+  const shown = await captures(key);
+  const detail = missionOf({ ...whole, status: whole.ticket.status } as never, stage, observe({}, whole.subtasks, "2026-01-02T10:00:00Z"), TEAM, HOST);
+  return shown === undefined ? detail : { ...detail, captures: shown };
 }
 
 const issues = () => LINES.map((line) => ({ ...issueOf(line), host: HOST }));
@@ -40,11 +56,11 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
     case "issues.show": {
       const line = LINES.find((l) => l.id === payload.key), whole = line && WHOLES[line.id];
       if (!line || !whole) return { error: { code: "failed", message: "Ticket inconnu." } };
-      const m = mission(line.id);
+      const m = await mission(line.id);
       return { data: { ...issueOf(line), host: HOST, description: consoleTicketText(whole.ticket.description, undefined as never), url: "", ...(m ? { mission: m } : {}) } };
     }
     case "missions.show": {
-      const m = payload.issueKey === undefined ? undefined : mission(payload.issueKey);
+      const m = payload.issueKey === undefined ? undefined : await mission(payload.issueKey);
       return m ? { data: m } : { error: { code: "failed", message: "Mission introuvable." } };
     }
     case "team.list": return { data: crew };
