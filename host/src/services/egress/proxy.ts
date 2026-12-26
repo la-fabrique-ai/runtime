@@ -35,11 +35,13 @@ const AUTO_UPGRADES_TEXT = 'APT::Periodic::Update-Package-Lists "1";\nAPT::Perio
 
 // Destinations an allowlisted name must never reach (DNS rebinding towards the
 // host, the LAN or the metadata address). forge-egress on the proxy's NIC
-// repeats this at the network layer.
-const PRIVATE_DESTINATIONS = [
+// repeats this at the network layer. No IPv4-mapped range (::ffff:0:0/96) here: squid 7 reads it as an IPv4
+// range with mask 0 ("covered by 0.0.0.0/0"), so the ACL would match every IPv4 address and refuse them all;
+// squid maps an IPv4-mapped destination to IPv4 itself, and the IPv4 ranges above cover it.
+export const PRIVATE_DESTINATIONS = [
   "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8",
   "0.0.0.0/8", "224.0.0.0/4", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4",
-  "::ffff:0:0/96", "64:ff9b::/96", "2002::/16", "::1", "::/128", "fc00::/7", "fe80::/10", "ff00::/8",
+  "64:ff9b::/96", "2002::/16", "::1", "::/128", "fc00::/7", "fe80::/10", "ff00::/8",
 ];
 
 // The hosts the relay container (the GitHub App's key holder) may reach, fixed in code: the human's
