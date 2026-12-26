@@ -174,7 +174,10 @@ variables of its environment): a bridge or a route changed by hand is the usual 
   back: **`forge team remove agent-executor-<n>`, then `forge team converge`** (the instance is created again, prepared, and its mark is
   gone). The remove is the one retained: it is allowed for an out-of-service executor even though it is in the config, and it keeps
   `/workspace`. Fix the cause first, or the new instance will lose its missions too.
-- *The host cannot redo it* (an older host): the same two commands.
+- *The host cannot redo it* (an older host, no `executors.set-aside`): the executor takes no mission from the orchestrator, but the host
+  marks nothing, so `forge team remove` refuses it (it is in the config and has no `failed` mark). Fix the cause on the machine, then
+  restart the orchestrator (`incus restart agent-orchestrator`): it forgets the set-aside, which lives in its memory only. `forge update`
+  brings the capability, so the next time the host redoes it itself.
 - *Every executor lost* (« this is not one broken executor »): nothing was redone. Look at what they share: the provider (status page,
   credentials), the network of the host, the proxy. The missions are given again by the usual rule once it works.
 - A sub-task already held as « lost twice » before this rule stays held: open the ticket and choose **Retry what is stuck**.

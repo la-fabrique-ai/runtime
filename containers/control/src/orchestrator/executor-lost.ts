@@ -104,7 +104,8 @@ export class ExecutorHealth {
   // Ce que dit l'hôte (`aside` de l'état des exécuteurs), relu à chaque tour : il garde ce que ce processus a oublié.
   sync(executors: ExecutorStatus[]): void {
     // Un hôte sans la capacité ne marque rien : un exécuteur « stuck » n'a pas de marque qui disparaisse. Son retour se lit à l'instance :
-    // absente de l'état, ou en session inconnue, puis de nouveau là (forge team remove, puis converge).
+    // absente de l'état, ou en session inconnue, puis de nouveau là (l'instance supprimée puis recréée). Sur un hôte sans la capacité, `forge team remove`
+    // refuse un membre de la config sans marque : le chemin sûr est de redémarrer l'orchestrateur, qui oublie `stuck` (mémoire).
     const present = new Set(executors.map((x) => x.name));
     for (const [name, e] of this.entries) if (e.phase === "stuck" && !present.has(name)) e.gone = true;
     for (const ex of executors) {
@@ -298,7 +299,7 @@ function reportAside(report: TickReport, name: string, phase: Phase, health: Exe
   } else if (phase === "human") {
     say(report, "executor-aside", `${name}: set aside for the human: it lost the first mission it was given after being redone. It gets no mission; look at the machine, then forge team remove ${name} and forge team converge`);
   } else if (phase === "stuck") {
-    say(report, "executor-aside", `${name}: set aside, ${n} missions lost in a row, but the host cannot redo it (it does not announce ${ASIDE_CAPABILITY}): it gets no mission from this orchestrator; redoing it is up to the human: forge team remove ${name}, then forge team converge`);
+    say(report, "executor-aside", `${name}: set aside, ${n} missions lost in a row, but the host cannot redo it (it does not announce ${ASIDE_CAPABILITY}): it gets no mission from this orchestrator; redoing it is up to the human: fix the machine, then restart the orchestrator (incus restart agent-orchestrator), or run forge update so the host names ${ASIDE_CAPABILITY}; forge team remove refuses an executor of the config that has no failed mark`);
   } else if (phase === "suspect") {
     say(report, "executor-aside", `${name}: ${n} missions lost in a row and no other executor has received a mission since: it gets no mission until another executor shows whether the fault is its own (then it is redone) or everyone's (then nothing is redone)`);
   }
