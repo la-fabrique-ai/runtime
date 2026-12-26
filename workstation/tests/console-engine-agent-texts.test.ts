@@ -2,6 +2,7 @@
 // QA report, requests) are cleaned by the engine, which is the frontier: the screen cleans nothing.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { consoleTicketText } from "../console/engine/ticket-text.ts";
 import { runtime, subtask, whole } from "./console-fixture.ts";
 
 const at = "2026-12-01T10:00:00.000Z";
@@ -40,4 +41,9 @@ test("the Pilot conversation's messages are cleaned by the engine", async (t) =>
   const m = (await r.action("pilot.messages", {})).data.messages[0];
   assert.equal(m.text, clean);
   assert.equal(m.at, at);
+});
+
+test("the QA summary shown instead of the description is cleaned like the other agent texts", () => {
+  const shown = consoleTicketText("d", { summary: "hello\u202Eevil\u200Bx\u001b[2J" });
+  assert.doesNotMatch(shown, /[\u202E\u200B\x1b]/);
 });
