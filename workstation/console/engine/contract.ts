@@ -808,10 +808,6 @@ export interface Results {
   /** forge cancelled the ticket. Its new status is read again. */
   "tickets.cancel": null;
   /** The ticket as the host has it after the pause, the resume or the comment (a refusal of the host carries its own sentence). */
-  "tickets.withdrawChange": null;
-  "tickets.decideBrief": null;
-  /** `file` as the host names it (`spec` or `split`); `text` is null when the host keeps none for that version. */
-  "tickets.revision": { issueKey: string; file: PreparedFile; revision: number; text: string | null; note: string; at: string };
   "tickets.pause": MissionDetail;
   "tickets.resume": MissionDetail;
   "tickets.comment": MissionDetail;
@@ -819,6 +815,10 @@ export interface Results {
   "tickets.chain": ChainReply;
   "tickets.pass": PassReply;
   "tickets.merged": MergedReply;
+  "tickets.withdrawChange": null;
+  "tickets.decideBrief": null;
+  /** `file` as the host names it (`spec` or `split`); `text` is null when the host keeps none for that version. */
+  "tickets.revision": { issueKey: string; file: PreparedFile; revision: number; text: string | null; note: string; at: string };
   /** forge cancelled the sub-task. The ticket is read again. */
   "tickets.cancelSubtask": null;
   /** forge changed what the ticket waits for. It is read again. */
