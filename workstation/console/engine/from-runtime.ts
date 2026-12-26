@@ -136,10 +136,13 @@ function screenProblems(problems: TicketLine["problems"]) {
   return problems?.map(({ text, retryAt }) => ({ text, retryAt }));
 }
 
+/** A long text an agent wrote, for the screen (which cleans nothing): no control, bidi or invisible character; lines kept. */
+export const agentText = (t: unknown): string => printableText(String(t ?? "")).replace(INVISIBLE, "");
+
 /** A Markdown text as sections of passages: a heading opens a section, a blank line ends a passage. */
 export function sections(text: string, source: string): Spec["sections"] {
   const out: Spec["sections"] = [];
-  for (const block of text.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean)) {
+  for (const block of agentText(text).split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean)) {
     const heading = /^#{1,6}\s+(.*)$/.exec(block.split("\n")[0]!);
     const body = heading ? block.split("\n").slice(1).join("\n").trim() : block;
     if (heading) out.push({ title: heading[1]!.trim(), passages: [] });
@@ -170,7 +173,7 @@ function planOf(subtasks: LiveSubtask[]): Plan {
       if (subtask.kind === "implementation") last.set(subtask.repository, subtask.id);
       return {
         id: subtask.id, key: subtask.id, status: subtask.status, kind: subtask.kind, fixes,
-        title: title || subtask.id, change: rest, how: "", covers: [],
+        title: stripHidden(String(title ?? "")).replace(/\s+/g, " ").trim() || subtask.id, change: agentText(rest), how: "", covers: [],
         after: before ? [before] : [], minutes: 0, sensitive: false, parallel: { dev: 1, step: index + 1 },
         ...(subtask.repository ? { repository: subtask.repository } : {}),
         ...(subtask.kind === "implementation" && subtask.pr ? { pr: subtask.pr } : {}),
@@ -247,8 +250,8 @@ function qaRunsOf({ ticket, comments, qa }: TicketWhole): QaRun[] {
     const { at, text } = comment;
     if (comment.kind === "qa-report") {
       lastReport = comment.id;
-      reports.set(comment.id, text);
-      runs.set(comment.id, { at, report: text });
+      reports.set(comment.id, agentText(text));
+      runs.set(comment.id, { at, report: agentText(text) });
     } else if (comment.kind === "note") {
       const [decision] = verdictsOf([{
         ...comment, kind: "note", ticket: ticket.id, subtask: comment.subtask ?? null, gesture: null, by: null,
@@ -257,7 +260,7 @@ function qaRunsOf({ ticket, comments, qa }: TicketWhole): QaRun[] {
       // Older hosts omit reportId. An explicit null means this pass has no report.
       const published = reportIds.get(decision.event);
       const id = published === undefined ? lastReport : published;
-      const run: QaRun = { at, verdict: decision.verdict, note: text };
+      const run: QaRun = { at, verdict: decision.verdict, note: agentText(text) };
       if (id != null && reports.has(id)) {
         run.report = reports.get(id);
         runs.delete(id);
@@ -271,12 +274,12 @@ function qaRunsOf({ ticket, comments, qa }: TicketWhole): QaRun[] {
 
 // A question of the Pilot, as ticket.read gives it under `preparation.questions` (docs/reading.md).
 const question = (q: NonNullable<TicketWhole["preparation"]>["questions"][number]): Question => ({
-  id: q.id, text: q.text, context: q.context ?? "", proposals: q.recommended !== null ? [q.recommended] : [], replies: [],
-  ...(q.answer !== null ? { answer: q.answer } : {}), revision: q.revision,
+  id: q.id, text: agentText(q.text), context: agentText(q.context), proposals: q.recommended !== null ? [agentText(q.recommended)] : [], replies: [],
+  ...(q.answer !== null ? { answer: agentText(q.answer) } : {}), revision: q.revision,
 });
 const request = (r: TicketWhole["requests"][number]): Request => ({
-  id: r.id, from: "dev", ticketId: r.subtask!, text: r.text, context: "", choices: r.recommended ? [r.recommended] : [],
-  ...(r.answer !== null ? { answer: r.answer } : {}),
+  id: r.id, from: "dev", ticketId: r.subtask!, text: agentText(r.text), context: "", choices: r.recommended ? [agentText(r.recommended)] : [],
+  ...(r.answer !== null ? { answer: agentText(r.answer) } : {}),
 });
 
 type Preparation = NonNullable<TicketWhole["preparation"]>;
@@ -291,7 +294,7 @@ const BUSY: Record<string, NonNullable<MissionDetail["pilotBusy"]>> = { question
 function changeAsked(comments: TicketWhole["comments"], file: PreparedFile, revision: number): string | undefined {
   const head = `${changeLine(file, revision)}\n`;
   const asked = comments.filter((c) => c.kind === "change-request" && c.text.startsWith(head)).at(-1);
-  return asked === undefined ? undefined : asked.text.slice(head.length).trim();
+  return asked === undefined ? undefined : agentText(asked.text.slice(head.length)).trim();
 }
 
 /** The last version of a file of the preparation: its number, approved or not, and the change asked on it. */
@@ -299,7 +302,7 @@ function versionOf(prep: Preparation, file: PreparedFile, comments: TicketWhole[
   const last = prep[file].revisions.at(-1);
   if (last === undefined) return undefined;
   const asked = last.approvedAt === null ? changeAsked(comments, file, last.revision) : undefined;
-  return { version: last.revision, note: last.note, validated: last.approvedAt !== null, ...(asked !== undefined ? { changeAsked: asked } : {}),
+  return { version: last.revision, note: agentText(last.note), validated: last.approvedAt !== null, ...(asked !== undefined ? { changeAsked: asked } : {}),
     ...(last.depositedInReview === true ? { depositedInReview: true } : {}) };
 }
 
@@ -314,7 +317,7 @@ function splitPlan(items: NonNullable<Preparation["split"]["items"]>, version: N
       const id = String(index + 1);
       const before = last.get(item.repository);
       last.set(item.repository, id);
-      return { id, title: item.title, change: item.text, how: "", covers: item.covers, after: before ? [before] : [], minutes: 0, sensitive: false,
+      return { id, title: stripHidden(String(item.title)).replace(/\s+/g, " ").trim(), change: agentText(item.text), how: "", covers: item.covers.map((c) => agentText(c)), after: before ? [before] : [], minutes: 0, sensitive: false,
         parallel: { dev: 1, step: index + 1 }, ...(item.repository ? { repository: item.repository } : {}) };
     }),
   };
@@ -477,9 +480,9 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
   if (detail.delivery === "held") detail.lastRound = lastRoundOf(whole, true);
   if (ticket.status === "pr-review") detail.delivery = "pr-review";
-  if (detail.delivery !== undefined && whole.reviewReport != null) detail.reviewReport = whole.reviewReport.text;
+  if (detail.delivery !== undefined && whole.reviewReport != null) detail.reviewReport = agentText(whole.reviewReport.text);
   if (detail.delivery !== undefined && (whole.prProposals ?? []).length > 0) {
-    detail.prProposals = (whole.prProposals ?? []).map((x) => ({ subtask: x.subtask, title: x.title, body: x.body }));
+    detail.prProposals = (whole.prProposals ?? []).map((x) => ({ subtask: x.subtask, title: stripHidden(String(x.title)).replace(/\s+/g, " ").trim(), body: agentText(x.body) }));
   }
   if (host && control && ["idle", "working", "blocked", "done"].includes(control.session)) {
     detail.pilotTerminal = { machine: machineName(host, control.name), name: "agent" };
