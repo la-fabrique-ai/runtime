@@ -584,8 +584,16 @@ exit 0. A process the command leaves behind (a detached one, a changed shell pro
 as it could after any mission; the check removes its work folder only. Its output reaches a fix mission's text as
 data (bounded, cleaned, fenced), but it is still prose a program of the ticket wrote.
 
-For a red, the end of the output (at most 6000 bytes, on a line boundary) is kept, stripped of escape sequences, control
-and direction characters and of any secret forge handed out; it is data for a fix mission, never an instruction.
+For a red, at most 6000 bytes of the output are kept, stripped of escape sequences, control and direction characters and
+of any secret forge handed out; it is data for a fix mission, never an instruction. The executor writes the whole output
+to a file (removed when the script exits), and the script hands the host the lines of the failing tests found anywhere in
+it (the `✖` lines of Node's test runner and the messages of its `✖ failing tests:` block, at most 12 000 bytes) before the
+last 20 000 bytes. The kept text starts with those lines, under `[failing tests, found above the end of the output]`
+(at most 3000 bytes; a line the end already holds is not repeated), then the end of the output, under `[end of the
+output]`, on a line boundary. A failure at the very top of a long output is therefore named. The shape of the result is
+unchanged (no field was added): the failing lines are part of `output`. Only the runner's format is recognized; a command
+whose runner prints its failures otherwise keeps the end alone, as before. The files of the host API this touches are
+`host/src/container-api/ci-run.ts` and `shared/src/container-api/ci.ts`.
 
 Results are kept on the host (`ci-results.json` in the API data folder, readable by the forge user only), keyed by
 repository, commit and setting (command and time): the result of a base stays as long as the base keeps its commit, and

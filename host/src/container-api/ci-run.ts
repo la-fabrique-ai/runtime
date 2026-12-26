@@ -20,7 +20,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { dirname, join } from "node:path";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import type { Context } from "../../../shared/src/system/context.ts";
-import { cleanCiOutput, parseCiResult, type CiOutcome, type CiReason, type CiResult, type CiState } from "../../../shared/src/container-api/ci.ts";
+import { cleanCiOutput, cleanCiOutputWithFailures, parseCiResult, type CiOutcome, type CiReason, type CiResult, type CiState } from "../../../shared/src/container-api/ci.ts";
 import { cloneDir, type ProjectConfig } from "../../../shared/src/config/project-config.ts";
 import { shellQuote } from "../../../shared/src/safe-text/shell.ts";
 import { apiDataDir } from "../services/config/paths.ts";
@@ -40,6 +40,7 @@ export const CI_KEY = "user.forge.ci";
 export const CI_DIR = "/workspace/.forge-ci";
 // L'écart que l'hôte laisse à `timeout` (qui tue l'arbre de la commande) avant de couper lui-même.
 const KILL_GRACE_S = 20;
+const FAILURES_BYTES = 12000; // ce que le filtre d'échecs rend au plus à l'hôte, avant son nettoyage
 const HOST_SLACK_S = 60;
 // Ce que la préparation (git, arbre de travail) ajoute au temps de la commande dans la marque d'un exécuteur.
 const PREPARE_S = 300;
@@ -195,8 +196,8 @@ export async function ciRun(d: ApiDeps, p: ProjectConfig, req: CiRunRequest): Pr
 // ------------------------------------------------------------------ la vérification
 
 type Attempt =
-  | { kind: "ran"; code: number; seconds: number; output: string }
-  | { kind: "timeout"; seconds: number; output: string }
+  | { kind: "ran"; code: number; seconds: number; output: string; failures?: string }
+  | { kind: "timeout"; seconds: number; output: string; failures?: string }
   | { kind: "breakdown"; why: string };
 
 async function runJob(d: ApiDeps, req: CiRunRequest, ci: { command: string; timeoutSeconds: number }, tip: string, key: string, lifetimeMs: number): Promise<void> {
@@ -214,7 +215,7 @@ async function runJob(d: ApiDeps, req: CiRunRequest, ci: { command: string; time
   }
   const outcome: CiOutcome = last.kind === "timeout" || last.kind === "breakdown" ? "unverified" : last.code === 0 ? "green" : "red";
   const reason: CiReason | null = last.kind === "ran" ? null : last.kind;
-  const output = last.kind === "breakdown" ? cleanCiOutput(last.why, d.secrets, 600) : outcome === "green" ? "" : cleanCiOutput(last.output, d.secrets);
+  const output = last.kind === "breakdown" ? cleanCiOutput(last.why, d.secrets, 600) : outcome === "green" ? "" : cleanCiOutputWithFailures(last.output, last.failures ?? "", d.secrets);
   storeResult({
     key, repository: req.repository, branch: req.branch, tip, outcome, reason,
     exitCode: last.kind === "ran" ? last.code : null, output, seconds: last.kind === "breakdown" ? 0 : last.seconds, finishedAt: d.now().toISOString(),
@@ -222,12 +223,28 @@ async function runJob(d: ApiDeps, req: CiRunRequest, ci: { command: string; time
 }
 
 // Lancée dans bash, sous l'utilisateur de l'agent ; chaque valeur est un argument, jamais du texte de script. `timeout`
-// tue l'arbre de la commande ; `tail` borne la sortie ; la dernière ligne, au nonce de cette tentative, dit le code et
-// la durée : sans elle (incus, `su` ou bash ont failli), il n'y a pas de résultat.
-const WRAPPER = `cd "$1" || exit 97
-timeout -k ${KILL_GRACE_S} "$2" sh -c "$3" </dev/null 2>&1 | tail -c "$4"
-rc=\${PIPESTATUS[0]}
-printf '\\n%s %s %s\\n' "$5" "$rc" "$SECONDS"
+// tue l'arbre de la commande ; la sortie entière va dans un fichier de l'exécuteur (retiré à la sortie), d'où l'on tire
+// les lignes des tests en échec (le rapport du lanceur de tests de Node : une ligne `✖` par test, et le bloc
+// `✖ failing tests:` avec les messages) puis la fin, bornée par `tail`. Un échec très haut dans une longue sortie
+// n'est ainsi pas perdu avant le nettoyage de l'hôte. La dernière ligne, au nonce de cette tentative, dit le code et la
+// durée : sans elle (incus, `su` ou bash ont failli), il n'y a pas de résultat.
+const FAIL_FILTER = `/^[ \t]*✖ failing tests:/ { blk = 1; n = 0; print; next }
+blk && /^test at / { n = 0; print; next }
+blk && /^$/ { next }
+blk && /^[ \t]/ { if (n++ < 8) print; next }
+blk && /^[ \t]*✖/ { print; next }
+blk { blk = 0 }
+/^[ \t]*✖/ { print }`;
+export const WRAPPER = `cd "$1" || exit 97
+f=$(mktemp) || exit 98
+trap 'rm -f "$f"' EXIT
+timeout -k ${KILL_GRACE_S} "$2" sh -c "$3" </dev/null >"$f" 2>&1
+rc=$?
+printf '\n%s-failures\n' "$5"
+awk ${shellQuote(FAIL_FILTER)} "$f" | head -c ${FAILURES_BYTES}
+printf '\n%s-tail\n' "$5"
+tail -c "$4" "$f"
+printf '\n%s %s %s\n' "$5" "$rc" "$SECONDS"
 exit "$rc"`;
 
 async function attempt(d: ApiDeps, ctx: Context, req: CiRunRequest, ci: { command: string; timeoutSeconds: number }, tip: string): Promise<Attempt> {
@@ -276,10 +293,18 @@ export function readOutcome(stdout: string, nonce: string, timeoutSeconds: numbe
     // avoir tué le script (le nonce se lit dans la table des processus) ne s'accorde pas avec lui, et n'est pas un résultat.
     if (code !== execCode) return { kind: "breakdown", why: "the executor's exit code does not match the line the script wrote" };
     const seconds = Number(m[2]);
-    const output = lines.slice(0, i).join("\n");
+    let output = lines.slice(0, i).join("\n");
+    let failures: string | undefined;
+    // Le script écrit d'abord les lignes d'échec, puis la fin de la sortie, chacune après sa ligne au nonce.
+    const f = lines.indexOf(`${nonce}-failures`);
+    const t = lines.indexOf(`${nonce}-tail`);
+    if (f >= 0 && t > f && t < i) {
+      failures = lines.slice(f + 1, t).join("\n");
+      output = lines.slice(t + 1, i).join("\n");
+    }
     if (code === 97) return { kind: "breakdown", why: "the branch's work folder is missing in the executor" };
-    if ((code === 124 || code === 137) && seconds >= timeoutSeconds - 1) return { kind: "timeout", seconds, output };
-    return { kind: "ran", code, seconds, output };
+    if ((code === 124 || code === 137) && seconds >= timeoutSeconds - 1) return { kind: "timeout", seconds, output, failures };
+    return { kind: "ran", code, seconds, output, failures };
   }
   return { kind: "breakdown", why: "the executor gave no exit code for the command (the call failed or was cut)" };
 }

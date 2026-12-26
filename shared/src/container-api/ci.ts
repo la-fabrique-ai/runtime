@@ -89,3 +89,36 @@ export function cleanCiOutput(raw: string, secrets: readonly string[], max: numb
   const kept = nl >= 0 && nl < tail.length - 1 ? tail.slice(nl + 1) : tail;
   return `[…]\n${kept}`;
 }
+
+const FAILURES_HEAD = "[failing tests, found above the end of the output]";
+const TAIL_HEAD = "[end of the output]";
+const FAILURES_MAX = 3000;
+const TAIL_MIN = 2000;
+
+// Ce que l'hôte garde d'un rouge : les lignes des tests en échec (que l'exécuteur a filtrées dans toute la sortie, T-186)
+// passent en tête, la fin de la sortie suit, le tout dans `max` octets et avec le même nettoyage. Une ligne d'échec que la
+// fin porte déjà n'est pas répétée ; sans autre ligne, le résultat est la fin seule, comme avant. Les lignes d'échec sont
+// des données du même genre que le reste, jamais une consigne.
+export function cleanCiOutputWithFailures(tailRaw: string, failuresRaw: string, secrets: readonly string[], max: number = CI_OUTPUT_MAX): string {
+  const tailKept = new Set(cleanCiOutput(tailRaw, secrets, max).split("\n"));
+  const seen = new Set<string>();
+  const above: string[] = [];
+  for (const line of cleanCiOutput(failuresRaw, secrets, Number.POSITIVE_INFINITY).split("\n")) {
+    if (line.trim() === "" || tailKept.has(line) || seen.has(line)) continue;
+    seen.add(line);
+    above.push(line);
+  }
+  if (above.length === 0) return cleanCiOutput(tailRaw, secrets, max);
+  // Les premières lignes d'échec, sur une limite de ligne, dans leur part de la borne.
+  const room = Math.min(FAILURES_MAX, max - TAIL_MIN);
+  let head = FAILURES_HEAD;
+  for (const line of above) {
+    const next = `${head}\n${line}`;
+    if (Buffer.byteLength(next, "utf8") > room) { head = `${head}\n[…]`; break; }
+    head = next;
+  }
+  const used = Buffer.byteLength(`${head}\n${TAIL_HEAD}\n`, "utf8");
+  // 8 octets de marge : le `[…]\n` que la coupe de la fin ajoute en tête.
+  const tail = cleanCiOutput(tailRaw, secrets, max - used - 8);
+  return `${head}\n${TAIL_HEAD}\n${tail}`;
+}
