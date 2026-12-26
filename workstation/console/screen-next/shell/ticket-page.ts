@@ -16,6 +16,8 @@ import { listMenu } from "./list-menu.ts";
 import { pilotPanel, type PilotPanelHandlers } from "./pilot-panel.ts";
 import { qaTab, type QaHandlers } from "./qa-tab.ts";
 import { questionsTab } from "./questions-tab.ts";
+import { reviewFoot, type FootHandlers } from "./review-foot.ts";
+import { reviewTab, type ReviewHandlers } from "./review-tab.ts";
 import { shape } from "./skeleton.ts";
 import { ticketHeader, type TicketHeaderHandlers } from "./ticket-header.ts";
 import { ticketSteps } from "./ticket-steps.ts";
@@ -34,6 +36,8 @@ export type TicketView = {
   pilotPanel: PilotPanelHandlers;
   /** « QA »: the boxes, the folds, the button to the walkthrough. */
   qa: QaHandlers;
+  /** « Revue »: the steps, the code, the foot. `fixes`: the host offers « Demander des correctifs » (the header's gesture, the same one). */
+  review: ReviewHandlers & FootHandlers & { fixes: boolean };
   pilotField: TextareaState | null;
   menuFocus: FocusHandle | null;
   onTab(tab: Tab): void;
@@ -53,6 +57,7 @@ function tabBody(view: TicketView) {
   if (page.frame === "reading") return v_flex().flex_none().gap(12).child(shape(640, 90)).child(shape(640, 56));
   if (page.doc !== null) return docTab(page.doc, page.busy, view.doc);
   if (page.qa !== null) return qaTab(page.qa, view.widths, view.qa);
+  if (page.review !== null) return reviewTab(page.review, page.key, view.widths.sideBeside, view.review);
   if (page.questions !== null) return questionsTab(page.questions);
   return v_flex().flex_none().gap(12).child(shape(640, 90));
 }
@@ -85,6 +90,7 @@ export function ticketPage(view: TicketView) {
     .child(ticketTabs(page.tabs, page.tab, view.onTab))
     .children(page.panel === null ? [] : [gesturePanel(page.panel, view.panelField, view.panel)])
     .child(body(view))
+    .children(page.review !== null && page.frame === "ready" ? [reviewFoot(page.review, view.review.fixes, view.widths.sideBeside, view.review)] : [])
     .children(menus);
   return h_flex().id("ticket-page").flex_1().min_h_0().child(main).children(page.pilot.open ? [pilotPanel(page.pilot.panel, view.pilotField, view.pilotPanel)] : []);
 }

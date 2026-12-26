@@ -4,13 +4,16 @@
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { INVISIBLE } from "../../../shared/src/safe-text/title.ts";
 import { isNothingMark } from "../../../shared/src/container-api/qa-dossier.ts";
-import type { QaFolderView } from "./contract.ts";
+import type { QaFolderView, VisitStepView, VisitView } from "./contract.ts";
 import type { TicketWhole } from "./forge.ts";
 
 const MAX_TEXT = 2_000;
 const MAX_ITEMS = 20;
 const MAX_PASSES = 12;
 const MAX_DEFECTS = 8;
+const MAX_STEPS = 60;
+const MAX_STEP_FILES = 40;
+const SENSITIVITIES = ["high", "normal", "low"] as const;
 
 const clean = (text: unknown, max = MAX_TEXT): string => {
   const t = printableText(String(text ?? "")).replace(INVISIBLE, "").trim();
@@ -25,6 +28,20 @@ const written = (text: unknown): string | null => {
 type Pass = NonNullable<TicketWhole["qa"]>[number];
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** The walkthrough's steps as the « Revue » tab reads them: every text cleaned, the sensitivity kept only when it is one of the host's three words, a step that is no object dropped. */
+function visitOf(tour: Record<string, unknown> | null): VisitView | null {
+  if (tour === null) return null;
+  const raw = list(tour.steps);
+  const steps = raw.slice(0, MAX_STEPS).filter(isObj).map((step): VisitStepView => ({
+    title: clean(step.title, 200), text: clean(step.text, 1_100), reason: clean(step.reason, 320),
+    sensitivity: (SENSITIVITIES as readonly unknown[]).includes(step.sensitivity) ? step.sensitivity as VisitStepView["sensitivity"] : null,
+    files: list(step.files).slice(0, MAX_STEP_FILES).filter(isObj).flatMap((f) => (typeof f.path === "string" && f.path.length <= 500 ? [f.path] : [])),
+    subtasks: list(step.subtasks).filter((s): s is string => typeof s === "string" && /^[A-Za-z0-9._-]{1,40}$/.test(s)),
+    generated: step.generated === true,
+  }));
+  return { commit: String(tour.commit), complete: tour.complete !== false, steps, omittedSteps: Math.max(0, raw.length - steps.length) };
+}
 
 // The engine does not go through the CLI's checks of the reading (`reading.ts`): a field of a shape it does not know is read as absent, never guessed at.
 export function qaFolderOf(whole: Pick<TicketWhole, "dossier" | "tour" | "qa" | "subtasks">): QaFolderView | undefined {
@@ -55,6 +72,7 @@ export function qaFolderOf(whole: Pick<TicketWhole, "dossier" | "tour" | "qa" | 
       fixes: p.fixes.slice(0, MAX_ITEMS).filter((f): f is string => typeof f === "string").map((f) => clean(f, 40)),
     })),
     passCount: passes.length,
+    visit: visitOf(tour),
   };
   return view;
 }

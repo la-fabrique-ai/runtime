@@ -14,6 +14,7 @@ import { IMAGES, T2_CAPTURES } from "./captures.ts";
 import { consoleTicketText, qaSummaryOf } from "../engine/ticket-text.ts";
 import { searchTickets } from "../engine/ticket-search.ts";
 import type { FilterId } from "../../../shared/src/console-engine/ticket-category.ts";
+import { sampleFetch, sampleRead } from "./code-diff.ts";
 import { HOST, LINES, PROJECT, TEAM, WHOLES } from "./data.ts";
 
 /** What every action that is not a read answers: nothing is written, nothing runs. */
@@ -50,7 +51,7 @@ const issues = (all = false) => LINES.filter((line) => all || (line.status !== "
 
 /** One action, as `engine.sh <action> <json>` prints it: the sample's answer, or the fixed refusal. */
 export async function command(action: string, json = "{}"): Promise<Reply<Action>> {
-  let payload: { key?: string; issueKey?: string; all?: boolean; text?: string; filter?: FilterId; brief?: string | null } = {};
+  let payload: { key?: string; issueKey?: string; all?: boolean; text?: string; filter?: FilterId; brief?: string | null; repository?: string; subtask?: string; files?: string[] } = {};
   try { payload = JSON.parse(json) ?? {}; } catch { /* a read that needs none */ }
   switch (action) {
     case "projects.list": return { data: [{ host: HOST, name: PROJECT, reachable: true, connection: "connected" }] };
@@ -72,6 +73,9 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
       const m = payload.issueKey === undefined ? undefined : await mission(payload.issueKey);
       return m ? { data: m } : { error: { code: "failed", message: "Mission introuvable." } };
     }
+    // The code of the sample tickets (T-180.3): T-2's branches are in the clone, the others have no clone set. Nothing is run, nothing is fetched.
+    case "code.fetch": return { data: sampleFetch(payload.issueKey ?? "", payload.repository ?? "web") } as Reply<Action>;
+    case "code.read": return { data: sampleRead(payload.issueKey ?? "", payload.repository ?? "web", payload.subtask ?? "", payload.files) } as Reply<Action>;
     case "team.list": return { data: crew };
     case "host.size": return { data: SIZE };
     case "agents.read": return { data: AGENTS };

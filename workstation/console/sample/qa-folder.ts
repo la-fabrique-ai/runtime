@@ -22,8 +22,13 @@ export const T2_FOLDER = {
   },
   tour: { commit: COMMIT, complete: true, sensitivity: "normal", subtasks: { "T-2.1": "normal", "T-2.2": "low" },
     steps: [
-      { title: "The file is written", text: "One line per entry.", sensitivity: "normal", reason: "A new file format.", files: [{ path: "src/export/write.ts" }, { path: "src/export/columns.ts" }], subtasks: ["T-2.1"] },
-      { title: "The button", text: "A button on the list.", sensitivity: "low", reason: "Display only.", files: [{ path: "src/list/button.ts" }], subtasks: ["T-2.2"] },
+      { title: "The columns", text: "A list of named columns, one place to say what a file holds.", sensitivity: "low", reason: "A new list of names: nothing reads it yet.", files: [{ path: "boutique-api/src/exports/columns.ts" }], subtasks: ["T-2.1"] },
+      { title: "The right to export", text: "Only a person with the exporter role may ask for the file.", sensitivity: "high", reason: "A right: who may export changes with it.", files: [{ path: "boutique-api/src/auth/can-export.ts" }], subtasks: ["T-2.2"] },
+      { title: "The writing of the file", text: "The export wrote the values as they came, separated by commas. It now writes the named columns, separated by semicolons, and puts between quotes what holds a separator.", sensitivity: "normal", reason: "A file opened by a spreadsheet: a badly escaped value changes what the reader sees.", files: [{ path: "boutique-api/src/exports/csv.ts" }], subtasks: ["T-2.1"] },
+      { title: "The button", text: "A button on the list page, shown only to who may export.", sensitivity: "low", reason: "Display only.", files: [{ path: "boutique-web/src/list/button.ts" }], subtasks: ["T-2.2"] },
+      { title: "The tests", text: "A value with a separator is quoted.", sensitivity: "low", reason: "Tests only.", files: [{ path: "boutique-api/tests/exports/csv.test.ts" }], subtasks: ["T-2.1"] },
+      { title: "The documentation", text: "A page that says what the file holds.", sensitivity: "low", reason: "A text.", files: [{ path: "docs/exporting.md" }], subtasks: ["T-2.2"] },
+      { title: "Divers", text: "What no other step covers.", sensitivity: "low", reason: "Put together by forge.", files: [], subtasks: ["T-2.1"], generated: true },
     ] },
   reviewReport: { id: "c1", at: "2026-01-02T09:40:00Z", text: [
     "[forge review] T-2", "", "## Needs your attention", "",
@@ -37,6 +42,8 @@ export const T2_FOLDER = {
 
 export const T10_FOLDER = {
   held: true, lastQa: "ko", heldReason: "two-kos",
+  // A review report with nothing to say: the « Revue » tab exists, and (no walkthrough, no clone set on this machine) shows its two other states.
+  reviewReport: { id: "c9", at: "2026-01-02T08:30:00Z", text: ["[forge review] T-10", "", "## Needs your attention", "", "Nothing.", ""].join("\n") },
   qa: [
     { verdict: "ko", event: 21, outcome: "fixes", at: "2026-01-02T07:10:00Z", subtask: null, ran: [], defects: [{ subtask: "T-10.1", text: "The cart empties when the page is reloaded." }], fixes: ["T-10.3"] },
     { verdict: "ko", event: 24, outcome: "held for the human", at: "2026-01-02T08:20:00Z", subtask: null, ran: [], defects: [{ subtask: "T-10.2", text: "The total ignores the discount.", security: true }], fixes: [] },

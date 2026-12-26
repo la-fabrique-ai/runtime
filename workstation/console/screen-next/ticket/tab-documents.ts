@@ -1,4 +1,4 @@
-// Besoin, Spec, Plan and Revue as documents (data only). The text is the engine's (cleaned there); the screen shapes it into blocks and never lets it
+// Besoin, Spec and Plan as documents (data only). The text is the engine's (cleaned there); the screen shapes it into blocks and never lets it
 // decide a label, a gesture or a colour. The version shown is the one the host numbers (`MissionDetail.versions`): without a number nothing is named,
 // never « v1 » by default. An older version is read only (`tickets.revision`), and the gestures belong to the current one. No Herdr in it.
 import type { IssueDetail, MissionDetail, Plan, Spec } from "../../engine/contract.ts";
@@ -7,7 +7,7 @@ import { WORDS } from "../words.ts";
 import { approvalWords } from "./approval.ts";
 import { parseDocument, type Block } from "./document.ts";
 
-export type DocTab = "need" | "spec" | "plan" | "review";
+export type DocTab = "need" | "spec" | "plan";
 export type DocGesture = { id: "approve" | "change" | "talk"; label: string; file?: "spec" | "split"; revision?: number; primary: boolean };
 export type DocModel = {
   tab: DocTab;
@@ -128,12 +128,6 @@ export function needModel(detail: IssueDetail | undefined): DocModel {
   if (detail === undefined) return bare("need", null, null);
   const text = detail.description.trim();
   return bare("need", text === "" ? [] : parseDocument(text), text === "" ? WORDS.docs.noNeed : null);
-}
-
-/** « Revue »: the review report of the host, as a document; the tab exists only when there is one. */
-export function reviewModel(detail: IssueDetail | undefined): DocModel {
-  const report = detail?.mission?.reviewReport;
-  return bare("review", detail === undefined ? null : report === undefined ? [] : parseDocument(report), report === undefined && detail !== undefined ? WORDS.docs.noReview : null);
 }
 
 export const docModel = (tab: "need" | "spec" | "plan", detail: IssueDetail | undefined, reads: DocReads): DocModel =>

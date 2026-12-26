@@ -16,3 +16,6 @@ export const TONES = {
   neutral: { fg: "#9AA3B0", bg: "#222733" },
 } as const;
 export type Tone = keyof typeof TONES;
+
+/** The font of code and of a path (the one the old console uses for its keys and its paths). */
+export const MONO = "JetBrains Mono";
