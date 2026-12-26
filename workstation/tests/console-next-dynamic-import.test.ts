@@ -48,3 +48,8 @@ test("an import() of a lone string literal of a permitted file is accepted, and 
 test("a file the parser cannot read fails the assembly", async () => {
   await assert.rejects(assemble("export const = ;"), /cannot read this file/);
 });
+
+test("a template without substitution goes through the import rule like a string, and a phased import() is refused", async () => {
+  await assert.rejects(assemble("export const d = () => import(`node:fs`);"), /import "node:fs" refused/);
+  await assert.rejects(assemble('export const d = () => import.source("../../shared/src/words.ts");'), /refused/);
+});

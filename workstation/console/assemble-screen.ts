@@ -60,7 +60,7 @@ function dynamicImports(code: string, file: string): Node[] {
 
 /** import("lone string") : a string or a template without substitution, no second argument. */
 function isLoneLiteral(node: Node): boolean {
-  if (node.options !== null && node.options !== undefined) return false;
+  if ((node.options !== null && node.options !== undefined) || (node.phase !== null && node.phase !== undefined)) return false;
   const source = node.source as Node & { value?: unknown; expressions?: unknown[] };
   if (source.type === "Literal") return typeof source.value === "string";
   return source.type === "TemplateLiteral" && source.expressions?.length === 0;
