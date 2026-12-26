@@ -100,7 +100,8 @@ const reach = (host, port) => new Promise((resolve, reject) => {
   }
   const rq = http.request({ host: phost, port: Number(pport), method: "CONNECT", path: host + ":" + port });
   rq.on("connect", (res, socket) => {
-    if (res.statusCode !== 200) { socket.destroy(); resolve({ ok: false, why: "denied", what: "refused by the proxy (" + res.statusCode + ")" }); return; }
+    // Only a 403 is the proxy refusing the name; a 502, 503 or 504 is the proxy failing to reach the service.
+    if (res.statusCode !== 200) { socket.destroy(); resolve(res.statusCode === 403 ? { ok: false, why: "denied", what: "refused by the proxy (403)" } : { ok: false, why: "service", what: "the proxy could not reach the service (" + res.statusCode + ")" }); return; }
     // No credential is sent and nothing is trusted from the answer: a certificate error does not matter here.
     const s = tls.connect({ socket, servername: host, rejectUnauthorized: false }, () => s.write("HEAD / HTTP/1.1\\r\\nHost: " + host + "\\r\\nConnection: close\\r\\n\\r\\n"));
     let buf = "";

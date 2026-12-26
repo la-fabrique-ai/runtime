@@ -138,3 +138,25 @@ test("a proxy that refuses the connection is said refused, and the script exits"
   assert.equal(exited, true);
   assert.equal(got[1]!.why, "refused");
 });
+
+// A fake proxy: any request line gets a plain answer, a CONNECT gets `status`.
+async function connectStatus(status: number): Promise<Record<string, unknown>> {
+  const server = createServer((s) => {
+    s.on("data", (d) => { s.end(String(d).startsWith("CONNECT") ? `HTTP/1.1 ${status} X\r\n\r\n` : "HTTP/1.0 400 Bad\r\n\r\n"); });
+    s.on("error", () => {});
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const { lines: got, exited } = await runScript((server.address() as { port: number }).port, ["api.anthropic.com:443"]);
+    assert.equal(exited, true);
+    return got.find((l) => l.step === "target")!;
+  } finally {
+    server.close();
+  }
+}
+
+test("a CONNECT answered 503 is the service's, not a refusal of the name; a 403 is the proxy's refusal", async () => {
+  assert.equal((await connectStatus(503)).why, "service");
+  assert.equal((await connectStatus(502)).why, "service");
+  assert.equal((await connectStatus(403)).why, "denied");
+});
