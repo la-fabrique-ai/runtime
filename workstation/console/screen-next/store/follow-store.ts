@@ -23,11 +23,11 @@ export class FollowStore {
   /** « Approuver » names the version on its button: it goes with that version, and the host's refusal (the version changed) is said while the screen reads again. */
   approve(file: "spec" | "split", shown: number): Promise<boolean> {
     const what = WORDS.ticket.options[file]!;
-    return this.t.runGesture("approve", (fresh: IssueDetail) => {
+    return this.t.runGesture("approve", (fresh: IssueDetail, at) => {
       const offered = fresh.mission?.gestures?.approve?.[file];
       if (offered !== shown) return "changed";
       return {
-        action: file === "spec" ? "spec.validate" : "plan.launch", payload: { host: this.t.open!.host, issueKey: this.t.open!.key, revision: shown },
+        action: file === "spec" ? "spec.validate" : "plan.launch", payload: { host: at.host, issueKey: at.key, revision: shown },
         happened: (d) => d.mission?.gestures?.approve?.[file] !== shown, done: WORDS.follow.approve.done(`${what} v${shown}`),
       };
     }, WORDS.follow.approve.stale);
@@ -36,10 +36,10 @@ export class FollowStore {
   /** The answer to the open question (the Pilot's, with its revision) or to an executor's request, if the host still offers it and the question is still open. */
   answer(question: HeadQuestion, text: string): Promise<boolean> {
     if (text.trim() === "") return Promise.resolve(false);
-    return this.t.runGesture("answer", (fresh) => {
+    return this.t.runGesture("answer", (fresh, at) => {
       const m = fresh.mission;
       if (m?.gestures?.answer !== true) return "changed";
-      const base = { host: this.t.open!.host, issueKey: this.t.open!.key };
+      const base = { host: at.host, issueKey: at.key };
       if (question.kind === "question") {
         const q = m.questions.find((x) => x.id === question.id);
         if (q === undefined || q.answer !== undefined || q.revision !== question.revision) return "changed";
@@ -52,14 +52,14 @@ export class FollowStore {
   }
 
   retry(): Promise<boolean> {
-    return this.t.runGesture("retry", (fresh) => fresh.mission?.gestures?.retry === true
-      ? { action: "tickets.retry", payload: { host: this.t.open!.host, issueKey: this.t.open!.key }, happened: (d) => d.mission?.gestures?.retry !== true, done: WORDS.follow.retryDone } : "changed");
+    return this.t.runGesture("retry", (fresh, at) => fresh.mission?.gestures?.retry === true
+      ? { action: "tickets.retry", payload: { host: at.host, issueKey: at.key }, happened: (d) => d.mission?.gestures?.retry !== true, done: WORDS.follow.retryDone } : "changed");
   }
 
   /** « Donner le départ »: the host's `ticket.launch`, offered once the spec and the plan are approved. */
   start(): Promise<boolean> {
-    return this.t.runGesture("start", (fresh) => fresh.mission?.gestures?.launch === true
-      ? { action: "plan.start", payload: { host: this.t.open!.host, issueKey: this.t.open!.key }, happened: (d) => d.mission?.gestures?.launch !== true, done: WORDS.follow.startDone } : "changed");
+    return this.t.runGesture("start", (fresh, at) => fresh.mission?.gestures?.launch === true
+      ? { action: "plan.start", payload: { host: at.host, issueKey: at.key }, happened: (d) => d.mission?.gestures?.launch !== true, done: WORDS.follow.startDone } : "changed");
   }
 
   /** A free text for the agent's next mission: nothing stops. Sent once (the id is made for this send); empty is not sent. */
@@ -67,8 +67,8 @@ export class FollowStore {
     const typed = text.trim();
     if (typed === "") { this.t.notice(WORDS.follow.comment.empty, "info"); return Promise.resolve(false); }
     const gesture = `c${this.now().toString(36)}${(counter++).toString(36)}`;
-    return this.t.runGesture("comment", (fresh) => fresh.mission?.gestures?.comment === true
-      ? { action: "tickets.comment", payload: { host: this.t.open!.host, issueKey: this.t.open!.key, text: typed, gesture },
+    return this.t.runGesture("comment", (fresh, at) => fresh.mission?.gestures?.comment === true
+      ? { action: "tickets.comment", payload: { host: at.host, issueKey: at.key, text: typed, gesture },
         happened: (d) => (d.mission?.comments ?? []).some((c) => c.text === threadText(typed)), done: WORDS.follow.comment.sent } : "changed");
   }
 }
