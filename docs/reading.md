@@ -677,7 +677,7 @@ notice (a Pilot that returns reads its inbox); only the opening of the Pilot (`f
 | `[forge] review <ticket>: the ticket is back in human-review…` | the orchestrator, `tell` `returned` | a ticket id |
 | `[forge] review <ticket>: forge created the fixes…` | `tell` `fixes-created` | a ticket id, sub-task ids |
 | `[forge] review <ticket>: forge refused a review…` | `tell` `fixes-refused` | a ticket id |
-| `[forge] briefs <set>: <path> arrived from the Studio` (or changed, removed) | `brief-sync` of the Studio | a set name (`isSetName`), a brief path (`isBriefPath`), two numbers |
+| `[forge] briefs <set>: <path> arrived from the Studio` (or changed, removed) | `brief-sync` of the Studio, when the brief's text changed (a write that only changes the file's `studio-` header answers `same` and sends no line) | a set name (`isSetName`), a brief path (`isBriefPath`), two numbers |
 | `[forge] ticket <id>: <n> new peer comments…` | `forge comments` (`forge team peer-comments`) | a ticket id, a number |
 | `[forge] briefs <set>: <n> tickets touched by a change (…/changes/<n>/)` | `forge briefs push` | a set name, two numbers |
 | `[forge] ticket <id>: the human opens it with you`, `[forge] brief <set>/<path>: the human wrote…` | `forge pilot`, `forge init` | a ticket id, or a brief name (`isSetName`, `isBriefPath`) |

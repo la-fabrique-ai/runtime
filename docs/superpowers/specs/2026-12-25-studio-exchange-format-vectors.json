@@ -1,0 +1,282 @@
+{
+  "about": "Conformance vectors for the Studio/runtime exchange envelope. Shared verbatim by both repositories. parse(text) returns the ordered [key,value] pairs and the body, or fails. format(fields, body) returns `canonical`. format(parse(text)) === canonical; canonical === text unless stated.",
+  "grammar": [
+    "text starts with the line '---\\n'",
+    "then zero or more header lines, each ended by '\\n'",
+    "then a closing line '---', followed by '\\n' or end of text",
+    "everything after the closing line's '\\n' is the body, kept byte for byte (it may contain '---' lines and '\\r')",
+    "header line: key, then ': ', then value (rest of the line); or key then ':' at end of line (empty value)",
+    "the key ends at the first ': ' of the line; it is non-empty, contains no ':', has no leading or trailing space",
+    "values are raw strings: no quoting, no escaping, no trimming",
+    "a '\\r' in the header, a repeated key, a line that is not 'key: value', a missing closing line: failure",
+    "format writes 'key: value' (so an empty value is written 'key: ', with the trailing space), keys in the given order"
+  ],
+  "valid": [
+    {
+      "name": "minimal",
+      "text": "---\nstudio-id: abc\n---\nBody\n",
+      "fields": [
+        [
+          "studio-id",
+          "abc"
+        ]
+      ],
+      "body": "Body\n",
+      "canonical": "---\nstudio-id: abc\n---\nBody\n"
+    },
+    {
+      "name": "empty body",
+      "text": "---\nstudio-id: abc\n---\n",
+      "fields": [
+        [
+          "studio-id",
+          "abc"
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nstudio-id: abc\n---\n"
+    },
+    {
+      "name": "closing line at end of text",
+      "text": "---\nstudio-id: abc\n---",
+      "fields": [
+        [
+          "studio-id",
+          "abc"
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nstudio-id: abc\n---\n"
+    },
+    {
+      "name": "no header line",
+      "text": "---\n---\nBody",
+      "fields": [],
+      "body": "Body",
+      "canonical": "---\n---\nBody"
+    },
+    {
+      "name": "empty value, canonical",
+      "text": "---\nstudio-sprint: \n---\n",
+      "fields": [
+        [
+          "studio-sprint",
+          ""
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nstudio-sprint: \n---\n"
+    },
+    {
+      "name": "empty value, bare colon",
+      "text": "---\nstudio-sprint:\n---\n",
+      "fields": [
+        [
+          "studio-sprint",
+          ""
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nstudio-sprint: \n---\n"
+    },
+    {
+      "name": "value containing colon-space",
+      "text": "---\nstudio-title: Greffe: ressaisie des pièces\n---\n",
+      "fields": [
+        [
+          "studio-title",
+          "Greffe: ressaisie des pièces"
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nstudio-title: Greffe: ressaisie des pièces\n---\n"
+    },
+    {
+      "name": "value is JSON on one line",
+      "text": "---\nstudio-status: {\"id\":\"s1\",\"name\":\"En cours\",\"category\":\"in_progress\"}\n---\n",
+      "fields": [
+        [
+          "studio-status",
+          "{\"id\":\"s1\",\"name\":\"En cours\",\"category\":\"in_progress\"}"
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nstudio-status: {\"id\":\"s1\",\"name\":\"En cours\",\"category\":\"in_progress\"}\n---\n"
+    },
+    {
+      "name": "accented key with spaces",
+      "text": "---\nDate de constat: 2026-11-12\nPriorité: Haute\n---\n",
+      "fields": [
+        [
+          "Date de constat",
+          "2026-11-12"
+        ],
+        [
+          "Priorité",
+          "Haute"
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nDate de constat: 2026-11-12\nPriorité: Haute\n---\n"
+    },
+    {
+      "name": "order is kept",
+      "text": "---\nb: 1\na: 2\n---\n",
+      "fields": [
+        [
+          "b",
+          "1"
+        ],
+        [
+          "a",
+          "2"
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nb: 1\na: 2\n---\n"
+    },
+    {
+      "name": "body contains dashes lines",
+      "text": "---\nstudio-id: abc\n---\nIntro\n\n---\n\nAfter the rule\n---\n",
+      "fields": [
+        [
+          "studio-id",
+          "abc"
+        ]
+      ],
+      "body": "Intro\n\n---\n\nAfter the rule\n---\n",
+      "canonical": "---\nstudio-id: abc\n---\nIntro\n\n---\n\nAfter the rule\n---\n"
+    },
+    {
+      "name": "body starts with blank line",
+      "text": "---\nstudio-id: abc\n---\n\n## Title\n",
+      "fields": [
+        [
+          "studio-id",
+          "abc"
+        ]
+      ],
+      "body": "\n## Title\n",
+      "canonical": "---\nstudio-id: abc\n---\n\n## Title\n"
+    },
+    {
+      "name": "body keeps carriage returns",
+      "text": "---\nstudio-id: abc\n---\nline\r\nline\n",
+      "fields": [
+        [
+          "studio-id",
+          "abc"
+        ]
+      ],
+      "body": "line\r\nline\n",
+      "canonical": "---\nstudio-id: abc\n---\nline\r\nline\n"
+    },
+    {
+      "name": "value keeps inner and trailing spaces",
+      "text": "---\nk:  two  spaces \n---\n",
+      "fields": [
+        [
+          "k",
+          " two  spaces "
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nk:  two  spaces \n---\n"
+    },
+    {
+      "name": "unknown studio key is kept",
+      "text": "---\nstudio-id: abc\nstudio-future-thing: x\n---\n",
+      "fields": [
+        [
+          "studio-id",
+          "abc"
+        ],
+        [
+          "studio-future-thing",
+          "x"
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nstudio-id: abc\nstudio-future-thing: x\n---\n"
+    },
+    {
+      "name": "value with unicode line separator",
+      "text": "---\nk: a b\n---\n",
+      "fields": [
+        [
+          "k",
+          "a b"
+        ]
+      ],
+      "body": "",
+      "canonical": "---\nk: a b\n---\n"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "does not start with dashes",
+      "text": "studio-id: abc\n\nBody",
+      "error": true
+    },
+    {
+      "name": "byte order mark",
+      "text": "﻿---\nstudio-id: abc\n---\n",
+      "error": true
+    },
+    {
+      "name": "missing closing line",
+      "text": "---\nstudio-id: abc\nBody\n",
+      "error": true
+    },
+    {
+      "name": "repeated key",
+      "text": "---\nk: 1\nk: 2\n---\n",
+      "error": true
+    },
+    {
+      "name": "line without colon",
+      "text": "---\njust text\n---\n",
+      "error": true
+    },
+    {
+      "name": "colon without space",
+      "text": "---\nk:v\n---\n",
+      "error": true
+    },
+    {
+      "name": "empty key",
+      "text": "---\n: v\n---\n",
+      "error": true
+    },
+    {
+      "name": "key with leading space",
+      "text": "---\n k: v\n---\n",
+      "error": true
+    },
+    {
+      "name": "key with trailing space",
+      "text": "---\nk : v\n---\n",
+      "error": true
+    },
+    {
+      "name": "key containing a colon",
+      "text": "---\na:b: v\n---\n",
+      "error": true
+    },
+    {
+      "name": "carriage return in header",
+      "text": "---\nk: v\r\n---\n",
+      "error": true
+    },
+    {
+      "name": "blank line in header",
+      "text": "---\nk: v\n\n---\n",
+      "error": true
+    },
+    {
+      "name": "empty text",
+      "text": "",
+      "error": true
+    }
+  ]
+}

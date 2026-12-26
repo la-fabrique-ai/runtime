@@ -178,6 +178,67 @@ attachments included, read-only under `/etc/forge/mission/briefs/` (at most
 50 MiB per ticket): a QA checks a screen against its mockup. The image renders
 PDF pages (`poppler-utils`).
 
+## The set Le Studio keeps in step
+
+When `project.briefs.studio` names a folder of the Studio's specifications,
+the orchestrator keeps one set in step with it, in both directions. A file of
+that set is the document the Studio returns in its exchange format: a header of
+`studio-` lines between two `---` lines, then the text.
+
+```
+---
+studio-id: 5b0c…
+studio-type: brief
+studio-title: PRD
+studio-revision: 2026-12-25T09:12:44.120Z
+studio-updated: 2026-12-25T09:12:44.120Z
+studio-backlog: PLAN
+studio-path: Brief/PRD
+---
+# PRD
+…
+```
+
+- **The `studio-` lines are read-only**, for you, the Pilot and the agents:
+  they reflect the Studio. Edit the text under the header. A header erased,
+  damaged or changed by hand is written again at the next pass, from the
+  Studio; it creates no duplicate. A block between two `---` lines is a header
+  only when one of its lines is a `studio-<key>: <value>` line: a text that
+  opens on a Markdown rule, or your own front matter, is all text. A line of
+  prose slipped into the header is text too, with what follows it: forge reads
+  a damaged header as the Studio does, so both judge the same text.
+- **Only `studio-` lines enter a header.** forge writes the header the Studio
+  returns only when each key is `studio-…`, each value is one line of 1,024
+  bytes at most without control or hidden characters, and the whole header
+  holds in 8,192 bytes. Anything else is a problem of that document, named by
+  `forge tickets`, and the file is left as it is.
+- **A change is judged on the text**, not on the header. A pass that only
+  writes a header (the first one after an upgrade adds it to every file of the
+  set) is not a change of the brief: its version does not move, no ticket is
+  stopped, the Pilot is told nothing, and the tickets and the options sent
+  with the brief follow the file. A changed text does all of that, as before.
+  So does a write over a header that was not one of the Studio's (a foreign
+  line in it, a hidden character): what it removes was readable, so it counts.
+- **A file is known by its path**, never by its `studio-id`. A copy of a file,
+  header included, is a new document in the Studio and gets its own header
+  back. A file you create without a header is all text; it becomes a brief in
+  the Studio and gets its header at the same pass.
+- **Changed on both sides** since the last pass, a document is written on
+  neither: `forge tickets` names it until the two texts are equal.
+- **A diagram** of the Studio has no text: it is never written into the set.
+- **A Studio that returns no `document`** is too old: the pass writes nothing
+  on either side and says so, with no fallback.
+
+**Pushing and pulling that set.** A header the host wrote and your folder does
+not hold yet never stands in your way. A push is judged on the text: a file
+whose text is the host's, under an older header or none, changes nothing (the
+host keeps its file, no version moves, no ticket stops), and a file whose text
+you changed is accepted at once, as one change of the brief; the next pass
+puts the Studio's header back. `forge briefs pull` (and `forge start`) brings
+the headers to your folder when you have not changed the brief there. A text
+that arrived from the Studio, or that the Pilot wrote, is another matter: it is
+a new version of the brief, to pull first, as for any set.
+
 ## What a brief is in a set
 
 A brief is an *entry* of a set, not the set: a file at the set's root, or a folder of the root with its main

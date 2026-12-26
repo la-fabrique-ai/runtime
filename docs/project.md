@@ -266,15 +266,24 @@ task after import leaves its forge ticket at its current status.
 The Pilot reads imported titles and descriptions when preparing work. Give
 write access to this backlog to people you trust to supply that material.
 The ticket takes its title and description from Studio and its repository
-from the configuration. Studio priorities 4, 3, 2, 1 map
-to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
+from the configuration. The priority is the same number on both sides, with
+no conversion: 1 is the most urgent, 4 the least, and zero means no priority.
 
-The sprint a task is in and its rank in the backlog's order follow the task at
-every pass, whether it is open or done: the bridge writes them in `ticket.md`
-(`studio-sprint`, `studio-sprint-state`, `studio-rank`, empty outside a sprint),
-and the console's Issues page lists the sprint under way first, in the
+The bridge asks the Studio for its exchange format (`format=document`): each
+task comes with a `document`, a header of `studio-` lines between two `---`
+lines, then its description. The JSON beside it stays the authority for what
+the bridge decides (identity, type, epic, status category). The `studio-` lines
+of that header are copied into `ticket.md` at every pass, whether the task is
+open or done ([the Studio's lines](tickets.md#studio-provenance)): what the
+Studio says of the task (its title, priority, status, sprint, rank) follows
+it there, while the ticket's own title, priority and text stay what the import
+took. The console's Issues page lists the sprint under way first, in the
 backlog's order, then the sprint to come, then the tickets outside any sprint.
-A Studio too old to give them leaves these lines out.
+
+A Studio that returns no `document` is too old for this forge. There is no
+fallback: the pass imports and sends nothing, and `forge tickets` reports, with
+code `studio-import`, that the Studio does not serve the exchange format, until
+the Studio is updated. Tickets already imported keep running.
 
 From your computer, run:
 
@@ -494,7 +503,7 @@ and which is neither `done` nor `cancelled`, becomes a `tache` under the epic.
 Tickets of other repositories stay local. Before each read of the epic, the
 orchestrator creates up to 20 such tasks: the title (200 characters at most),
 the description (20,000 at most, through the same secret filter as the
-comments), the priority (forge 1 to 4 is Studio 4 to 1) and the first status
+comments), the priority (the same number, 1 to 4; none is not sent) and the first status
 of the matching category (`todo` for a `todo` ticket, `in_progress` for one
 already under way). The returned identity joins `ticket.md` as for an
 imported ticket, and phases, questions and answers are then published the

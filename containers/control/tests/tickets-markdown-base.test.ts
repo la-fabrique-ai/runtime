@@ -156,7 +156,7 @@ test("une ligne d'en-tête ajoutée à la main survit aux changements de statut 
   writeFileSync(tPath, readFileSync(tPath, "utf8").replace("status: todo\n", "status: todo\nnotes: keep me\n"));
   await c.setTicketStatus({ id: "T-1", status: "dev" });
   const t = readFileSync(tPath, "utf8");
-  assert.match(t, /^id: T-1\ntitle: t\nstatus: dev\nnotes: keep me\n/);
+  assert.match(t, /^---\nid: T-1\ntitle: t\nstatus: dev\nnotes: keep me\n/);
   const s = await c.createSubtask(SUB);
   const sPath = join(base, "T-1", "subtasks", "1.md");
   writeFileSync(sPath, readFileSync(sPath, "utf8").replace("status: ready\n", "status: ready\nsize: 3\n"));
@@ -166,7 +166,7 @@ test("une ligne d'en-tête ajoutée à la main survit aux changements de statut 
   const after = readFileSync(sPath, "utf8");
   assert.match(after, /size: 3\n/);
   assert.match(after, /branch: agent\/x\n/);
-  assert.match(after, /\n\nFaire$/);
+  assert.match(after, /\n---\nFaire$/);
 });
 
 test("un contenu de plus de 1 MiB est refusé à l'écriture, sans rien casser", async () => {
@@ -238,5 +238,5 @@ test("a version of a split is a file a human reads: the note, then each sub-task
   const c = openMarkdownBase(base);
   await c.addRevision({ ticket: "T-1", file: "split", note: "One sub-task.", items: [{ repository: "api", title: "The API", text: "Do it.\n", covers: ["Paginate"] }] });
   const written = readFileSync(join(base, "T-1/revisions/split-1.md"), "utf8");
-  assert.match(written, /^revision: 1\nat: \S+\n\nOne sub-task\.\n\n=== item 1\nrepository: api\ntitle: The API\ncover: Paginate\n\nDo it\.\n\n$/);
+  assert.match(written, /^---\nrevision: 1\nat: \S+\n---\nOne sub-task\.\n\n=== item 1\nrepository: api\ntitle: The API\ncover: Paginate\n\nDo it\.\n\n$/);
 });

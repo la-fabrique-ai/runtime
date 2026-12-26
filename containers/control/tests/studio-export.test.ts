@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 import { createStudioImport } from "../src/studio/bridge.ts";
+import { withDocuments } from "./lib/studio-format.ts";
 
 const origin = "https://studio.example";
 const backlog = { key: "PLAN", id: randomUUID() };
@@ -17,7 +18,8 @@ const statuses = [
   { id: randomUUID(), name: "À faire", category: "todo", order: 1 },
   { id: randomUUID(), name: "En cours", category: "in_progress", order: 2 },
 ];
-const json = (value: unknown, status = 200) => Response.json(value, { status });
+// Un Studio qui sert le format : `document` sur le détail et sur chaque ligne de liste.
+const json = (value: unknown, status = 200) => Response.json(withDocuments(value), { status });
 
 type Post = { key: string | null; body: Record<string, unknown> };
 function fixture(t: TestContext, onPost: (post: Post, n: number) => Response) {
@@ -76,7 +78,7 @@ test("a local ticket of the bridge's repository becomes a task of the epic, once
   assert.match(posts[0].key ?? "", /^runtime-[0-9a-f-]{36}$/);
   assert.deepEqual(posts[0].body, {
     backlogKey: "PLAN", type: "tache", parentKey: "PLAN-2", title: "Écran de présence", description: "Le détail",
-    priority: 4, statusId: statuses[1].id,
+    priority: 1, statusId: statuses[1].id,
   });
   const ticket = readFileSync(join(dir, id, "ticket.md"), "utf8");
   assert.match(ticket, new RegExp(`studio-id: ${created.id}\\n`));

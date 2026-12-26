@@ -94,3 +94,19 @@ export function spendBriefOptions(store: string, entries: unknown): number {
   }));
   return spent;
 }
+
+// Une écriture qui ne change que l'en-tête `studio-` d'un brief (la synchro du Studio) n'en change pas le texte : les
+// options envoyées avec lui le suivent. `before` : l'empreinte de l'entrée avant l'écriture ; les options ne suivent
+// que si elles valaient pour elle. À appeler sous le verrou du dossier des briefs, une fois le fichier écrit.
+export function followBriefOptions(store: string, set: string, name: string, before: string | null): void {
+  if (before === null) return;
+  const path = briefOptionsPath(store, set);
+  if (!existsSync(path)) return;
+  const all = readSetOptions(store, set);
+  const now = entryHash(store, set, name);
+  if (all[name]?.hash !== before || now === null || now === before) return;
+  all[name] = { ...all[name], hash: now };
+  const tmp = `${path}.tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify(all)}\n`, { mode: 0o644 });
+  renameSync(tmp, path);
+}

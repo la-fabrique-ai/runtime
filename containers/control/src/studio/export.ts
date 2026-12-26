@@ -55,8 +55,8 @@ export function exportBody(settings: StudioSettings, ticket: Ticket, token: stri
   return {
     backlogKey: settings.backlog, type: "tache", parentKey: settings.epic, title,
     ...(description.trim() === "" ? {} : { description }),
-    // Les priorités forge 1 à 4 sont celles du Studio 4 à 1 ; 0 n'en est aucune.
-    ...(ticket.priority >= 1 && ticket.priority <= 4 ? { priority: 5 - ticket.priority } : {}),
+    // La même échelle des deux côtés (1 urgente … 4 basse) ; 0 n'en est aucune et ne part pas.
+    ...(ticket.priority >= 1 && ticket.priority <= 4 ? { priority: ticket.priority } : {}),
     ...(statusId === undefined ? {} : { statusId }),
   };
 }
