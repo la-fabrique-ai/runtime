@@ -195,7 +195,10 @@ directory for both settings and observations. For a host named
   executor: a preview that lacks memory is refused, with the numbers. While
   another preview runs on the same host, the console asks before ending it
   (« Une preview tourne déjà… L'arrêter et lancer… ? »): a yes replaces it, a no
-  starts nothing.
+  starts nothing. One preview runs at a time per host (the host's lock), so the
+  project page's header shows a chip (« Aperçu en cours : T-24 », or `main`)
+  next to `Lancer main` while one lives — a click reopens its terminal. Only
+  the previews this console started are known to the chip.
 - `hosts` gives each project a display name in the sidebar. The alias is the
   default name. Select a project to see its issues and missions. A ticket
   belongs to its host, even when another host uses the same ticket ID.

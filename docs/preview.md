@@ -143,6 +143,10 @@ or with `forge call preview-env.write`:
   out is marked *stopping* and waited for, up to a minute, instead of being
   refused over); a no starts nothing. By hand, a second `forge preview` on the
   same host is still refused, with the line that says how to stop the first.
+  While a preview lives, the project page's header shows a chip next to
+  **Lancer main** (« Aperçu en cours : T-24 », or `main` for the base branch's);
+  a click reopens its terminal. The chip knows only the previews this console
+  started.
 
 The terminal first shows the repository, the ticket and the commit it runs (`web: T-24 at 6c579b72a99f`), then
 each step and each service, their lines prefixed by their name. Once every

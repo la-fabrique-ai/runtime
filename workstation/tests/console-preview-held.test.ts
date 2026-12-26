@@ -143,3 +143,53 @@ test("a yes whose previous preview will not end starts nothing and says why", as
   assert.equal(started, false);
   assert.match(one.deliveryOf("--main").error, /ne s’est pas arrêté/);
 });
+
+test("livePreviewOn names the running preview with its window title, and skips the excepted delivery", () => {
+  const { one } = screen([{ address: "a1", state: "live" }, { address: "a2", state: "live" }]);
+  one.deliveries.set("h1/T-24", { host: "h1", previewTitle: "Voir · T-24 · h1", terminals: { preview: "a1" } });
+  one.deliveries.set("h2/T-24", { host: "h2", terminals: { preview: "a2" } });
+  assert.deepEqual(one.livePreviewOn("h1"), { id: "h1/T-24", label: "T-24", address: "a1", title: "Voir · T-24 · h1" });
+  assert.equal(one.livePreviewOn("h1", "h1/T-24"), null); // one's own, excepted
+  assert.equal(one.livePreviewOn("h3"), null); // another host: its own locks
+  // livePreviewOther keeps the shape the question reads.
+  assert.deepEqual(one.livePreviewOther("--main", "h1"), { id: "h1/T-24", label: "T-24", address: "a1" });
+});
+
+test("the project page's header chip shows the running preview and reopens its terminal", () => {
+  const { one } = screen([{ address: "a1", state: "live" }]);
+  one.scope = "project";
+  one.hostOnScreen = () => "h1";
+  one.deliveries.set("h1/T-24", { host: "h1", previewTitle: "Voir · T-24 · h1", terminals: { preview: "a1" } });
+  let shown: [string, string] | null = null;
+  one.showTerminal = (address: string, title: string) => { shown = [address, title]; return "w"; };
+  const found = drawing();
+  one.previewLiveChip();
+  const chip = found.find((d) => d.id === "preview-live");
+  assert.equal(chip?.label, "Aperçu en cours : T-24");
+  chip!.click!({});
+  assert.deepEqual(shown, ["a1", "Voir · T-24 · h1"]);
+  // main is named main, and without a kept title the chip falls back to its own.
+  const { one: main } = screen([{ address: "a1", state: "live" }]);
+  main.scope = "project";
+  main.hostOnScreen = () => "h1";
+  main.deliveries.set("--main", { host: "h1", terminals: { preview: "a1" } });
+  let shownMain: [string, string] | null = null;
+  main.showTerminal = (address: string, title: string) => { shownMain = [address, title]; return "w"; };
+  const foundMain = drawing();
+  main.previewLiveChip();
+  const chipMain = foundMain.find((d) => d.id === "preview-live");
+  assert.equal(chipMain?.label, "Aperçu en cours : main");
+  chipMain!.click!({});
+  assert.deepEqual(shownMain, ["a1", "Aperçu · main"]);
+  // No chip while the preview has ended, nor outside a project's page.
+  const { one: ended } = screen([{ address: "a1", state: "ended" }]);
+  ended.scope = "project";
+  ended.hostOnScreen = () => "h1";
+  ended.deliveries.set("h1/T-24", { host: "h1", terminals: { preview: "a1" } });
+  assert.equal(ended.previewLiveChip(), undefined);
+  const { one: everywhere } = screen([{ address: "a1", state: "live" }]);
+  everywhere.scope = "all";
+  everywhere.hostOnScreen = () => "h1";
+  everywhere.deliveries.set("h1/T-24", { host: "h1", terminals: { preview: "a1" } });
+  assert.equal(everywhere.previewLiveChip(), undefined);
+});

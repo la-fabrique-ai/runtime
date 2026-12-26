@@ -3807,7 +3807,7 @@ export default class Console extends View {
    * (its stack state and mark file) and the stack state whose reading ended well. Nothing of it leaks to another ticket.
    */
   /** The window of the last Voir, open until the server's page reaches the browser. */
-  deliveries = new Map<string, { starting?: Gesture; error?: string; host?: string; terminals: { fetch?: string; ship?: string; preview?: string } }>();
+  deliveries = new Map<string, { starting?: Gesture; error?: string; host?: string; previewTitle?: string; terminals: { fetch?: string; ship?: string; preview?: string } }>();
   /** Tickets whose Voir autoPreview already started (spec 2026-12-14 §3): once per ticket, never again. */
   autoPreviewed = new Set<string>();
   /** A preview gesture held for the operator's yes: another delivery's preview runs on the same host, and starting this one ends it. */
@@ -7934,8 +7934,13 @@ export default class Console extends View {
         .text_size(13).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((s) => s.bg("#262B36"))
         .on_click((_e, cx) => this.deliverMain(mainOf.mainPreview!, mainOf.host, cx)).child("Lancer main")
       : undefined;
+    const previewChip = this.previewLiveChip();
+    const right = previewChip === undefined && mainButton === undefined ? undefined
+      : h_flex().flex_none().items_center().gap(10)
+        .when(previewChip !== undefined, (el) => el.child(previewChip!))
+        .when(mainButton !== undefined, (el) => el.child(mainButton!));
     return [
-      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), mainButton,
+      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), right,
         this.scope === "project" && this.hostOnScreen() ? { label: (this.listName() || this.hostOnScreen()!).toUpperCase(), go: { kind: "project", host: this.hostOnScreen()!, page: "issues" } } : { label: "ISSUES", go: { kind: "show", page: "issues" } }),
       ...this.connectionNotice(),
       ...this.mirrorsNotice(this.hostOnScreen() ?? this.servers()[0]?.host),
@@ -10662,21 +10667,48 @@ export default class Console extends View {
   }
 
   /**
-   * The preview terminal of another delivery that lives now on that host, with the name the question shows; null when
-   * none does. A delivery of another host has its own locks (this Mac's and the host's): no conflict with it. One's own
-   * previous terminal is ended without a question, as before.
+   * The preview terminal that lives now on that host, with the name and window title its chip and the question show;
+   * null when none does. One preview at a time per host (the host's lock): at most one delivery matches. A delivery of
+   * another host has its own locks (this Mac's and the host's): no conflict with it. `exceptId` skips one's own
+   * delivery: its previous terminal is ended without a question, as before.
    */
-  livePreviewOther(id: string, host: string): { id: string; label: string; address: string } | null {
+  livePreviewOn(host: string, exceptId?: string): { id: string; label: string; address: string; title: string | undefined } | null {
     const list = terminals();
     for (const [other, delivery] of this.deliveries) {
-      if (other === id && delivery.host === host) continue;
+      if (other === exceptId && delivery.host === host) continue;
       if (delivery.host !== undefined && delivery.host !== host) continue;
       const address = delivery.terminals.preview;
       if (address !== undefined && browserState(list, address) === "live") {
-        return { id: other, label: other === "--main" ? "main" : other.split("/").at(-1) ?? other, address };
+        return { id: other, label: other === "--main" ? "main" : other.split("/").at(-1) ?? other, address, title: delivery.previewTitle };
       }
     }
     return null;
+  }
+
+  /**
+   * The preview terminal of another delivery that lives now on that host, with the name the question shows; null when
+   * none does. One's own previous terminal is ended without a question, as before.
+   */
+  livePreviewOther(id: string, host: string): { id: string; label: string; address: string } | null {
+    const found = this.livePreviewOn(host, id);
+    return found === null ? null : { id: found.id, label: found.label, address: found.address };
+  }
+
+  /**
+   * The chip of the preview that runs now on the project's host, drawn in the page's header next to « Lancer main »:
+   * one preview at a time per host, so one chip says which ticket (or main) holds it. A click reopens its terminal.
+   * Undefined on every other scope and while no preview lives. Only the previews this console started are known here.
+   */
+  previewLiveChip(): NativeElement | undefined {
+    const host = this.hostOnScreen();
+    if (this.scope !== "project" || host === undefined) return undefined;
+    const live = this.livePreviewOn(host);
+    if (live === null) return undefined;
+    return h_flex().id("preview-live").flex_none().h(32).px(14).items_center().gap(8).rounded(8).border_1().border_color("#262A33").bg("#20242D")
+      .text_size(13).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((s) => s.bg("#262B36"))
+      .on_click((_e, _cx) => this.showTerminal(live.address, live.title ?? `Aperçu · ${live.label}`))
+      .child(div().flex_none().w(8).h(8).rounded_full().bg("#4DD4AE"))
+      .child(`Aperçu en cours : ${live.label}`);
   }
 
   /** Waits until that terminal has left Herdr's live list (its process exited, this Mac's preview lock released); false when the bound passes. */
@@ -10739,6 +10771,7 @@ export default class Console extends View {
         const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
         if (typeof address === "string") {
           delivery.terminals[gesture] = address;
+          if (gesture === "preview") delivery.previewTitle = this.deliveryTitle(gesture, detail);
           if (windowOpens(this.page, this.here(), id)) {
             // Voir: its window stays, the preview's terminal; its page opens in a browser of its own, outside the console.
             this.showTerminal(address, this.deliveryTitle(gesture, detail));
@@ -10782,7 +10815,8 @@ export default class Console extends View {
         const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
         if (typeof address === "string") {
           delivery.terminals.preview = address;
-          this.showTerminal(address, `Lancer main · ${argv[argv.length - 1] ?? ""}`);
+          delivery.previewTitle = `Lancer main · ${argv[argv.length - 1] ?? ""}`;
+          this.showTerminal(address, delivery.previewTitle);
         } else delivery.error = failed;
       } catch {
         delivery.error = failed;
