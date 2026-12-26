@@ -429,6 +429,43 @@ its fingerprint and its date. The Pilot's instructions do not change (the Pilot 
 **An older workstation or host.** The state is optional in the reads: an older workstation reads an executor out of service as it
 reads one that is out of reach (session unknown, no mission), and keeps the script on the host when it writes the settings.
 
+## An executor that loses its missions (T-183)
+
+A machine that no longer reaches the outside (a bridge created by hand, a lost DNS) ends every session it starts. The forge used to count
+losses per mission only, so the same sub-task was given again to the same machine and was set aside as « lost twice », and the next
+mission of another ticket went to the same machine. The rule below is the barrier; the instructions of a VM executor only help.
+
+- **What counts, and where.** The orchestrator counts, per executor, in its memory, what it observes: a session stopped on an error after
+  its relaunches (`error`), a session that quit (`session-lost`), and an exit check that failed. It never counts what an agent says.
+  `unreturned`, `idle` and `stalled` are agent behaviours and do not count; neither does a mission released for a question, a pause, a
+  requested stop, nor a provider outage (another rule). A mission that ends normally (handed in, without object, handed in with a
+  question) resets the count of its executor; a pause or a requested stop changes nothing. After a restart of the orchestrator the count
+  starts again, so the set-aside comes later, never sooner.
+- **Two in a row set the executor aside.** It gets no mission (the orchestrator does not choose it, and the host refuses an executor that
+  is marked), the mission is given to **another** executor, and the host redoes the executor: removed, created again and prepared as for a
+  changed script (`prepare-redo.ts`); only the reason differs (a request of the orchestrator, not the script's fingerprint). Its
+  workspace stays. **Never while it holds a mission**: the orchestrator asks only for an executor whose mission it released itself, and
+  the host reads the instance again under the missions lock before removing anything; a mission, a CI check or a pause that arrived
+  meanwhile only keeps the mark « to redo ».
+- **These losses do not count against the sub-task.** The two losses that set the executor aside are set aside on their tickets
+  (`[forge lost-aside]`), so « lost twice » only applies to losses on different executors, or on the same one once redone. It is not
+  retroactive: a sub-task already held is relaunched by **Retry what is stuck**.
+- **Redone, then lost again.** If the redone executor loses its first mission, it is set aside for the human with no new attempt, like an
+  executor whose preparation failed: no mission, readable in the team state with its reason (`aside`). The way back is
+  `forge team remove <executor>`, then `forge team converge` ([troubleshooting](troubleshooting.md#an-executor-is-set-aside-because-it-loses-its-missions)).
+  The host remembers « redone » in a file of its state (`executor-aside/<executor>.json`) until a mission ends normally on it.
+- **When every executor loses.** If every other executor of the project that received a mission since the first loss of the series lost
+  its last mission too, or the executor is alone in the project, it is not one broken executor (the provider, the network or the host may
+  be down): nothing is redone and no executor is set aside, and a problem says so. If no other executor has received a mission since,
+  nothing can tell yet: the executor gets no mission and nothing is redone until another one has answered.
+- **The exit check.** Before a new mission the host runs a short check in the executor (a TLS handshake to a name of the provider through
+  the container's normal path, the proxy included): no session, no secret, nothing read in `/workspace`. A failure, or an absent or
+  unreadable answer, is a loss of the executor and never a pass; the sub-task did not start. The passage probe of `forge update` is a
+  different check (it runs on a throwaway container, once per update) and stays.
+- **An older host or orchestrator.** The verb and the field are announced by the capability `executors.set-aside` (answer of `status`,
+  `hello`). Without it the orchestrator still sets the executor aside and the problem says redoing it is the human's; an older
+  orchestrator never sends the verb.
+
 ## Looking at the console from a VM executor (T-168)
 
 An executor can run Herdr App on a virtual display and take a capture of the

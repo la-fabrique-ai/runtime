@@ -295,6 +295,7 @@ the rest. A problem's `code` is absent from an older host's answer.
 | `executor-down` | a free executor whose state is unknown gets no mission: `forge team up`, then `forge team status` |
 | `session-blocked` | an agent waits for an answer on its screen: `hc read <machine>/agent` |
 | `session-silent` | a session announces nothing for minutes: read its screen |
+| `executor-aside` | an executor that loses its missions (T-183; the orchestrator counts, per executor, the missions lost on an error or a quit session, and the exit checks that failed: `unreturned`, `idle` and `stalled` are agent behaviours and do not count). Two in a row set it aside: it gets no mission, its two losses are set aside on their tickets (they no longer count against their sub-tasks), the mission goes to another executor and the host redoes it. Redone, the loss of its first mission sets it aside for the human. The line says which: *set aside, the host redoes it*, *set aside for the human* (`forge team remove`, then `forge team converge`), or *the host cannot redo it* (an older host: the human's). It also says when **every** executor that received a mission since the first loss lost its last one, or the executor is alone in the project: that is not one broken executor (the provider, the network or the host may be down), so nothing is redone and no executor is set aside. The counts are in the orchestrator's memory (a restart starts them again: the set-aside comes later, never sooner); what the host marked stays marked |
 | `session-stalled` | a session had been `working` on the same sub-task for over 90 minutes (the host reports no sign of progress, so only the duration counts; nothing is read of its screen): forge stopped it with the stop operation and gives its sub-task (or its QA) again once; it is a lost mission of kind `stalled`, so the second time is `mission-lost-twice`. The line is for information and no longer makes the ticket yours by itself. The timer is in the orchestrator's memory: a restart of the orchestrator starts it again, the count of losses is in the ticket |
 | `session-idle` | a session was `working` but consumed no tokens for 30 minutes (the host's `usage` total did not move, read at most every 5 minutes), forge typed one fixed line to the agent (look at background commands, stop those that wait, finish the mission), and 15 minutes later nothing had moved: the mission was released by the same path as an error (the committed work is published) and the sub-task is given again once; the second time it is set aside as `mission-lost-twice` (**Retry what is stuck** lifts it). An episode ends as soon as the consumption moves; a paused executor or a session in `error` is outside the rule. The state is in the orchestrator's memory |
 | `no-object-repeated` | a sub-task that carries pending fixes or a pull request was returned as having no object after you had already sent it back twice (each time by answering forge's question, which opens with the line `[forge no-object] <sub-task>`: only the human answers it, by their gesture, and an agent's `ask` that starts with that line is kept as `Question: …`): forge no longer gives it out, and no question is opened. Cancel it yourself (`ticket.cancel-subtask`, which names what goes with it) or choose **Retry what is stuck**. The count is in the orchestrator's memory for the set-aside, the questions it counts are in the ticket |
@@ -863,6 +864,38 @@ carries `pause`:
   refused (`refused`), and a converge leaves it stopped.
 - A sub-task held by a paused executor shows on its ticket line: `paused` of `tickets.list`, `forge tickets`, `forge team status`
   and the screens.
+
+### An executor that loses its missions (T-183)
+
+Capability `executors.set-aside` of `hello`. A host without it knows none of what follows, and a workstation offers nothing of it.
+
+- **The member's state** (`status`, `forge team status --json`): an executor that the orchestrator set aside has `aside`:
+  `{state, reason, since}`. `state` is `redo` (marked to be redone: it takes no mission, and the host redoes it as soon as it is
+  free, never while it holds a mission, a CI check or a pause), `redone` (redone for that reason and not yet proved by a mission
+  that ended normally: if it loses its first mission it is set aside for the human) or `human` (set aside for the human: no mission,
+  no new attempt; the way back is `forge team remove <executor>`, then `forge team converge`). `reason` is `lost-twice` or
+  `lost-after-redo` (a closed set, never a text); `since` an ISO 8601 date. Optional: absent from an executor that is not set aside
+  and from an older host, which a console reads as no offer. The same facts are in `prepare` (`redo` or `failed`) as for a script that
+  changed, and the table of `forge team status` says `set aside, to be redone`, `redone, on probation` or `waiting for the human`.
+- **The verb `aside`** is a verb of the orchestrator's channel to the host (the control container's socket), not of the workstation
+  protocol: `{op: "aside", to: "<executor>", action: "redo"|"human", reason: "lost-twice"|"lost-after-redo"}`, answered
+  `{ok: true, effect}` with `effect` one of `marked`, `redone`, `human`, `unchanged`. No executor, no Pilot, no workstation verb and no
+  ticket text can send it; a free text or another field is refused. `redo` writes the « to redo » mark and lets the host's timer redo
+  the executor (the same code as a changed script, with the same guard under the missions lock); `human` writes the out-of-service mark
+  and removes nothing. An executor already set aside for the human is never brought back by `redo`.
+- **The orchestrator's reading.** The answer to `status` carries `capabilities` (a list of names, optional: absent from an older
+  host). The orchestrator sends `aside` only to a host that names `executors.set-aside`; without it the executor is still set aside
+  (it gets no mission from the orchestrator) and the problem `executor-aside` says that redoing it is the human's
+  (`forge team remove`, then `forge team converge`).
+- **The exit check.** Before a new mission (not before the resumption of a held one) the host runs one short check in the executor:
+  a TLS handshake to a name of the provider (`api.anthropic.com`) through the container's normal path (the proxy of its environment
+  when it has one). It sends nothing after the handshake, carries no secret and reads nothing in `/workspace`; its answer is one
+  JSON line, read closed: anything but `{"ok":true}` is a failure. A failure refuses the `assign` with a phrase `<executor>: exit check
+  failed: <what>`; the orchestrator counts it as a loss of the executor, never of the sub-task, which did not start and goes to
+  another executor.
+- **The note `[forge lost-aside] <mission> <kind> <executor> <time>`** (author `orchestrator`, same fields as the `[forge lost]` it
+  removes from the count): written when an executor is set aside, for each of its losses that is written on a ticket. Only a note of
+  the orchestrator counts; the same line from the Pilot, a peer or the human is read as a plain note.
 
 ### The preparation script of the executors (`executor.prepare-output`)
 

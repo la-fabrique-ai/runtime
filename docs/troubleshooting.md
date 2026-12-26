@@ -162,6 +162,23 @@ A refusal of the key is not told as "does not answer": `Permission denied (publi
 authentication failed, because the signature did not come or the host does not accept the key (`ssh-add -L` shows the
 keys the agent holds).
 
+### An executor is set aside because it loses its missions
+
+`PROBLEMS` (or `forge team status`) says `agent-executor-<n>: set aside …` (problem `executor-aside`): its sessions ended on errors or quit
+twice in a row, or an exit check failed. Look at the machine first (`incus exec agent-executor-<n> -- ip route`, a name lookup, the proxy
+variables of its environment): a bridge or a route changed by hand is the usual cause.
+
+- *The host redoes it* (`set aside, to be redone`): nothing to do. It is removed and created again as soon as it holds no mission, a CI
+  check or a pause; `/workspace` stays. Its two losses no longer count against their sub-tasks.
+- *Set aside for the human* (`waiting for the human`): it was redone and lost its first mission. It takes no mission until you bring it
+  back: **`forge team remove agent-executor-<n>`, then `forge team converge`** (the instance is created again, prepared, and its mark is
+  gone). The remove is the one retained: it is allowed for an out-of-service executor even though it is in the config, and it keeps
+  `/workspace`. Fix the cause first, or the new instance will lose its missions too.
+- *The host cannot redo it* (an older host): the same two commands.
+- *Every executor lost* (« this is not one broken executor »): nothing was redone. Look at what they share: the provider (status page,
+  credentials), the network of the host, the proxy. The missions are given again by the usual rule once it works.
+- A sub-task already held as « lost twice » before this rule stays held: open the ticket and choose **Retry what is stuck**.
+
 ### An agent ended its turn without handing in
 
 `forge tickets` or `forge team status` shows the problem `agent-silent`: the agent's
