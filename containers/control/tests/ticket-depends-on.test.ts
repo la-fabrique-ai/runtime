@@ -230,6 +230,7 @@ test("ticket read always says the waited ticket's top as the candidate, whatever
 test("the reads say which ticket a ticket starts from once that ticket passed its QA, and then it is not held back", async () => {
   const { d, tickets } = await setup(2);
   await pilot(d, { op: "set-depends-on", id: "T-2", on: ["T-1"] });
+  await tickets.setTicketChain!({ id: "T-2", chain: { by: "human", at: "2026-12-23T10:00:00.000Z" } });
   await tickets.setTicketStatus({ id: "T-1", status: "dev" });
   await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "s", text: "s" });
   await tickets.setTicketStatus({ id: "T-2", status: "dev" });

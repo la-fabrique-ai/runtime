@@ -7,13 +7,15 @@ import { test, type TestContext } from "node:test";
 import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 import { createStudioImport } from "../src/studio/bridge.ts";
 import { AgentRunQueue, createAgentRunReport } from "../src/studio/agent-runs.ts";
+import { withDocuments } from "./lib/studio-format.ts";
 
 const origin = "https://studio.example";
 const backlog = { key: "PLAN", id: randomUUID() };
 const epic = { id: randomUUID(), key: "PLAN-2", type: "epic", backlog };
 const item = (num: number) => ({ id: randomUUID(), key: "PLAN-" + num, backlog, parentId: epic.id, status: { category: "todo" }, type: "tache", kind: "feature",
   title: "Tâche " + num, priority: num % 5, description: "  Texte\n\nSuite\n" });
-const json = (value: unknown, status = 200) => Response.json(value, { status });
+// Un Studio qui sert le format : `document` sur le détail et sur chaque ligne de liste.
+const json = (value: unknown, status = 200) => Response.json(withDocuments(value), { status });
 function fixture(t: TestContext, respond: (url: URL) => Response, present = true) {
   const dir = mkdtempSync(join(tmpdir(), "fake-studio-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -70,7 +72,7 @@ test("two passes of a paginated local Studio import eligible tasks once and repo
   for (const g of good) {
     const found = tickets.find(x => x.title === g.title)!;
     assert.deepEqual([found.status, found.description, found.priority, found.repositories],
-      ["todo", g.description, g.priority === 0 ? 0 : 5 - g.priority, [{ name: "demo", base: "trunk" }]]);
+      ["todo", g.description, g.priority, [{ name: "demo", base: "trunk" }]]);
     assert.equal(requests.filter(path => path.endsWith("/" + g.key)).length, 1);
   }
 });
@@ -232,12 +234,15 @@ test("moving or completing a task after import leaves the forge ticket alone", a
   const first = await run();
   assert.equal(first.problems.length, 1);
   assert.match(first.problems[0]!, /PLAN-8.*identity/);
-  const original = (await db.listTickets({})).tickets;
+  // The runtime's own copy, its date included: what the Studio says of the task (the studio- lines) follows it beside.
+  const own = async () => (await db.listTickets({})).tickets.map(({ studio: _studio, ...mine }) => mine);
+  const original = await own();
   assert.deepEqual(original.map(x => x.title).sort(), [moved.title, completed.title]);
   moved.parentId = randomUUID();
   completed.status.category = "done";
   assert.deepEqual((await run()).problems, first.problems);
-  assert.deepEqual((await db.listTickets({})).tickets, original);
+  assert.deepEqual(await own(), original);
+  assert.equal((await db.listTickets({})).tickets.find(x => x.title === completed.title)!.studio!.status!.category, "done");
   assert.ok(!requests.includes("/api/v1/items/" + done.key));
 });
 
@@ -254,8 +259,8 @@ test("a mixed-origin base stops every import before receipt repair and recovers 
   // Copie d’un autre hôte, arrivée avec ses tickets des deux origines.
   const same = await db.createTicket(draft);
   const path = join(dir, same.id, "ticket.md");
-  writeFileSync(path, readFileSync(path, "utf8").replace("\n\n",
-    `\nstudio-origin: ${origin}\nstudio-id: ${randomUUID()}\nstudio-backlog: ${backlog.key}\nstudio-key: PLAN-4\n\n`));
+  writeFileSync(path, readFileSync(path, "utf8").replace("\n---\n",
+    `\nstudio-origin: ${origin}\nstudio-id: ${randomUUID()}\nstudio-backlog: ${backlog.key}\nstudio-key: PLAN-4\n---\n`));
   assert.match((await run()).problems.join(" "), /different Studio origin/i);
   assert.deepEqual(requests, []);
   assert.equal(existsSync(join(dir, ".studio-imports")), false);
@@ -411,7 +416,7 @@ test("a pass asked for (forge start) runs at once, without waiting for the polle
   await polling;
 });
 
-test("the sprint and the rank follow the task at each pass, done or not, and an older Studio leaves them unsaid", async t => {
+test("the sprint and the rank follow the task at each pass, done or not, and empty lines say none", async t => {
   const sprint = { id: randomUUID(), name: "Sprint 12", state: "active" };
   let task: Record<string, unknown> = { ...item(3), sprint, rank: "0|hzzzzz:" };
   const old = item(4);
@@ -425,7 +430,8 @@ test("the sprint and the rank follow the task at each pass, done or not, and an 
   const first = await find("Tâche 3");
   assert.deepEqual([first.sprint, first.rank], [{ name: "Sprint 12", state: "active" }, "0|hzzzzz:"]);
   const older = await find("Tâche 4");
-  assert.deepEqual(["sprint" in older, "rank" in older], [false, false]);
+  // The Studio writes every key, empty when it has nothing to say: outside a sprint and without a rank.
+  assert.deepEqual([older.sprint, older.rank], [null, null]);
 
   // Moved out of the sprint and down the backlog, then closed: the ticket follows.
   task = { ...task, sprint: null, rank: "0|i00000:", status: { category: "done" } };

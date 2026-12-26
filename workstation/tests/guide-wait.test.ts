@@ -24,7 +24,7 @@ const count = (ctx: ReturnType<typeof fakeContext>) => requests(ctx).filter((r) 
 
 test("the wait ends when what the ticket waits for changes", async () => {
   const ctx = fakeContext({ rules: [reads(read("spec", null), read("spec", null), read("spec", null), read("spec", "spec-approval"))] });
-  await waitForChange(ctx, HOST, "T-1", "ticket.spec-request", {});
+  await waitForChange(ctx, HOST, "T-1", "ticket.prepare", {});
   assert.equal(count(ctx), 4);
 });
 
@@ -35,19 +35,19 @@ test("the wait ends when the status changes", async () => {
 });
 
 test("the loop waits only where the next step comes back to the human within minutes", () => {
-  for (const [verb, params] of [["ticket.prepare", {}], ["request.answer", { request: 2, revision: 1 }], ["ticket.spec-request", {}],
+  for (const [verb, params] of [["ticket.prepare", {}], ["request.answer", { request: 2, revision: 1 }],
     ["ticket.approve", { file: "spec", revision: 2 }], ["ticket.request-change", { file: "split", revision: 1 }]] as const) {
     assert.equal(handsOver(verb, params), true, verb);
   }
-  // Approving the split launches the ticket; an executor's request answered and a retry give the work back to the orchestrator.
-  for (const [verb, params] of [["ticket.approve", { file: "split", revision: 2 }], ["request.answer", { request: 5 }], ["ticket.retry", {}]] as const) {
+  // Approving the split creates nothing (launching is another gesture); asking for the spec (T-165: an old host may still offer it) hands nothing over; an executor's request answered and a retry give the work back to the orchestrator.
+  for (const [verb, params] of [["ticket.approve", { file: "split", revision: 2 }], ["request.answer", { request: 5 }], ["ticket.retry", {}], ["ticket.spec-request", {}]] as const) {
     assert.equal(handsOver(verb, params), false, verb);
   }
 });
 
 test("the wait stops at its bound", async () => {
   const ctx = fakeContext({ rules: [reads(read("spec", null))] });
-  await waitForChange(ctx, HOST, "T-1", "ticket.spec-request", {});
+  await waitForChange(ctx, HOST, "T-1", "ticket.prepare", {});
   assert.equal(count(ctx), 1 + WAIT_READS);
 });
 
@@ -56,6 +56,11 @@ test("nothing is waited for when the ticket already waits for the human, and a k
   await waitForChange(already, HOST, "T-1", "request.answer", { revision: 1 });
   assert.equal(count(already), 1);
   const key = fakeContext({ rules: [reads(read("spec", null))], answers: ["key"] });
-  await waitForChange(key, HOST, "T-1", "ticket.spec-request", {});
+  await waitForChange(key, HOST, "T-1", "ticket.prepare", {});
   assert.equal(count(key), 1);
+});
+
+test("approving the spec of a ticket that has started does not wait for the Pilot; before the launch it does", () => {
+  assert.equal(handsOver("ticket.approve", { file: "spec", revision: 2 }, true), false);
+  assert.equal(handsOver("ticket.approve", { file: "spec", revision: 2 }, false), true);
 });

@@ -12,6 +12,8 @@ import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { remoteExec, remoteExecFiles } from "../../services/host/remote.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { type BriefsOptions, briefOf, filesOf, readRecord, versionsOf, writeRecord } from "../../services/briefs/local.ts";
+import { HostAnswered, request } from "../../services/host/answered.ts";
+import { hostHasBriefsVerb } from "../../services/briefs/protocol.ts";
 import { hostBriefs, standings, versionsText, type BriefStanding } from "../../services/briefs/state.ts";
 
 // Up to this many files named under a conflict.
@@ -131,8 +133,19 @@ export async function pull(ctx: Context, dir: string, set: string, opts: BriefsO
     for (const f of toWrite) if (!wholly.includes(briefOf(f.path))) files[f.path] = f.hash;
     writeRecord(dir, { set, host: host.name, files, versions });
     const sent: SentFile[] = toWrite.map((f) => ({ path: f.path, hash: f.hash }));
-    const c = await remoteExec(ctx, host, ["forge-host", "team", "briefs-sent", set], JSON.stringify(sent));
-    if (c.code !== 0) throw new ForgeError(`the files are written, but ${host.name} did not record it: ${c.stderr.trim()}; pull again`);
+    // The acknowledgement: the verb `briefs.sent` when the host lists it (T-160), else `forge-host team briefs-sent` over SSH.
+    // A request of the protocol holds 2 MiB: an acknowledgement of that size (thousands of files) takes the command.
+    if (JSON.stringify(sent).length < 1_500_000 && await hostHasBriefsVerb(ctx, host, "briefs.sent")) {
+      try {
+        await request(ctx, host, "briefs.sent", { set, files: sent });
+      } catch (e) {
+        if (e instanceof HostAnswered) throw new ForgeError(`the files are written, but ${host.name} did not record it: ${printable(e.message)}; pull again`);
+        throw e;
+      }
+    } else {
+      const c = await remoteExec(ctx, host, ["forge-host", "team", "briefs-sent", set], JSON.stringify(sent));
+      if (c.code !== 0) throw new ForgeError(`the files are written, but ${host.name} did not record it: ${c.stderr.trim()}; pull again`);
+    }
     const count = toWrite.length;
     ctx.out(count === 0 && removed.length === 0 ? `${set}: nothing new to bring back.` : `${set}: ${count} ${count === 1 ? "file" : "files"} written${removed.length > 0 ? `, ${removed.length} removed` : ""}.`);
     for (const n of left) ctx.out(`${printable(n)}: changed here, not on the host: left as it is.`);

@@ -33,6 +33,8 @@ import { text } from "node:stream/consumers";
 const home = ${JSON.stringify(home)};
 const hosts = ${JSON.stringify(hosts)};
 const args = process.argv.slice(2);
+// The shared connection is always there (the door asks, src/services/host/gate.ts).
+if (args.includes("-O")) process.exit(0);
 const dash = args.indexOf("--");
 const host = args[dash - 1];
 const session = args.some((a) => /rpc.*--session/.test(a));
@@ -104,6 +106,8 @@ const home = ${JSON.stringify(home)};
 const args = process.argv.slice(2);
 fs.appendFileSync(home + "/forge-calls", JSON.stringify(args) + "\\n");
 if (args[0] === "sync") { console.log(JSON.stringify({ version: 1, repositories: [{ name: "web", refreshed: true, by: "agent", error: null }, { name: "api", refreshed: null, by: "deploy-key", error: null }] })); process.exit(0); }
+// A scripted answer of the command for project prepare (T-169): { stdout, code }.
+if (args[0] === "project" && fs.existsSync(home + "/forge-project.json")) { const a = JSON.parse(fs.readFileSync(home + "/forge-project.json", "utf8")); console.log(a.stdout); process.exit(a.code ?? 0); }
 if (fs.existsSync(home + "/push-error.json")) { console.error(JSON.parse(fs.readFileSync(home + "/push-error.json", "utf8")).message); process.exit(1); }
 if (fs.existsSync(home + "/missed-notice.json")) console.error("pilot_notice_unconfirmed: tell the Pilot about the change.");
 console.log("Briefs sent.");
@@ -116,10 +120,11 @@ console.log("Briefs sent.");
     put(prefix + "status", { members: [{ name: "agent-control", kind: "control", present: true, mission: null, session: "idle" }], problems: null, tickets: null });
   }
   const action = (name: string, payload: object = { issueKey: "T-3" }) => new Promise<any>((resolve, reject) => {
-    execFile(process.execPath, [join(import.meta.dirname, "../console/engine/cli.ts"), name, JSON.stringify(payload)],
+    const child = execFile(process.execPath, [join(import.meta.dirname, "../console/engine/cli.ts"), name],
       { cwd: home, env: { FORGE_CONSOLE_HOME: home, XDG_CONFIG_HOME: path("config"), FORGE_HOME: home, PATH: path("bin") + ":/usr/bin:/bin" } }, (error, stdout) => {
         try { resolve(JSON.parse(stdout)); } catch (cause) { reject(error ?? cause); }
       });
+    child.stdin!.end(JSON.stringify(payload)); // the engine reads its payload on stdin, never a command line
   });
   const calls = (): Request[] =>
     existsSync(path("calls")) ? readFileSync(path("calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];

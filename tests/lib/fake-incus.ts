@@ -51,7 +51,7 @@ const DEFAULT_FEATURES: Config = {
 
 // The commands that act on project-scoped objects (spec "Testing").
 const NEEDS_PROJECT = new Set([
-  "list", "info", "launch", "init", "start", "stop", "restart", "delete", "config", "exec", "file", "publish", "image", "profile", "snapshot",
+  "list", "info", "launch", "init", "start", "stop", "restart", "delete", "rename", "config", "exec", "file", "publish", "image", "profile", "snapshot",
 ]);
 
 const ok = (stdout = ""): ExecResult => ({ code: 0, stdout, stderr: "" });
@@ -123,13 +123,22 @@ export class FakeIncus {
 
   // What `forge setup` and `forge image build` leave behind: the project, its
   // profile and an agent-base image.
-  static withRuntime(opts: { project?: string; commit?: string } = {}): FakeIncus {
+  static withRuntime(opts: { project?: string; commit?: string; proxy?: boolean } = {}): FakeIncus {
     const fake = new FakeIncus();
     const project = opts.project ?? "agent-forge";
     fake.addProject(project);
     fake.addProfile(project, "agent-forge");
     fake.addImage(project, "agent-base", { "user.forge.commit": opts.commit ?? "aaaa1111" });
+    // `proxy`: what a container needs to be launched, now that every one goes out by the project's proxy
+    // and its own access rule, both made by `forge setup`.
+    if (opts.proxy) fake.addProxy(project);
     return fake;
+  }
+
+  addProxy(project: string): void {
+    const suffix = project === "agent-forge" ? "" : `-${project}`;
+    this.addInstance(project, `forge-proxy${suffix}`, { config: { "user.forge.proxy_recipe": "1" }, ipv4: "10.77.0.2" });
+    this.acls.set(`forge-egress-strict${suffix}`, { name: `forge-egress-strict${suffix}`, description: "", config: {}, ingress: [], egress: [] });
   }
 
   addProject(name: string, config: Config = {}): void {
@@ -198,8 +207,9 @@ export class FakeIncus {
       }
       case "stop": return this.setStatus(p, rest[0], "Stopped");
       case "delete": return this.deleteInstance(p, rest);
+      case "rename": return this.renameInstance(p, rest);
       case "config": return this.config(p, rest);
-      case "exec": return this.exec(p, rest);
+      case "exec": return this.exec(p, rest, input);
       case "file": return this.file(p, rest);
       case "publish": return this.publish(p, rest);
       case "image": return this.image(p, rest);
@@ -378,6 +388,22 @@ export class FakeIncus {
     return ok();
   }
 
+  // `rename <old> <new>`: a stopped instance only, its files go with it.
+  private renameInstance(p: string, rest: string[]): ExecResult {
+    const [from, to] = rest;
+    const all = this.instances.get(p)!;
+    const inst = all.get(from);
+    if (!inst) return fail("Instance not found");
+    if (inst.status !== "Stopped") return fail("Renaming of running instance not allowed");
+    if (all.has(to)) return fail(`Name "${to}" already in use`);
+    all.delete(from);
+    all.set(to, { ...inst, name: to });
+    for (const [key, v] of [...this.files]) {
+      if (key.startsWith(`${p}/${from}/`)) { this.files.delete(key); this.files.set(`${p}/${to}/${key.slice(`${p}/${from}/`.length)}`, v); }
+    }
+    return ok();
+  }
+
   private deleteInstance(p: string, rest: string[]): ExecResult {
     const inst = this.instances.get(p)!.get(rest[0]);
     if (!inst) return fail("Instance not found");
@@ -520,11 +546,26 @@ export class FakeIncus {
     return unsupported(["file", ...rest]);
   }
 
-  private exec(p: string, rest: string[]): ExecResult {
+  // `exec` runs nothing, except the two shapes the host uses to touch a user's files (T-114):
+  //   node -e <script marked forge:write-for-user> <file> <mode>   (content on stdin): the file is written
+  //     with the --user/--group the call ran as;
+  //   [timeout <s>] head -c <n> -- <file>: the file's first n bytes, or exit 1.
+  private exec(p: string, rest: string[], input?: string): ExecResult {
     const inst = this.instances.get(p)!.get(rest[0]);
     if (!inst) return fail("Instance not found");
     if (inst.status !== "Running") return fail("Instance is not running");
-    const command = rest.slice(rest.indexOf("--") + 1).join(" ");
+    const argv = rest.slice(rest.indexOf("--") + 1);
+    const flag = (name: string) => { const i = rest.indexOf(name); return i < 0 || i > rest.indexOf("--") ? undefined : rest[i + 1]; };
+    if (argv[0] === "node" && argv[1] === "-e" && argv[2]?.includes("forge:write-for-user")) {
+      this.files.set(`${p}/${rest[0]}${argv[3]}`, { content: input ?? "", uid: flag("--user") ?? "0", gid: flag("--group") ?? "0", mode: argv[4] ?? "600" });
+      return ok();
+    }
+    const head = argv[0] === "timeout" ? argv.slice(2) : argv;
+    if (head[0] === "head" && head[1] === "-c" && head[3] === "--") {
+      const f = this.files.get(`${p}/${rest[0]}${head[4]}`);
+      return f ? ok(f.content.slice(0, Number(head[2]))) : fail("head: cannot open: No such file or directory");
+    }
+    const command = argv.join(" ");
     if (command === "systemctl is-system-running --wait") return ok("running\n");
     return ok();
   }

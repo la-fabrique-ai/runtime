@@ -7,9 +7,9 @@ import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList, Previ
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
-import { printable } from "../../../shared/src/safe-text/printable.ts";
+import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { briefEntries, entryState, orphanTickets, ticketsOfEntry } from "../../../shared/src/ticket/brief-entries.ts";
-import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
+import type { ProjectMemberStatus, ProjectStatus } from "../../../shared/src/workstation-api/results.ts";
 import { createContext } from "../../../shared/src/system/context.ts";
 import type { TicketLine, TicketWhole as ForgeTicket } from "../../src/services/host/reading.ts";
 import { loadHosts, validHostName } from "../../src/services/host/state.ts";
@@ -22,6 +22,7 @@ import { pilotConversation } from "../../../shared/src/workstation-api/pilot-rea
 import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 import { SUBTASK_STATUSES, TICKET_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
 import { CommandError, type BriefEntryView, type BriefFolder, type BriefTicket, type Project, type Results } from "./contract.ts";
+import { notebookOf } from "./from-runtime.ts";
 import { call, hostMessage, outdated, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
 
 export { REFUSED };
@@ -58,23 +59,27 @@ export function isHostAlias(value: unknown): value is string {
 /** The hosts of this checkout (hosts.json), each read by `status`, all at once (§4 of the design). */
 export async function projects(names: Map<string, string>): Promise<Project[]> {
   const hosts = loadHosts().map((h) => h.name);
-  const mine = stampText(await ownStamp(createContext()));
+  const own = await ownStamp(createContext());
+  const mine = stampText(own);
   return Promise.all(hosts.map(async (host) => {
     // The commit and date of both sides, as `hello` says them: an older host says none, and that is no failure.
-    const forge = async (): Promise<Project["forge"]> => {
+    const forge = async (): Promise<{ forge: Project["forge"]; hostNewer?: true }> => {
       try {
         const { data } = await call(host, "hello", {});
-        return { workstation: mine, host: stampText({ commit: data.commit, date: data.commitDate ?? null }) };
+        const stamp = { commit: data.commit ?? null, date: data.commitDate ?? null };
+        return { forge: { workstation: mine, host: stampText(stamp) }, ...(hostIsNewer(own, stamp) ? { hostNewer: true as const } : {}) };
       } catch {
-        return { workstation: mine, host: null };
+        return { forge: { workstation: mine, host: null } };
       }
     };
     try {
       await call(host, "status", {});
-      return { host, name: names.get(host) ?? host, reachable: true, forge: await forge() };
+      return { host, name: names.get(host) ?? host, reachable: true, connection: "connected", ...await forge() };
     } catch (error) {
-      // A host that does not answer stays selectable: its reason goes with it.
-      return { host, name: names.get(host) ?? host, reachable: true, error: (error as Error).message };
+      // A host that does not answer stays selectable: its reason goes with it. One that waits for the human (a signature asked
+      // and not given) is not one that does not answer: the screen says which, and offers the button.
+      const connection = protocolCode(error) === "awaiting-human" ? "awaiting-human" as const : protocolCode(error) === "unreachable" ? "unreachable" as const : undefined;
+      return { host, name: names.get(host) ?? host, reachable: true, error: (error as Error).message, ...(connection ? { connection } : {}) };
     }
   }));
 }
@@ -114,8 +119,27 @@ function preparationOk(p: NonNullable<TicketWhole["preparation"]>): boolean {
 
 /** The containers and their sessions. */
 export async function members(forge: Forge): Promise<Member[]> {
+  return (await teamStatus(forge)).members;
+}
+
+/** `status` whole: the members, and whether the Pilot's session runs on old instructions (a host that does not say it says no). */
+export async function teamStatus(forge: Forge): Promise<{ members: Member[]; pilotStale: boolean; pilotRestart?: NonNullable<ProjectStatus["pilotRestart"]> }> {
   const { data } = await call(forge.host, "status", {});
-  return data.members as unknown as Member[];
+  return { members: data.members as unknown as Member[], pilotStale: data.pilotStale === true, ...(data.pilotRestart ? { pilotRestart: data.pilotRestart } : {}) };
+}
+
+/** T-167, "do not restart": the host drops its restart note (the human's verb; the session and its instructions stay). */
+export async function dropPilotRestart(forge: Forge): Promise<{ dropped: boolean }> {
+  const { data } = await call(forge.host, "pilot.restart-drop", {});
+  return { dropped: data.dropped === true };
+}
+
+/** Whether the host's commit is later than the clone's: both dates read, the commits differ. Anything unknown is no. */
+export function hostIsNewer(own: { commit: string | null; date: string | null }, host: { commit: string | null; date: string | null }): boolean {
+  if (!own.commit || !host.commit || own.commit === host.commit) return false;
+  const mine = Date.parse(own.date ?? "");
+  const theirs = Date.parse(host.date ?? "");
+  return Number.isFinite(mine) && Number.isFinite(theirs) && theirs > mine;
 }
 
 export async function pilotMessages(forge: Forge): Promise<Results["pilot.messages"]> {
@@ -512,4 +536,106 @@ export async function writePreviewEnv(forge: Forge, repository: string, env: Pre
     checked = parsed.env;
   }
   try { return envOf((await call(forge.host, "preview-env.write", { repository, env: checked })).data, repository); } catch (error) { throw envError(error); }
+}
+
+/**
+ * The host's notebook (T-113). A host that does not announce the `notebook.read` capability does not know the notebook:
+ * nothing is asked of it, and the answer says to run `forge update --host` (never an empty page, which would read as a
+ * notebook with nothing in it). What the host says is cleaned before it leaves the engine: it is agents' text.
+ */
+export async function readNotebookEntries(forge: Forge): Promise<Results["notebook.read"]> {
+  const { data: hello } = await call(forge.host, "hello", {});
+  if (!(hello.capabilities ?? []).includes("notebook.read")) throw outdated("Cet hôte ne connaît pas encore le carnet : lancez forge update --host depuis cette machine.");
+  const { data } = await call(forge.host, "notebook.read", {});
+  return { host: forge.host, ...notebookOf(data as unknown as Parameters<typeof notebookOf>[0]) };
+}
+
+/**
+ * "Consolider maintenant" (T-128): the host's notebook consolidation takes the first free executor, ahead of every rank.
+ * A host without the `notebook.consolidate` capability does not know it: nothing is sent, and the answer says to update it.
+ */
+export async function consolidateNotebook(forge: Forge): Promise<Results["notebook.consolidate"]> {
+  const { data: hello } = await call(forge.host, "hello", {});
+  if (!(hello.capabilities ?? []).includes("notebook.consolidate")) throw outdated("Cet hôte ne sait pas encore consolider le carnet : lancez forge update --host depuis cette machine.");
+  const { data } = await call(forge.host, "notebook.consolidate", {});
+  return { host: forge.host, pending: data.pending, running: data.running, already: data.already };
+}
+
+/**
+ * The verbs of T-160 (chain, pass, close a merged ticket; remove a brief, acknowledge, read the versions), each under the capability that
+ * announces it. The engine asks `hello` first: a host that lacks the capability, or does not list the verb, is never sent the request,
+ * and the answer says to update it (`host_outdated`), instead of a silent failure. It never runs the `forge` command for them, and it never
+ * wakes the Pilot: a verb here goes through `call`, not `gesture` (whose replay starts a stopped Pilot).
+ */
+export type PlainVerb = "executor.prepare-output" | "ticket.chain" | "ticket.pass" | "ticket.merged" | "briefs.remove" | "briefs.sent" | "briefs.versions";
+export const CAPABILITY_OF: Record<PlainVerb, string> = {
+  "executor.prepare-output": "project.prepare",
+  "ticket.chain": "ticket.chain", "ticket.pass": "ticket.pass", "ticket.merged": "ticket.merged",
+  "briefs.remove": "briefs.protocol", "briefs.sent": "briefs.protocol", "briefs.versions": "briefs.protocol",
+};
+export async function plainVerb<V extends PlainVerb>(forge: Forge, verb: V, params: Params<V>): Promise<Called<V>> {
+  const { data: hello } = await call(forge.host, "hello", {});
+  if (!(hello.capabilities ?? []).includes(CAPABILITY_OF[verb]) || !hello.verbs.includes(verb)) {
+    throw outdated("Cet hôte ne connaît pas encore ce geste : lancez forge update --host depuis cette machine.");
+  }
+  try {
+    return await call(forge.host, verb, params);
+  } catch (error) {
+    // A refusal of the host keeps its own sentence (nothing was written); anything else (an unknown outcome included) is said as `call` says it.
+    const code = protocolCode(error), said = hostMessage(error);
+    if ((code === "refused" || code === "usage" || code === "phase" || code === "not-found" || code === "stale") && said) throw new CommandError(said, code === "stale" ? "stale" : "failed");
+    throw error;
+  }
+}
+
+// ---- The project's preparation script (T-169, capability `project.prepare`) --------------------------------------------------
+// Reads and removals go through the forge command (the host's script commands are not verbs of the protocol: a redo takes
+// minutes); only the output is a verb. Sending a folder stays the command `forge project prepare send`: it redoes executors
+// (VMs take minutes each), longer than any request of this screen, and its effect is said in the terminal before it acts.
+const PREPARE_REMOVE_TIMEOUT_MS = 30 * 60_000;
+const PREPARE_READ_TIMEOUT_MS = 60_000;
+const FP = /^[0-9a-f]{64}$/;
+
+export async function prepareSupported(forge: Forge): Promise<boolean> {
+  const { data: hello } = await call(forge.host, "hello", {});
+  return (hello.capabilities ?? []).includes("project.prepare");
+}
+
+/** What the host keeps: a host without the capability says `supported: false` (the screen then offers nothing, as before), never an error. */
+export async function readPrepare(forge: Forge): Promise<Results["prepare.read"]> {
+  if (!(await prepareSupported(forge))) return { host: forge.host, supported: false, script: null };
+  const r = await createContext().exec([forge.bin, "project", "prepare", "show", "--json", "--host", forge.host], { timeoutMs: PREPARE_READ_TIMEOUT_MS });
+  if (r.code !== 0 || r.timedOut) throw outdated();
+  let v: { script?: { fingerprint?: unknown; files?: unknown } | null };
+  try { v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? ""); } catch { throw outdated(); }
+  const s = v.script;
+  if (s === null || s === undefined) return { host: forge.host, supported: true, script: null };
+  if (typeof s.fingerprint !== "string" || !FP.test(s.fingerprint) || !Array.isArray(s.files)) throw outdated();
+  return { host: forge.host, supported: true, script: { fingerprint: s.fingerprint, files: s.files.length } };
+}
+
+/** The output of the script on one executor: the host cleaned and bounded it; it is cleaned again here, and stays a text of the machine. */
+export async function readPrepareOutput(forge: Forge, executor: string): Promise<Results["prepare.output"]> {
+  const called = await plainVerb(forge, "executor.prepare-output", { executor });
+  const d = called.data;
+  return { host: forge.host, executor: d.executor, state: d.state, fingerprint: d.fingerprint, at: d.at, seconds: d.seconds, text: printableText(d.text), bytes: d.bytes };
+}
+
+/** Remove the script (the screen asked): an exit that tells nothing, or a timeout, is an unknown outcome, never a refusal. */
+export async function removePrepare(forge: Forge): Promise<Results["prepare.remove"]> {
+  if (!(await prepareSupported(forge))) throw outdated("Cet hôte ne connaît pas encore le script de préparation : lancez forge update --host depuis cette machine.");
+  const r = await createContext().exec([forge.bin, "project", "prepare", "remove", "--yes", "--json", "--host", forge.host], { timeoutMs: PREPARE_REMOVE_TIMEOUT_MS });
+  const unknown = new CommandError("Forge n’a pas confirmé le retrait : la console relit l’état de la forge.", "outcome_unknown");
+  if (r.timedOut) throw unknown;
+  let v: { executors?: unknown } | undefined;
+  try { v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? ""); } catch { /* no line: the exit code says */ }
+  // An executor whose preparation failed after the removal makes the command exit 1 with its line: the script is removed all the same.
+  if (r.code !== 0 && r.code !== 1) throw unknown;
+  if (v === undefined || !Array.isArray(v.executors)) {
+    if (r.code === 1) throw new CommandError("Forge n’a pas retiré le script.", "failed");
+    throw unknown;
+  }
+  const executors = (v.executors as { executor?: unknown; effect?: unknown }[]).filter((e) => typeof e.executor === "string" && typeof e.effect === "string")
+    .map((e) => ({ executor: printable(e.executor as string), effect: printable(e.effect as string) }));
+  return { host: forge.host, removed: true, executors };
 }

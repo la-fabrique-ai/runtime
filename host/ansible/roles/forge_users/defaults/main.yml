@@ -1,8 +1,7 @@
 ---
 forge_users_install_root: /opt/agent-forge
 # Optional, from the inventory: groups the forge user is in besides
-# incus-admin (it is in exactly those). forge cloud create sets [kvm] for the
-# dev VM, whose tests run QEMU with KVM.
+# incus-admin (it is in exactly those), kvm for a host whose executors run VMs.
 forge_users_extra_groups: []
 # CLI entry point inside a release (framing spec layout, since sub-project 2).
 # host/ansible/tests/unit/forge_users.yml checks it exists in the checkout: the
@@ -14,7 +13,7 @@ forge_users_legacy_entrypoints:
   - cli/forge
   - cli/forge-host
 # The projects a release holds (plan des sous-projets, étape 5): a host runs forge-host (host/), pushes
-# the containers' files (containers/) and runs shared/. contributor.yml adds contributor/ for the dev VM.
+# the containers' files (containers/) and runs shared/.
 # workstation/ never reaches a host.
 forge_users_projects:
   - host

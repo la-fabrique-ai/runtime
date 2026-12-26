@@ -1,8 +1,18 @@
 import { connect } from "node:net";
+import { parseResearchQuestions, type ResearchQuestion } from "../../../../shared/src/ticket/research-questions.ts";
+import type { ConsolidationResult } from "../../../../shared/src/ticket/subjects.ts";
+import { isQuestionType } from "../../../../shared/src/ticket/model.ts";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
-import { BASE_CONTAINS_MAX } from "../../../../shared/src/container-api/missions.ts";
+import { BASE_CONTAINS_MAX, DEFECT_REASONS, NOTEBOOK_KINDS, STOP_LOSSES, type DefectReason, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
+import { DELIVERY_KINDS, type DeliveryKind } from "../../../../shared/src/container-api/qa-dossier.ts";
+import type { QaTour } from "../../../../shared/src/container-api/qa-tour.ts";
+import type { VerifiedResult } from "../../../../shared/src/container-api/qa-verified.ts";
+import { readTourState } from "../../../../shared/src/container-api/qa-tour-state.ts";
+import { readTour } from "../../../../shared/src/ticket/tour.ts";
+import { parseStackComparison, type StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
+import { parseCiState, type CiState } from "../../../../shared/src/container-api/ci.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
+  Arrived, AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, StoppedEvent, MissionSpec, ModelUsage, Overlap, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
@@ -15,8 +25,19 @@ import type {
 //   {"op":"events","after":<n>}                      -> {"ok":true,"events":[HostEvent…],"last":<n>}
 //   {"op":"stack","branches":[{"repository":…,"branch":…,"base":…,"top"?:…,"fromTicket"?:<bool>}…]}   (fromTicket : T-23, la base est le sommet d'un autre ticket)
 //                                                    -> {"ok":true,"branches":[{"branch":…,"current":<bool>,"builtOn":<sha or null>}…]}
+//   {"op":"arrived","repository":…,"base":…,"top":…,"since":<sha>}   (T-56, lecture seule : ce qui est arrivé sur la base depuis `since`, contre ce que la pile de `top` change)
+//                                                    -> {"ok":true,"tip":<sha>,"advanced":<bool>,"commits":<n>,"files":<n>,"sharedCount":<n>,"shared":[<chemin>…]} (Arrived)
+//   {"op":"overlap","repository":…,"base":…,"top":…,"others":[<branche>…]}   (T-56, lecture seule : les fichiers que la pile de `top` change en commun avec d'autres piles)
+//                                                    -> {"ok":true,"overlaps":[{"top":…,"sharedCount":<n>,"shared":[<chemin>…]}…]}
 //   {"op":"replace","repository":…,"branch":…,"base":…}
 //                                                    -> {"ok":true,"kind":"current"|"replaced"|"needs-agent",…} (ReplaceOutcome)
+//   {"op":"split","repository":…,"branch":…,"to":…,"onTop":<n>}   (T-154 : les n derniers commits de `branch` vont sur la branche `to` de la sous-tâche de résolution)
+//                                                    -> {"ok":true,"kept":<sha>,"tip":<sha>,"already":<bool>}
+//   {"op":"compare","repository":…,"branch":…,"oldBase":<sha>,"oldTip":<sha>}   (T-118, lecture seule : ce qu'un replacement a changé de la branche, commit par commit)
+//                                                    -> {"ok":true,"comparison":{StackComparison}}
+//   {"op":"ci-setting","repository":…}   (T-142, lecture seule : le réglage `ci` du dépôt) -> {"ok":true,"setting":{"command":…,"timeoutSeconds":<n>}|null}
+//   {"op":"align","repository":…,"branches":[{"branch":…,"pairs":[[<équipe>,<signé>]…]}…]}
+//                                                    -> {"ok":true,"kind":"aligned"|"current"|"refused",…} (AlignOutcome)
 //   {"op":"usage","executor":…,"since":<ISO>}       -> {"ok":true,"usage":{SessionUsage}|null}
 //   tout refus                                       -> {"ok":false,"error":"…"}
 //
@@ -43,19 +64,72 @@ import type {
 // `exited` déclenchent une reprise ; un exécuteur `unknown` n'est pas libre
 // (aucune mission ne lui est donnée) et la reprise ne le libère jamais.
 
-const KINDS: readonly string[] = ["dev", "rebase", "qa"];
+const KINDS: readonly string[] = ["dev", "rebase", "qa", "recheck", "consolidate"];
+const STOP_REASONS: readonly string[] = ["cancelled", "paused", "changes", "priority"];
+
+// Ce que l'hôte répond à la demande d'une ligne au Pilote (T-161.2) : s'il l'a tapée, dans quel état il a trouvé la session
+// (`rest` : idle ou done ; `absent` : lancée si elle l'a pu, `failed` sinon), depuis quand elle est au repos (`restMs`) ou bloquée ou
+// illisible (`stuckMs`), et si la garde de 60 s après la ligne précédente a retenu la ligne (`settling`).
+export type PilotAsked = {
+  told: boolean; started: boolean; settling: boolean;
+  state: "rest" | "working" | "blocked" | "unknown" | "absent" | "failed";
+  restMs: number | null; stuckMs: number | null;
+};
+export type PilotAskRequest = { ticket: string | null; type: boolean; minRestMs: number; resetStuck?: boolean; drain?: boolean };
+const PILOT_STATES: readonly string[] = ["rest", "working", "blocked", "unknown", "absent", "failed"];
+function parsePilotAsked(r: Obj): PilotAsked {
+  const ms = (v: unknown): number | null => (v === null || v === undefined ? null : Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : (() => { throw new Error("durée invalide"); })());
+  if (typeof r.told !== "boolean" || !isStr(r.state) || !PILOT_STATES.includes(r.state)) throw new Error("réponse de ligne au Pilote invalide");
+  return { told: r.told, started: r.started === true, settling: r.settling === true, state: r.state as PilotAsked["state"], restMs: ms(r.restMs), stuckMs: ms(r.stuckMs) };
+}
 
 export interface HostApi {
+  // La ligne de demande du Pilote pour un ticket (T-161.2) : l'hôte décide « au repos ? » et tape un texte fixe, le ticket seul.
+  // Absent d'un hôte plus ancien : aucune ligne n'est demandée.
+  askPilot?(req: PilotAskRequest): Promise<PilotAsked>;
   status(): Promise<ExecutorStatus[]>;
   // Les verrous git orphelins que l'hôte a levés avant de préparer le clone (absent d'un hôte plus ancien).
   assign(to: string, mission: MissionSpec): Promise<{ cleared?: string[] } | void>;
   release(to: string, opts?: { publish?: boolean }): Promise<void>;
+  // T-132 : arrête la mission de l'exécuteur sans rien perdre (60 s pour commiter et rendre un compte rendu d'étape, puis
+  // l'hôte copie les commits dans le miroir d'équipe et libère). Rend la main tout de suite ; demandé deux fois, il n'en
+  // fait qu'un. Un hôte d'avant le verbe ne le connaît pas : `release` d'avant (`released: true`), comme avant ce ticket.
+  stop(to: string, reason?: "cancelled" | "paused" | "changes" | "priority"): Promise<{ released: boolean }>;
   events(after: number): Promise<{ events: HostEvent[]; last: number }>;
   // Un état par branche, dans l'ordre demandé.
   stack(branches: StackBranch[]): Promise<StackState[]>;
+  // T-56 : ce qui est arrivé sur la base d'une pile depuis un point vérifié, contre ce que la pile change (lecture seule).
+  arrived(repository: string, base: string, top: string, since: string): Promise<Arrived>;
+  // T-56 : les fichiers que la pile de `top` change en commun avec celles de `others` (lecture seule) ; une pile sans fichier en commun n'est pas rendue.
+  overlap(repository: string, base: string, top: string, others: string[]): Promise<Overlap[]>;
   // T-42 : rejoue la branche sur sa base par le programme de l'hôte, sans exécuteur ;
   // `needs-agent` laisse la branche intacte (conflit, commit vide, branche inhabituelle).
   replace(branch: StackBranch): Promise<ReplaceOutcome>;
+  // T-154 : sépare les `onTop` derniers commits de la branche rejouée sur `to`, la branche de la sous-tâche de résolution que
+  // l'orchestrateur vient de créer (l'hôte le refuse hors du sommet de la pile) ; rejoué, sans effet de plus.
+  split(repository: string, branch: string, to: string, onTop: number): Promise<{ kept: string; tip: string }>;
+  // T-118 : ce qu'un replacement a changé de la branche, établi par le programme de l'hôte sur ses miroirs (lecture
+  // seule) : `oldBase` et `oldTip` sont ceux que `replace` a rendus. Une liste que l'hôte ne sait pas établir, ou un hôte
+  // qui ne connaît pas le verbe (une HostError), vaut « inconnue » : la QA entière.
+  compare(branch: StackBranch, before: { oldBase: string; oldTip: string; byProgram?: boolean }): Promise<StackComparison>;
+  // T-127 : l'état de la vérification de CI d'une branche (`agent/<sous-tâche>`) ou de la base (`origin/<branche>`) :
+  // rien, en cours, ou un résultat que l'hôte a établi sur le code de sortie. `unset` : le dépôt n'a pas de commande de CI ;
+  // `unsupported` : un hôte qui ne connaît pas le verbe. Dans les deux cas, rien ne change pour le ticket.
+  ciResult(repository: string, branch: string): Promise<CiState | "unset" | "unsupported">;
+  // T-127 : lance la commande sur la branche, dans l'exécuteur libre `to`, sans attendre (l'hôte la lance sans agent) ;
+  // rend l'état (`running`, ou `done` quand le résultat est déjà gardé). Une HostError : l'exécuteur n'est pas libre, le suivant.
+  ciRun(to: string, repository: string, branch: string): Promise<CiState>;
+  // T-142 : le réglage `ci` du dépôt (la commande et son temps), que la mission d'un développeur nomme ; null : sans réglage,
+  // ou un hôte qui ne connaît pas le verbe (rien ne change).
+  ciSetting(repository: string): Promise<{ command: string; timeoutSeconds: number } | null>;
+  // T-74 : aligne les branches de l'équipe d'un dépôt sur les commits signés que `forge ship` a livrés, d'après
+  // la correspondance du poste, que l'hôte vérifie entière ; tout ou rien. Un hôte sans la capacité `git.align`
+  // répond par une erreur (HostError) : rien n'a bougé.
+  align(repository: string, branches: { branch: string; pairs: [string, string][] }[]): Promise<AlignOutcome>;
+  // T-72 : la même lecture, sans rien déplacer : `no-object` dit que la branche est dans le socle (sommet dans
+  // `base`, ou rejeu vide : la fusion par écrasement) ; tout autre résultat dit qu'elle n'y est pas. Absent d'un
+  // hôte plus ancien : une HostError (« unknown field check »), jamais « fusionnée ».
+  inBase(branch: StackBranch): Promise<ReplaceOutcome>;
   // Décision 51 : l'hôte rafraîchit les miroirs des dépôts qui ont une clé de
   // déploiement, au plus toutes les cinq minutes ; un échec n'échoue pas le verbe.
   refresh(): Promise<Refreshed>;
@@ -79,16 +153,22 @@ export interface HostApi {
   // tickets qui pointent vers lui), et les liens d'un ticket.
   writeBrief(set: string, path: string, text: string): Promise<{ tickets: string[] }>;
   setLinks(ticket: string, briefs: string[]): Promise<BriefLink[]>;
+  // T-139 : les options d'un brief passent une fois aux tickets créés ; l'hôte retire ces entrées (l'empreinte dit laquelle) et
+  // rend combien il en a retiré : moins que demandé, c'est qu'un autre appel les a déjà passées.
+  spendOptions(entries: { set: string; name: string; hash: string }[]): Promise<number>;
+  // Le contrôle des secrets et des bornes de texte d'une entrée que le Pilote dépose au carnet : la liste des secrets
+  // est à l'hôte. Refuse (HostError) ; ne rend rien d'autre que « ok ».
+  checkNotebookEntry(entry: { title: string; text: string; files: string[] }): Promise<void>;
   // Ce qu'un document du Studio met dans un jeu, ou retire (text null), si le
   // fichier a encore le hash `expect` (spec de la synchro des briefs, §5.4).
   syncBrief(set: string, path: string, text: string | null, expect: string | null): Promise<BriefSynced>;
   // Ce qu'a consommé la session Claude Code lancée sur `executor` avant `since` (le début
   // d'un passage) ; null : aucune (une autre session, un autre outil, pas de transcription).
   usage(executor: string, since: string): Promise<SessionUsage | null>;
-  // Une ligne que l'hôte écrit (T-26) : `qa-stopped` à l'exécuteur dont la QA n'a plus d'objet, `unreturned` à celui dont le tour est fini sans rendre sa mission,
+  // Une ligne que l'hôte écrit (T-26) : `qa-stopped` à l'exécuteur dont la QA n'a plus d'objet, `unreturned` à celui dont le tour est fini sans rendre sa mission, `idle` à celui dont la session est occupée sans consommer (T-109),
   // `fixes-created` au Pilote, réveillé sur ce que forge a créé seul (ids seulement). Rend
   // si la ligne a été tapée ; une session absente ou occupée n'est pas une erreur.
-  notify(to: string, what: "qa-stopped" | "unreturned" | "fixes-created" | "fixes-refused" | "returned", ticket: string, subtasks?: string[]): Promise<boolean>;
+  notify(to: string, what: "qa-stopped" | "unreturned" | "idle" | "fixes-created" | "fixes-refused" | "returned", ticket: string, subtasks?: string[]): Promise<boolean>;
 }
 
 const USAGE_FIELDS = ["requests", "inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"] as const;
@@ -121,14 +201,28 @@ function parseSynced(r: Obj): BriefSynced {
   return { outcome: r.outcome as BriefSynced["outcome"], hash: r.hash as string | null, change };
 }
 
+function parseCiReply(r: Obj): CiState {
+  const c = parseCiState(r.ci);
+  if (c === null || !exact(r, ["ok", "ci"])) throw new Error("réponse ci invalide");
+  return c;
+}
+
 export type Refreshed = { refreshed: string[]; failed: { repository: string; error: string }[] };
 
-export class HostError extends Error {}
-// Une requête restée sans réponse dans son délai : l'hôte a pu l'appliquer.
-export class HostTimeout extends HostError {}
+// `code` (T-126, optionnel : un hôte plus ancien n'en donne pas) : un refus que l'orchestrateur reconnaît sans lire la phrase.
+export const BASE_NOT_MERGED = "base-not-merged";
+export class HostError extends Error {
+  code: string | undefined;
+  constructor(message?: string, code?: string) { super(message); this.code = code; }
+}
+// Une requête dont la réponse ne s'est pas lue (délai, connexion fermée, ligne illisible ou invalide) :
+// l'hôte a pu l'appliquer. Un refus de l'hôte est une réponse, et n'en est pas une.
+export class HostLost extends HostError {}
+// Une requête restée sans réponse dans son délai.
+export class HostTimeout extends HostLost {}
 
 // `paused` : un exécuteur que l'humain a mis en pause (forge team pause) ; il garde sa mission.
-const SESSIONS: readonly string[] = ["none", "idle", "working", "done", "blocked", "exited", "lost", "unknown", "paused"];
+const SESSIONS: readonly string[] = ["none", "idle", "working", "done", "blocked", "exited", "lost", "unknown", "paused", "error"];
 const MAX_REPLY = 4 * 1024 * 1024;
 
 type Obj = Record<string, unknown>;
@@ -138,8 +232,9 @@ function isObj(v: unknown): v is Obj {
 }
 
 // Les clés de l'objet sont exactement `keys` : toute dérive de l'hôte est bruyante.
-function exact(v: unknown, keys: string[]): v is Obj {
-  return isObj(v) && Object.keys(v).length === keys.length && keys.every((k) => k in v);
+// Les clés exactes, plus celles de `optional` si elles sont là (un champ ajouté sans casser un hôte plus ancien).
+function exact(v: unknown, keys: string[], optional: string[] = []): v is Obj {
+  return isObj(v) && keys.every((k) => k in v) && Object.keys(v).every((k) => keys.includes(k) || optional.includes(k));
 }
 
 const isStr = (v: unknown): v is string => typeof v === "string";
@@ -170,22 +265,48 @@ function parseEvent(e: unknown): HostEvent {
   }
   const base = { id: e.id, executor: e.executor, ticket: e.ticket, subtask: e.subtask };
   if (
-    e.kind === "ask" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "text", "recommended", "mission"]) &&
-    isStr(e.text) && (e.recommended === null || isStr(e.recommended)) && KINDS.includes(e.mission as string)
+    e.kind === "ask" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "text", "recommended", "mission"], ["type"]) &&
+    isStr(e.text) && (e.recommended === null || isStr(e.recommended)) && KINDS.includes(e.mission as string) &&
+    (e.type === undefined || isQuestionType(e.type))
   ) {
-    return { ...base, kind: "ask", text: e.text, recommended: e.recommended as string | null, mission: e.mission as MissionKind };
+    return { ...base, kind: "ask", text: e.text, recommended: e.recommended as string | null, ...(e.type === undefined ? {} : { type: e.type }), mission: e.mission as MissionKind };
   }
   if (e.kind === "no-object" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "text", "mission"]) && isStr(e.text) && KINDS.includes(e.mission as string)) {
     return { ...base, kind: "no-object", text: e.text, mission: e.mission as MissionKind };
   }
+  // T-132 : la fin de l'arrêt d'une mission. Un hôte qui n'arrête rien n'en journalise pas.
   if (
-    e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"]) &&
-    isStr(e.branch) && (e.report === null || isStr(e.report)) && KINDS.includes(e.mission as string)
+    e.kind === "stopped" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "report", "agentReported", "reason", "mission"], ["lost"]) &&
+    isStr(e.report) && typeof e.agentReported === "boolean" && KINDS.includes(e.mission as string) &&
+    (e.reason === null || (isStr(e.reason) && STOP_REASONS.includes(e.reason))) &&
+    (e.lost === undefined || (isStr(e.lost) && (STOP_LOSSES as readonly string[]).includes(e.lost)))
+  ) {
+    return {
+      ...base, kind: "stopped", report: e.report, agentReported: e.agentReported, reason: e.reason as StoppedEvent["reason"], mission: e.mission as MissionKind,
+      ...(e.lost === undefined ? {} : { lost: e.lost as StoppedEvent["lost"] }),
+    };
+  }
+  if (
+    e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"], ["consolidation", "noCommit", "onTop", "questions"]) &&
+    isStr(e.branch) && (e.report === null || isStr(e.report)) && KINDS.includes(e.mission as string) && (e.noCommit === undefined || e.noCommit === true) &&
+    (e.onTop === undefined || (typeof e.onTop === "number" && Number.isInteger(e.onTop) && e.onTop >= 0))
   ) {
     const mission = e.mission as MissionKind;
     // Le compte rendu structuré n'existe que pour une QA, et la QA l'a toujours.
     const qa = mission === "qa" ? parseQa(e.qa) : e.qa === null ? null : bad();
-    return { ...base, kind: "done", branch: e.branch, report: e.report as string | null, mission, qa };
+    // Le résultat d'une consolidation (T-128) : gardé tel que l'hôte l'a vérifié ; l'orchestrateur le relit et le borne avant d'écrire.
+    if (mission !== "consolidate" && e.consolidation !== undefined && e.consolidation !== null) bad();
+    // T-144 : les questions d'une recherche, d'une mission de développement seulement ; la forme est celle que l'hôte a vérifiée, relue ici.
+    if (e.questions !== undefined && mission !== "dev") bad();
+    let questions: ResearchQuestion[] | undefined;
+    if (e.questions !== undefined) {
+      try {
+        questions = parseResearchQuestions(e.questions);
+      } catch {
+        bad();
+      }
+    }
+    return { ...base, kind: "done", branch: e.branch, report: e.report as string | null, mission, qa, ...(questions === undefined ? {} : { questions }), ...(mission === "consolidate" ? { consolidation: (e.consolidation ?? null) as ConsolidationResult | null } : {}), ...(e.noCommit === true && mission === "dev" ? { noCommit: true as const } : {}), ...(typeof e.onTop === "number" && mission === "rebase" ? { onTop: e.onTop } : {}) };
   }
   throw new Error("évènement invalide");
 }
@@ -196,27 +317,39 @@ const bad = (): never => {
 
 // Un `done` journalisé avant `ran`, `prs` ou la relecture de la pile n'en a pas : une
 // liste vide ou rien, jamais un évènement invalide (qui bloquerait le tour).
-const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp"];
+const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp", "observations", "summary", "deliveryNotes", "humanTests", "frameGap", "tour", "tourState", "dossierOnly", "verified"];
+// La raison d'un défaut (T-143), optionnelle : une valeur hors de la liste fermée rend l'évènement invalide.
+function parseReason(v: unknown): { reason?: DefectReason } {
+  if (v === undefined) return {};
+  return isStr(v) && (DEFECT_REASONS as readonly string[]).includes(v) ? { reason: v as DefectReason } : bad();
+}
+// La marque de sécurité (T-155), optionnelle : vraie ou absente (l'hôte omet « faux »).
+function parseSecurity(v: unknown): { security?: true } {
+  if (v === undefined) return {};
+  return v === true ? { security: true } : bad();
+}
 function parseFindings(v: unknown): QaFinding[] {
   if (!Array.isArray(v)) return bad();
   return v.map((f) => {
-    if (!exact(f, ["subtask", "file", "line", "text"]) || !(f.subtask === null || isStr(f.subtask)) || !isStr(f.file) || typeof f.line !== "number" || !isStr(f.text)) bad();
+    if (!exact(f, ["subtask", "file", "line", "text"], ["reason", "security"]) || !(f.subtask === null || isStr(f.subtask)) || !isStr(f.file) || typeof f.line !== "number" || !isStr(f.text)) bad();
     const o = f as Obj;
-    return { subtask: o.subtask as string | null, file: o.file as string, line: o.line as number, text: o.text as string };
+    return { subtask: o.subtask as string | null, file: o.file as string, line: o.line as number, text: o.text as string, ...parseReason(o.reason), ...parseSecurity(o.security) };
   });
 }
 function parseStrings(v: unknown): string[] {
   return Array.isArray(v) && v.every(isStr) ? (v as string[]) : bad();
 }
+// La forme de la visite que l'hôte a contrôlée et complétée (shared/src/ticket/tour.ts) : une autre forme rend l'évènement invalide.
+const parseTour = (v: unknown): QaTour => readTour(v) ?? bad();
 function parseQa(v: unknown): QaReport {
   const keys = ["verdict", "defects", ...(isObj(v) ? QA_OPTIONAL.filter((k) => k in v) : [])];
   if (!exact(v, keys) || (v.verdict !== "ok" && v.verdict !== "ko") || !Array.isArray(v.defects)) bad();
   const r = v as Obj;
   const ran = r.ran === undefined ? [] : parseStrings(r.ran);
   const defects = (r.defects as unknown[]).map((d) => {
-    if (!exact(d, ["subtask", "text"]) || !(d.subtask === null || isStr(d.subtask)) || !isStr(d.text)) bad();
+    if (!exact(d, ["subtask", "text"], ["reason", "security"]) || !(d.subtask === null || isStr(d.subtask)) || !isStr(d.text)) bad();
     const o = d as Obj;
-    return { subtask: o.subtask as string | null, text: o.text as string };
+    return { subtask: o.subtask as string | null, text: o.text as string, ...parseReason(o.reason), ...parseSecurity(o.security) };
   });
   const prs = r.prs === undefined ? [] : Array.isArray(r.prs) ? (r.prs as unknown[]).map((t) => {
     if (!exact(t, ["subtask", "title", "body"]) || !isStr(t.subtask) || !isStr(t.title) || !isStr(t.body)) bad();
@@ -224,6 +357,8 @@ function parseQa(v: unknown): QaReport {
     return { subtask: o.subtask as string, title: o.title as string, body: o.body as string };
   }) : bad();
   const out: QaReport = { verdict: r.verdict as "ok" | "ko", defects, ran, prs };
+  // T-155 : le rapport d'une mission courte, que l'hôte marque ; vrai ou absent.
+  if (r.dossierOnly !== undefined) out.dossierOnly = r.dossierOnly === true ? true : bad();
   if (r.review !== undefined) {
     if (!exact(r.review, ["commit", "findings", "notRead", "deduced"]) || !isStr(r.review.commit)) bad();
     const o = r.review as Obj;
@@ -238,19 +373,48 @@ function parseQa(v: unknown): QaReport {
     });
   }
   if (r.attention !== undefined) out.attention = parseStrings(r.attention);
-  if (r.followUp === null) out.followUp = null;
-  else if (r.followUp !== undefined) {
-    const f = r.followUp;
-    if (!exact(f, ["title", "priority", "why", "points", "addTo"]) || !isStr(f.title) || !(f.priority === null || typeof f.priority === "number") || !isStr(f.why) ||
-      !(f.addTo === null || isStr(f.addTo)) || !Array.isArray(f.points)) bad();
-    const o = f as Obj;
-    out.followUp = {
-      title: o.title as string, priority: o.priority as number | null, why: o.why as string, addTo: o.addTo as string | null,
-      points: (o.points as unknown[]).map((p) => {
-        if (!exact(p, ["file", "text"]) || !isStr(p.file) || !isStr(p.text)) bad();
-        return { file: (p as Obj).file as string, text: (p as Obj).text as string };
-      }),
-    };
+  // T-147 : les pièces du dossier d'un ok, optionnelles (un évènement d'avant n'en a pas) ; la forme seule, les bornes sont celles de l'hôte.
+  if (r.summary !== undefined) out.summary = isStr(r.summary) ? r.summary : bad();
+  if (r.frameGap !== undefined) out.frameGap = isStr(r.frameGap) ? r.frameGap : bad();
+  if (r.deliveryNotes !== undefined) {
+    if (!Array.isArray(r.deliveryNotes)) bad();
+    out.deliveryNotes = (r.deliveryNotes as unknown[]).map((x) => {
+      if (!exact(x, ["kind", "text"]) || !isStr(x.kind) || !(DELIVERY_KINDS as readonly string[]).includes(x.kind) || !isStr(x.text)) bad();
+      const o = x as Obj;
+      return { kind: o.kind as DeliveryKind, text: o.text as string };
+    });
+  }
+  if (r.humanTests !== undefined) {
+    if (!Array.isArray(r.humanTests)) bad();
+    out.humanTests = (r.humanTests as unknown[]).map((x) => {
+      if (!exact(x, ["run", "expect"]) || !isStr(x.run) || !isStr(x.expect)) bad();
+      const o = x as Obj;
+      return { run: o.run as string, expect: o.expect as string };
+    });
+  }
+  // T-156 : la visite guidée d'un ok, optionnelle (un évènement d'avant n'en a pas) ; la forme seule, les contrôles sont ceux de l'hôte.
+  if (r.tour !== undefined) out.tour = parseTour(r.tour);
+  // T-166 : l'état « non vérifié » ou « sans visite » que l'hôte pose seul, d'une liste fermée ; une autre forme rend l'évènement invalide.
+  if (r.tourState !== undefined) out.tourState = readTourState(r.tourState) ?? bad();
+  // T-148 : les lignes vérifiées, optionnelles ; la forme seule (les bornes sont celles de l'hôte, le relevé les relit).
+  if (r.verified !== undefined) {
+    if (!Array.isArray(r.verified)) bad();
+    out.verified = (r.verified as unknown[]).map((x) => {
+      if (!exact(x, ["text", "result", "commit", "covers"]) || !isStr(x.text) || !isStr(x.result) || !isStr(x.commit)) bad();
+      const o = x as Obj;
+      const covers = Array.isArray(o.covers) && o.covers.every(isStr) ? (o.covers as string[]) : o.covers === "repo" ? ("repo" as const) : bad();
+      return { text: o.text as string, result: o.result as VerifiedResult, commit: o.commit as string, covers };
+    });
+  }
+  // `followUp` d'un `done` journalisé avant T-113 : toléré et laissé de côté (la QA ne propose plus de suite).
+  if (r.observations !== undefined) {
+    if (!Array.isArray(r.observations)) bad();
+    out.observations = (r.observations as unknown[]).map((x) => {
+      if (!exact(x, ["kind", "title", "files", "text", "urgent"]) || !isStr(x.kind) || !(NOTEBOOK_KINDS as readonly string[]).includes(x.kind) ||
+        !isStr(x.title) || !isStr(x.text) || typeof x.urgent !== "boolean") bad();
+      const o = x as Obj;
+      return { kind: o.kind as NotebookKind, title: o.title as string, files: parseStrings(o.files), text: o.text as string, urgent: o.urgent as boolean };
+    });
   }
   return out;
 }
@@ -260,27 +424,61 @@ function parseStack(r: Obj, asked: number): StackState[] {
     throw new Error("réponse stack invalide");
   }
   return (r.branches as unknown[]).map((b) => {
-    if (!exact(b, ["branch", "current", "builtOn", "behind"]) || !isStr(b.branch) || typeof b.current !== "boolean" ||
-      !(b.builtOn === null || isStr(b.builtOn)) || typeof b.behind !== "boolean") {
+    if (!exact(b, ["branch", "current", "builtOn", "behind"], ["tip"]) || !isStr(b.branch) || typeof b.current !== "boolean" ||
+      !(b.builtOn === null || isStr(b.builtOn)) || typeof b.behind !== "boolean" || !(b.tip === undefined || isStr(b.tip))) {
       throw new Error("état de branche invalide");
     }
-    return { branch: b.branch, current: b.current, builtOn: b.builtOn as string | null, behind: b.behind };
+    return { branch: b.branch, current: b.current, builtOn: b.builtOn as string | null, behind: b.behind, ...(b.tip === undefined ? {} : { tip: b.tip }) };
+  });
+}
+
+function parseArrived(r: Obj): Arrived {
+  const count = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+  if (!exact(r, ["ok", "tip", "advanced", "commits", "files", "sharedCount", "shared"]) || !isStr(r.tip) || typeof r.advanced !== "boolean" ||
+    !count(r.commits) || !count(r.files) || !count(r.sharedCount) || !Array.isArray(r.shared) || !r.shared.every(isStr)) {
+    throw new Error("réponse arrived invalide");
+  }
+  return { tip: r.tip, advanced: r.advanced, commits: r.commits, files: r.files, sharedCount: r.sharedCount, shared: r.shared as string[] };
+}
+
+function parseOverlap(r: Obj): Overlap[] {
+  if (!exact(r, ["ok", "overlaps"]) || !Array.isArray(r.overlaps)) throw new Error("réponse overlap invalide");
+  return r.overlaps.map((o: unknown) => {
+    const x = o as Obj;
+    if (typeof x !== "object" || x === null || !exact(x, ["top", "sharedCount", "shared"]) || !isStr(x.top) || typeof x.sharedCount !== "number" ||
+      !Number.isInteger(x.sharedCount) || x.sharedCount < 0 || !Array.isArray(x.shared) || !x.shared.every(isStr)) throw new Error("réponse overlap invalide");
+    return { top: x.top, sharedCount: x.sharedCount, shared: x.shared as string[] };
   });
 }
 
 function parseReplaced(r: Obj): ReplaceOutcome {
   const { ok: _ok, ...o } = r;
   if (o.kind === "current" && exact(o, ["kind", "onto"]) && isStr(o.onto)) return { kind: "current", onto: o.onto };
-  if (o.kind === "replaced" && exact(o, ["kind", "onto", "oldTip", "tip", "commits"]) && isStr(o.onto) && isStr(o.oldTip) && isStr(o.tip) && isId(o.commits)) {
-    return { kind: "replaced", onto: o.onto, oldTip: o.oldTip, tip: o.tip, commits: o.commits };
+  if (o.kind === "replaced" && exact(o, ["kind", "onto", "oldTip", "tip", "commits"], ["oldBase"]) && isStr(o.onto) && isStr(o.oldTip) && isStr(o.tip) && isId(o.commits) && (o.oldBase === undefined || isStr(o.oldBase))) {
+    return { kind: "replaced", onto: o.onto, oldTip: o.oldTip, tip: o.tip, commits: o.commits, ...(o.oldBase === undefined ? {} : { oldBase: o.oldBase }) };
   }
   if (o.kind === "no-object" && exact(o, ["kind", "onto", "commits"]) && isStr(o.onto) && isId(o.commits)) {
     return { kind: "no-object", onto: o.onto, commits: o.commits };
   }
-  if (o.kind === "needs-agent" && exact(o, ["kind", "reason", "detail"]) && isStr(o.reason) && isStr(o.detail)) {
-    return { kind: "needs-agent", reason: o.reason, detail: o.detail };
+  if (o.kind === "needs-agent" && exact(o, ["kind", "reason", "detail"], ["oldBase", "oldTip"]) && isStr(o.reason) && isStr(o.detail) &&
+    (o.oldBase === undefined || isStr(o.oldBase)) && (o.oldTip === undefined || isStr(o.oldTip))) {
+    return { kind: "needs-agent", reason: o.reason, detail: o.detail, ...(o.oldBase === undefined || o.oldTip === undefined ? {} : { oldBase: o.oldBase, oldTip: o.oldTip }) };
   }
   throw new Error("réponse replace invalide");
+}
+
+const REFUSALS = ["held", "unknown-branch", "no-record", "stale", "unpaired", "order", "not-in-mirror", "not-on-branch", "tree-differs", "extra-signed", "base", "unlisted-above", "malformed"];
+function parseAligned(r: Obj): AlignOutcome {
+  const { ok: _ok, ...o } = r;
+  if (o.kind === "current" && exact(o, ["kind"])) return { kind: "current" };
+  if (o.kind === "aligned" && exact(o, ["kind", "branches"]) && Array.isArray(o.branches) &&
+    o.branches.every((b: unknown) => exact(b, ["branch", "oldTip", "tip"]) && isStr((b as Obj).branch) && isStr((b as Obj).oldTip) && isStr((b as Obj).tip))) {
+    return { kind: "aligned", branches: o.branches as { branch: string; oldTip: string; tip: string }[] };
+  }
+  if (o.kind === "refused" && exact(o, ["kind", "reason", "branch", "detail"]) && isStr(o.reason) && REFUSALS.includes(o.reason) && isStr(o.branch) && isStr(o.detail)) {
+    return { kind: "refused", reason: o.reason as AlignOutcome extends { reason: infer R } ? R : never, branch: o.branch, detail: o.detail };
+  }
+  throw new Error("réponse align invalide");
 }
 
 function parseWritten(r: Obj): { tickets: string[] } {
@@ -334,7 +532,8 @@ function call(path: string, timeoutMs: number, request: Obj): Promise<Obj> {
       if (err) reject(err);
       else resolve(value as Obj);
     };
-    const fail = (why: string): void => finish(new HostError(`hôte, ${op} : ${why}`));
+    const fail = (why: string, replied = false, code?: string): void =>
+      finish(replied ? new HostError(`hôte, ${op} : ${why}`, code) : new HostLost(`hôte, ${op} : ${why}`));
     const timer = setTimeout(() => {
       if (!done) finish(new HostTimeout(`hôte, ${op} : délai de ${timeoutMs} ms dépassé`));
     }, timeoutMs);
@@ -353,7 +552,7 @@ function call(path: string, timeoutMs: number, request: Obj): Promise<Obj> {
         return fail("réponse illisible");
       }
       if (!isObj(parsed) || typeof parsed.ok !== "boolean") return fail("réponse invalide");
-      if (!parsed.ok) return fail(isStr(parsed.error) ? parsed.error : "refus sans message");
+      if (!parsed.ok) return fail(isStr(parsed.error) ? parsed.error : "refus sans message", true, isStr(parsed.code) ? parsed.code : undefined);
       finish(null, parsed);
     });
     socket.on("error", (e) => fail(e.message));
@@ -380,11 +579,12 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
   // `replace` attend comme `assign` : le rejeu de l'hôte a un budget de 60 s (replay.ts), plus que `timeoutMs`.
   // Valide la réponse ; toute erreur de forme devient une HostError nommant l'op.
   const run = async <T>(request: Obj, pick: (r: Obj) => T): Promise<T> => {
-    const reply = await call(path, request.op === "assign" || request.op === "replace" ? assignTimeoutMs : timeoutMs, request);
+    const reply = await call(path, request.op === "assign" || request.op === "replace" || request.op === "align" ? assignTimeoutMs : timeoutMs, request);
     try {
       return pick(reply);
     } catch (e) {
-      throw new HostError(`hôte, ${String(request.op)} : ${(e as Error).message}`);
+      // Une réponse ok que la forme refuse : l'hôte a agi, le résultat est perdu.
+      throw new HostLost(`hôte, ${String(request.op)} : ${(e as Error).message}`);
     }
   };
   return {
@@ -396,9 +596,59 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
       return { cleared: (r.cleared as string[]).filter((n) => /^(?:\.git\/[A-Za-z0-9._@+\/-]{1,200}|\d{1,6} more)$/.test(n)).slice(0, 21) };
     }),
     release: (to, opts) => run({ op: "release", to, ...(opts?.publish && { publish: true }) }, () => undefined),
+    stop: async (to, reason) => {
+      try {
+        return await run({ op: "stop", to, ...(reason !== undefined && { reason }) }, () => ({ released: false }));
+      } catch (e) {
+        // Un hôte d'avant le verbe : le geste d'avant, qui retire la mission d'un coup.
+        if (e instanceof HostError && !(e instanceof HostLost) && /is not a verb of the control container/.test(e.message)) {
+          await run({ op: "release", to }, () => undefined);
+          return { released: true };
+        }
+        throw e;
+      }
+    },
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
+    arrived: (repository, base, top, since) => run({ op: "arrived", repository, base, top, since }, parseArrived),
+    overlap: (repository, base, top, others) => run({ op: "overlap", repository, base, top, others }, parseOverlap),
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
+    split: (repository, branch, to, onTop) => run({ op: "split", repository, branch, to, onTop }, (r) => {
+      if (!exact(r, ["ok", "kept", "tip", "already"]) || !isStr(r.kept) || !isStr(r.tip) || typeof r.already !== "boolean") throw new Error("réponse split invalide");
+      return { kept: r.kept, tip: r.tip };
+    }),
+    compare: (b, before) => run({ op: "compare", repository: b.repository, branch: b.branch, oldBase: before.oldBase, oldTip: before.oldTip, ...(before.byProgram === true && { byProgram: true }) }, (r) => {
+      const c = parseStackComparison(r.comparison);
+      if (c === null || !exact(r, ["ok", "comparison"])) throw new Error("réponse compare invalide");
+      return c;
+    }),
+    ciResult: async (repository, branch) => {
+      try {
+        return await run({ op: "ci-result", repository, branch }, parseCiReply);
+      } catch (e) {
+        // Un dépôt sans réglage, ou un hôte d'avant le verbe : rien ne change. Tout autre échec remonte.
+        if (e instanceof HostError && !(e instanceof HostLost)) {
+          if (/has no ci setting/.test(e.message)) return "unset";
+          if (/is not a verb of the control container/.test(e.message)) return "unsupported";
+        }
+        throw e;
+      }
+    },
+    ciRun: (to, repository, branch) => run({ op: "ci-run", to, repository, branch }, parseCiReply),
+    ciSetting: async (repository) => {
+      try {
+        return await run({ op: "ci-setting", repository }, (r) => {
+          const v = r.setting as Obj | null;
+          if (!exact(r, ["ok", "setting"]) || (v !== null && !(exact(v, ["command", "timeoutSeconds"]) && isStr(v.command) && isId(v.timeoutSeconds)))) throw new Error("réponse ci-setting invalide");
+          return v === null ? null : { command: v.command as string, timeoutSeconds: v.timeoutSeconds as number };
+        });
+      } catch (e) {
+        if (e instanceof HostError && !(e instanceof HostLost) && /is not a verb of the control container/.test(e.message)) return null;
+        throw e;
+      }
+    },
+    align: (repository, branches) => run({ op: "align", repository, branches }, parseAligned),
+    inBase: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true }, parseReplaced),
     refresh: () => run({ op: "refresh" }, parseRefreshed),
     base: async (repository, branch, contains) => {
       const ask = async (withContains: boolean, ids = contains) => run({
@@ -439,8 +689,11 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),
+    spendOptions: (entries) => run({ op: "brief-options-spent", entries }, (r) => (typeof r.spent === "number" ? r.spent : 0)),
+    checkNotebookEntry: (e) => run({ op: "notebook-check", title: e.title, text: e.text, files: e.files }, () => undefined),
     syncBrief: (set, path, text, expect) => run({ op: "brief-sync", set, path, text, expect }, parseSynced),
     notify: (to, what, ticket, subtasks = []) => run({ op: "tell", to, what, ticket, subtasks }, (r) => r.told === true),
     usage: (executor, since) => run({ op: "usage", executor, since }, (r) => parseUsage(r.usage)),
+    askPilot: (req) => run({ op: "tell", to: "pilot", what: "pilot-request", ticket: req.ticket, type: req.type, minRestMs: req.minRestMs, ...(req.resetStuck && { resetStuck: true }), ...(req.drain && { drain: true }), subtasks: [] }, parsePilotAsked),
   };
 }

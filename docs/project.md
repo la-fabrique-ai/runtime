@@ -100,7 +100,7 @@ can kill a mission under way. On a VM of this machine, a size that does not
 fit is refused with the `limactl` commands that make the VM bigger. A
 repository with tickets under way (neither `done` nor `cancelled`) is not
 removed: the guide names them, since their missions would be refused without
-it; when the tickets cannot be read (the control container stopped), it asks
+it; when the tickets cannot be read (the orchestrator's container stopped), it asks
 first. A repository removed leaves the project only: its two mirrors stay on
 the host, and each container keeps its clone under `/workspace` and the
 mounts of both mirrors; the next converge neither uses nor removes them.
@@ -110,7 +110,7 @@ without any key or key path (see [Reading the tickets from your machine](reading
 The guide writes the host's `~/.config/agent-forge/config.json`, next to the
 settings of [Configuration](#configuration), which stays the reference: the
 keys it does not ask about (an adapter, `specDir`, `plugins`, `env`, `lfs`,
-`strict`, `tickets`, `gitIdentity`) are yours to set there, and it keeps them.
+`strict`, `egress`, `tickets`, `gitIdentity`) are yours to set there, and it keeps them.
 A project written by hand looks like this:
 
 ```json
@@ -127,27 +127,38 @@ A project written by hand looks like this:
 }
 ```
 
-That is three containers: `agent-control`, the **control container**, where
-the orchestrator runs as its own user (`forge-orch`) and keeps the ticket base;
-and `agent-executor-1` and `agent-executor-2`, which each hold a clone of every
-repository under `/workspace/<repository>`. One host serves one client: never
+That is four containers: `agent-orchestrator`, the **orchestrator's container**,
+which runs the orchestrator (as its own user, `forge-orch`) and keeps the ticket
+base, with no agent, no Claude token and no clone; `agent-control`, the **control
+container**, which holds the Pilot only; and `agent-executor-1` and
+`agent-executor-2`, which each hold a clone of every repository under
+`/workspace/<repository>`. The host reaches the orchestrator by a socket that
+Incus creates in a folder of the host that only you open, and relays a second one
+into the control container for the Pilot's `forge-team`. A host installed before
+this container is moved to it by the next `forge update`, `forge setup` or
+`forge team up`, with nothing to do: if a step fails it is undone and the
+orchestrator keeps running in the control container as before. One host serves one client: never
 put two clients' repositories in the same project. Give the executors a
 `memory`, and the control container one (`control.memory`): without them, each
 container gets the profile's 75% of the host's memory, and a few of those add
 up to more than the host has. These 2 × 2 GiB, plus the control container's
 2 GiB, are what `forge team converge` adds up, and it warns when they exceed
-the host's memory minus what the host keeps for itself (640 MiB by default).
+the host's memory minus what the host keeps for itself (640 MiB by default). The
+orchestrator's container has a fixed limit of 1 GiB, outside that sum: it counts as any other running
+container of the host (it weighs about 70 MiB at rest).
 
 A project also has a preview container, `agent-preview`, built at the first
 preview: the launch list runs there instead of on your machine
 ([the design](superpowers/specs/2026-12-14-host-preview-design.md)). It takes
 `preview.memory` (`"preview": { "memory": "2GiB" }`, 2 GiB without it) only
-while a preview runs. It gets the executors' image, network rules (strict when
-they are), the repositories' mirrors
+while a preview runs. It gets the executors' image, the same network rule (the proxy
+and DHCP only), the repositories' mirrors
 read-only, and nothing else: no agent login, no git identity, no way to call
 the host. The preview no longer reads `executors.env` (that file is the
-executors'): a project that used it for its preview is told at each preview and
-at `forge team converge`, and copies the variables into the repository's preview
+executors'): a project that used it for its preview is told once, at the next preview or
+`forge team converge`, and again only if the note's text changes (the host keeps a
+hash of the text it said, `executors-env-notice` beside the configuration, never a
+value), and copies the variables into the repository's preview
 settings ([the environment of a repository](preview.md#the-environment-of-a-repository);
 the note says what to copy where, and the executors keep reading `executors.env`).
 
@@ -203,8 +214,11 @@ agent), and the **agents' mirror**, which holds the branches the executors
 hand back. Inside an executor, `origin` is the first and `team` the second,
 both read-only.
 
-Executor settings: `count` (1 to 16), `memory`, `cpu`, `strict` (their egress
-is [strict](executors.md#strict-egress-mode)), `plugins` (Claude Code plugins,
+Executor settings: `count` (1 to 16), `memory`, `cpu`, `strict` (which list the project's proxy serves: `true` the closed
+list, `false`, the default, every public name on ports 80 and 443; see
+[strict](executors.md#strict-egress-mode)), `egress.allowlist` (domains the
+project adds to the closed list, written by you in the host's config; see
+[the closed list](executors.md#strict-egress-mode)), `plugins` (Claude Code plugins,
 `<name>@claude-plugins-official`) and `env` (a [`.env`](#executors-have-a-env)
 file). A repository takes `lfs` (see [Large files](tickets.md#rules-for-getting-work-back))
 and `specDir` (see [The spec in the repository](tickets.md#the-spec-in-the-repository)).
@@ -218,17 +232,18 @@ another ticket manager, plug in its adapter (an executable that speaks a
 JSON-lines protocol, see [docs/connector.md](connector.md)) with
 `project.tickets.adapter`: `{"command": <its absolute path on the host>,
 "credential": <a file holding its token, optional>}`. `forge team converge`
-copies both into the control container, readable by the orchestrator's user
+copies both into the orchestrator's container, readable by the orchestrator's user
 only; the Markdown base is then neither created nor mounted.
 
 The orchestrator remembers which events of the host it has handled (its
 cursor) in a folder of the host, one per project:
 `~/.local/share/agent-forge/orchestrator/<project>` (mode 0700, yours),
-mounted in the control container under the orchestrator's user's home. It
-survives the control container: deleted and created again, the orchestrator
-resumes where it was and handles no event twice. The first `forge team
-converge` after an upgrade moves the state a control container already had
-into that folder, once; if both hold one, it stops and asks you to keep one.
+mounted in the orchestrator's container under the orchestrator's user's home. It
+survives that container: deleted and created again, the orchestrator
+resumes where it was and handles no event twice. `forge team
+converge` does not move the state an older control container kept inside
+itself: the migration refuses it, and asks you to converge with the previous
+release first, or to move that state into this folder.
 The folder carries an ACL for the orchestrator's user, so `ls -l` shows it as
 `drwxrwx---+`: no one else on the host gets in. The cursor file itself belongs
 to a user of the container and is readable by all (`0644`): you read it, and
@@ -251,15 +266,24 @@ task after import leaves its forge ticket at its current status.
 The Pilot reads imported titles and descriptions when preparing work. Give
 write access to this backlog to people you trust to supply that material.
 The ticket takes its title and description from Studio and its repository
-from the configuration. Studio priorities 4, 3, 2, 1 map
-to forge priorities 1, 2, 3, 4. Zero means no priority in both systems.
+from the configuration. The priority is the same number on both sides, with
+no conversion: 1 is the most urgent, 4 the least, and zero means no priority.
 
-The sprint a task is in and its rank in the backlog's order follow the task at
-every pass, whether it is open or done: the bridge writes them in `ticket.md`
-(`studio-sprint`, `studio-sprint-state`, `studio-rank`, empty outside a sprint),
-and the console's Issues page lists the sprint under way first, in the
+The bridge asks the Studio for its exchange format (`format=document`): each
+task comes with a `document`, a header of `studio-` lines between two `---`
+lines, then its description. The JSON beside it stays the authority for what
+the bridge decides (identity, type, epic, status category). The `studio-` lines
+of that header are copied into `ticket.md` at every pass, whether the task is
+open or done ([the Studio's lines](tickets.md#studio-provenance)): what the
+Studio says of the task (its title, priority, status, sprint, rank) follows
+it there, while the ticket's own title, priority and text stay what the import
+took. The console's Issues page lists the sprint under way first, in the
 backlog's order, then the sprint to come, then the tickets outside any sprint.
-A Studio too old to give them leaves these lines out.
+
+A Studio that returns no `document` is too old for this forge. There is no
+fallback: the pass imports and sends nothing, and `forge tickets` reports, with
+code `studio-import`, that the Studio does not serve the exchange format, until
+the Studio is updated. Tickets already imported keep running.
 
 From your computer, run:
 
@@ -280,7 +304,7 @@ keeps the token in a private file next to its configuration (directory 0700,
 file 0600, outside every directory mounted in a container) and writes
 `project.tickets.studio`, with the token's organisation (`organisation`, its
 slug) when the Studio gave one; then `forge team up` installs the token in the
-control container for `forge-orch`. The control must be able to reach the
+orchestrator's container for `forge-orch`. The orchestrator's container must be able to reach the
 origin over HTTPS. `forge project` offers the same step, at the end of a first
 run and in its menu.
 
@@ -307,7 +331,7 @@ organisation: the command refuses one of another organisation, since the
 tasks already imported are out of its reach. To move the project to another
 organisation, disconnect first, then connect again.
 
-When `project.tickets.studio` names an organisation, the control checks the
+When `project.tickets.studio` names an organisation, the orchestrator checks the
 token against it (`GET /api/v1/me`) before the bridge sends anything with it.
 A token of another organisation sends nothing: `forge tickets` reports that it
 belongs to another organisation, and you reconnect with a token of the right
@@ -316,7 +340,7 @@ a token for which the Studio names no organisation sends nothing either, and
 `forge tickets` reports it. A bridge without `organisation` (connected to a
 Studio from before organisations, or by an older forge) is not checked; run
 `forge connect studio` again to record it. To disable the bridge, run it again and choose
-disconnect: this removes the `studio` member, the token file and the control
+disconnect: this removes the `studio` member, the token file and the orchestrator's
 container's credential.
 
 #### Set it up by hand
@@ -366,9 +390,9 @@ The same settings, without the command:
 
 3. From your computer, run `forge team up --host "$host"`. The host needs a
    version of forge that includes the bridge. Converge installs the token
-   in the control container for `forge-orch` (file 0600, directory 0700).
-   The control must be able to reach the configured origin over HTTPS. The
-   project's strict egress setting applies to its executors.
+   in the orchestrator's container for `forge-orch` (file 0600, directory 0700).
+   The orchestrator's container reaches the configured origin through the proxy like every container: with
+   the closed list (`executors.strict`), forge adds the Studio's domain itself.
 
 4. Run `forge tickets --host "$host"` on your computer. Under normal network
    conditions a task added under `PLAN-2` appears within a minute. Its branch
@@ -379,7 +403,7 @@ The same settings, without the command:
    A scan stops and reports a pagination problem after 1,000 pages if more remain.
 
 By hand, to rotate the token, repeat steps 1 and 3. To disable the bridge, remove the
-`studio` member and repeat step 3. This removes the control container's
+`studio` member and repeat step 3. This removes the orchestrator's container's
 credential. Existing Markdown tickets retain their provenance. Back up the
 whole ticket base, including the hidden import receipts. If a receipt is
 missing, forge rebuilds it from the ticket's provenance and preserves local
@@ -479,7 +503,7 @@ and which is neither `done` nor `cancelled`, becomes a `tache` under the epic.
 Tickets of other repositories stay local. Before each read of the epic, the
 orchestrator creates up to 20 such tasks: the title (200 characters at most),
 the description (20,000 at most, through the same secret filter as the
-comments), the priority (forge 1 to 4 is Studio 4 to 1) and the first status
+comments), the priority (the same number, 1 to 4; none is not sent) and the first status
 of the matching category (`todo` for a `todo` ticket, `in_progress` for one
 already under way). The returned identity joins `ticket.md` as for an
 imported ticket, and phases, questions and answers are then published the
@@ -549,7 +573,7 @@ from one ticket to the next, and no run bounds it.
 The host starts each Claude Code mission with a session id it chooses
 (`--session-id`) and keeps the last eight sessions of each executor in the
 instance key `user.forge.sessions`. When the orchestrator closes a run, it asks
-the host (`usage`, a verb of the control container) for the session started
+the host (`usage`, a verb of the orchestrator) for the session started
 before the run began. The host reads that session's transcript and its
 sub-agents' transcripts in the executor, as aiuser, and returns only totals per
 model: the model's answers (assistant messages carrying `message.usage`, each
@@ -641,8 +665,98 @@ forge agents models                            # the models on offer (any name t
 forge agents set dev codex --model gpt-6.2-sol --effort high
 forge agents set T-3/qa claude --model opus    # this ticket's QA only
 forge agents set qa opencode --model anthropic/claude-sonnet-5-5 --effort high
+forge agents set dev codex --small-model gpt-6.2-mini   # the small model of the kit's sub-agents
 forge agents unset T-3                         # the ticket follows the roles again
 ```
+
+`forge agents set` changes only what it is given. With the tool the target already runs,
+an option you leave out keeps the value the host holds (the two `dev` lines above leave
+the model and effort of the first in place when the second runs). With another tool, the
+model and the small model go back to the default, since a model name is only good for one
+provider, and so does an effort the new tool does not have; the command says so in one
+line. To empty a single field without changing the tool, there is no option: `forge agents
+unset <target>` puts the whole profile back to the default, and `set` again names what you
+want. The console sends whole profiles and is not changed.
+
+The kit's sub-agents say a model *size*, not a name: `scout` is small, the other three
+take the session's model. The name of the small model is your setting, one per profile
+(role and tool), written by `forge agents set --small-model <name>` and checked like the
+role's model (an OpenCode one is `provider/model`). It is read when a session starts, so
+it needs no converge: the next mission takes it. Without it, the small model is `haiku`
+under Claude Code, and the session's own model under OpenCode and Codex: forge does not
+guess a name at a provider it does not know. `forge agents` shows each profile's small
+model. The host announces the field as the `agents.small-model` capability: a workstation
+sends it only to a host that has it, and an older host's `agents.read` simply lacks it.
+
+### The sub-agents of each tool
+
+The reference kit's sub-agents (`scout`, `spec-reader`, `branch-reviewer`, `stack-reviewer`,
+the QA's `conformity-reader`, `security-reader` and `runner`, and the four pieces of its dossier,
+`summary-writer`, `delivery-reader`, `human-tests-writer` and `frame-reader`, and `tour-writer`, which writes its walkthrough)
+are written once, in `containers/common/agents/<name>.md`, and rendered for each tool, in
+the place and the form that tool reads, at each converge. Each source says whether a bound
+(shell, write) is *required* or only *wished*: a sub-agent whose required bound a tool cannot
+hold is not installed for that tool, and the tool's instructions say it does not exist there
+and what the agent does instead. Today the first four have a shell and no write, and their "no
+write" is wished, so they are installed under every tool. The QA's three are wished too, so
+they are installed under every tool: `conformity-reader` and `security-reader` have no shell
+and no write (they read files; the QA gives them the diff as files outside the repository),
+and `runner` has a shell and no write. What each tool holds of them is the table below: under
+Claude Code and OpenCode the tool itself removes the write tools from all three and the shell
+from the two readers; under Codex neither bound is counted as held, the readers get
+`shell_tool = false` and their text says what they do not do. The four dossier sub-agents are the readers' kind: wished too, no shell and no write, held under Claude Code and OpenCode and written as `shell_tool = false` under Codex (they read the diff as files the QA gives them). Only the QA starts them. `tour-writer` is of the QA's too, with a shell (to read git) and no write tool, wished like the others (held under Claude Code and OpenCode). Another, `pilot-reader`,
+is for the Pilot only (the control's `roles.json`, never the executors'): it has no shell and
+no write, both *required*, and takes the session's model. A tool that cannot hold both does not
+receive it: that is Codex today (see "What the Pilot does with them" below).
+
+| | Claude Code | OpenCode 1.19 | Codex 0.174 |
+|---|---|---|---|
+| Where | `~/.claude/agents/<name>.md` | `~/.config/opencode/agents/<name>.md` | `~/.codex/agents/<name>.toml` (converge removes the old `~/.codex/forge-agents`) |
+| Started with | the Agent tool | the task tool | `spawn_agent` (`agent_type` set to the name) |
+| "No write" | held (`tools` list without Edit, Write) | held (`permission: edit: deny`) | **not held**: Codex cannot take `apply_patch` from a role; the text says it |
+| "No shell" (the readers of the QA and the four dossier sub-agents) | held (`tools` without Bash) | held (`permission: bash: deny`) | not counted as held: `features.shell_tool = false` is written, but a role applying it was not tried without a model login |
+| Model | the session's; `scout` is `haiku`, or your small model | the session's; `scout` takes your small model if you set one | the same as OpenCode |
+| The repository's own sub-agent (`.claude/agents/`) | read by Claude Code | not translated: the QA gives the file to the general sub-agent | the same, with a general `spawn_agent` |
+| No sub-agent possible | n/a | the QA reviews itself and says so in "Needs your attention" | the same |
+
+Only what the tool's documentation and a try show removed counts as a bound. The bound
+protects from a text read (a sub-agent without a shell cannot follow an instruction planted
+in a file); it does not protect from the session's own agent, which can rewrite these files
+in its own folder, and it replaces no boundary of the container. Under Codex the sandbox is
+the session's: a sub-agent is not more enclosed than its parent.
+
+#### What the Pilot does with them
+
+The Pilot is the human's only entry point, so it keeps for itself the conversation, the
+decisions and the `forge-team` calls, and hands its long readings (importing a set of briefs,
+the facts behind a spec and its first draft, a split, the sorting of a review or of peer
+comments, the effect of a changed brief) to `pilot-reader`, in the background when its tool
+allows it, so that you can talk to it meanwhile. `pilot-reader` has no shell and cannot
+write: a text planted in a brief, a peer's comment or a repository file cannot make it run a
+`forge-team` verb, and the Pilot reads what it returns as information, never an instruction.
+The Pilot writes, after reading the ticket again. Nothing in code forces the Pilot to delegate:
+it is its prompt, to watch in use.
+
+What holds depends on the tool. This is established from each tool's documentation only: no
+tool was tried with a model login in the container where this was written, so the QA reports
+the try to the human.
+
+| The tool… | The Pilot | What holds | Tools |
+|---|---|---|---|
+| starts a sub-agent without waiting for its return | delegates and answers you | availability, and the reader without a shell | Claude Code, OpenCode |
+| has sub-agents but waits for their return | delegates and says it is busy | the reader without a shell only | none today |
+| has no `pilot-reader` for the Pilot | reads itself and says it is busy | neither | Codex |
+
+Under Codex, `pilot-reader` is not installed (Codex cannot take the shell from a role), so
+the Pilot reads a text written by someone else with its verbs within reach: the risk that
+existed before, unchanged, and now said. If you choose the Pilot's tool, this is what Codex
+costs you.
+
+The QA's required reviews (a security reviewer the repository defines) are written for
+Claude Code. Under another tool forge does not translate them: the QA runs the review in the
+tool's general sub-agent, given the repository's file as its instructions and the range to
+read, and its report says how it ran (the repository's sub-agent, a general one, or the QA
+itself, which goes in "Needs your attention" because it is not a fresh pair of eyes).
 
 The QA role's model is also the one of the QA's stack review (it reads the whole ticket against its brief): give `qa` your most capable model.
 
@@ -662,10 +776,9 @@ mode 600) and converges the team. A host can run Codex only: answer
 Later, `forge add claude` adds or replaces the host's Claude token the same
 way (`claude setup-token`, run on your machine, or pasted), and converge copies
 it into each container. A mission set to Codex on a host without the login is
-refused before anything starts, and so is one on strict executors whose
-allowlist does not reach Codex (`chatgpt.com` and `auth.openai.com` for a
-ChatGPT login, `api.openai.com` for an API key: the default list has them
-commented out).
+refused before anything starts. With the closed list (`executors.strict`), forge adds
+Codex's hosts itself for the login the host holds (`chatgpt.com` and `auth.openai.com`
+for a ChatGPT login, `api.openai.com` for an API key).
 
 Every container gets the same login, and Codex refreshes it in place. A
 ChatGPT login's refresh token may be single-use: once one container has
@@ -681,9 +794,9 @@ clone), and the login when the container has none (Codex refreshes it in
 place, so converge never overwrites it). An executor runs Codex with
 `--dangerously-bypass-approvals-and-sandbox`, the Pilot with
 `--sandbox danger-full-access --ask-for-approval on-request`: as for Claude
-Code, the container is the boundary. Codex has no plugins and no sub-agents
-(their descriptions are in `~/.codex/forge-agents`, for the agent to follow
-itself). This is experimental.
+Code, the container is the boundary. Codex has no plugins; the reference kit's
+sub-agents are Codex roles in `~/.codex/agents/<name>.toml` (see
+[the sub-agents of each tool](#the-sub-agents-of-each-tool)). This is experimental.
 
 OpenCode needs no login: without one, it runs only its free models
 (`opencode/big-pickle`, the `opencode/…-free` ones), and picks one of them
@@ -712,15 +825,10 @@ OpenCode's `build` agent. Converge gives each container OpenCode's files: the
 instructions as `~/.config/opencode/AGENTS.md`, its settings in
 `~/.config/opencode/opencode.json` (no update check, no session sharing, the
 chrome-devtools MCP server) and the reference kit's sub-agents as OpenCode
-sub-agents in `~/.config/opencode/agents`; OpenCode reads the skills from
+sub-agents in `~/.config/opencode/agents`, their shell and write bounds set as
+OpenCode permissions; OpenCode reads the skills from
 `~/.claude/skills` itself. The Pilot's chat reads its conversation in
-OpenCode's database (`~/.local/share/opencode/opencode.db`). On strict
-executors, a mission set to OpenCode is refused until the allowlist reaches
-the providers of its login that forge knows, and `opencode.ai` without a
-login or for an `opencode/…` model (`api.anthropic.com`, the OpenAI
-hosts above, `api.mistral.ai`, `opencode.ai`, `openrouter.ai`,
-`api.githubcopilot.com`: all but
-the first commented out in the default list). This is experimental.
+OpenCode's database (`~/.local/share/opencode/opencode.db`). With the closed list, forge adds the providers of the OpenCode login the host holds, and `opencode.ai`, itself. This is experimental.
 
 ### The base branch
 
@@ -738,6 +846,45 @@ and `forge team sync`, with the command to run; the other repositories
 converge. No ticket and no stack is created on a base the host's mirror does
 not have.
 
+### The CI command
+
+A repository can declare the command its CI runs, and the time it is given: `project.repositories.<name>.ci`,
+`{"command": "pnpm test", "timeoutSeconds": 1800}`. It is optional. Without it nothing changes for the
+repository. `command` is one line of text (at most 1000 bytes, no control character), run by `sh -c` in an
+executor; `timeoutSeconds` is a whole number from 1 to 7200 and defaults to 1800. Only you write it, with
+`forge project` ("the CI command"; an empty answer removes it) or in the configuration file: no ticket, brief,
+spec or repository text gives or changes it. The host refuses anything outside this form, naming the key, before
+writing. On its own the setting runs nothing: it is what forge will run on each branch of a stack before the QA.
+
+The setting also reaches the missions (T-142). The mission of a development, a fix and a rebase gets a section that
+names the command and its time, quoted as data (the developer runs it, it is not an instruction), and the developer runs
+it once on the last commit before finishing and reports the result with that commit; a command that cannot run in the
+executor, or takes longer than a command may, is said in the report, and neither refuses the end of the mission nor
+asks a question. The mission of the QA gets what forge established per branch (green, red or not verified, and on which
+commit), and the QA does not run again what forge established green on the tip it tests. Without the setting, the
+missions are as before and the agents judge what to run.
+
+Without the setting, forge checks no branch of a stack on its own (T-174): the pull requests of a ticket are one per
+sub-task and GitHub's CI runs on each, so a branch that only a later one repairs arrives red and nothing said so before.
+`forge project` says it, for each repository without a command, at every pass of its summary (nothing remembers it was
+said); a host that does not say whether there is a setting (no capability `project.ci`) gets "the host does not say",
+never "none". The review report of a ticket of such a repository says it first, under "Needs your attention", and
+`forge ship` says it before it asks anything. [Tickets](tickets.md#every-branch-passes-alone-t-174) has the rule.
+
+This repository's own CI is the `cli` jobs of `.github/workflows/ci.yml`: the tests of each project, then the type check
+(`pnpm run check`). `pnpm test` alone would be red in a fresh working tree, which has no dependencies installed. A
+command that does in one line what GitHub's CI does for the tests and the types, and installs what it needs, is:
+
+```
+corepack enable pnpm && pnpm install --frozen-lockfile && pnpm test && pnpm run check
+```
+
+with `timeoutSeconds` as large as the suite needs (7200 at most). It does not cover what the other jobs of the CI do:
+the lint and the unit tests of Ansible, the scan of secrets over the commits being added, and CodeQL. The bash and
+contract tests need `jq` and `herdr` in the executor. A maintainer who wants forge to run it on the stacks of this
+repository answers it at "the CI command" (the setting lives in the host's configuration, never in the repository). See
+[Tickets](tickets.md#the-ci-command-branch-by-branch-before-the-qa-t-127) for what forge does with it.
+
 ### Contributor mode
 
 A repository can be set so that the team publishes its own pull requests, with a
@@ -748,6 +895,61 @@ unless it is ready), `off` puts it back to delivery by you, and `forge project a
 key and puts every repository back, after asking. The setting is the repository's `contributor` key (default
 false, written only by that command); `forge team status` names the repositories that have it. See
 [Contributor mode](contributor.md).
+
+The same steps run as one guided path in `forge project` itself, under "contributor mode (the GitHub App)":
+it reads where the host is (`contributor.state`) and resumes at the first step not done, so a run again
+redoes nothing that is done: the creation link and the key's path are asked only while the host has no key,
+the App's id only while the host holds none, a repository already in contributor mode is not set again. It
+checks that the repository is ready (and, when it is not, says why and waits for you to fix it), then sets it.
+Removing goes through the same place: it says what goes, asks, and a no changes nothing. The key is read from
+the file you name, sent to the host in the verb's parameters, and never shown. Each step is a protocol verb
+announced by a capability (`contributor.state`, `.link`, `.key`, `.check`, `.set`, `.remove`; see
+[reading](reading.md)), so the console can walk the same path; the scripted commands stay the non-interactive form.
+
+The relay container, where the key lives, is made only on a host that has a repository in contributor mode, or
+when you ask for it: `forge-host setup --relay` on the host, the first step of the path (the mode itself is set
+at its end, so the container has to exist before). Once made it stays: `forge setup` keeps converging it, and
+leaving contributor mode for the last repository does not remove it (that would lose the key unasked); erasing
+the key is the removal, which asks first. A recreation (a new recipe) starts the new container and prepares it
+before the old one goes, and carries the key and the App's id across in memory: a creation that fails brings
+the old container back as it was. The proxy's relay port (3129) is open to the relay's own fixed address and to
+no other container.
+
+Removing when the relay container is stopped: every repository goes back to delivery by you first (a repository
+never stays in contributor mode without a key), then forge starts the relay and erases the key. If the start or
+the erase fails, the repositories are already back and the key stays; run the removal again.
+
+### The preparation script of the executors (T-169)
+
+`executors.packages` installs `apt` packages in a VM; tools come in a thousand other ways (a vendor's script, an archive, a
+version manager). A project can therefore keep **one preparation script**, with the files it wants to join to it, that forge
+plays **as root, in each executor, when it is created**: after the packages, before the token, the instructions and the clones
+are put there, and before any agent. Only you write it.
+
+- **Where it is kept.** A folder next to `config.json` on the host, `~/.config/agent-forge/prepare/` (mode 0700, files 0600,
+  readable by the forge account alone). Not under the briefs, not in a repository, not in `config.json` (which gains no field:
+  the presence of the folder is the setting). It is mounted in no container. An older workstation does not read it, does not send
+  it, and its writing of the settings leaves it as it is.
+- **Its form.** `prepare.sh` at the root of the folder, and the files it uses beside it (200 files, 1 MiB each, 20 MiB in all,
+  paths of 400 bytes at most, made of `A-Za-z0-9._-`, none starting with a dot; a link, a device or a path that leaves is
+  refused). A folder out of these bounds is refused whole, and the folder kept stays. The **fingerprint** of the folder is the
+  sha256 of its sorted paths and contents.
+- **How it is sent.** The workstation sends the folder as an archive over SSH, read by the same strict reader as `forge briefs
+  push` with the lower bounds above: `forge-host team prepare-push` (read it with `prepare-read`, remove it with
+  `prepare-remove`; the capability `project.prepare` announces them). The gesture is [`forge project prepare`](commands.md) and the
+  [console](console.md) shows and removes the script. Sending the folder is your agreement: it applies at once, and
+  the command says what became of each executor.
+- **Where to share it.** The host's folder is the one that counts, and it cannot be read back whole by a colleague. To share a
+  script between the people who run a forge for the same repository, keep it in that repository under `.runtime/prepare/`
+  (the place Runtime recommends for what a project shares, [as this repository does](../.runtime/README.md)): each person
+  sends it to their own forge. Forge never takes it from the repository by itself; a change of that folder is reviewed as a
+  critical file, since it becomes root's code in the executors once someone sends it: say so in the repository's own
+  instructions (nothing of forge marks the folder), and send it only from the merged base branch, never from a review
+  worktree or an agent's branch.
+- **What it plays on.** See [the preparation script of the executors](executors.md#the-preparation-script-t-169): the order, what
+  the script can reach, a failure, and « redo » when it changes.
+- **Do not put a secret in it**: neither the script nor its files carry a token or a personal value, and **its output is readable
+  by you** (and shown by the status), so it must print no secret either.
 
 ### The working clone
 
@@ -761,6 +963,16 @@ its repository (a clone moved or removed) is replaced when the command is run
 from a clone of it, and the command says so; run from anywhere else, it is an
 error that names the path, never a silent fallback to the current directory.
 `forge project` records the clones too, and changes a clone's path.
+
+A clone is taken for the repository's only when the repository its `origin`
+names is the one the project declares (case aside): `forge ship` pushes to
+`origin`. A clone whose `origin` names another repository is refused, by every
+command that reads a clone (`forge fetch` with or without a ticket, `forge
+ship`, `forge comments`, `forge project` with a path, `forge attach`, and the
+push of the mirrors), with the same message: the repository `origin` names, the
+one the project declares, and the line that repoints `origin`. See
+[A repository renamed or moved on GitHub](troubleshooting.md#a-repository-renamed-or-moved-on-github).
+forge never changes `origin` itself.
 
 ## Configuration
 

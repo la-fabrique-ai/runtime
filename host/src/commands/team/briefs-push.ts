@@ -8,6 +8,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { briefsDir, isSetName } from "../../services/briefs/store.ts";
 import { BRIEF_BOUNDS } from "../../../../shared/src/workstation-api/briefs-archive.ts";
+import { parsePushOptions, writeBriefOptions, type PushOptions } from "../../services/briefs/options.ts";
 import { pushEntries, type Pushed, type Seen } from "../../services/briefs/receive.ts";
 import { readable } from "../../services/briefs/write.ts";
 import { tellChange } from "../../services/briefs/changes.ts";
@@ -50,19 +51,28 @@ export function briefsReceiveRefused(): never {
 
 // `forge team briefs-push <set> <seen> [force]` : l'archive, d'abord dans un fichier du dossier des briefs, remplace les
 // briefs qu'elle porte ; une ligne JSON dit ce qui a changé et la version de chacun.
-export async function briefsPush(ctx: Context, p: ProjectConfig, set: string | undefined, seenText: string | undefined, flag: string | undefined, read: () => Promise<Buffer>): Promise<number> {
+export async function briefsPush(ctx: Context, p: ProjectConfig, set: string | undefined, seenText: string | undefined, flags: string[], read: () => Promise<Buffer>): Promise<number> {
   const store = briefsDir(p);
   if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set ?? "")} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
-  if (flag !== undefined && flag !== "force") throw new ForgeError(`briefs-push takes no argument ${JSON.stringify(flag)}: update forge on your machine`);
+  // `force`, et `options=<json>` (T-133) : chacun une fois, dans l'ordre qu'on veut.
+  let force = false;
+  let given: PushOptions | null = null;
+  for (const f of flags) {
+    if (f === "force" && !force) force = true;
+    else if (f.startsWith("options=") && given === null) given = parsePushOptions(f.slice("options=".length));
+    else throw new ForgeError(`briefs-push takes no argument ${JSON.stringify(f.slice(0, 40))}: update forge on your machine`);
+  }
   const seen = parseSeen(seenText);
   const archive = join(store, `.incoming-${randomUUID()}.tar`);
   let received: Pushed;
   try {
     writeFileSync(archive, await read(), { mode: 0o600, flag: "wx" });
-    received = readable(() => pushEntries(store, set, archive, seen, flag === "force"));
+    received = readable(() => pushEntries(store, set, archive, seen, force));
   } finally {
     rmSync(archive, { force: true });
   }
+  // Les options des briefs envoyés (T-133), une fois le jeu en place : un envoi donne celles de ses briefs, sans option il les décoche.
+  writeBriefOptions(store, set, Object.keys(seen), given);
   if (received.change === null) {
     ctx.out(JSON.stringify(received));
     return 0;

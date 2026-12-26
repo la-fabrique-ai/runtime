@@ -13,9 +13,17 @@ import { checkHost, checkIpForward, checkStoragePool, type ProcPaths } from "../
 import {
   deleteInstance, forgeProject, imageExists, imageFingerprint, incus, instanceExists, listObjects, vmSupport, waitReady,
 } from "../../services/incus/incus.ts";
-import { PROFILE, VM_PROFILE } from "../../services/incus/objects.ts";
+import { ACL, BUILD_INSTANCE, PROFILE, VM_PROFILE } from "../../services/incus/objects.ts";
 import { configPath, repoRoot } from "../../services/config/paths.ts";
 import { imageCommit } from "./image-commit.ts";
+
+// The build instance is not a container of the project: it holds no credential and no agent, it lives for the
+// length of one build and is published then removed, and Ansible installs the image's packages from the public
+// repositories (no allowlist covers those). The profile's card is the proxy's rule once every container has moved
+// behind it, so the build asks for the old rule, forge-egress (public destinations only), by name.
+const BUILD_NIC = [
+  `security.acls=${ACL}`, "security.acls.default.egress.action=allow", "security.acls.default.ingress.action=reject",
+].flatMap((p) => ["-d", `eth0,${p}`]);
 
 // Not "agent-…": `forge list` never shows it.
 // Appended to every failure after the launch: the instance stays for debugging.
@@ -23,7 +31,7 @@ const keptHint = (project: string, image: string): string =>
   `${BUILD_INSTANCE} is left for debugging (incus --project ${project} exec ${BUILD_INSTANCE} -- bash); ` +
   `the next build removes it. ${image} is unchanged.`;
 
-export const BUILD_INSTANCE = "forge-image-build";
+export { BUILD_INSTANCE };
 // No cloud-init: with it, every instance would recreate the ubuntu account and
 // its passwordless sudo (spec "Decisions").
 export const SOURCE_IMAGE = "images:ubuntu/26.04";
@@ -90,7 +98,7 @@ export async function cmdImage(
   const vmCpu = config.limits.cpu === null ? ["-c", `limits.cpu=${hostCpuRange(cpus().length) ?? defaultVmCpus(cpus().length)}`] : [];
   const launch = kind === "vm"
     ? incus("launch", SOURCE_IMAGE, BUILD_INSTANCE, "--vm", "--profile", profile, "-c", "environment.HOME=/root", ...vmCpu)
-    : incus("launch", SOURCE_IMAGE, BUILD_INSTANCE, "--profile", profile);
+    : incus("launch", SOURCE_IMAGE, BUILD_INSTANCE, "--profile", profile, ...BUILD_NIC);
   await mustSucceed(`launch ${BUILD_INSTANCE}`, ctx.exec(launch));
   try {
     await waitReady(ctx, BUILD_INSTANCE, kind === "vm" ? { attempts: VM_READY_ATTEMPTS } : {});

@@ -15,7 +15,7 @@ import { boundedLines, pauseOrder, type Streamed, type Streamer } from "../src/s
 import { previewLockHolder, readPreviewState, takePreviewLock, writePreviewState } from "../src/services/project/preview-state.ts";
 import { clonePreview } from "../src/services/project/provision.ts";
 import { PassThrough } from "node:stream";
-import { hasLaunch, migrateLaunch, readLaunch } from "../src/services/project/launch.ts";
+import { hasLaunch, migrateLaunch, readLaunch, writeLaunch } from "../src/services/project/launch.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { configPath } from "../src/services/config/paths.ts";
 import { previewRepository } from "../../shared/src/ticket/previewed.ts";
@@ -60,7 +60,7 @@ const rules = (freeKib = 8_000_000): ExecRule[] => [
 ];
 
 function host(): FakeIncus {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor" } });
   return fake;
@@ -70,9 +70,9 @@ function host(): FakeIncus {
 // tourne jusqu'à son arrêt (143).
 type Script = Record<string, { lines?: string[]; code?: number; forever?: boolean }>;
 function streamer(script: Script) {
-  const calls: string[][] = [], killed: string[] = [];
-  const stream: Streamer = (argv) => {
-    calls.push(argv);
+  const calls: string[][] = [], killed: string[] = [], inputs: (string | undefined)[] = [];
+  const stream: Streamer = (argv, input) => {
+    calls.push(argv); inputs.push(input);
     const run = argv.at(-1)!;
     const s = script[run] ?? {};
     let stop!: () => void;
@@ -85,7 +85,7 @@ function streamer(script: Script) {
     const child: Streamed = { lines: lines(), done, kill: () => { killed.push(run); stop(); } };
     return child;
   };
-  return { stream, calls, killed };
+  return { stream, calls, killed, inputs };
 }
 
 const preview = (fake: FakeIncus) => fake.instances.get("agent-forge")!.get(PREVIEW);
@@ -106,8 +106,11 @@ test("a ticket's preview runs the top of its stack, the steps then the services,
   assert.ok(calls.some((c) => c.includes(`checkout --detach ${TOP}`)));
   assert.deepEqual(s.calls.map((a) => a.at(-1)), ["pnpm install", "pnpm dev", "mailpit"]);
   const web = s.calls[1]!.join(" ");
-  for (const part of [`exec ${PREVIEW}`, "--user 1001", "--cwd /home/aiuser/preview/apps/web", "FORGE_PREVIEW_URL_3000=http://127.0.0.1:49213",
-    "FORGE_PREVIEW_URL_8025=http://127.0.0.1:8025", "-- /usr/local/bin/forge-preview-run pnpm dev"]) assert.ok(web.includes(part), `${part} in ${web}`);
+  for (const part of [`exec ${PREVIEW}`, "--user 1001", "--cwd /home/aiuser/preview/apps/web", "-- /usr/local/bin/forge-preview-run --env-stdin pnpm dev"]) assert.ok(web.includes(part), `${part} in ${web}`);
+  // The preview's addresses reach the step on stdin, not in an argument.
+  assert.ok(!web.includes("http://127.0.0.1"), web);
+  const urls = Object.fromEntries(s.inputs[1]!.split("\n").filter(Boolean).map((l) => [l.split(" ")[0], Buffer.from(l.split(" ")[1]!, "base64").toString()]));
+  assert.deepEqual(urls, { FORGE_PREVIEW_URL_3000: "http://127.0.0.1:49213", FORGE_PREVIEW_URL_8025: "http://127.0.0.1:8025" });
   assert.ok(ctx.out_lines.includes("[Portail] ready"));
   assert.equal(preview(fake)!.status, "Stopped");
 });
@@ -285,20 +288,25 @@ test("the launch list of a project from before becomes its first repository's", 
   assert.equal(migrateLaunch(p), null);
 });
 
-// Raison 2 : un projet dont project.executors.env servait l'aperçu est prévenu à chaque lancement, avec quoi recopier
-// où ; la valeur n'est ni lue ni dite.
-test("a project with executors.env is told the preview no longer reads it, and where to copy the variables", async () => {
+// Raison 2 : un projet dont project.executors.env servait l'aperçu est prévenu une fois (puis seulement si le texte change),
+// avec quoi recopier où ; la valeur n'est ni lue ni dite.
+test("a project with executors.env is told once the preview no longer reads it, and where to copy the variables", async () => {
   previewProject();
   const cfg = JSON.parse(readFileSync(join(home, "agent-forge", "config.json"), "utf8"));
   cfg.project.executors.env = join(home, "missing.env");
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(cfg));
-  const fake = host();
-  const ctx = fakeContext({ incus: fake, rules: rules() });
-  const s = streamer({});
-  assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: noSignal, record: async () => 0 } }), 0);
-  const said = ctx.err_lines.filter((l) => l.includes("project.executors.env"));
-  assert.equal(said.length, 1);
-  assert.ok(said[0]!.includes("preview-env.write"), said[0]);
+  const launch = async () => {
+    const ctx = fakeContext({ incus: host(), rules: rules() });
+    assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: streamer({}).stream, onSignal: noSignal, record: async () => 0 } }), 0);
+    return ctx.err_lines.filter((l) => l.includes("project.executors.env"));
+  };
+  const first = await launch();
+  assert.equal(first.length, 1);
+  assert.ok(first[0]!.includes("preview-env.write"), first[0]);
+  assert.equal((await launch()).length, 0);
+  // Un texte qui change se dit de nouveau : l'empreinte gardée n'est plus la sienne.
+  writeFileSync(join(home, "agent-forge", "executors-env-notice"), "stale\n");
+  assert.equal((await launch()).length, 1);
 });
 
 // Sans argument, rien ne se lance : un ticket ou --main.
@@ -585,4 +593,19 @@ test("a lock whose pid another process holds after a reboot is taken over; a liv
   assert.equal(previewLockHolder(path, () => true, () => B), null);
   takePreviewLock(4343, path, () => true, (pid) => (pid === 4242 ? B : A));
   assert.equal(previewLockHolder(path, () => true, () => A)?.pid, 4343);
+});
+
+// Raison 3 (T-66.2) : une liste mal formée ne refuse que le dépôt qui la porte ; l'autre se lit, se modifie, se garde.
+test("a malformed launch list refuses its own repository only: the other is read, written and kept", () => {
+  const bad = { setup: [{ name: "x" }], services: "nope" };
+  previewProject({ web: LAUNCH, api: bad }, ["api", "web"]);
+  const p = loadConfig(configPath()).project!;
+  assert.throws(() => readLaunch(p, "api"), /api:/);
+  assert.deepEqual(readLaunch(p, "web"), LAUNCH);
+  const other = { setup: [], services: [{ name: "Web", run: "pnpm dev", url: "http://localhost:3000" }] };
+  writeLaunch(p, "web", other);
+  assert.deepEqual(readLaunch(p, "web"), other);
+  // L'entrée mal formée n'est ni réparée ni effacée par l'écriture d'un autre dépôt.
+  assert.deepEqual(JSON.parse(readFileSync(join(home, "agent-forge", "launch.json"), "utf8")).api, bad);
+  assert.equal(hasLaunch(p, "web"), true);
 });

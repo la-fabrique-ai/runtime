@@ -12,7 +12,7 @@ import { join, sep } from "node:path";
 import { briefFile } from "../../../../shared/src/ticket/brief-links.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { hostPath, realPath, within } from "../config/host-paths.ts";
-import { mirrorsDir, workspacesDir } from "../config/paths.ts";
+import { mirrorsDir, orchestratorSocketsRoot, workspacesDir } from "../config/paths.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 
 
@@ -35,6 +35,8 @@ export function briefsDir(p: ProjectConfig): string {
   for (const [d, what] of inside) {
     if (within(dir, realPath(d))) throw refuse(`lies inside ${what} (${d})`);
   }
+  // Monté dans le contrôle : un dossier qui contiendrait celui des sockets de l'orchestrateur (T-75) les y montrerait au Pilote.
+  if (within(realPath(orchestratorSocketsRoot()), dir)) throw refuse(`holds the orchestrator's sockets (${orchestratorSocketsRoot()})`);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o750 });
   if ((lstatSync(dir).mode & 0o777) !== 0o750) chmodSync(dir, 0o750);
   return dir;

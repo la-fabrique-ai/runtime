@@ -42,6 +42,7 @@ const PARSERS: Parsers = {
   listSubtasks: (raw) => list(raw, parseSubtask),
   createSubtask: parseSubtask,
   setSubtaskStatus: parseSubtask,
+  setSubtaskText: parseSubtask,
   setSubtaskLinks: parseSubtask,
   openRequest: parseRequest,
   listRequests: (raw) => list(raw, parseRequest),
@@ -65,11 +66,17 @@ const PARSERS: Parsers = {
   // Rien à rendre : le résultat est ignoré.
   briefWritten: () => undefined,
   setTicketDependsOn: parseTicket,
+  setTicketChain: parseTicket,
+  setTicketPass: parseTicket,
+  setTicketParked: parseTicket,
+  setTicketChanging: parseTicket,
+  setTicketResumes: parseTicket,
+  setTicketOptions: parseTicket,
 };
 
 // Les opérations facultatives : un adaptateur qui ne les connaît pas les refuse
 // (`unknown op`), et l'appelant continue sans elles.
-const OPTIONAL: readonly (keyof Connector)[] = ["briefWritten", "setTicketDependsOn", "setTicketPriority"];
+const OPTIONAL: readonly (keyof Connector)[] = ["briefWritten", "setSubtaskText", "setTicketChain", "setTicketChanging", "setTicketDependsOn", "setTicketOptions", "setTicketParked", "setTicketPass", "setTicketPriority", "setTicketResumes"];
 
 export const OPS = Object.keys(PARSERS) as (keyof Connector)[];
 

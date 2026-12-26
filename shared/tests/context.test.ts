@@ -94,3 +94,8 @@ test("exec merges extra variables into the inherited environment", async () => {
     else process.env.FORGE_INHERITED = before;
   }
 });
+
+test("exec with an inputFile it cannot read fails, never succeeding on an empty input (a secret written empty)", async () => {
+  const r = await createContext().exec(["cat"], { inputFile: "/nonexistent/forge-secret" });
+  assert.notEqual(r.code, 0);
+});

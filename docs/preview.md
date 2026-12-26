@@ -10,7 +10,7 @@ forwards its pages ([the design](superpowers/specs/2026-12-14-host-preview-desig
 
 - **On the host**, in `agent-preview`: one container per project, built at the
   first preview from the executors' image. It gets the executors' network
-  rules (strict when they are), the
+  rule (the proxy and DHCP only), the
   repositories' mirrors read-only, and nothing else: no agent login, no git
   identity, no SSH agent, no way to call the host. Each preview starts from
   its clean snapshot, clones the commit it shows, runs, then stops. One
@@ -89,6 +89,14 @@ or with `forge call preview-env.write`:
   these files: never a production key or a real secret (forge cannot check it,
   and says so where the values are typed). The values are shown on screen, for
   you to read and correct.
+- **What this does not protect.** By design, the previewed code (a commit of an
+  agent's branch) can read every value of its repository, in the files and in
+  its environment, and send them out whenever the preview container's network
+  can reach the destination (the default list, every public name through the
+  proxy, or a closed list that lets it through). Forge adds no filter and no refusal: the only protection is the
+  *test values only* warning, shown where the values are typed (the console's
+  Prévisualisation tab) and here. A value that would harm if it left is
+  not a test value.
 - **Where they live.** On the host, in `preview-env.json` (mode 600, in the
   configuration folder, which no container mounts). Only the human's protocol
   (`preview-env.read`, `preview-env.write`) and a launch read them: never an
@@ -108,6 +116,14 @@ or with `forge call preview-env.write`:
   nothing of the repository). A location git does not ignore is a **warning at
   every launch, never a refusal**, in the terminal and on the settings screen,
   with the line to add to the `.gitignore` (a ticket does it, not forge).
+
+- **A repository that left the project.** Its values stay in `preview-env.json`
+  until you remove them: `forge preview forget <repository>` says how many files
+  and variables go, asks for a yes, and removes only that repository's entry
+  (a no removes nothing; a repository still in the project is refused).
+- **A malformed list or entry.** A launch list (or a variables entry) that is
+  not valid refuses its own repository only: the others are read, previewed and
+  edited as before, and writing one never repairs or erases another.
 
 ## Running it
 
@@ -200,8 +216,8 @@ repository.
 - **Docker**: a project that starts its database or Mailpit with `docker
   compose` cannot, in a container of `agent-base`. The project's image carries
   the binaries instead (`mailpit`, `postgres`).
-- **The network out**: the executors' rules, internet open except in strict
-  mode ([executors](executors.md#strict-egress-mode)).
+- **The network out**: the executors' rule, only through the proxy, with the
+  project's list ([executors](executors.md#strict-egress-mode)).
 - **Your machine's other services**: the page's JavaScript runs on your
   machine and can call other services on its `localhost`, as any page you
   open can. A link to an app (`vscode://`) still asks before opening it.

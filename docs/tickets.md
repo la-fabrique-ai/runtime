@@ -9,20 +9,22 @@ format of a ticket, for reading the base or fixing a ticket by hand.
 The ticket base is a folder on the host (`project.tickets.base`), mounted into
 the control container. It is plain Markdown: one folder per ticket, named by
 its id (`<prefix>-<n>`, such as `T-1`), with a `ticket.md` and one file per
-sub-task under `subtasks/`. Each file is a header of `key: value` lines, a
-blank line, then the text:
+sub-task under `subtasks/`. Each file is a header of `key: value` lines
+between two `---` lines, then the text:
 
 ```
 T-1/ticket.md
+---
 id: T-1
 title: Reject an empty password
 status: dev
 priority: 2
 repositories: web:main
-
+---
 The login form accepts an empty password. …
 
 T-1/subtasks/1.md
+---
 id: T-1.1
 repository: web
 position: 1
@@ -34,9 +36,22 @@ reason:
 branch:
 pr:
 title: Refuse an empty password
-
+---
 Refuse an empty password in the form's validation, with a test.
 ```
+
+The header opens on the file's first line, `---`, and closes on the next
+`---` line; the text after it is kept byte for byte. A key ends at the first
+`: `, a value is the rest of the line as it is, with no quoting, and a key
+never comes twice. This is the format Le Studio exchanges too
+([the Studio's lines](#studio-provenance)).
+
+A base written before this format holds files without the two `---` lines: the
+header from the first line to the first blank line, then the text. forge still
+reads them, and rewrites a file in the new form only when it next writes it (a
+status, a sub-task handed in): nothing is rewritten in bulk, since a ticket's
+date is the date of its files. **An older forge cannot read a file in the new
+form**: see [the upgrade note](updating.md#ticket-files-take-the-studios-exchange-format).
 
 A ticket's `status` is one of `todo`, `spec`, `dev`, `qa`, `human-review`,
 `pr-review`, `done`, `cancelled`; `priority` goes from 1 (most urgent) to 4,
@@ -68,13 +83,30 @@ gets no QA. Once you have reviewed it, a ticket is shipped as a whole: see
 
 ### Studio provenance
 
-A ticket imported from Le Studio carries four extra header fields in
-`ticket.md`. `studio-origin` is the canonical HTTPS origin, `studio-id` the
-stable item UUID, and `studio-backlog` and `studio-key` the readable keys at
-import time. The origin and UUID together identify the task across token
-rotations and item renames. A local ticket sent to the Studio gets the same
-four fields once its task is created; until then, its creation command waits
-in the hidden `.studio-exports/<sha256-of-origin>/<ticket>.json`.
+A ticket imported from Le Studio carries `studio-` lines in the header of
+`ticket.md`. `studio-origin` is the canonical HTTPS origin, written by forge
+from its configuration; the others are copied from the header the Studio
+returns for the task, at every pass: `studio-id` the stable item UUID,
+`studio-backlog` and `studio-key` the readable keys, then what the Studio says
+of the task (`studio-sprint`, `studio-sprint-state`, `studio-rank`,
+`studio-type`, `studio-kind`, `studio-title`, `studio-status`,
+`studio-priority`, `studio-parent`, `studio-assignee`, `studio-estimate`,
+`studio-start`, `studio-due`, `studio-labels`, `studio-updated`, and any
+`studio-` line a newer Studio adds; a line with nothing to say is empty). The origin and UUID together identify the task across token rotations
+and item renames. A local ticket sent to the Studio gets its lines once its
+task is created; until then, its creation command waits in the hidden
+`.studio-exports/<sha256-of-origin>/<ticket>.json`.
+
+The `studio-` lines are a reflection of the Studio: forge never copies a line
+whose key does not start with `studio-`, and the ticket's own `title`,
+`priority`, `status` and text are forge's copy, taken once at the import and
+never overwritten afterwards. `forge-team ticket <id>` shows the Pilot both
+(`studio:` and `in the Studio:` lines), so that a task renamed or re-prioritised
+in the Studio after the import is visible; an executor's mission says nothing
+of them. Do not edit a `studio-` line by hand: the next pass puts back what
+the Studio says. A pass that only changes `studio-` lines keeps the date of
+`ticket.md`: the ticket itself has not changed, and its date (the date of its
+files) does not move.
 
 Renaming a backlog in Le Studio rewrites the keys but not the UUIDs. Runtime
 does not follow the rename by itself and never adopts a task for a similar key:
@@ -135,11 +167,79 @@ From your machine, with no session on the host:
 
 ```bash
 forge                          # the loop: what waits for you, then every ticket, briefs and the Pilot
-forge tickets                  # the tickets under way, and what waits for you
+forge tickets                  # the tickets under way, and what waits for you (a ticket that waits for the Pilot says its rank)
 forge ticket T-3               # one ticket whole: its briefs, sub-tasks, open requests, comments
 forge ticket T-3 --spec        # one of its mission files (--answers, --split); a spec under review: its last version
 forge briefs show shop         # a brief set's files; shop/<path> prints a text file
 ```
+
+### Pause a ticket
+
+"This ticket, not now": the human pauses a ticket at any stage (not one that is done or cancelled), by a gesture of the reserved channel (`pause-ticket`, with its author; the protocol verb is `ticket.pause`, the host command `forge team pause-ticket <ticket>`), and lifts the pause by another (`resume-ticket`, the verb `ticket.resume`). It is not the pause of an executor ([the difference](executors.md#pausing-an-executor-is-not-pausing-a-ticket)) and it is not a cancellation: the ticket keeps everything.
+
+- The ticket carries a mark with its author and its time (a `parked` line of `ticket.md`; an optional operation of the connector, `setTicketParked`, see [the connector](connector.md)). An adapter that does not keep it refuses the gesture: no ticket is paused there.
+- Nothing is handed out for it any more, at any place of the turn: no development, no fix, no QA, no replacement (by an agent, or by the program, which rewrites a branch with no agent), no examination of what arrived on its base, no check of the CI command, no alignment of delivered branches. Nothing automatic plays either: neither an approval option nor the launch option. A ticket whose sub-tasks are all done does not go to QA by itself.
+- Its state is `you`, with the reason `paused`, before every other reason ([the states](stage-and-state.md)).
+- The tickets that wait for a paused ticket go on waiting; their line says which ticket is paused (`parked: true` in `dependsOn`).
+- **The missions under way are stopped**, by the same operation as a cancellation ([stopping a mission](executors.md#stopping-a-mission-t-132)): the agent has 60 seconds to commit, forge commits what is left in a work-in-progress commit, and the interim report is kept in the ticket. The sub-task goes back to `ready` and its executor is freed. The mark is written first, so nothing starts again during the delay; a stop the host refuses refuses the gesture, and sending it again stops what is left. A mission the gesture did not see is stopped by the next turn.
+- **What continues while a ticket is paused**: your gestures are received (answer, approve, launch, comment, cancel). What the team returns during the 60 seconds is kept, and starts nothing: a QA verdict handed in counts, a `done` or a question is written down, and none of them lifts the pause. What forge learns from outside is noted (a pull request merged, a delivery). The Pilot may still file what it was preparing (a question, a version): it is kept, and nothing follows from it before the ticket resumes.
+- **What lifts the pause**: `resume-ticket`, or a gesture that asks the ticket to go on: **launching** it, or **passing it now** ([the order of the queue](queue-order.md#pass-now-the-gesture-of-the-human)). Answering, approving and commenting do not lift it (an answer does not make the ticket start again). Nothing an agent returns lifts it. Launching and pausing at the same time: the gesture that arrives last wins (gestures on one ticket are taken one after the other).
+- **Resuming**: the mark falls and the ticket is back in the queue at its rank (no new rank is given). A new mission starts from the commits and the interim report of the one that was stopped, as after any stop.
+- **What the Pilot learns**: a fixed line in its terminal when its session runs (the ticket only, never a text an agent or you wrote); a Pilot that is stopped reads the mark in `forge-team inbox`.
+
+From a laptop: `forge ticket <id> pause` and `forge ticket <id> resume` (capability `ticket.pause`, [commands](commands.md); the command sends the verbs `ticket.pause` and `ticket.resume` when the host lists them, and the host's command otherwise); on the host, `forge team pause-ticket <ticket>` and `forge team resume-ticket <ticket>`.
+
+### Change the spec or the plan after the launch
+
+Once a ticket has started (stages `development`, `qa`, `review`, `pull-request`), you can still change your mind: the gesture **Ask for a change** of the spec or of the plan (`ticket.request-change`, capability `ticket.change`; in the loop of `forge`, or `forge call ticket.request-change`), with your text, on the last version of the file. Before the launch the same gesture only works in review ([the preparation](preparation.md)).
+
+- **The change is open.** The ticket carries a mark with its author, its time, the file and the version you saw (a `changing` line of `ticket.md`; an optional operation of the connector, `setTicketChanging`, see [the connector](connector.md)), and your text is kept on the ticket as a `change-request` comment. An adapter that does not keep the mark refuses the gesture. One change is open at a time: a second one is refused until the first is withdrawn.
+- **It holds the transitions of the ticket, and stops nothing.** The missions under way finish normally (the cost is accepted: a mission may end on a text that is going to change, and its work be done again). While the change is open: no sub-task is handed out (development, fix, rebase), the QA does not start and no check of the CI command runs, the ticket does not go to QA or to review, no branch is replaced or aligned, no examination of what arrived on the base starts, nothing automatic plays, and **nothing is shipped** (`forge ship` is refused until you decide). The turn holds them at one place, with the same list that holds a ticket for an open question; what watches a mission under way (a lost session, a silent one) keeps working. [The pause of a ticket](#pause-a-ticket) is different: it stops the missions, so use it when you want everything to stop now. An executor whose mission ends is not kept for the ticket: it goes to another ticket.
+- **A QA under way finishes.** Its verdict advances nothing while the change is open (no fix is created, the ticket does not enter review), its executor is freed, a note says so, and the QA starts again when the change is settled.
+- **The ticket is "yours".** Its state is `you` with the reason `change` ([the states](stage-and-state.md)); its stage does not move, and it does not count in the time a ticket waits for you. A ticket that is already delivered (`pull-request`) stays delivered: the open change only holds what follows.
+- **The Pilot is woken** (the fixed line, the ticket only) and deposits the new version with the verbs of the preparation, `propose-spec` and `propose-split`, which now accept a ticket that has started when a change is open on that file (a change of the spec lets it deposit both). The new version is added to the ticket and **nothing is approved or applied**: no mission file is written, the preparation stays `launched`, no option approves it. No agent in a mission is told that there is something new: a mission carries approved documents only.
+- **You can withdraw your request** (`ticket.withdraw-change`, the loop of `forge`, `forge call ticket.withdraw-change`): the transitions resume at once and nothing else changes: no mission was stopped, and a version the Pilot already deposited stays in the ticket, not approved.
+
+### A changed brief, at any stage
+
+A [brief that changes](briefs.md) opens a change on the ticket (a mark with `file` `brief`; the same hold as above, the same state `you` with the reason `change`), whether the ticket has started or not, and stops no mission. You decide with `ticket.decide-brief` (capability `ticket.brief-change`): `continue` lifts the mark and the transitions resume; `change` is a request for a new version of the spec or of the plan, as above (the mark is replaced by that request, which you can also give with `ticket.request-change`); `cancel` cancels the ticket. While the brief waits, the Pilot deposits no version and no version is approved after the launch; before the launch the options approve and launch nothing. A change already open (a request on the spec or the plan) is not replaced by a changed brief: a note is added.
+
+### The fate of the sub-tasks, applied when you approve the plan
+
+With the new version of the plan, the Pilot proposes **what becomes of each sub-task**; only your approval applies it, in one gesture, on one version. In the version, each item is a sub-task of the plan, and an item that carries `subtask` (a sub-task of the ticket) and `fate` says what happens to it: `keep`, `redo` (with the new text of the item) or `remove`; an item with neither is a **new** sub-task. Every live sub-task is named exactly once, the existing ones first in the order of the stack, the new ones after them (on top of the stack). The Pilot sees the stack in `forge-team inbox` while the change is open, and a list that does not say the fate of every sub-task is refused when it is deposited. The shape is optional for the connector ([the connector](connector.md#the-text-of-a-sub-task-optional-t-146)).
+
+You approve a version deposited **after** the change was opened (`ticket.approve`, the loop of `forge`; the host offers it when there is one, capability `ticket.plan-fates`). A version that is no longer the last is refused (`stale`), and so is one that was there before the change. A list nobody approved changes nothing. A new version of the spec without a new version of the plan keeps every sub-task: its approval writes `spec.md` and nothing else moves. When the change asked on one file has a version of the other file deposited since and not yet approved, the change stays open until that one is approved too (or withdrawn).
+
+On approval:
+
+- **kept**: nothing moves. If its mission runs it goes on without knowing; if not started it goes out in its turn.
+- **new**: it takes its place on top of the stack. A sub-task more on top stops nobody.
+- **redone**: its text is replaced; if its mission runs, it is stopped by the stop operation (sixty seconds to commit, then the commits are in the team mirror), and a new mission starts on the same sub-task with the new text, **from its commits** (a finished sub-task becomes ready again). The sub-tasks stacked on it are replaced on its new tip when it is done, by the usual replacement.
+- **removed**: its mission is stopped if it runs, the sub-task is cancelled, **its commits stay** on `agent/<sub-task>` in the team mirror.
+- The plan's mission file (`split.md`) is written without the removed ones, the change closes, and **the transitions resume at once**, with no gesture more. If a sub-task was redone, removed or added, a ticket in `qa`, `review` or `pull-request` goes back to development and passes a **whole QA**; a QA under way is freed (no commit is lost).
+
+**What you see before approving.** The loop of `forge` and `forge ticket <id>` show, for each item of the version, its sub-task and its fate in words (kept, to redo, removed, new: an item with neither is new only while a change is open), then a summary that a program computes from the fates and the state of the ticket, never from the Pilot's text: the count by fate; the sub-tasks whose mission under way will be stopped (the missions of their fixes too); which ones already have commits (finished, or with a branch; for the others forge says `unknown`, never "none"); a removed sub-task with commits under a kept one of the same repository, whose commits then stay in the kept branch and ship with it (said, not prevented); and that the ticket goes back to development. An approval that redoes or removes a sub-task or stops a mission asks one more yes that repeats the summary; a no sends nothing. A plan that only keeps and adds asks nothing more. A host without the capability `ticket.plan-fates` gives the display of before. An older screen that cannot show the fates is not covered: a `fate` outside the list makes its whole reading fail, extra keys pass.
+
+**Throw the work away and start again.** For a redone sub-task you can ask that it starts from its base (`discard` with the sub-task, `forge call ticket.approve`). It asks for a yes (`confirm`): without it the answer says what would be set aside (its branch `agent/<sub-task>`, its pull request if any) and nothing happens. With it, the old sub-task is cancelled and **its branch is kept under its name, no commit is deleted**; the redone sub-task is a **new sub-task** (another id and branch) that starts from the base of the stack. It is refused when sub-tasks the plan keeps are stacked on the old one, or when it has a pull request.
+
+A finished sub-task whose branch was shipped is redone on its branch, which then gets more commits: ship the stack again (`forge ship` writes the new commits to the open pull requests, as after a fix).
+
+### Resume a cancelled ticket
+
+A cancelled ticket is not lost: its branches stay, and you can start again from them. The gesture **Resume the cancelled ticket** (`ticket.resume-cancelled`, capability `ticket.resume-cancelled`; offered by the host on a cancelled ticket, in the loop of `forge`, or `forge call ticket.resume-cancelled` with the `id` of the cancelled ticket and a `gesture` that makes it replayable) creates a **new ticket**:
+
+- **It is linked to the old one.** `resumes` names the old ticket and the branch it starts from; the old ticket reads `resumedBy` ([reading](reading.md)). Optional for the ticket base: an adapter that does not know `setTicketResumes` makes the gesture **refused** before any ticket is created ([the connector](connector.md#the-ticket-a-ticket-resumes-optional-t-146)).
+- **It carries the same briefs** (the links of the old ticket, with the hashes of now), its title, its text, its priority and its repositories. A ticket of one repository only: with several, the gesture is refused (a ticket starts from one branch). A cancelled ticket that a live ticket already resumes is refused.
+- **It starts from the top of the old stack**: its first sub-task is based on the branch of the last sub-task of the old stack that has a published branch in the team mirror (finished sub-tasks, and the commits a stop saved; a merged sub-task is in the base already). Without a published branch it starts from the base of its repository. The old sub-tasks keep their names (`agent/<old sub-task>`); the new ones have their own ids and branches, and the first one carries the old commits too, so **`forge fetch` and `forge ship` of the new ticket deliver them with its own**, signed by you; the old ticket's pull requests are not taken over (close them yourself). It is not a ticket that *waits for* another: nothing waits for a merge, and the old ticket is not asked to deliver.
+- **Its spec and its plan are first versions, to approve.** The spec is the last version of the old one, the plan is what remained to do of the old stack (the done sub-tasks are already in the branch); the ticket is in `spec-review`. **Nothing is inherited as approved**: no approval, no option ticked, no mission file; you approve the spec, the Pilot proposes the plan (it reads the old stack in its inbox), you approve it and launch, as for any ticket. Its QA is a whole one.
+- **The old ticket stays cancelled and is not changed**: not its status, its comments, its sub-tasks, its branches.
+
+### Comment at any stage
+
+A comment is a text of yours left on a ticket at any stage: before its launch, in development, in review, paused, even done or cancelled. It is the gesture `ticket.comment` (capability `ticket.comment`; in the loop of `forge`, **Comment on the ticket**; from a script, `forge call ticket.comment`), and it replaces the note and the message that only worked before the launch. It has one kind (a precision), not two. It is kept on the ticket with your name, once per gesture, bounded like the other texts of the channel, and the reads show it among the ticket's comments.
+
+- **The Pilot reads it** (`forge-team inbox` for a ticket it prepared, `forge-team ticket`). It is not a change: it stops nothing, enters no mission under way, lifts no pause, and is never read as a gesture (a comment that says "approve" approves nothing). If the Pilot reads a request for a change in it, it tells you, and you make the gesture.
+- `ticket.note` and `ticket.tell` stay accepted, with their phases, for a screen that does not know the comment yet.
 
 ### A ticket waits for other tickets
 
@@ -176,14 +276,32 @@ with a way to stop, and a way to wait for another open ticket. The fields are in
 [reading](reading.md); a ticket base that does not keep the data is in
 [the connector](connector.md#what-a-ticket-waits-for-optional).
 
+**A ticket waited for takes the priority of those that wait for it.** For the hand-out, an
+unfinished ticket takes the most urgent priority among its own and those of the tickets that wait
+for it, directly or through a chain of waits, as long as they wait (priority 0, none, counts only
+when nothing else does; a `done` or cancelled ticket gives nothing). Its own priority is never
+rewritten, in the ticket or in the connector: the calculation is made again at each turn, and once
+the wait is lifted (the ticket waited for is merged, or `undepend`) the ticket is back to its own
+priority. `forge tickets`, `forge ticket` and the console show it when it differs, with the ticket
+that gives it (`(high for T-70)` after the own priority word, blank for a ticket without one, of a ticket that T-70 waits for), and
+`forge tickets` lists the tickets in the order of the hand-out (the effective priority, then the number; the full order of the hand-out, with its ranks, is in [The order of the queue](queue-order.md)). The console shows the effective priority on the ticket's page and keeps its own list order (sprint and rank). The workstation computes it from
+`priority` and `dependsOn` with the same function as the orchestrator: no field was added to the
+protocol, so nothing changes for an older host. A reading limited to some statuses
+(`forge tickets dev`), or `forge ticket` when the list cannot be read, may not show the ticket that
+waits: the own priority is shown then, never a wrong one. A loop of waits (refused when made) does not
+stop the calculation; the orchestrator says it as a problem.
+
 #### Starting from the branch of the ticket it waits for
 
 A ticket that waits for **one** ticket of the **same repository** does not wait
-for the merge. Once the ticket it waits for has passed its QA (`human-review`,
-`pr-review` or `done`), its first sub-task starts from the top of that ticket's
-stack (its last sub-task), not from the default branch. Before that, while the
-other ticket is in development or in QA, its branches are still rewritten by
-fixes, so the ticket stays held back as above. A ticket already `done` whose
+for the merge. Once the review of the ticket it waits for is validated (it is
+delivered: `pr-review` or `done`), or, with the "chain" option
+(`forge ticket <id> chain on`, see [the order of the queue](queue-order.md#chaining-an-option-of-the-ticket)),
+once its QA has passed (`human-review`, `pr-review` or `done`), its first sub-task
+starts from the top of that ticket's stack (its last sub-task), not from the
+default branch. Before that, while the other ticket is in development or in QA
+(or, without the option, in review), its branches may still be rewritten, so
+the ticket stays held back as above. A ticket already `done` whose
 work is in the refreshed mirror starts from the default branch, as before.
 
 - `forge tickets`, `forge ticket`, `forge team status` and the console say
@@ -230,7 +348,7 @@ work is in the refreshed mirror starts from the default branch, as before.
 Only that information is new for a ticket base: it needs nothing more than
 `dependsOn` ([the connector](connector.md#what-a-ticket-waits-for-optional)).
 
-What waits for you, in this order: a ticket held after two failed QAs, a
+What waits for you, in this order: a ticket held after three failed QAs, a
 question to answer, a review (`human-review`), a merge (`pr-review`).
 `forge ticket` prints each open request, and where to answer it. At a
 terminal, handling a ticket is the loop: `forge` opens on what waits for you,
@@ -258,12 +376,14 @@ not run, and tells it you open `T-1`. The Pilot
 is a Claude Code session in the control container (its `agent` terminal: open
 it in Herdr App); `forge team up` starts it too. It
 reads the code in its own clones, asks you its questions in rounds, each with
-the answer it proposes, and writes three files in the ticket's folder:
-`spec.md` (the spec), `answers.md` (your answers) and `split.md` (the split it
-proposes). Once you agree with the spec and the split, it creates the
-sub-tasks, in order, and sets the ticket `dev`: the orchestrator takes it from
-there. Nothing goes to development before you agree, except what you left to
-the Pilot (below). Each mission gets a read-only copy of these files
+the answer it proposes. Since T-133 this is the same **preparation** as on a
+screen ([preparation](preparation.md)): `forge-team open` gives the ticket its
+preparation, the Pilot deposits its questions, the spec and the split on the
+ticket by the same verbs, and **you** answer, approve each version and launch
+by your own gestures (the console, or the loop of `forge`). The mission files
+(`spec.md`, `answers.md`, `split.md`) are written by forge from what you
+approved and answered, never by the Pilot. Nothing goes to development before
+your launch. Each mission gets a read-only copy of these files
 (`/etc/forge/mission/` in the executor), and the developer reads them before
 the code.
 
@@ -271,39 +391,46 @@ the code.
 nothing of you and the base holds no ticket), it says hello, explains the flow
 in a few lines (a brief says what you want; it makes tickets from it with you;
 for each ticket a spec and a split, written together; the executors develop;
-a QA tests; you review, then ship from your machine), says what can be
-skipped, and asks what you want to do. `forge init` starts it on no ticket
+a QA tests; you review, then ship from your machine), says that it
+decides its own questions and notes them in the spec (you can ask to be consulted on
+all of them), and asks what you want to do. `forge init` starts it on no ticket
 (`forge pilot` without a ticket does the same when its session is not running);
 when you typed what you want to build, the Pilot reads that first brief and
 starts from it.
 
-**Leave it to the Pilot.** When a ticket opens, the Pilot asks one question:
-what do you leave it to decide? Its own questions (it takes the answer it
-would recommend), the spec's approval, the split's approval, everything, or
-nothing; once for a ticket, or for a group ("all the tickets of this brief").
-What you give, it does not ask: it writes the spec, the split and creates the
-stack as far as you let it. Each decision it took in your place is in the
-ticket's `answers.md`, under **Decided by the Pilot**, with its reason: the
-executors read it as they read your answers, and you find it at the review. A
-doubt neither the brief nor the code settles is still asked. "Just do it" on
-one small request is read as everything, for that ticket; a request with no
-brief gets one, a few lines the Pilot writes from your words. You can take a
-part back at any time. Your review and the shipping stay yours.
+**The Pilot decides its own questions.** By default the Pilot does not ask
+whether it may: it takes the answer it would recommend and writes it in the
+spec, in a section "Décidé par le Pilote" (one line per decision: the question,
+the answer, the reason), after what is built and before the tests. It asks only
+what neither the brief nor the code settles: a functional choice only you know,
+or a decision that touches security, a contract, a critical file or an
+irreversible gesture; the spec says those were asked. The exception is yours:
+say "ask me all your questions on this ticket" (or on a group of tickets) and
+the Pilot runs the full interview for it; it never offers it. The approval of a
+version, the launch, the answer to a request, your review and the shipping stay
+yours: the Pilot has no verb that does them, and the automatic approval you
+ticked is neither touched nor extended. A request with no
+brief gets one, a few lines the Pilot writes from your words.
+
+Forge types its line (the one that tells the Pilot to read a ticket) only when the Pilot's session is at rest, for one ticket at a time, and repeats a request that stays without a deposit twice at most ([the rule](reading.md#when-a-line-is-typed-to-the-pilot-t-1612)); what you type by hand is never delayed.
 
 Only you write into the Pilot's session (`forge pilot`, `forge init`'s line
 naming your first brief, and what you type):
 no developer and no orchestrator message reaches it. It reaches the tickets
-only through a few verbs of the orchestrator (read a ticket, write its mission
-files, create its stack, answer a request), never the files themselves.
+only through a few verbs of the orchestrator (read a ticket, open it, deposit
+its questions, spec and split, comment), never the files themselves; it writes
+a mission file only after the launch (a spec that the review changes), and it
+neither creates the stack, nor approves, nor launches, nor answers for you.
 
 ## Prepare a ticket on a screen
 
 A ticket can also be prepared from a screen (a console), without reading a
 terminal. You choose the way when you open it: `forge pilot T-1` opens it in
 the Pilot's terminal, as above; **Prepare the ticket**, in its menu in the
-loop of `forge` (or on a screen), opens it for the screen.
-Nothing below applies to a ticket opened in the terminal, and a ticket
-opened for the screen refuses `forge pilot` until it is launched.
+loop of `forge` (or on a screen), opens it for the screen. It is one
+preparation either way: what is below applies to a ticket opened in the
+terminal too, once the Pilot opened it (`forge-team open`), and `forge pilot`
+opens a ticket in preparation as it opens any other.
 
 A screen can create the ticket too, without a brief and without the Pilot
 (**New ticket**, in the loop of `forge`: a title and a text; `ticket.new` for
@@ -324,9 +451,19 @@ loop of `forge`, or a button of a screen (each a verb of the protocol):
    and the answer it proposes. You answer each one, its proposal as it
    stands or a text (**Answer question 2**); the next open question follows
    at once, until the last, and each can be skipped (it stays open). An
-   answer can be changed until you ask for the spec. Once the Pilot says it has no more questions, you ask
-   for the spec (**Ask for the spec**). Your answers go into the ticket's
-   `answers.md`.
+   answer can be changed until the spec is deposited (T-165: even after the
+   Pilot ended the interview; the Pilot is told at each answer). There is no
+   gesture to ask for the spec: once the last open question is answered, the
+   Pilot goes on by itself, with other questions or with the spec, and forge
+   writes your answers into the ticket's `answers.md` when the spec is
+   deposited. A deposit with a question still open is refused. The old
+   `ticket.spec-request` verb is retired: it is still accepted from an older
+   workstation, does nothing, and will be removed once none sends it. When the Pilot asked **no question at all**, there is nothing
+   to fix: it ends the interview and deposits the spec in the same turn, and
+   the ticket goes straight to the spec review (a line of forge's, in the
+   ticket and the console, says the spec came without a question and without
+   your request; it stays yours to approve). Once a question has been asked,
+   the answers are what the spec rests on.
 2. **spec-writing**, then **spec-review**: the Pilot proposes a version of
    the spec, with a note on what it is written from. **Review the spec,
    version 1** shows it whole, then offers to approve it (it becomes
@@ -334,17 +471,35 @@ loop of `forge`, or a button of a screen (each a verb of the protocol):
    version, or to go back. Either gesture goes with the version shown.
 3. **splitting**, then **split-review**: the same for the split
    (**Review the split, version 1**), each sub-task shown with its
-   repository, the points of the spec it covers and its text. Approving it is launching:
-   the runtime creates the stack from the version you saw, writes `split.md`
-   and sets the ticket `dev` (phase **launched**). From then on, it is a ticket
-   like any other: the review goes through the Pilot's terminal.
+   repository, the points of the spec it covers and its text. Approving it only keeps the plan: nothing is created, and
+   the ticket is **ready**. Launching is a gesture of its own, after it ([the preparation](preparation.md)).
+   From the launch on, it is a ticket like any other: the review goes through the Pilot's terminal.
 
+**During a review, the Pilot can deposit a new version.** When you ask for a
+change in the Pilot's terminal while you read the spec (`spec-review`) or the
+split (`split-review`), the Pilot deposits the new version with `propose-spec`
+or `propose-split`, with a note that says why it changed, and tells you to read
+it on the screen: you do not have to ask for the change again by the gesture.
+The phase stays the review; the earlier versions stay readable with their
+notes; **nothing approves the new version but your gesture**, which names it
+(an option ticked for the approval or the launch does not apply to it, and
+stays ticked; a split approved before is no longer approved, the ticket is no
+longer ready). At most **3** versions of a file (the spec and the split each
+have their count) are deposited this way without a gesture of yours between
+two: the next deposit is refused, and the Pilot asks you for a gesture on the
+screen. An approval you give, a change you ask for, an answer, a comment or a
+precision starts the count again; nothing the Pilot writes does. `ask` stays
+refused during a review, and an answer stays your gesture. The gesture **Ask
+for a change** stays for when you are not in the terminal.
+
+At any stage, **Comment on the ticket** leaves a text of yours on it ([comment at any stage](#comment-at-any-stage)).
 At any phase before the launch, **Tell the Pilot something** sends it a text,
-and **Add a note** adds a precision to the ticket. After each gesture the Pilot owes something on, forge types one
+and **Add a note** adds a precision to the ticket (a host that knows the comment offers it instead). After each gesture the Pilot owes something on, forge types one
 line in its session, the ticket's id and nothing you wrote; the Pilot reads
 what you wrote through its channel. You can also talk with it in its terminal,
 which a screen may show beside the ticket: that talk is not recorded, and what
-comes out of it reaches the ticket only as a question or a new version.
+comes out of it reaches the ticket only as a question or a new version (during
+a review, a new version the Pilot deposits with its note, see above).
 `forge tickets` says what each ticket waits for (your answers, your request
 for the spec, your approval) and `forge ticket T-1` shows its questions and
 versions; [Reading from your machine](reading.md#the-preparation) gives the
@@ -382,6 +537,37 @@ writing that answer file yourself. At its next turn the orchestrator hands the
 sub-task out again, as a mission that resumes, with every answer given so far.
 Nothing a developer writes reaches the control container.
 
+### The questions of a research hold the rest of the ticket (T-144)
+
+A sub-task of the plan may be a research (reading an API, a documentation or
+the code of another repository): its result is what it found, and often
+questions only you can settle. Its developer hands them in with
+`forge-team done --no-commit --report-file <file> --questions-file <file>`
+(see [the executors](executors.md#the-questions-file-of-a-research)). Each one
+becomes a **request** of the ticket, on the research sub-task, with the context
+`research question`, like the request of `ask`, but from a mission that is
+finished, not blocked.
+
+While one of these questions is open:
+
+- no later sub-task of the ticket starts, and its QA does not start (the
+  research may be the last sub-task: the ticket then stays in development, and
+  goes to `qa` when the last question is answered);
+- the missions already running finish; the other tickets go on;
+- the ticket is yours: its state is `you`, its reason `question`
+  ([stage and state](stage-and-state.md)).
+
+Only a gesture of yours answers (the console, `forge`, or your words to the
+Pilot, which writes them under your name): no executor and no program of forge
+does, and a sub-task returned as without object, or merged, never answers it.
+Once answered, the hold lifts at the next turn. Your answer reaches **every
+mission that follows on the ticket** (development, fix, rebase and QA), in its
+"Questions already answered" section, not only the sub-task that asked; what the
+research found reaches them by its report. The plan does not change after an
+answer: to change it, comment on the ticket or cancel it. A question is text an
+agent wrote: it is shown as data, bounded in number and size, and approves and
+launches nothing.
+
 A sub-task that carries pending fixes or a pull request is never cancelled by
 `no-object` alone: forge opens a request that names what it carries and the
 agent's reason, sets the sub-task `ready` and frees the executor. You then
@@ -410,6 +596,22 @@ without an agent follows the same rule: a branch whose commits are all in its
 base is closed as without object, with no mission, unless it has a pull
 request, which then waits for `forge sync` to note the merge.
 
+### A lost mission
+
+One rule for every way a mission is lost: its session quit, its turn ended without handing in, its session consumed nothing, or an error that the relaunches did not clear stopped it (a QA included), or it stayed `working` without finishing for over 90 minutes (a frozen session: [below](#a-frozen-session)). forge gives it again alone, once, from its last commit on the executor it finds free (a lost QA starts again whole). The second time the executor is released, nothing is given out, and the ticket is **yours**: the problem `mission-lost-twice` says what happened both times (kind, executor, time). The count is kept in the ticket (`[forge lost]` notes), so a restart of the orchestrator does not reset it; **Retry what is stuck** does. A refusal of the host is not a lost mission. Where a rule of failure is kept: `containers/control/src/orchestrator/loss-rule.ts` (`countsAsLoss` is the one place to say that an error does not count).
+
+### A frozen session
+
+A session that stays `working` on the same sub-task for over 90 minutes is frozen. forge reads nothing of its screen or transcript: only the structured state of the session and the time count. 90 minutes stays the right threshold now that the session is stopped and no longer only reported: it is twice the longest check known (`vm-test.sh`, about 45 minutes in a VM) and twice the time after which a session that consumes nothing is already lost (30 minutes plus the 15 of the reminder), so no legitimate command is cut, and the stop keeps what was committed. forge stops it with the stop operation of [a stopped mission](#a-stopped-mission) (60 seconds for the agent to commit and hand in an interim report, then the host copies the commits and releases the executor), then gives the sub-task again once, from its branch and that interim report; the ticket shows `session-stalled` once. If the stop cannot keep the work (the host refuses or does not answer), forge releases the executor anyway and the work is redone from the last recorded commit. A frozen session counts as one loss of its mission, like any other: the second time the ticket is **yours** (`mission-lost-twice`, the kind `stalled` in the note). A lost QA starts again whole. The clock lives in the orchestrator's memory: after a restart it starts again, so the stop comes later, never sooner; the count of losses is in the ticket.
+
+### A session stopped on an error
+
+A session that hc reports in `error` while it holds a development or rebase mission is relaunched by forge on the same executor and the same mission, with a line saying it resumes after an error: after 2, then 5, then 10 minutes of error, three times at most. The ticket shows `agent-silent` meanwhile (since when, relaunches made). The relaunches are not counted as losses; an error after the third one is a lost mission (below). A QA is released after 2 minutes of error and started again by the ticket. A paused executor is never relaunched. No connector or protocol change.
+
+### A session busy without producing anything
+
+A session that stays `working` while its token consumption does not move for 30 minutes (forge reads it at most every 5 minutes; a foreground command is capped at 10 minutes, so a legitimate one does not reach it) gets one fixed line from forge: look at your background commands, stop those that wait (one that reads input nobody gives it, such as `cat > file` without a heredoc), then finish the mission. The agent keeps its context. If the consumption has not moved 15 minutes after the line, forge releases the executor as for a session in error: the committed work is published and the sub-task is given again once, with the line that the mission resumes; the ticket shows `session-idle`. A second time, the sub-task is set aside (`mission-lost-twice`) until **Retry what is stuck**. A consumption that moves at any point closes the episode with no release. A paused executor is never touched. A session that keeps consuming but never finishes is the frozen one ([above](#a-frozen-session)).
+
 ### A turn ended without handing in
 
 An agent whose turn ended while it still holds a development, rebase or QA mission,
@@ -418,8 +620,8 @@ with no question or hand-in sent, gets one reminder line written by forge (after
 sub-task given again, once. A release that fails (the copy of the commits is
 refused, or the host does not answer within its delay) is counted: after three in
 a row forge keeps the mission, stops trying and says so. A second time, the executor is released, the sub-task
-is set aside and the ticket shows the problem `agent-silent` (which executor,
-which mission, since when) in `forge tickets`, `forge team status` and the console,
+is set aside and the ticket shows the problem `mission-lost-twice` (the kind, the executor
+and the time of both losses) in `forge tickets`, `forge team status` and the console,
 until you read its screen and **Retry what is stuck**. Nothing is reminded more than
 once, and nothing stays held without end ([reading](reading.md#the-codes-of-a-problem)).
 
@@ -428,14 +630,24 @@ once, and nothing stays held without end ([reading](reading.md#the-codes-of-a-pr
 You can cancel a sub-task of a ticket in development, under way or not, with a reason,
 from the ticket's menu in `forge` or from its page in the console, after a yes
 (the sub-tasks stacked on it are named first). The reason is written on the ticket,
-its executor is released, and the ticket goes on. The last live sub-task is refused: cancel the ticket instead. This is not the Pilot's
-`cancel-subtasks`, which stays limited to sub-tasks never handed out, on a ticket
-stopped by a changed brief.
+its executor's mission is stopped (see [a stopped mission](#a-stopped-mission): 60 seconds to commit, nothing is pulled at once), and the ticket goes on. The last live sub-task is refused: cancel the ticket instead. This is a gesture of
+yours only: the Pilot has no verb that cancels a sub-task, and none that writes
+a mission file (`cancel-subtasks` and `write-mission` are removed). What they
+did goes through a version of the spec or the plan that you approve, with the
+fate of each sub-task.
 
 A developer ends its mission with a report (what it did, what it checked, what
 stays doubtful, the questions settled without you), which the ticket keeps as
 a comment whose first line, `[forge report] <sub-task>`, names its sub-task:
-its terminal does not.
+its terminal does not. The report is required (see `forge-team done` in
+[executors.md](executors.md)), and the next missions of the ticket read it: a
+development, a fix and a rebase get the earlier reports of the ticket, and the
+QA those of the stack, in `/etc/forge/mission/reports.md` ([the reports of the
+earlier missions](executors.md#the-reports-of-the-earlier-missions-t-141)),
+quoted as data, cut at a fixed bound. Five titles are read: `Needs your
+attention`, `What was done`, `What was verified`, `Choices made`, `Not done`;
+a section with nothing to say holds `Nothing.` and is not taken, here or in the
+review report.
 
 ## QA
 
@@ -443,111 +655,274 @@ When every sub-task of a ticket is `done`, a free executor tests the top of its
 stack, which holds the whole ticket: a **QA** mission, on a detached commit,
 that runs the project's checks and exercises what the ticket changes, as a user
 would, then reports a verdict and a list of defects. QA takes free executors
-before development does: finishing a ticket comes before starting one. Each
-defect becomes a **fix**, a sub-task on the branch of the sub-task it belongs to
-(or, when it belongs to none, a new sub-task on top of the stack); the ticket
-goes back to `dev`. Once a fix is done, the sub-tasks above it are **rebased**
+before development does: finishing a ticket comes before starting one. A refusal
+creates **one fix per sub-task named** (a sub-task on its branch; a defect named
+on a fix goes with the sub-task the fix corrects) and **one for all the defects
+that name none** (a new sub-task on top of the stack; so do those that name a
+cancelled or unknown sub-task). Each fix lists its defects one by one, numbered,
+with their reason when they have one, and its developer reports on each number.
+A defect the QA wrote twice (word for word) is listed once; two different texts
+stay both. A list too long for one mission is cut into several fixes of the same
+target, each defect whole in one of them. The kept verdict still lists every
+defect; the ticket goes back to `dev`. Once a fix is done, the sub-tasks above it are **rebased**
 one by one, each by a mission that replays its own commits onto the branch
 below, then the QA runs again. Before any QA, a stack whose base moved (a
 commit on `main`) is rebased first. A clean QA sends the ticket to
-`human-review`. The QA's report is kept in the ticket. On entering `human-review` forge also writes one **review report**, assembled from the sections the agents wrote in their reports: what needs your attention first (what was not verified and why, the proofs left to you, the critical files touched, the verdict line of a security review, the decisions taken for you), then what was done, then what was verified. `forge ticket` and the console show it first; the original comments stay readable behind it. The **QA** also writes the title and body of each pull request of the stack, when it succeeds: one per implementation sub-task still to ship, from the whole difference of its branch with its base and from the developers' reports (developers write no pull request text). It follows the convention of the repository (the Git host's pull request template, then the repository's instructions for agents and contributors: language, title form, blocks); without one it writes a plain default (a one-line conventional title, what changes and why, the sensitive files the reports name, what was not verified). Runtime imposes no format and judges neither the language nor the content: it checks only that each sub-task to ship has a one-line title and a body within the bounds below. A QA that says ok without the text of one of them is refused at its `done`, naming what is missing: it completes its report and reports again, it does not start over by itself (an ok on a stack with nothing left to ship, everything merged, needs none). Should the orchestrator itself still receive such an ok (a host not yet updated), it refuses it and runs the QA again, at most three times in a row: then a `qa-refused` problem tells you (`forge tickets`, `forge team status`) and the QA waits for **Retry what is stuck**; a QA that finds defects writes nothing; a QA run again replaces the texts of the previous one, and a sub-task whose pull request is already merged keeps the text published. A sub-task without a text (a ticket from before this change, an older host) ships with the mechanical text: the sub-task's title, with its commits' subjects as the body, never a line of a report. `forge ship` shows each proposal and lets you edit it before anything is published (below). The loop has a bound:
-at the second QA in a row that finds defects, no fix is created; the defects
+`human-review`. The QA's report is kept in the ticket. On entering `human-review` forge also writes one **review report**, assembled from the sections the agents wrote in their reports: what needs your attention first (what was not verified and why, the critical files touched, the verdict line of a security review, the decisions taken for you), then what was done, then what was verified. `forge ticket` and the console show it first; the original comments stay readable behind it. The **QA** also writes the title and body of each pull request of the stack, when it succeeds: one per implementation sub-task still to ship, from the whole difference of its branch with its base and from the developers' reports (developers write no pull request text). It follows the convention of the repository (the Git host's pull request template, then the repository's instructions for agents and contributors: language, title form, blocks); without one it writes a plain default (a one-line conventional title, what changes and why, the critical files the branch's difference touches as the repositories' READMEs list them, what was not verified). Runtime imposes no format and judges neither the language nor the content: it checks that each sub-task to ship has a one-line title and a body within the bounds below, and refuses a text that shows a shell ate words from it (an empty list item, "touched: , , ,", two spaces between two words outside a code block, except the two accepted forms, two spaces after a final period and after the quote sign of a line: an unquoted heredoc turns every word between backticks into nothing), with the reason, so the QA rewrites the file. A QA that says ok without the text of one of them is refused at its `done`, naming what is missing: it completes its report and reports again, it does not start over by itself (an ok on a stack with nothing left to ship, everything merged, needs none). Should the orchestrator itself still receive such an ok (a host not yet updated), it refuses it and runs the QA again, at most three times in a row: then a `qa-refused` problem tells you (`forge tickets`, `forge team status`) and the QA waits for **Retry what is stuck**; a QA that finds defects writes nothing; a QA run again replaces the texts of the previous one, and a sub-task whose pull request is already merged keeps the text published. A sub-task without a text (a ticket from before this change, an older host) ships with the mechanical text: the sub-task's title, with its commits' subjects as the body, never a line of a report. `forge ship` shows each proposal and lets you edit it before anything is published (below). The loop has a bound:
+at the third QA in a row that finds defects, no fix is created (the first two create fixes; an ok, or a ticket held and sent back, starts the count again); the defects
 stay in the ticket, each with its sub-task, and the ticket comes to you in
-`human-review` (`forge tickets` says it waits for you after two failed QAs). Sort them with the Pilot like a review. A review that creates fixes
-starts the count again, and `forge ship` asks you before shipping a ticket
-whose last QA failed. A QA with a doubt the
+`human-review` (`forge tickets` says it waits for you after three failed QAs). Sort them with the Pilot like a review. A review that creates fixes
+starts the count again, and `forge ship` ships a ticket whose last QA failed only
+once you accepted that refusal (below). A QA with a doubt the
 spec does not settle asks like a developer, `spec-reader` first, then you: the
 ticket stays in `qa` and waits for your answer, then the QA runs again with
 it.
 
-### Required checks
+**The third refusal is the last try.** The QA mission that follows two refusals says so (a mark `lastTry` in the mission, set by the orchestrator from the verdicts in the ticket), and that QA hands over, with its ko, what an ok hands over: the pull request text of each sub-task to ship and the dossier (summary, delivery notes, tests for you, gap with the frame). The host accepts these on that ko only, and requires none of them: if the project cannot run or a piece cannot be written, the QA says so and gives what it can, and the review report names the gap under "Needs your attention". A gap said never holds the ticket longer. `forge ticket <id>` then says the ticket is held after three refusals (`heldCause`, `offered`).
 
-A spec can list the checks that must run, in a section **Vérifications exigées**
-(the Pilot writes it when it prepares the ticket; no format is imposed on your
-repositories). One line each:
+**Relaunch with an instruction** (`forge ticket <id> relaunch`, your instruction on stdin; capability `ticket.relaunch`, [commands](commands.md)): a gesture of the human alone, on its reserved channel (the Pilot, the missions API, the QA, an executor and every option refuse it, and no agent text can trigger it). It applies only to a ticket held after three refusals with named defects. You write what you want to see tried (at most 8192 bytes, no secret); the fixes of the defects of the last verdict (one per sub-task, as for any QA) start with your text quoted in their mission between two fixed marks, as your words (it changes neither the spec nor the plan). The ticket goes back to `dev` and the count of refusals starts again at zero: three tries more. The instruction is kept in the ticket with its author and its date, in a note that does not go away (`[forge relaunch] event <n> by <you>`).
 
-```
-- V1 [équipe] pnpm test at the root
-- V2 [QA] the full integration run
-- V3 [humain] a real hardware key — à essayer : sign a commit with it
-```
+**Accept despite the refusal** (`forge ticket <id> accept`; capability `ticket.accept`, [commands](commands.md)): the other gesture of the human alone on a ticket held for you after a refusal of the QA (the Pilot, the missions API, the QA, an executor and every option refuse it, and no agent text can trigger it). It is the only way to accept a refusal: `forge ship` asks nothing about it any more. The command reads the last verdict and its defects from the host and names them before it asks, the security ones first and apart; a no changes nothing. A yes carries the number of the verdict you read, and the orchestrator refuses it if that is no longer the ticket's last verdict. A yes then: (1) keeps on the ticket who accepted, when, and the list of what was accepted, in a note of the orchestrator that does not go away (`[forge accept] event <n> by <you>`; no connector field, an older adapter reads it as text); (2) files the remaining defects in the notebook, one entry per sub-task (split to stay within the bounds of an entry), with the ticket and the reason, under the author `qa` (they are its defects), with identifiers made of the verdict and the rank, so that a replay adds nothing; a defect the QA marked as a security one enters as a `vulnerability` entry; (3) adds to the review report, under "Needs your attention", "Accepted by the human despite the QA's refusal", with who, when and the defects; (4) completes the pull request text of each sub-task that carries an accepted defect. The ticket was already in `human-review` with its dossier (the third refusal hands it over): it stays there, and `forge ship` then ships it without asking again, the gesture having asked.
 
-`équipe` is the developers' (during development), `QA` the expensive checks, run
-once on the whole stack, and `humain` a proof only you can make. The report of a
-developer or of a QA repeats the lines that are theirs, one by one, in the form
-`- V1: faite | <command> | <result seen> | <short commit>`: without a command and
-a result, or a missing line, does not count as done (`- V1: non faite | <what is missing>` says so openly). A required check of the team or of the
-QA that cannot run is a question to you (`spec-reader`, then `forge-team ask`),
-never a "not verified" line. A check left to the QA is not "not done" in a
-developer's report. The reading forgives what does not change the meaning: case, accents
-(`equipe`), bold (`**V1**`), `V1:` or `V1.`, parentheses for the brackets, a
-numbered bullet, a heading that goes on (`Vérifications exigées (par qui)`).
-What looks like the list but does not read is never silent: a neighbouring
-heading (`Vérifications à faire`), a bullet of the section that is not a check
-(`[dev]`, no brackets), or `V<n> [who]` lines with no section. The spec is then
-refused, by `write-mission` and by `approve`, with the lines at fault, so the
-Pilot fixes it before the ticket starts. A spec without the section requires nothing and passes as
-before. A check that is not required stays a free line of the report and blocks
-nothing. The connector does not change: the spec and the reports are text the
-base already keeps.
+**Accept earlier.** The same gesture is offered after a first or a second refusal, without waiting for the third: while the fixes of that refusal are under way (`dev`) or done and waiting for their QA (`qa`), `forge ticket <id>` lists `accept` among what is offered. The gesture asks as before and says what it stops. A yes then, besides the trace and the notebook: (1) the fixes of that verdict that are not finished are stopped by the stop operation (60 seconds to commit; **the host commits what is left itself, `chore: work in progress (mission stopped by forge)`, on the branch the fix works on, which is part of the top you accept**), and their sub-tasks are cancelled, neither deleted nor resumed; a note of the orchestrator keeps which fixes were stopped and on which branch (`[forge accept] stopped event <n>`); (2) the ticket goes to `qa` and **waits for the dossier**: it is not yours yet, and `forge ticket <id>` (and its JSON, `awaiting: "dossier"`) says so. A **short mission** of the QA (`dossierOnly` in the mission, a mark the host keeps) produces the dossier on the top as it stands, read only: it names the stopped fixes and the work-in-progress commit, and says it in the dossier. It renders **no verdict** and no defect (the host refuses them), commits nothing (the host refuses a clone with changes, and copies nothing), counts neither as an ok nor as a refusal (the count of refusals does not move), and no one but the gesture can start it: the Pilot, the missions API, an executor and every option have no verb for it, and a short report that no acceptance waits for is left aside. (3) When it hands back, forge keeps the dossier and the pull request texts, adds the fixed sentence to the sub-tasks the accepted defects touch, writes the review report, and the ticket goes to `human-review` (`[forge accept] dossier event <n>` keeps that it did). A piece the QA could not produce (the project did not run) is said under "Needs your attention" and never holds the ticket. A QA already running for the ticket refuses the gesture: wait for its verdict, then accept it.
 
-The orchestrator holds this, not a model's judgement. It checks the form of a "faite" line and who wrote it, not that the command ran or that the commit is on the branch: the proof is the executor's own word, and you read the commands and results it lists. When a QA says ok but a
-`équipe` or `QA` line has no valid "faite" line in the reports (a report of a developer of the ticket, or of its QA, for `équipe`, the QA's reports written since the code last changed for `QA`; only the executors that ran a mission of this ticket count, never the orchestrator, the Pilot, you or a peer; after a fixes cycle, only the lines written since the last `fixes` verdict count), the ticket **stays in `qa`**
-and a request opens for you, `[forge checks] Required checks not done:` with the
-missing lines. Answer `Dispense: V1, V2` (or `Dispense: all`; case does not matter) to go on without
-them: the answer is written in the ticket, and the ticket goes to
-`human-review` without another QA. A dispense holds until an agent next runs a
-dev or rebase mission on the ticket (a fix included); a replay of the stack by
-the program, without conflict, does not end it. This holds for a verdict kept for you too (a
-`ko` with no defect named, or a second `ko` in a row): the dispense lets it in,
-no QA runs again and no fix is created. Any other answer runs the QA again with it,
-and a partial `Dispense:` stays for that run. Only your answer to this request
-counts, given on your own channel: the Pilot's `answer-request` refuses it, and
-an answer to another request never waives anything. A dispense, and a check the
-QA proved, stay acquired from one return to QA to the next as long as the code
-they cover has not changed. The code has changed when a development or rebase
-run started, or the stack was sent back to an agent (`[forge rebase] …`); a stack
-the program replays without a conflict, or finds already in place, changes nothing
-(the QA runs again, the dispense and the proofs stay). The shortcut that lets a
-dispense in without a new QA holds only for a request answered since the last
-`[forge checks] closed` note, and never after a development or rebase run started,
-or a replay or rebase note was written, since the last verdict. The ticket still goes back through the QA when
-its stack is replaced, but the QA is not asked again for what was acquired; when
-the code changed, the dispense and the proof come back and the new request says
-why (`Back: V1, V2 was dispensed or proved before the code changed (…)`).
-A `humain` line never blocks the move: when the ticket enters `human-review`
-the orchestrator writes a note `[forge proofs] <n> left for the human`, one line
-per proof with what to try (a proof you had the Pilot note done stays done at the next
-entry while the code has not changed; when it changed, the proofs come back, the note
-has a `Back:` line saying why, and the report names it in its attention), and `forge ticket` prints them at the head, under
-`Proofs left for you`, counting only what is still left. `forge tickets` says `waits for your review, 2 proofs
-left for you` (`waits for the merge, …` in `pr-review`) until you tell the Pilot you did them or gave them up (it writes
-`[forge proofs] done V3` or `[forge proofs] abandoned all`).
-This list is an aid, not a gate: nothing waits on it, and a Pilot that wrote
-`done` without you hides a proof from this head (the spec and the report still
-show it). Treat the Pilot's `done` as its word, not as forge's check.
+The pull request text is the program's, not the QA's: it keeps the QA's text and adds one fixed sentence, "A defect was accepted by the human despite the QA's refusal." It never says which defect. What is checked by code: that sentence is added as it is, a fixed text that no agent writes and that the program does not run through the pull request text checks (they are not copied into the control): the QA's own text passed them when the QA finished, and `forge ship` runs them again on the final text before it publishes; and a line of a security defect copied as it is in the title or the body of a text is removed (a transverse defect adds the sentence to the top sub-task of the stack; a sub-task with no QA text gets its title and the sentence alone). What stays prose: the rule of the QA's skill that no security finding goes in a pull request text; a paraphrase is not seen by any check. `forge ship` applies to a ticket in `human-review` or `pr-review`; on a last verdict that is a refusal nobody accepted it refuses and names the command; an acceptance of an earlier verdict does not cover a later one.
+### What the QA verified, pass after pass (T-148)
 
-The Pilot may rewrite the spec after its approval, and forge refuses nothing
-there. When a written spec removes a required check or weakens it (`équipe` or
-`QA` to `humain`, `humain` to `équipe` or `QA`, or `QA` to `équipe`), or rewrites its text under the same id, the orchestrator writes a note `[forge checks] spec changed:`
-naming each line (the old role and the new one; when the text changes with it, the old text and the new side by side), and the review report puts it first under `Needs your attention`.
-Written while the ticket is already in `human-review` or `pr-review`, the note also
-rewrites the filed report with the line added there, so the report you read is never older than the spec.
-Adding a check or tightening one is not reported. A question an executor asks with `[forge checks]` or `[forge brief]` as its first line is filed prefixed with `Question:`, so it never passes for forge's own request. `forge ship` says at most 20 proofs or waived checks, 300 characters each, then counts the rest.
+After a refusal and a fix, the QA runs again, but only on **what changed**: the host compares the stack as the last QA tested it
+with the stack now, commit by commit, and the mission says the scope (a whole QA when the host cannot establish it, and why). So
+that you still know what was verified on the rest of the code you are about to merge, the QA hands in **one line per
+verification** at every pass, ok or refusal, and the orchestrator keeps the ticket's record:
 
-**The QA reads the whole stack, besides running it.** A fresh-context reviewer (the `stack-reviewer` sub-agent of the QA: it did not write the code, changes nothing and runs no check) reads the whole difference of the stack against the brief and the spec, in this order: each request (done, not done, done differently, a gap no report says), real defects with a failing scenario, what reports, comments and docs claim against the code, then the repository's own rules. The QA checks each finding at its line and sorts in three: **blocking** (a proven defect: it creates a fix like a failing test, for the sub-task that introduced it or for the ticket when it is transverse; never a preference, a style, a choice the spec leaves open, or a deduction not verified), **minor** (the follow-up proposal below), **attention** (one line each, most important first, none is valid; they go in the review report and in the pull request texts). A doubt is decided by the QA, who writes what it saw, decided, why, and what you say to undo it; it asks you (`forge-team ask`) only when deciding alone would cost much and undo badly (requests of the brief that contradict, a contract, a security boundary, an irreversible gesture). The reviews the repository itself requires before publishing (for example a security reviewer it defines) run in the QA, once, on the whole range, after the last commit; each verdict names the commit it covers. An ok is refused (the QA runs again) when its report has no stack review, or when a review covers a commit that is no longer the top of the stack. After a fix or a replacement the review checks each earlier finding first, then what the change touches. The review report shows what was checked, what was not read and what is deduced without proof. The QA role's model (`forge agents set qa …`) is the review's: give it your most capable one.
+- `forge ticket <id>` (after the review report when there is one, or by itself), its `--json` form and the review report show
+  the whole record. Each line has its result, its commit, who established it (the QA, or the host for the CI command) and what it
+  covers. A line of an earlier pass that the host proved unchanged carries the mark **verified on an earlier commit, unchanged
+  since**; the QA never writes that mark.
+- A line whose zone changed, or that the host could not place, is not kept. It is listed apart, under **To re-verify, not
+  redone**, with the commit it was last verified on and why: nobody verified it again, so it is yours to weigh (the review
+  report also says it under "Needs your attention").
+- The record is what the agents declare and the host sorts, never a proof. What a line **covers** is the QA's own declaration (the host only checks its shape): read it next to the mark, and weigh a "unchanged since" line whose zone looks narrower than what it claims to have checked. It belongs to its ticket and is never given to another.
+- The dossier of the QA covers the whole ticket after a delta too: a piece the QA tells again unchanged keeps the commit where it
+  was written, shown as `(written at commit …)`.
 
-**Follow-up proposal.** The QA may group the minor points it does not hold the ticket for into a proposal of a
-follow-up ticket (a title, the points with their file, an advised priority, why it groups them). It is stored in the
-ticket and shown in the review report, in `forge ticket <id>` and in the console, as text written by an agent: nothing
-is created until you accept it (`forge ticket <id> follow-up accept`, or the console). Accepted, it becomes a `todo`
-ticket of the same repositories that waits for this one, so it starts from it; or, when the proposal names a `todo`
-ticket not yet started, the points are added to it. Refused, nothing is created and the points stay in the report.
-A QA that says ko keeps its proposal too (the fixes are created, the minor points are not lost); the next QA is given the
-last proposal and what became of it, and takes it up, completes it or withdraws it (`followUp: null` in its report: its points are settled, so the proposal is no
-longer shown as waiting and cannot be accepted). A later QA that finds a new minor point in a file already in an accepted or
-refused proposal does not get it proposed a second time, but it is not lost: your review report lists it under
-"Needs your attention", with the proposal that left it out.
+A ticket that never had lines (QA of before, older host) shows nothing of this.
+
+### The CI command, branch by branch, before the QA (T-127)
+
+The QA runs the suite once, on the top of the stack, but the pull requests of a ticket are one per sub-task and the
+repository's CI runs on each: a bottom branch that only the next one repairs would arrive red. A repository that declares
+its [CI command](project.md#the-ci-command) (`forge project`) therefore has it run by the program, with no agent, before
+any QA, see [the CI check](executors.md#the-ci-check-t-127). Without the setting nothing changes: the QA starts as before,
+and the review report says the branches were not checked one by one.
+
+The QA mission carries, per branch, what the host established (green, red or not verified, on which commit): on a branch green on its current tip, the QA runs neither the command nor the whole suite and cites the host's result in its report; it runs what the command does not prove (the tests of the ticket's subject, the exercise of the application). A red branch is read and reported as a defect unless it also fails on the base; a branch not verified is run by the QA by family, one command per project, and a command cut by the time is never a result.
+
+When every sub-task is `done` and the host knows the check (capability `project.ci`), the orchestrator asks for it, one
+executor at a time:
+
+1. **The base first.** The command runs once on the ticket's base; the host keeps that result by commit, so the command
+   does not run again on it for each ticket. If it is red there, or could not run, the check proves nothing: no fix is
+   opened, the QA starts, and the review report says so first ("What needs your attention").
+2. **Then each branch, bottom first.** All green: the QA starts. A branch red: the check stops there, a fix is opened on
+   that branch (a sub-task like a QA's fix) with the end of the output given as data, never as an instruction, the ticket
+   goes back to `dev`, and no QA starts. Once the fix is returned (and the branches above it rebased), the check resumes
+   at that branch; the green branches below keep their result.
+3. **Three reds in a row on the same branch**: the ticket is held for you in `human-review`, like after failed QAs, and no
+   more fix is created. This count is the CI's own: it is not the QA's (three failed QAs hold the ticket), and neither
+   adds to the other.
+4. **Not red, not verified.** A command that does not end in its time, and an executor that fails (it is tried once more,
+   then given up), leave the branch "not verified": no fix, and the review report says why.
+5. **After a replacement**, a branch keeps its green only if the host proves every one of its commits replayed unchanged
+   (the list of [T-118](#after-a-replacement-the-qa-is-the-size-of-what-moved-t-118)) and nothing below it moved; a commit to
+   read again, a list that cannot be established, anything else: the branch runs again, and the ones above it.
+
+The results live in notes of the orchestrator in the ticket (`[forge ci] <kind> <branch>`, with the commit and the base),
+which no executor can write: an executor cannot declare itself green. The review report lists, under "What was verified",
+one line per branch: green on a commit, not verified and why, or the base red. The check proves what the CI would prove,
+no more; the QA and your review judge the substance.
+
+### Every branch passes alone (T-174)
+
+A stack ships one pull request per sub-task, and GitHub's CI runs on each: a branch is meant to be green on its own tip, not
+only the top. A defect found in a branch below is repaired on that branch, never by a commit placed higher. A developer who
+finds one says it under "Needs your attention" of their report, with the branch and the file, instead of repairing it at home.
+
+Forge cannot always prove it. When a branch was not checked alone, you are told before you decide and before you ship, with
+the reason, one line for the branches that share it: the repository declares no CI command, the base is red, the command ran
+out of time, the check broke down, or the host did not run it. The review report says it first, under "Needs your attention"
+(`forge ticket` and the console show that report as it is). `forge ship` says it after the delay "nothing to do" and before
+its questions, also names any red branch, and says "not verified on the current tip" when the host's result is for another
+commit than the branch's tip now; it refuses nothing more and asks nothing more. The state comes only from the host, on a
+commit; no agent's report gives it.
+
+### A reviewed ticket is replaced only when what arrived asks for it (T-56)
+
+A ticket that passed its QA (`human-review`, `pr-review`) is not replaced and sent back to the QA each time the base
+branch moves. forge compares the files that changed on the base since the point where the ticket was last verified
+with the files its stack changes (the host computes it, read only), and only when the base has just moved forward (a
+branch below that was rewritten is replaced as before):
+
+1. **No file in common**: nothing happens. No mission, no replacement, no QA; the ticket keeps its status and the
+   console shows it behind its base. forge writes a note `[forge verified]` with the commit of the base it looked at.
+2. **Files in common, no text conflict** (T-154): the ticket goes back to QA, the program replays the whole stack on the
+   new base, then the top sub-task goes to an agent as a **rebase** mission, the same one as for a conflict of lines
+   (there is no `recheck` mission any more). The mission says it is this case, names the range of the base's commits and the
+   files in common, and asks the agent to read what arrived against what the stack does, and to run the repository's test
+   command on the top of each branch within a time budget. A host that cannot say what arrived for 20 minutes (a note
+   `[forge recheck] unreached` starts that clock; any answer from the host ends it, by a note `[forge recheck] reached`)
+   sends the ticket back to the replacement, as before. A ticket held in a `recheck` mission when forge is updated has it
+   released: nothing is lost (that mission committed nothing), its notes stay, and the ticket goes on through this path.
+3. **A text conflict**: as before, an agent replaces the branch in conflict, reads what the base changed under it, then the QA runs.
+
+### What a replacement mission may change, and what the host checks (T-154)
+
+A replacement mission replays the commits of its sub-task and nothing else, except a **commit on top**:
+
+- **A conflict of lines is solved inside the replayed commit**, which then carries that resolution only.
+- **Anything beyond** (a call to adapt, a test to fix because the base changed a contract) is a **new commit on top of the
+  stack**, never folded into a replayed commit, and the split is not redone.
+- **One mission, one branch.** The mission writes on its own branch, `agent/<sub-task>`, and on no other: the commit on top
+  goes on that branch, so it can only be written when the branch is the top of the ticket's stack (the case where the base moved
+  on files of the stack, where the program replays the stack first and the top goes to the agent). On a branch with another
+  sub-task standing on it (a conflict in the middle of the stack) the mission resolves the conflict only, and says in its
+  report what the move of the base asks for; the host refuses a commit on top there.
+- **The check at `done`.** The host copies the agent's branch under a waiting reference, then replays each commit of the earlier
+  branch itself (`merge-tree`, no work tree, no file extracted) onto the commit the agent put before it, and compares trees. A
+  replayed commit must equal that replay, except in the files git says are in conflict (the resolution). A file that differs
+  anywhere else, a commit of the earlier branch left out (unless it became empty), a changed author or message, a merge commit,
+  or a commit on top where another sub-task stands on the branch is **refused, with the reason**: the agent fixes its branch and
+  reports again, and the team mirror keeps the earlier branch until then. The check goes in no agent's hands: it reads no message,
+  branch name or report as proof.
+- **What it does not see.** The content of a resolution inside the files in conflict (the review and the CI judge it); the content
+  of a commit on top (its own pull request is read by the QA and by you); a conflict of renaming whose resolution touches
+  paths other than those git names (refused, possibly wrongly); and a branch it cannot replay (no record of the base it was built
+  on, more than 100 commits of its own, a merge commit or an unusual header in the earlier branch), which it then accepts as
+  before, without comparing, and says so in its journal line.
+- **Without a commit on top**, the end is the normal one: `done` with the report. The event of `done` carries `onTop`, the
+  number of commits on top the host found (absent when nothing was compared). `done --no-commit` stays closed to a replacement.
+- The agent creates no sub-task and reaches no pile but its ticket's: the verbs of an executor are `done`, `status`, `ask`,
+  `no-object` and `interim`, and the host copies one branch, the one of the mission.
+
+### The sub-task of resolution (T-154)
+
+When a replacement mission is handed in (`done`), the **orchestrator** creates a sub-task of the ticket for it. The agent never
+creates it: no verb of an executor creates a sub-task, and the one the orchestrator writes comes from the event the host
+journaled, not from anything the agent says.
+
+- **What it is.** An `implementation` sub-task, never a new kind (an older console refuses a kind that is neither `implementation`
+  nor `fix`), marked by the first line of its text, `[forge resolution] replaced <sub-task> event <n>`, under the title
+  `Resolution of the replacement of <sub-task>`. A defect text written by an agent cannot take the mark: it goes with a title forge
+  writes. It is **one per replacement**: two replacements in a row give two sub-tasks, each with its own report. It is visible
+  in `forge ticket <id>` with the others (an optional field `resolves` in the JSON form names the sub-task replaced; an older
+  console reads it as an ordinary sub-task). It is created at the top of the stack (position after every other, rank after every
+  other), and is closed the moment it is created: it is never given to a developer.
+- **What it carries.** The agent's report (what was in conflict or in cause, what was changed, what was verified), quoted as a
+  datum: the report of the developer of the replaced sub-task stays under that sub-task, and the next missions, the QA and the
+  review report read both.
+- **With commits on top** (`onTop` above 0 in the event): the host separates those commits from the replayed branch onto
+  `agent/<resolution>` (the control-only verb `split`, refused anywhere but the top of the stack, never overwriting a branch
+  that exists, harmless when asked again), and the sub-task is `done` with that branch. It is a pull request of its own at the
+  top of the stack, shipped like any other (`forge fetch`, `forge ship`, the order of the stack, the CI branch by branch, a pull
+  request text asked of the QA). The replayed branch keeps its replayed commits alone.
+- **Without commits on top**: the sub-task is `cancelled` with a `[forge no-commit]` note, like a sub-task finished without a
+  commit: no branch, no pull request, and its report still reaches the next missions, the QA and the review report.
+- **A ticket that waits for this one** starts from the top of the stack, so from the branch of the resolution when it has one: a
+  ticket already begun on the former top is moved by the usual rule (a base that changed goes to the replacement).
+- **The bounded QA stays bounded** ([below](#after-a-replacement-the-qa-is-the-size-of-what-moved-t-118)): a resolution settled
+  since the last passed QA is not a new top without a "before" that widens the QA; the QA is handed its commits on top and its
+  report as data, and writes its pull request text. A development written since the last passed QA still gives the full QA.
+- **A red CI after a replacement takes the road it already had**: the fix of the CI on the red branch (the resolution's too).
+  When the base moved under that branch since the last QA, the mission of the fix says so.
+
+### After a replacement, the QA is the size of what moved (T-118)
+
+After a replacement the host compares the stack before and after, commit by commit, on its mirrors, without an agent. A
+commit is **replayed identically** when it is the same change line for line (the added and removed lines compared
+byte for byte, spaces and line endings included, with the same files, modes, author, author date and message); it is
+**changed** when its content differs (a conflict an agent resolved), when it was added, removed or cut, or when
+the host cannot prove it identical: a doubt is "changed". The result is a list of the changed commits with their
+files and of the files the stack has in common with what arrived on the base. What an agent says of its rebase is not in it.
+
+**What "identical" proves (T-125).** Outside the files the base changed on arriving, a commit is identical only if,
+for each of its files, the content before and after the commit is the same in the stack before and after, byte for
+byte: a line put somewhere else changes it, so the commit is "changed". A faithful replay always passes. In a file the
+base changed the contents differ anyway and the place of the lines cannot be proven by content: there, only a replay
+by the program (no agent, no conflict) is believed, and a commit with the same lines counts as identical. After a rebase
+by an agent (or when the branch already stood on its base, or the host's answer was lost, or the notes do not say by
+whom) such a commit is not "identical" but **to re-read in the files in common**: the QA reads it against what it was
+before, in those files only. Who replaced each branch is read in the orchestrator's notes, which an agent does not
+write; a missing or ambiguous note counts as an agent. The mission of the QA of the replacement gives three lists per
+branch (changed commits, commits to re-read in the files in common, the number of commits proven identical), and
+only the last are not to be re-read. The start note and the review report say, per branch, who replaced it and how many
+commits were re-read for that reason; they never say "replayed identically" of a branch an agent resolved.
+
+- A ticket whose last QA passed, and whose code was written since only by the replacement, gets a **QA of the
+  replacement**: it reads each changed commit against what it was before, runs the type check and the tests of the
+  changed files and of the files in common, and tries the ticket only where what arrived touches what it changes. It
+  does not run the whole suite, redo the whole exercise or read the whole stack. The reviews the repository requires run
+  again only if a critical file is among the changed commits or the files in common, and on those commits.
+- Its verdict is the first line of its report, read by the program: `Verdict: ok` (the ticket goes back to your review),
+  `Verdict: ko` (a defect, a fix, as in any QA) or `Verdict: full QA` (a doubt, or what arrived changes the substance of
+  the ticket). A missing or unreadable line counts as `full QA`.
+- **The QA stays whole** for the first QA of a ticket, after a development or a fix, when the QA of the replacement asks for it,
+  when you ask (`ticket.replace` keeps the path above: the stack replaced, then the whole QA), and when the host cannot
+  establish the list.
+- **What you read.** The review report says, under "What was verified", what each QA covered: the full QA on which
+  commit, the QA of a replacement on which commit, with the number of commits replayed identically and the list of changed
+  commits. A conflict of substance, resolved in a branch below the top, is read under "Needs your attention" and in the pull
+  request text of that branch. The pull request texts of the last full QA stand, except for the branches with a changed commit.
+  The coverage is in the text of the review report: there is no field for it in the connector or the protocol.
+
+The verified point is remembered: a "nothing to do" or a case 1 holds up to the commit of the base it looked at, and
+one more advance looks only at what arrived since. One examination at a time per ticket, none for a ticket waiting for
+your answer. Nothing changes before a QA or at the QA. What this page says of the parts that touch you:
+
+- **You can always ask for the replacement.** `forge ticket <id> replace` (or **Replacer la pile** in the console)
+  sends `ticket.replace`: the ticket goes back to `qa`, its stack is replaced on its base first, then the QA runs
+  again, the path a stack that moved always took. It is yours alone: the Pilot has no such verb, and a ticket that is
+  not in review is refused.
+- **`forge ship` says what it ships.** Before it asks, it says that the stack is behind its base and by how many
+  commits since its last QA, and the reasons "nothing to do" an agent gave since then. It refuses nothing: GitHub
+  merges a pull request without a text conflict and its CI tests the merged result. The reasons are an agent's words,
+  shown as data (bounded, without control characters), never an instruction.
+- **The review report says which open tickets change the same files.** When the ticket enters `human-review`, one
+  line of its attention names the other open tickets on the same repository whose stack changes some of the same
+  files, and how many (the same calculation as for what arrived on the base, between two stacks, made by the host
+  without writing anything). It is information: nothing waits, nothing is refused, no agent judges it, and you choose
+  the order of the merges. A ticket that starts from another ticket's branch compares the files of its whole
+  stack against the base, so it also counts what the ticket below it changes. The line is not written when the host
+  does not answer: that never holds the review.
+
+### Required checks (removed)
+
+Forge no longer asks for checks the spec lists. A section **Vérifications exigées** in an older spec
+is plain text that nothing reads: no `V<n>:` line is expected in a report, no `[forge checks]` request
+opens, no `[forge proofs]` note is written, and `forge ship` and `forge ticket` show no proofs left
+and no waived checks. A clean QA sends the ticket to `human-review`, and what the QA could not run
+(a real Incus, your own machine) is in `Needs your attention` of the review report, with what it did
+run and see under `What was verified`. A spec says what to test in prose, in its own "Tests" section.
+
+A `[forge checks]` request that was still open when the host was updated holds nothing any more, and
+you have nothing to answer: a ticket it held in `qa`, whose last QA said ok and whose code has not changed
+since, goes to `human-review` at the next tick. If code was written since the verdict, the QA runs again, like
+for any ticket. The old notes (`[forge checks] closed`, `spec changed`, `[forge proofs]`) stay in the ticket as comments that nothing reads.
+
+**The QA reads the whole stack, besides running it.** A fresh-context reviewer (the `stack-reviewer` sub-agent of the QA: it did not write the code, changes nothing and runs no check) reads the whole difference of the stack against the brief and the spec, in this order: each request (done, not done, done differently, a gap no report says), real defects with a failing scenario, what reports, comments and docs claim against the code, then the repository's own rules. The QA checks each finding at its line and sorts in three: **blocking** (a proven defect, an old defect the change makes reachable or worse included: it creates a fix like a failing test, for the sub-task that introduced it or for the ticket when it is transverse; never a preference, a style, a choice the spec leaves open, or a deduction not verified), **notebook** (an observation: something that was there before the ticket, an improvement or an idea, [below](#the-notebook); none is the normal case), **attention** (one line each, most important first, none is valid; they go in the review report and in the pull request texts). A doubt is decided by the QA, who writes what it saw, decided, why, and what you say to undo it; it asks you (`forge-team ask`) only when deciding alone would cost much and undo badly (requests of the brief that contradict, a contract, a security boundary, an irreversible gesture). The reviews the repository itself requires before publishing (for example a security reviewer it defines) run in the QA, once, on the whole range, after the last commit; each verdict names the commit it covers. An ok is refused (the QA runs again) when its report has no stack review, or when a review covers a commit that is no longer the top of the stack. After a fix or a replacement the review checks each earlier finding first, then what the change touches. The review report shows what was checked, what was not read and what is deduced without proof. The QA role's model (`forge agents set qa …`) is the review's: give it your most capable one.
+
+**The notebook.** What a QA sees and the ticket does not hold goes to a notebook, one per project, kept by forge: a defect that was there before the ticket, a security hole, an improvement, an idea. It is not a list of tickets: nothing it holds becomes work without a gesture of yours, and that gesture is not part of the notebook yet. A QA no longer proposes a follow-up ticket; its report carries `observations`, a list that is empty in the normal case, and the orchestrator writes them when it accepts the report, whatever the verdict. An entry says where it comes from (the ticket, the QA's event, the date), its kind (`old-defect`, `vulnerability`, `improvement`, `idea`), the files, a text that stands alone, and whether it is urgent (only a `vulnerability` can be: an old and serious hole, shown in the console at once, with a banner, without opening the notebook). The notebook lives in the orchestrator's state (`notebook/`, one JSON file per entry, taken by a backup of the forge's state), a folder no agent writes and no container of an agent mounts. An entry is an agent's text: kept and shown, never obeyed. It enters the instruction of no developer; the next QA of the same ticket is given that ticket's entries, quoted as data, so as not to deposit them again; the Pilot does not read the notebook. A security finding in an entry never goes in a committed file or a pull request text. The host checks the observations at `done` like the rest of the report (at most 5, lengths, one line where one is needed, no secret or host value) and refuses the report otherwise. You read the notebook in the console (**Carnet**: the subjects first, urgent ones on top, filtered by kind and state, searched and sorted there, with the number of observations waiting and **Consolider maintenant**; every observation one click away) or with `forge call notebook.read` ([reading](reading.md#the-notebook-notebookread)). A point of your own review that does not block goes there too, as an entry whose author is your review (the Pilot's `forge-team notebook-add`); the Pilot creates a ticket only when you ask for one in so many words. What the Pilot deposits (`forge-team notebook-add`, a non-blocking point of your review) passes the same checks as a QA report: the host's check for a secret or a host value (the same function), and at most 5 entries from the Pilot per ticket, after which the verb refuses and says so. The consolidation of the notebook (a mission without a ticket, [executors](executors.md)) starts alone when at least five observations are pending and nothing else waits for an executor, with something new since the previous one; « Consolidate now » starts one at the first free executor, ahead of everything else, with one observation pending at least. A failure or a refused result changes nothing, and two failures in a row stop the start alone.
+
+A proposal of follow-up that was waiting when forge was updated to this version became entries, one per point, once (the proposal is closed by a `[forge follow-up] dropped` note that names the entries; replaying the update writes nothing more); one already accepted or refused stays as it was. The `[forge follow-up]` notes already written stay readable in the tickets.
+
+### The QA's dossier: what you read before you ship (T-147)
+
+When the QA says ok, it hands in more than a verdict: a **dossier** of four text pieces, each written by its own read-only sub-agent of the executor's kit ([executors](executors.md#vm-executors)), or said empty by the QA without it. `forge ticket <id>` and the review report give them in a fixed order: the verdict, then **delivery notes** (what you must do or know to ship: a migration, a variable or a secret to add, a deploy order, a broken contract, a rollback; a variable is named, never given its value), **tests for you to run** (step by step, what to run and what to see: what the QA could not try), the **gap with the frame** (a goal or an architecture choice of the project that the ticket makes false; until the connector gives a frame it says that none was given), the **summary** and then the texts of the pull requests. A piece with nothing to say still appears and says `Nothing.`: you know it was looked at. A ko gives none of them, except the ko of the last try (the third in a row, see [QA](#qa)), which gives the pieces it can, none required. They are an agent's texts, shown as data: none approves anything or runs anything, and none goes to GitHub.
+
+#### The walkthrough and the sensitivity (T-156)
+The dossier also carries a **walkthrough**: the change in steps, in the order to read it, each with a title, what it does and why, its files (and line ranges) and a **sensitivity**, `high`, `normal` or `low`, with its reason. The sensitivity says what the step touches (a right, a secret, a contract, a critical file, data), not the chance that it goes wrong, and it is an aid to reading: a `low` step excuses you from nothing and nothing is approved or shipped by it. A sub-task's sensitivity is the highest of the steps that touch it, the ticket's the highest of all; `forge tickets` shows the ticket's. The program, not the QA, checks that every file and range exists at the tested commit and computes what the ticket changes and no step covers, hunk by hunk; the QA completes it twice at most, and then forge puts what is missing in a last step and marks the walkthrough **not complete**: `forge ticket <id>` says so. It is a mark for you to read, never a refusal of the QA and never a reason to hold the ticket. The whole walkthrough is read in `forge ticket <id>` and its JSON form; the console screen comes with another brief. **A walkthrough forge could not check, or that the QA did not render, is said** (T-166): the review report says it under "Needs your attention" with its cause, `forge ticket <id>` prints it, and the sensitivity of the ticket reads `unknown` (also in `forge tickets`), never absent; the QA's ok is accepted as before. The step forge adds for what no step covers takes the highest level of the other steps. A workstation older than this reads the display of before, and shows `unknown` as it is.
+
+**What a pull request says of it.** `forge ship` ends the text of each pull request with a short summary of the walkthrough, made by a program and never written by an agent: a fixed title, then, for that sub-task's branch, the steps that touch it in reading order, each with its title, its sensitivity and its files (the mark "not complete" when there is one). No description, no line range and no reason for the sensitivity: that is read in the console. It is bounded (6 000 characters at most, and what the QA's text leaves of GitHub's 65 536; past it, it is cut with a mark that points to `forge ticket <id>`). It is added after the four checks of the text, as the author line is: the proposal stays a title and a body, and nothing in a text can make a block. A step title goes through the checks as pull request text first (they refuse a secret), then is written whole as a literal text, in a code span, on one line: any scheme, HTML tag, reference to an issue, a pull request or an account, and any mention is inert in it by one general rule, not by a list of forms, and a `<code>` tag an agent writes is text like the rest. The cost is a title in a fixed-width font, without emphasis or link. What the QA cannot render (how GitHub shows the block) goes to the human's list of tests, one test per family of title. The block is the one place of a pull request text where a link stays clickable: its links are made only of the repository's address, the published commit and a path checked when the walkthrough was kept, encoded; a path that cannot be encoded safely is shown without a link. Links are made only when the files of the published commit are those the QA tested (`forge ship` signs the stack again, and checks that the trees are the same; the spec commit forge may add on the top is allowed for); otherwise the block has titles, sensitivity and file names, no link. `forge ship` shows the block whole before the question, with the commit written as zeros, because only signing makes it known: that and the dropped links are the only difference with what is published, and what leaves is composed again and refused if it is not the block that was shown. No code checks that a step title carries no security finding: the skill of the QA says not to write one.
+
+**The summary replaces the text of the plan.** For a ticket that passed its QA, `forge ticket` and the console show the summary the QA wrote (what was done, and in which areas of the repository; the console shows it in a block, named as an agent's text, so that no link, image or mention in it acts) where they showed the text drawn from the ticket's plan. A ticket with no QA summary (not yet through the QA, a ko since, a report from before, a host from before) shows its own text as before; the text of the ticket is never erased from its base, only the reading changes. The summary travels in a note of the ticket like the other pieces, so the connector does not change ([connector](connector.md)).
 
 ## Your review
 
@@ -583,7 +958,7 @@ the whole list is the key, so the same list sent twice is one review.
 A fix you ask for on a sub-task that is cancelled (returned as without object, for one) is created as a new sub-task at the top of the stack, never silently: the ticket's `[forge fixes] note:` and the answer of `create-fixes` (`onClosed`, one `{subtask, names, noObject}` per fix, present only when the fixes are created in the gesture, not when it answers `pending: true`) say which fix was created for which sub-task.
 A review that forge reads back from the ticket base and finds altered (a title on two lines, a list or a text over the limits) is refused: nothing is created from it,
 and it does not disappear. `forge ticket` shows it as `REFUSED` with the reason, `forge tickets`, `forge team status` and the console count it, and the Pilot is woken once to tell you why.
-It stays until you deposit it again (a new review replaces it) or give it up (`forge-team discard-fixes <ticket> <review>`, the Pilot's verb).
+It stays until you deposit it again (a new review replaces it) or give it up (`forge-team discard-fixes <ticket> <review>`, the Pilot's verb, with its reason on stdin). The Pilot can discard only a refused review that is still the last one deposited: never a review that is pending, created, or already replaced. A discarded review is not lost to you: the ticket gets a `[forge fixes] discarded <review>: <reason>` note, and the review report lists, under "Needs your attention", what was removed (its fixes by title), forge's refusal and the Pilot's reason. If forge cannot write the refusal mark of an altered review (the ticket base is down), it retries the mark at the next `create-fixes` or turn, before anything else, and the Pilot is told the review is still pending.
 The review comment is at most 262144 bytes; a larger one, or one the ticket base does not keep as written, is refused with its cause, never deposited silently.
 
 ## Get the work back
@@ -639,9 +1014,14 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   with your own git signing configuration, in a temporary worktree (your
   checkout is never touched, and no git hook runs there: the tree is the
   agent's); each branch is replayed on the signed tip of the one below. Only
-  then does it push each `agent/<sub-task>`. A signing failure leaves nothing
-  pushed, and the message says so; a push that stops says which branches left
-  and which did not, and running the command again resumes there;
+  then does it push every `agent/<sub-task>`, and only after the last push does
+  it open or update the pull requests and link them: signed, pushed, pull
+  requests, in that order. A signing failure leaves nothing pushed, and the
+  message says so; a push that stops says which branches left and which did
+  not, opens no pull request, and running the command again pushes only the
+  rest; a stop while opening the pull requests says which have one, and running
+  again signs and pushes nothing. A branch already on GitHub as the team's is
+  not touched, and the command says so;
 - shows the text of each pull request before anything is signed. When the team
   proposed a title and body for a pull request (`forge ticket` shows them), you
   choose to publish that text, **edit it** (in `$VISUAL` or `$EDITOR`, the
@@ -649,44 +1029,31 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   mechanical text instead (the commits' subjects: it is then shown whole and
   checked like the proposal, and you publish it, edit it or stop), or stop: a stop, or no terminal to ask, ships
   nothing. The text comes from a container and is published under your name,
-  so it is cleaned of control characters and checked, **also after your
-  edit**: a title over 200 characters or a body over 20000, a mention of an
-  account (`@login`, even in code), a reference to another repository (`owner/repo#4`,
-  a github.com URL) and what looks like a secret are refused, and the
-  question then offers no way to publish it as it is. What GitHub would decode
-  is **neutralized by forge**, not refused (the body only; the title is not
-  markdown, GitHub shows it as written, so forge leaves it and checks it as
-  written). Outside a code span or a fenced block, a backslash before a
-  punctuation mark is doubled (`src/\(a|b\)/*.ts` is published as
-  `src/\\(a|b\\)/*.ts`, which GitHub shows as written) and an ampersand that
-  opens a character reference (`&#64;`, `&#x40;`, `&commat;`, with or without
-  the semicolon, of any length) is written as `&amp;`, so GitHub shows the
-  reference in letters instead of decoding it. Inside a code span or a fenced
-  block nothing is touched: GitHub decodes nothing there. Forge recognizes code
-  under two forms only: a block fenced in column 0 (opening and closing), and
-  a span closed on its line, on a line without link syntax and with no line
-  carrying link syntax since the last blank line. The text shown to you
-  is the neutralized text, whole, never cut, the one that goes out, with a line
-  saying how many characters forge neutralized; you publish it by the usual
-  choice (open with this text, replace), nothing else, and there is no
-  "publish as it is" question. The checks (secret, mention, reference to
-  another repository, closed issues) read that published text and its decoded readings (a closed issue behind a character reference in code is announced), so a mention
-  hidden behind a backslash is still refused. Where forge cannot tell as
-  CommonMark does where code starts and ends (a backtick never closed on its
-  line, a code block never closed, a block in a list, a quote or indented, an
-  indented fence, any backtick after a line with a link or image syntax up to
-  the next blank line, a pipe inside code, raw HTML such as `<file>` outside
-  code, a backslash before a backtick or a pipe, a `$` next to a change, an
-  indented line, an info string with a character GitHub decodes) it refuses,
-  shows the exact fragment, and no answer lets the text pass: edit it. The
-  mechanical text follows the same rule. A closed issue is
-  announced before the question, on the published text. Edit it says why when it gives nothing (no editor: `$VISUAL` and
+  so it is cleaned of control and invisible characters and checked, **also
+  after your edit**: a title over 200 characters (or on several lines, or
+  empty) or a body over 65 500 characters (GitHub's 65 536, less the author line), and what looks like a secret, are refused, and
+  the question then offers no way to publish it as it is. The four checks of
+  the pull request text (T-140, the same function the host applied when the QA
+  handed the text in) also apply to the team's text: a link shows its address
+  in clear, a mention and a closing word are made inert (written in a `<code>`
+  element: readable, no longer acting), an image that is not a path of the
+  repository becomes its address in clear, and a secret refuses the text, naming
+  the kind and never the value. This reverses T-85 (nothing neutralized in this
+  mode): one rule for both modes, and a remote image acts when the page opens,
+  which the source does not always show. What you edit yourself is your text:
+  only the size and the secrets apply, and it is published as written. The text shown to you is the one that goes out, whole,
+  never cut, **with the line `Written by the Runtime agent team.` that forge
+  adds at the end of every pull request** (once: a text that already ends with
+  that line does not get it twice; the line is not part of the 65 500
+  characters); you publish it by the usual choice (open with this text,
+  replace), and there is no "publish as it is" question. The mechanical text
+  follows the same rule. A closed issue is
+  announced before the question when the text you wrote holds one (the team's closing words are inert). Edit it says why when it gives nothing (no editor: `$VISUAL` and
   `$EDITOR` empty; an editor that returns at once, `code` without `-w`: the file is pre-filled and read back: the text
-  comes back unchanged, never empty, and says so) and, when your edited text is refused again, says why and
-  shows the fragment. A text that closes an
+  comes back unchanged, never empty, and says so) and, when your edited text is refused again, says why. A text that closes an
   issue of the repository (`Fixes #12`, `Closes #12`, `Resolves owner/repo#12`,
   or `Fixes https://github.com/<org>/<repo>/issues/12`) is not refused: forge
-  says so apart (`this text closes #12`) before it asks. A pull request that is
+  says so apart (`this text closes #12`, the reference as written) before it asks. A pull request that is
   already open: if the proposal differs from its title and body on GitHub,
   forge shows both and asks before replacing the text there; keeping GitHub's
   text is the other answer. Without a proposal (an older host, none written), a pull request
@@ -709,6 +1076,39 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   the time `forge tickets --json` gives as `waitingSince` while it waits for
   the merge.
 
+### The team takes the signed commits back
+
+`forge ship` re-signs the team's commits: the same trees, other ids. So that
+the team's branch and GitHub's are the same afterwards, `forge ship` pairs, for
+each branch, in order, each commit of the team with the signed commit that
+replaces it, shows `N commits, N signed`, and sends the list to the host with the
+ticket marked shipped (only to a host with the capability `git.align`; the list is
+rebuilt from the trees on every delivery, never remembered). The orchestrator keeps
+each list in the ticket (`[forge align] list: …`) and presents the lists of a
+repository to the host at its next pass, after the origin mirror has the signed
+branch: until then the ticket says once `[forge align] waiting: …` and nothing moves.
+
+The host does not believe a list; it checks it, and the signature is not what it
+checks (it holds no key and is given none): it compares trees. Every commit of
+the list is in the origin mirror, the last one is on the delivered branch, each
+pair has the same tree, the team's commits above the base of the branch are the
+listed ones in the listed order and number, no signed commit stands between two
+listed ones, the base of the signed commits has the tree of the team's base, a
+branch above another of the list stands on its signed commit, and no executor
+holds the branch. All or nothing for a repository: if one pair does not hold,
+no branch moves and the ticket gets `[forge align] refused: <repository>
+<branch> <signed tip> <reason>: <which pair>`; shipping again gives a new list. When
+everything holds, each team branch becomes the signed branch (one transaction of
+`update-ref`, each reference with its old value) and the record of each branch
+follows its new base. A commit that GitHub has after the paired ones (forge's
+spec, someone else's) is never taken.
+
+An executor that takes up an aligned branch loses nothing: a fix after review
+starts from the signed commit, and a clone that still carries the old unsigned
+branch and has nothing more than it (its tip has the tree of the signed one)
+restarts from the aligned branch; a clone with a commit of its own beyond is
+refused as before, with the commands that say what to do.
+
 A second ship after fixes pushes what grew, and **rewrites** a branch the
 cascade rebased: every commit of its own, onto the branch below, pushed with
 a lease on the exact commit your last ship pushed (recorded in your clone). A
@@ -719,8 +1119,12 @@ did not move is neither signed nor pushed again. A commit someone else pushed
 on GitHub's branch is **never replaced**, not even after a question: when a
 rewrite would replace one (a clone that never shipped the ticket, or a commit
 pushed since your last ship), `forge ship` names those commits and stops
-before signing or pushing anything; bring them into the sub-task's branch, or
-remove them from GitHub's branch yourself, then ship again. A commit someone
+before signing or pushing anything; ship again from the machine that shipped
+the ticket before, or bring them into the sub-task's branch (removing the
+branch from GitHub would close its pull request). The host keeps, for each
+branch, the last signed tip a delivery told it (T-182): a clone with no trace
+of its own asks for it, and when GitHub's branch is exactly that commit the
+branch counts as shipped by you, and is replaced under it as the lease. A commit someone
 else pushed on GitHub after your ship, when the branch is not rewritten, stays:
 the next commits go on top of it. A sub-task whose pull request is merged is
 skipped; the one above goes onto that pull request's base. A conflict stops
@@ -785,7 +1189,7 @@ case.
   empty, a merge commit, a branch of more than 100 commits) is sent to an
   agent, as a rebase mission, and the branches above it wait; once the agent
   is done they are replayed by the program in the same way, or go to an agent
-  in their turn. The ticket then goes through QA again, always, and comes back
+  in their turn. The ticket then goes through QA again (whole, or the QA of the replacement when its last QA passed), and comes back
   to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile).
   The ticket says what happened in an `orchestrator` comment on each
   sub-task: `[forge replay]` for a branch replayed by the program (on what,
@@ -793,8 +1197,10 @@ case.
   `forge ticket <id>` gathers these notes under **Replacement**, one line per
   branch (`by the program` or `by an agent`), and the console's **Rebase sur la
   base** panel shows the same lines.
-  The QA runs the tests once, on the top of the stack; an agent that solved a
-  conflict only checks what it touched.
+  The QA runs the tests once, on the top of the stack, or, for a ticket whose QA had passed, the QA of the replacement
+  checks what moved ([above](#after-a-replacement-the-qa-is-the-size-of-what-moved-t-118)); an agent that solved a
+  conflict only checks what it touched (the types and the tests of the files in conflict, never a whole test file that
+  outlasts a foreground command).
   **An interrupted replacement resumes.** A crash or a stop of the host in the
   middle of a stack leaves each branch either on its old tip or replayed whole:
   the program writes the new commits first, then moves the branch with one
@@ -818,17 +1224,83 @@ case.
   ticket that starts from it stops and says so. `undepend` does not help: the
   channel refuses it on a started ticket. Reopen the pull request, or cancel the
   ticket and create it again on the default branch.
+  **A merge is read from the ancestry first.** A branch whose tip is in its
+  base (the default branch) is merged: the program replaces nothing, no agent is
+  asked for, and the sub-task is closed without object, or, with a pull request,
+  waits for `forge sync` to note the merge. A replacement never plays again a
+  commit the base already holds under the same id, so the rest of a stack whose
+  bottom was merged by a merge commit is put on the default branch without a
+  conflict with the commits just merged. The comparison of changes stays as the
+  fallback: a squash merge, a branch replaced since its delivery, a team that was
+  not aligned (a repository whose mirror does not carry the signed branches).
+  **A branch GitHub rewrote when it merged it is merged too.** Merging a stack
+  one pull request after the other makes GitHub rewrite the branches above the
+  one merged, so the commits in the default branch are no longer those of the
+  host's mirror, and neither the ancestry nor the replay proves them. The host
+  then compares the changes: a branch is merged when each of its own commits has
+  a commit that makes the same change (compared character for character, no
+  tree attribute read, no working tree, a bounded number of commits and time)
+  among what the base received since the commit the branch was built on. One
+  commit without its twin, a change present only in part, or a branch with no
+  commit of its own is not merged. Between two such merges the orchestrator
+  sends nothing back to QA and replaces nothing: the rest of the stack waits,
+  and is replaced only when it conflicts with the base or when a fix is asked on
+  it, never within a short delay after the last merge noted on the ticket. A
+  replacement the host refuses because the branch below is not yet proven merged
+  opens no mission (no agent could return it): the next turn asks again. When
+  every live implementation sub-task is proven merged by the host, the ticket is
+  `done` from `dev`, `qa`, `human-review` or `pr-review`; the mission is
+  withdrawn, the executor released and the open request of a merged sub-task is
+  closed as without object, with a note saying why.
+  The signature header `forge ship` wrote is dropped when a signed branch is
+  replayed: the replayed commit is unsigned, and `forge ship` signs it again.
   **The host decides for itself.** It refuses to replace a branch an executor
   holds, and a branch onto a base other than the one its record notes, whatever
-  the orchestrator asked (an unreadable mission key on an executor refuses too). A merge attribute an agent wrote (`.gitattributes`,
+  the orchestrator asked (an unreadable mission key on an executor refuses too).
+  One base change is accepted, on proof: the record notes the branch below, the
+  stack now puts the branch on `origin/<default>`, and the commit the record says
+  the branch stood on is an ancestor of that branch in the origin mirror (the
+  branch below is merged by ancestry); the record then follows the stack. A
+  squash merge has no such link: the refusal stands and the branch goes to an
+  agent. A merge attribute an agent wrote (`.gitattributes`,
   `merge=union`) never resolves a conflict: the program reads none, so a
   conflict stays a conflict and goes to an agent. The fetch of the base is
   bounded (30 s) and its failure says so; the branch then goes to an agent like
   any replacement the program cannot do.
+- **A defect found in a merged sub-task** (T-176). When the QA, a review of yours or a red CI blames a sub-task whose pull
+  request is merged, forge does not write on that branch: the fix is created on the **top of the stack** (the highest live
+  implementation sub-task of the repository that is not merged; a finished sub-task that is not merged is still live), and its
+  mission says where the defect comes from (the merged sub-task, the text of the defect quoted as data) and that the code to
+  correct is already in the base. When every implementation sub-task of the stack is merged, the defect becomes a **new
+  implementation sub-task on the base**, with its own branch and its own pull request. `forge ticket` shows, under the fix,
+  `repairs <merged sub-task>, whose pull request is merged: placed on <branch>`. A ticket stopped before by that refusal (a
+  `ready` fix of a merged sub-task) starts again on its own at the next turn: forge cancels that fix with a note and creates
+  its replacement the same way, with the same text; nothing is asked of you, and **Cancel sub-task** by hand is no longer the
+  way out. A fix already under way (`in-dev`) is not touched. A fix of a cancelled sub-task still becomes a new implementation
+  sub-task with a note, as before, and a fix of something that is not an implementation sub-task is still refused
+  (`ticket-invalid`).
 - **A merged pull request leaves the stack.** Once you merge the bottom pull
   request of a ticket, the sub-task above becomes the bottom, on the
   repository's base. When every pull request of the ticket is merged, it is
   `done`.
+- **A merge is recognised in any state of the ticket.** A ticket that left
+  `pr-review` (replaced in `dev`, sent back to `qa`, in `human-review`) is
+  still read by `forge sync`. Before replacing a branch that has a pull
+  request, the orchestrator asks the host's repository whether it is already in
+  its base (its tip is there, or replaying it gives nothing: a squash merge
+  too); such a branch is not sent to an agent, it is noted merged, the mission
+  replacing it is withdrawn and its executor released, and a ticket whose
+  sub-tasks are all merged is `done`, without passing the QA again. When
+  nothing reads the pull requests, `forge ticket <id> merged` is the same
+  gesture by hand: the host checks every branch in its repository, says what
+  it undoes, asks, and refuses naming the branch that is not in the base.
+  Outside `pr-review` the host does not take the machine's word for a merge
+  that `forge sync` reports: it acts only on the branches it finds in its own
+  repository's base, and the next pass retries the others.
+  A merged sub-task is never cancelled, it is marked merged. If the
+  replacement sent a half-delivered ticket (the bottom merged, a branch never
+  pushed) back to `dev` or `qa`, `forge ship` still delivers what is missing,
+  as long as what the review saw has not changed.
 - **The host learns that the base moved and which pull requests are merged**
   in one of three ways, your choice:
   - **a deploy key**, per repository, optional: the host refreshes that
@@ -869,12 +1341,29 @@ case.
   `forge sync` refreshes the origin mirror of each repository without a
   deploy key (through your SSH agent, forwarded in a connection of its own: a
   hardware key asks for a touch per repository), reads with `gh` the state of the pull requests of every ticket
-  in `pr-review`, and tells the host which are merged. Without `gh`, or logged
+  that has any, whatever its state (`pr-review`, `human-review`, `qa`, `dev`), and tells the host which are merged,
+  each as soon as it is read. Without `gh`, or logged
   out, it refreshes the mirrors and says it read no pull request. `forge pilot`
   and `forge team sync` keep refreshing as before.
 
 A ticket over several repositories, or built on another ticket's stack, is
 not handled yet.
+
+### A "work in progress" commit
+
+When forge stops a mission (see "Stopping a mission" in [executors.md](executors.md)) and the agent left changes in the clone, the host commits them with the fixed message `chore: work in progress (mission stopped by forge)`. It is a normal commit on the sub-task's branch, copied to the team mirror like any other: a ticket that is stopped keeps everything that was done. The next mission of the sub-task starts from that branch and keeps the commit or folds it into its own. `forge fetch` shows it in the list of commits like any other, so you see it in your review; `forge ship` does not treat it differently, so read it (or ask for it to be reworded) before you ship.
+
+### A stopped mission
+
+When forge stops a mission, the agent may give an **interim report** (`forge-team interim --report-file`) within the 60 seconds; if it gives none, the host writes a minimal fixed one (the mission was interrupted, the work-in-progress commit if there was one, no report from the agent). Either way it becomes a comment on the sub-task whose first line is `[forge interim] <sub-task>`, with the agent's text quoted as data. It is kept like a mission report (bounded, never read as a gesture), but it is not the final report: it does not enter the review report, and a final report written after it replaces it for the next mission. The run ends `released`; no new outcome exists.
+
+What becomes of the sub-task is decided by whoever stops the mission, not by the operation: a cancelled sub-task stays cancelled (the cancellation is recorded at once), and a sub-task still `in-dev` becomes `ready` again. Its next mission starts from its branch (work-in-progress commit included) and receives the interim report in an "Earlier mission, stopped by forge" section of its instruction, cut at 8 KiB. When the stop lost work (`lost`), that section says so in a fixed sentence with the closed code of the cause, never a text from the instance, even when the agent gave an interim report. A QA or recheck mission that is stopped has nothing to resume: it starts over whole.
+
+### What a cancelled ticket keeps
+
+A cancelled ticket can be [resumed as a new ticket](#resume-a-cancelled-ticket) that starts from its branches; the old one is not changed by it.
+
+Cancelling a ticket (**Cancel**, after a yes) or a sub-task is recorded at once, as before; the missions under way are then **stopped**, not pulled: each executor gets its 60 seconds, the host commits what is left in the clone (the work-in-progress commit above) and copies the branch to the team mirror, then frees the executor. A cancelled ticket therefore keeps everything that was done, uncommitted changes of a dirty clone included, on its branches in the team mirror; its pull requests and brief links stay too. A "no" at the yes does nothing: nothing is recorded and nothing is stopped. If the host does not answer when you cancel, the cancellation stands and the next turn of forge stops the missions; a host older than the stop operation still releases the mission at once, as before. The interim report of each stopped mission is a `[forge interim]` comment on its sub-task, which stays cancelled.
 
 ## Rules for getting work back
 

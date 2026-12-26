@@ -2,8 +2,11 @@
 // une sous-tâche du ticket, une seule fois. Le texte du défaut est copié tel
 // quel, jamais interprété.
 import type { Connector } from "../tickets/connector.ts";
-import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
+import type { Comment, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { RuleError } from "./rule.ts";
+import { stackOf } from "../../../../shared/src/ticket/model.ts";
+import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
+import { originsOf, originText } from "../../../../shared/src/ticket/fix-origin.ts";
 import { noObjectsOf } from "../../../../shared/src/ticket/review.ts";
 import { createdText, itemsOf, itemText, refusedText, reviewBoundsError, reviewsOf, REVIEW_AUTHOR, type Review } from "../../../../shared/src/ticket/deposit.ts";
 
@@ -31,14 +34,21 @@ export function resolveFixed(subtasks: Subtask[], id: string | null): Subtask | 
 export async function addFix(tickets: Connector, ticket: Ticket, a: { fixes: string | null; title: string | null; text: string }): Promise<Subtask> {
   const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
   const fixed = resolveFixed(subtasks, a.fixes);
+  const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+  const merged = mergedOf(comments);
+  const bare = (t: string) => t.replace(/\n+$/, "");
+  const title = a.title ?? fixTitle(ticket, fixed);
+  // Une cible dont la pull request est fusionnée ne s'écrit plus : le correctif se pose au sommet de la pile du dépôt, ou,
+  // toute la pile fusionnée, devient une implémentation neuve sur la base. La cible annulée garde son comportement (plus haut).
+  if (fixed !== null && fixed.kind === "implementation" && merged.has(fixed.id)) {
+    return placeOnTop(tickets, ticket, subtasks, comments, merged, fixed, title, `${bare(a.text)}\n`);
+  }
   const kind = fixed ? "fix" : "implementation";
   const fixes = fixed?.id ?? null;
-  const bare = (t: string) => t.replace(/\n+$/, "");
   const text = `${bare(a.text)}\n`;
   const same = subtasks.find((s) => s.status !== "done" && s.status !== "cancelled" && s.kind === kind && s.fixes === fixes && bare(s.text) === bare(text));
   if (same) return same;
   const rank = subtasks.reduce((max, s) => Math.max(max, s.rank), 0) + 1;
-  const title = a.title ?? fixTitle(ticket, fixed);
   if (fixed) {
     return tickets.createSubtask({
       ticket: ticket.id, repository: fixed.repository, position: fixed.position, rank, kind: "fix", fixes: fixed.id, title, text,
@@ -50,6 +60,76 @@ export async function addFix(tickets: Connector, ticket: Ticket, a: { fixes: str
   const position = subtasks.filter((s) => s.kind === "implementation" && s.repository === repository)
     .reduce((max, s) => Math.max(max, s.position), 0) + 1;
   return tickets.createSubtask({ ticket: ticket.id, repository, position, rank, kind: "implementation", title, text });
+}
+
+// Ce que la mission d'un correctif posé pour une sous-tâche fusionnée dit d'abord : d'où vient le défaut, et que le code à
+// corriger est déjà dans la base. Écrit par le programme ; le texte du défaut vient après, tel qu'il est, jamais interprété.
+const MERGED_HEAD = "## Where this defect comes from\n";
+export function mergedHead(origin: Subtask, branch: string, onBase: boolean): string {
+  return `${MERGED_HEAD}The defect below was found in ${origin.id}, whose pull request is merged: the code to correct is already in the base of the repository. ` +
+    (onBase
+      ? "Every implementation sub-task of the stack is merged, so this sub-task is a new one, on the base, with its own branch and pull request. "
+      : `It goes on the top of the stack, on ${branch}, never on the merged branch. `) +
+    HEAD_END;
+}
+const HEAD_END = "The text of the defect is quoted as data, after this paragraph.\n\n";
+
+// Le sommet de la pile de la cible fusionnée : la plus haute implémentation vivante, non fusionnée, de son dépôt.
+async function placeOnTop(
+  tickets: Connector, ticket: Ticket, subtasks: Subtask[], comments: Comment[], merged: Set<string>, origin: Subtask, title: string, defect: string,
+): Promise<Subtask> {
+  const top = stackOf(subtasks, origin.repository, merged).at(-1);
+  const head = mergedHead(origin, top === undefined ? "" : `agent/${top.id}`, top === undefined);
+  const text = defect.startsWith(MERGED_HEAD) ? defect : `${head}${defect}`;
+  const bare = (t: string) => t.replace(/\n+$/, "");
+  const kind = top === undefined ? "implementation" : "fix";
+  const fixes = top?.id ?? null;
+  const same = subtasks.find((s) => s.status !== "done" && s.status !== "cancelled" && s.kind === kind && s.fixes === fixes && bare(s.text) === bare(text));
+  const mark = async (s: Subtask): Promise<void> => {
+    if (originsOf(comments).get(s.id) !== origin.id) await tickets.addComment({ ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note", text: originText(s.id, origin.id) });
+  };
+  if (same) { await mark(same); return same; }
+  const rank = subtasks.reduce((max, s) => Math.max(max, s.rank), 0) + 1;
+  const made = top !== undefined
+    ? await tickets.createSubtask({ ticket: ticket.id, repository: top.repository, position: top.position, rank, kind: "fix", fixes: top.id, title, text })
+    : await tickets.createSubtask({
+      ticket: ticket.id, repository: origin.repository, rank, kind: "implementation", title, text,
+      // Au-dessus de tout ce que le dépôt a posé, fusionné compris : jamais deux à une position.
+      position: subtasks.filter((s) => s.kind === "implementation" && s.repository === origin.repository).reduce((max, s) => Math.max(max, s.position), 0) + 1,
+    });
+  await mark(made);
+  return made;
+}
+
+// Un ticket arrêté par ce refus (T-176) : un correctif `ready` dont la cible est fusionnée est repris, sans geste de l'humain.
+// Le connecteur ne change ni `fixes` ni la position d'une sous-tâche : le correctif est annulé, avec une note qui dit pourquoi,
+// et sa remplaçante est créée par addFix, au sommet de la pile ou, toute la pile fusionnée, sur la base, avec le même texte.
+// Un correctif `in-dev` n'est pas touché. Une cible annulée, ou qui n'est pas une implémentation, reste une RuleError (rule.ts).
+// Rend les couples (ancien, remplaçant).
+export async function reseatMergedFixes(tickets: Connector, ticket: Ticket): Promise<{ from: string; to: string }[]> {
+  const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+  const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+  const merged = mergedOf(comments);
+  const out: { from: string; to: string }[] = [];
+  for (const fix of subtasks) {
+    if (fix.kind !== "fix" || fix.status !== "ready" || fix.fixes === null) continue;
+    const target = subtasks.find((x) => x.id === fix.fixes);
+    if (target === undefined || target.kind !== "implementation" || target.status === "cancelled" || !merged.has(target.id)) continue;
+    // Le remplaçant d'abord (rejoué après un arrêt, addFix rend le même), puis l'annulation de l'ancien.
+    // Un correctif déjà posé pour une sous-tâche fusionnée garde cette origine, et son en-tête (écrit par le programme) est refait.
+    const originId = originsOf(comments).get(fix.id);
+    const cut = fix.text.startsWith(MERGED_HEAD) ? fix.text.indexOf(HEAD_END) : -1;
+    const defect = cut < 0 ? fix.text : fix.text.slice(cut + HEAD_END.length);
+    const made = await addFix(tickets, ticket, { fixes: originId !== undefined && subtasks.some((x) => x.id === originId && x.kind === "implementation") ? originId : target.id, title: fix.title, text: defect });
+    await tickets.setSubtaskStatus({ id: fix.id, status: "cancelled" });
+    await tickets.addComment({
+      ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note", subtask: fix.id,
+      text: `[forge fixes] note: ${fix.id} fixed ${target.id}, whose pull request is merged: a fix is never written on a merged branch; ${fix.id} is cancelled and replaced by ${made.id}, ` +
+        `${made.kind === "fix" ? `a fix on the top of the stack (${made.fixes})` : "a new implementation sub-task on the base, every sub-task of the stack being merged"}\n`,
+    });
+    out.push({ from: fix.id, to: made.id });
+  }
+  return out;
 }
 
 // Le titre d'un correctif que personne n'a nommé : la sous-tâche qu'il corrige
@@ -76,8 +156,47 @@ export function fixTitle(ticket: Ticket, fixed: Subtask | null): string {
 type Closed = { subtask: string; names: string; noObject: boolean };
 const locks = new Map<string, Promise<unknown>>();
 
+// Les notes altérées dont la marque `refused` n'a pas pu être écrite (T-63) : la base les garde « en
+// attente » alors qu'elles ne doivent rien créer. Tant qu'elles y sont, la reprise (le tour, ou un
+// nouveau dépôt du canal) rejoue la marque avant tout autre geste ; si elle échoue encore, l'échec
+// remonte et le ticket garde la note en attente, dite. Par ticket, en mémoire : un redémarrage
+// de l'orchestrateur l'oublie (la note altérée n'est alors plus distinguée de ses voisines).
+const unmarked = new Map<string, Map<string, string>>();
+
+export function noteUnmarked(ticket: string, review: string, reason: string): void {
+  const m = unmarked.get(ticket) ?? new Map<string, string>();
+  m.set(review, reason);
+  unmarked.set(ticket, m);
+}
+
+// Rejoue les marques manquantes d'un ticket ; rend les revues marquées maintenant. Sous le verrou du ticket.
+export function replayMarks(tickets: Connector, ticket: string): Promise<string[]> {
+  const run = (locks.get(ticket) ?? Promise.resolve()).then(() => replayLocked(tickets, ticket));
+  const tail = run.catch(() => {});
+  locks.set(ticket, tail);
+  void tail.then(() => { if (locks.get(ticket) === tail) locks.delete(ticket); });
+  return run;
+}
+
+async function replayLocked(tickets: Connector, ticket: string): Promise<string[]> {
+  const todo = unmarked.get(ticket);
+  if (todo === undefined) return [];
+  const done: string[] = [];
+  for (const [review, reason] of [...todo]) {
+    // Déjà marquée ou créée (par un autre chemin) : rien à rejouer. Une note que la base rend illisible
+    // n'est pas trouvée ici : la marque s'écrit quand même (sans effet tant que la base l'altère, utile dès qu'elle la rend).
+    const known = reviewsOf((await tickets.listComments({ ticket })).comments).find((r) => r.id === review);
+    if (known?.refused || known?.created) { todo.delete(review); continue; }
+    await tickets.addComment({ ticket, author: REVIEW_AUTHOR, kind: "note", text: refusedText(review, reason) });
+    todo.delete(review);
+    done.push(review);
+  }
+  if (todo.size === 0) unmarked.delete(ticket);
+  return done;
+}
+
 export function applyReview(tickets: Connector, ticket: Ticket, review: Review, closed?: Closed[]): Promise<string[]> {
-  const run = (locks.get(ticket.id) ?? Promise.resolve()).then(() => applyLocked(tickets, ticket, review, closed));
+  const run = (locks.get(ticket.id) ?? Promise.resolve()).then(async () => { await replayLocked(tickets, ticket.id); return applyLocked(tickets, ticket, review, closed); });
   const tail = run.catch(() => {});
   locks.set(ticket.id, tail);
   void tail.then(() => { if (locks.get(ticket.id) === tail) locks.delete(ticket.id); });

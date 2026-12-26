@@ -3,7 +3,10 @@
 // bottom first (a branch the cascade rebased is rewritten under a lease), open
 // or find one pull request per sub-task, link them as a GitHub stack, then
 // tell the host the ticket is shipped (pr-review). Nothing is signed before
-// every check and question has passed.
+// every check and question has passed. Three times, in this order: every
+// commit is signed, then every branch is pushed, then the pull requests are
+// opened or updated and linked. A run again takes up where the last stopped:
+// what is on GitHub is not signed or pushed again.
 import { selectHost } from "../../services/host/state.ts";
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
@@ -11,12 +14,20 @@ import { fetchAgents, ticketClone } from "./fetch.ts";
 import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
-import { cleanPrText, decodeBasicEntities, neutralizePrText } from "../../services/git/pr-text.ts";
-import { confirmTexts, type TextItem } from "./ship-texts.ts";
+import { cleanPrText, withAuthorLine } from "../../services/git/pr-text.ts";
+import { tourInputFor, tourLinks } from "../../services/git/pr-tour.ts";
+import { withoutTourBlock } from "../../../../shared/src/safe-text/pr-tour-block.ts";
+import { confirmTexts, type TextChoice, type TextItem } from "./ship-texts.ts";
+import type { TourPublication } from "../../services/git/pr.ts";
+import { notVerifiedLines, type NotVerifiedReason } from "../../../../shared/src/ticket/ci-unverified.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
-import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
+import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, shippedRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
+import { askHostTips, hostTipCapability, TIP_SHA } from "../../services/git/host-tips.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
+import { pairsOf } from "../../services/git/pairs.ts";
+import { hostHas, readCapabilities } from "../../services/host/capability.ts";
+import { alignCount } from "../../../../shared/src/ticket/aligned.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
 
 import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
@@ -31,6 +42,24 @@ const SPEC_MAX = 1_048_576;
 const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 
 type Step = { plan: TaskPlan; merged: boolean; open?: string; subtask: TicketStack["subtasks"][number]; n: number };
+
+// T-174: the branches the host does not hold as green on their current tip, and why, said before anything is asked. A message
+// only: nothing is refused and nothing more is asked. A host that does not say (`t.ci` null) leaves this silent.
+async function sayNotVerifiedAlone(ctx: Context, root: string, remote: string, t: TicketStack): Promise<void> {
+  if (t.ci === null) return;
+  const items: { branch: string; reason: NotVerifiedReason }[] = [];
+  for (const s of t.subtasks) {
+    const c = t.ci.find((x) => x.branch === s.branch);
+    if (c === undefined) continue;
+    if (c.state === "green") {
+      const now = await resolveRef(ctx, root, agentRef(remote, s.branch.slice("agent/".length)));
+      if (c.tip === null || now === null || c.tip !== now) items.push({ branch: s.branch, reason: "other-tip" });
+    } else items.push({ branch: s.branch, reason: c.reason ?? (c.state === "red" ? "red" : "not-run") });
+  }
+  if (items.length === 0) return;
+  ctx.out(`Not every branch of ${t.id} was checked alone by the repository's CI command (GitHub runs its CI on each pull request):`);
+  for (const l of notVerifiedLines(items)) ctx.out(`  ${l}`);
+}
 
 // What is shipped is what the human saw (spec of the host preview, §6.3): the top of the stack, as the agents
 // pushed it, against the last commit previewed. Another one, or none while the project can preview, asks; a no
@@ -78,33 +107,53 @@ export async function cmdShip(
   })());
   const t = await readTicket(ctx, host, ticket, team);
 
+  // T-146: a change open on the ticket holds it; nothing is signed, pushed or opened until the human has decided it.
+  if (t.changing !== null) {
+    throw new ForgeError(`${t.id} has a change open (${printable(t.changing.file)}, version ${t.changing.revision}): nothing shipped until you decide it`);
+  }
+
   // 2. A stack that still moves is not shipped.
-  if ((t.status !== "human-review" && t.status !== "pr-review") || t.unfinished.length > 0) {
-    throw new ForgeError(`${t.id} is ${printable(t.status)}: its stack still moves, nothing shipped`);
+  // A ticket the replacement sent back to dev or qa, half delivered (the bottom merged, a branch never pushed), is shipped
+  // too while what the review saw has not changed: the host reads that in the ticket (T-72). Otherwise it says what changed.
+  if (!t.review.unchanged && ((t.status !== "human-review" && t.status !== "pr-review") || t.unfinished.length > 0)) {
+    const moved = t.review.changed.length > 0 ? `; since the review: ${t.review.changed.map((c) => printable(c)).join("; ")}` : "";
+    throw new ForgeError(`${t.id} is ${printable(t.status)}: its stack still moves, nothing shipped${moved}`);
   }
   if (t.subtasks.length === 0) throw new ForgeError(`${t.id} has no sub-task in ${team}: nothing shipped`);
-  // #380: what the human still owes the ticket, and what was waived, said before anything is asked. Nothing is refused.
-  for (const [what, list] of [["Proofs left for you", t.proofsLeft], ["Checks you waived", t.dispensed]] as const) {
-    if (list.length === 0) continue;
-    ctx.out(`${what} (${list.length}):`);
-    // The lines come from notes a container wrote: their number and length are bounded.
-    for (const l of list.slice(0, SAID_LINES)) ctx.out(`  ${printable(l).slice(0, SAID_WIDTH)}`);
-    if (list.length > SAID_LINES) ctx.out(`  ... and ${list.length - SAID_LINES} more`);
+  // T-56: what is shipped may be behind its base: forge left it where it was because what arrived does not touch it, or an
+  // agent read it and found nothing to do. Said, with the reasons noted since the last QA; nothing is refused (GitHub
+  // merges a pull request without a text conflict, and its CI tests the merged result).
+  if (t.behind !== null && t.behind > 0) {
+    ctx.out(`${t.id} is ${commits(t.behind)} behind ${printable(t.base)} since its last QA${t.nothingToDo.length === 0 ? "" : `; nothing to do was found for it (${t.nothingToDo.length}):`}`);
+  } else if (t.nothingToDo.length > 0) {
+    ctx.out(`Nothing to do was found for ${t.id} since its last QA (${t.nothingToDo.length}):`);
   }
-  // The bound of the QA loop: a ticket held for the human after two failed
-  // QAs ships only once the human says so.
-  if (t.lastQa === "ko") {
-    const yes = await ctx.prompt.pick(`${t.id}'s last QA is ko (its defects are in the ticket): ship it anyway?`, ["yes", "no"]);
-    if (yes !== 1) throw new ForgeError(`nothing shipped: ${t.id}'s last QA is ko, and shipping it was not confirmed`);
+  // The reasons are an agent's words: their number and length are bounded, and no control character reaches the terminal.
+  for (const n of t.nothingToDo.slice(0, SAID_LINES)) ctx.out(`  ${printable(n.tip)}: ${printable(n.reason).slice(0, SAID_WIDTH)}`);
+  if (t.nothingToDo.length > SAID_LINES) ctx.out(`  ... and ${t.nothingToDo.length - SAID_LINES} more`);
+  // The bound of the QA loop (T-155): a last verdict that is a refusal ships only once the human accepted it with the gesture
+  // `forge ticket <id> accept`, which names the defects, asks, and keeps who accepted on the ticket. There is no second way to
+  // accept: this command asks nothing here. It applies to a ticket in human-review or pr-review (or a replaced one whose review
+  // is unchanged, which carries an ok); an acceptance of an earlier verdict does not cover a later one.
+  if (t.lastQa === "ko" && t.accepted === null) {
+    // A host that does not answer hello is one without the gesture.
+    const can = await readCapabilities(ctx, host).then((h) => hostHas(h, "ticket.accept"), () => false);
+    throw new ForgeError(`nothing shipped: ${t.id}'s last QA is ko and nobody accepted it. ` +
+      (can ? `Accept it with forge ticket ${t.id} accept (it names the defects and asks), or send it back to work` : `This host does not have the gesture that accepts it: forge update --host ${host.name}`));
   }
   for (const s of t.subtasks) {
     if (!(await refExists(ctx, root, agentRef(remote, s.branch.slice("agent/".length))))) {
       throw new ForgeError(`${s.branch} is not in the team mirror: nothing shipped (forge fetch ${t.id})`);
     }
   }
+  await sayNotVerifiedAlone(ctx, root, remote, t);
   // T-23: a ticket that starts from another ticket's branch ships after it, whatever the order of the clicks.
   const from = await startingPoint(ctx, root, remote, ownerRepo, host, team, t);
   await confirmPreviewed(ctx, root, remote, t);
+  // T-182: a branch on GitHub that this clone has no trace of delivering may have been delivered from another machine of the
+  // human's: the host says which signed tip it was told, and the plan compares it with what GitHub holds.
+  const hostTipOk = hostTipCapability(ctx, host);
+  const hostTips = await askHostTips(ctx, host, await branchesWithoutTrace(ctx, root, t), hostTipOk);
   const spec = specFile(t);
   if (spec) await requireSpecPath(ctx, root, agentRef(remote, t.subtasks.at(-1)!.branch.slice("agent/".length)), spec);
 
@@ -128,7 +177,10 @@ export async function cmdShip(
       base = { kind: "task", task };
       continue;
     }
-    const plan = await planTask(ctx, root, remote, task, base, below, top && spec ? { spec: { ticket: t.id, path: spec.path } } : {});
+    const hostTip = hostTips.get(s.branch);
+    const plan = await planTask(ctx, root, remote, task, base, below, {
+      ...(top && spec ? { spec: { ticket: t.id, path: spec.path } } : {}), ...(hostTip !== undefined ? { hostTip } : {}),
+    });
     if (merged && plan.commits.length > 0) await confirmNewPr(ctx, task, pr.mergedUrl!, plan.commits.length);
     if (merged && pr.mergedUrl) urls.set(s.id, pr.mergedUrl);
     steps.push({ plan, merged, subtask: s, n: i + 1, ...(pr.open ? { open: pr.open } : {}) });
@@ -146,12 +198,20 @@ export async function cmdShip(
       `so nothing was signed or pushed. ${await conflictAdvice(ctx, root, t.id, steps.map((s) => s.plan), conflict.branch)}`);
   }
   await confirmRewrites(ctx, root, steps.map((s) => s.plan));
+  for (const { plan } of steps) {
+    if (plan.proof === "host") ctx.out(`agent/${plan.task}: GitHub holds the previous delivery, kept by the host: replaced under that lease`);
+  }
   // The proposed texts of the pull requests, shown before anything is signed.
-  const texts = await confirmTexts(ctx, ownerRepo, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
+  const texts = await confirmTexts(ctx, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
+  // Said before the question: what is already on GitHub as the team's branch is not touched (spec T-74, point 4).
+  for (const [i, { plan }] of steps.entries()) {
+    if (plan.shipped && !plan.rewrite && plan.commits.length === 0 && !(specCommit && i === steps.length - 1)) {
+      ctx.out(`agent/${plan.task}: already on GitHub, nothing to sign or push`);
+    }
+  }
   await confirmSigning(ctx, root, steps.map((s) => s.plan), specCommit ? spec : null, sign);
 
-  // 5. Every commit is signed in one run, and only then does anything leave
-  // the clone: bottom first, push, fetch, the pull request.
+  // 5. (a) every commit is signed in one run, and only then does anything leave the clone.
   const branches = t.subtasks.map((s) => s.branch);
   let tips: Awaited<ReturnType<typeof signStack>>;
   try {
@@ -163,21 +223,34 @@ export async function cmdShip(
     throw new ForgeError(`${e.message}. Nothing was pushed: nothing is before the last signature. ` +
       `forge ship ${t.id} again signs everything again (what was signed is not kept).${advice}`);
   }
+  // (b) every branch is pushed, bottom first, before any pull request is opened or updated: no pull
+  // request is merged while the next branch is still on its way, and a stop here leaves no half-opened stack.
   const sentOut: string[] = [];
-  for (const [i, { plan, merged, subtask, n, open: openPr }] of steps.entries()) {
-    const branch = `agent/${plan.task}`;
-    const tip = tips.get(branch);
-    const pushed = tip !== undefined;
-    if (pushed) {
-      try {
-        await pushSigned(ctx, root, plan, tip, { ticket: { id: t.id } });
-      } catch (e) {
-        if (!(e instanceof ForgeError)) throw e;
-        if (e instanceof ReplayStop && e.kind === "after-push") sentOut.push(branch);
-        throw new ForgeError(`${e.message}. ${saidLeft(t.id, leftOver(steps, i, sentOut))}`);
-      }
-      sentOut.push(branch);
+  for (const [i, { plan }] of steps.entries()) {
+    const tip = tips.get(`agent/${plan.task}`);
+    if (tip === undefined) continue;
+    try {
+      await pushSigned(ctx, root, plan, tip, { ticket: { id: t.id } });
+    } catch (e) {
+      if (!(e instanceof ForgeError)) throw e;
+      if (e instanceof ReplayStop && e.kind === "after-push") sentOut.push(`agent/${plan.task}`);
+      const left = leftOver(steps, i, sentOut);
+      // What was signed is not kept: the branches that did not leave are signed again, the ones that left are not.
+      throw new ForgeError(`${e.message}. ${saidLeft(t.id, left)}${left.pushed.length > 0 ? " (the branches that did not leave are signed again; the pushed ones are not touched)" : ""}. No pull request was opened or updated`);
     }
+    sentOut.push(`agent/${plan.task}`);
+  }
+
+  // (c) only now the pull requests, bottom first.
+  // The links of the summary of the walkthrough (T-156) point at the published top, and only if its files are the tested ones.
+  const topBranch = t.subtasks.at(-1)!.branch;
+  const tourPaths = [...texts.values()].flatMap((c) => c?.tour?.input.steps.flatMap((x) => x.files) ?? []);
+  const links = t.tour === null || tourPaths.length === 0 ? null
+    : await tourLinks(ctx, root, t.tour.commit, tips.get(topBranch) ?? await resolveRef(ctx, root, githubRef(topBranch)), specCommit, tourPaths);
+  const withPr: string[] = [];
+  for (const { plan, merged, subtask, open: openPr } of steps) {
+    const branch = `agent/${plan.task}`;
+    const pushed = tips.has(branch);
     const what = pushed ? (plan.rewrite ? "rewritten" : "pushed") : "nothing new";
     if (!pushed && merged) { ctx.out(`${branch}: nothing new, PR merged`); continue; }
     if (!pushed && !plan.shipped) { ctx.out(`${branch}: nothing to ship`); continue; }
@@ -191,16 +264,20 @@ export async function cmdShip(
         await mustSucceed(`git fetch origin ${branch}`, ctx.exec(
           ["git", "fetch", "--no-prune-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
       }
-      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch)?.text);
+      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch)?.text, texts.get(branch)?.by, tourOf(texts.get(branch), links));
       // An open pull request whose text the human chose to replace.
       const chosen = texts.get(branch);
       // Only a pull request the human was shown as open: one opened since is not replaced unseen.
-      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text);
+      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text, chosen.by, tourOf(chosen, links));
       urls.set(subtask.id, pr.url);
+      withPr.push(branch);
       ctx.out(`${branch}: ${what}, ${pr.created ? "created" : "existing"} PR ${pr.url}`);
     } catch (e) {
-      if (pushed) ctx.out(`${branch}: ${what}, no PR yet`);
-      throw e;
+      if (!(e instanceof ForgeError)) throw e;
+      const without = steps.filter((s) => !s.merged && (tips.has(`agent/${s.plan.task}`) || s.plan.shipped) && !withPr.includes(`agent/${s.plan.task}`)).map((s) => `agent/${s.plan.task}`);
+      throw new ForgeError(`${e.message}. Every branch is on GitHub; ` +
+        `pull requests: ${withPr.length > 0 ? withPr.join(", ") : "none yet"}${without.length > 0 ? `, still to open: ${without.join(", ")}` : ""}. ` +
+        `forge ship ${t.id} again resumes there: nothing is signed or pushed again`);
     }
   }
 
@@ -215,9 +292,14 @@ export async function cmdShip(
       : `the pull requests are not linked as a stack: ${why}`);
   }
 
-  // 7. The host marks the ticket shipped, with every pull request.
+  // 7. The host marks the ticket shipped, with every pull request and, for each branch, which signed commit replaces
+  // which commit of the team (the team then takes the signed commits back, once the host has checked every pair).
   const prs = t.subtasks.filter((s) => urls.has(s.id)).map((s) => ({ subtask: s.id, url: urls.get(s.id)! }));
-  const told = await remoteExec(ctx, host, ["forge-host", "team", "shipped", t.id], JSON.stringify(prs));
+  const alignments = await alignmentsOf(ctx, root, host, team, steps.filter((s) => !s.merged).map((s) => s.plan));
+  // T-182: the signed tip each branch is at on GitHub after this run, so that another machine of the human's can deliver it again.
+  const tipClaims = await hostTipOk() ? await shippedTipClaims(ctx, root, steps, tips) : [];
+  const told = await remoteExec(ctx, host, ["forge-host", "team", "shipped", t.id], JSON.stringify(
+    alignments.length > 0 || tipClaims.length > 0 ? { prs, ...(alignments.length > 0 ? { alignments } : {}), ...(tipClaims.length > 0 ? { tips: tipClaims } : {}) } : prs));
   if (told.code !== 0) {
     for (const p of prs) ctx.out(`  ${p.subtask}  ${p.url}`);
     ctx.err(`${t.id} was not marked shipped: ${printable(told.stderr.trim()) || `exit code ${told.code}`}.`);
@@ -229,6 +311,63 @@ export async function cmdShip(
   }
   ctx.out(`${t.id}: shipped, in pr-review. ${prs.length} pull request${prs.length === 1 ? "" : "s"}.`);
   return 0;
+}
+
+// The branches of the stack that are on GitHub and of which this clone has no trace of its own: the ones the host may know.
+async function branchesWithoutTrace(ctx: Context, root: string, t: TicketStack): Promise<string[]> {
+  const out: string[] = [];
+  for (const s of t.subtasks) {
+    const task = s.branch.slice("agent/".length);
+    if ((await refExists(ctx, root, githubRef(s.branch))) && (await resolveRef(ctx, root, shippedRef(task))) === null) out.push(s.branch);
+  }
+  return out;
+}
+
+// What the host is told this clone pushed: for each branch of this run, the signed tip it pushed; for a branch with nothing new,
+// this clone's own trace when GitHub still holds exactly it (a delivery from before the host kept it). Never a commit this
+// clone did not push.
+async function shippedTipClaims(
+  ctx: Context, root: string, steps: Step[], tips: Map<string, string>,
+): Promise<{ branch: string; tip: string }[]> {
+  const out: { branch: string; tip: string }[] = [];
+  for (const { plan, merged } of steps) {
+    if (merged) continue;
+    const branch = `agent/${plan.task}`;
+    let tip = tips.get(branch);
+    if (tip === undefined) {
+      const own = await resolveRef(ctx, root, shippedRef(plan.task));
+      if (own !== null && own === (await resolveRef(ctx, root, githubRef(branch)))) tip = own;
+    }
+    if (tip !== undefined && TIP_SHA.test(tip)) out.push({ branch, tip });
+  }
+  return out;
+}
+
+// The one-for-one list of each branch on GitHub, shown (how many commits, how many signed) and sent to the host
+// only when it can check it (the capability `git.align`). A branch whose commits do not pair, or already are the
+// team's, sends nothing: the team keeps its own commits and the comparison of changes stays the fallback.
+async function alignmentsOf(
+  ctx: Context, root: string, host: Parameters<typeof readCapabilities>[1], repository: string, plans: TaskPlan[],
+): Promise<{ repository: string; branch: string; pairs: [string, string][] }[]> {
+  const out: { repository: string; branch: string; pairs: [string, string][] }[] = [];
+  for (const plan of plans) {
+    const found = await pairsOf(ctx, root, plan);
+    if (found.kind === "unmatched") ctx.out(`${found.branch}: its commits do not pair one for one with GitHub's (${printable(found.why)}): the team keeps its own`);
+    else if (found.kind === "pairs") out.push({ repository, branch: found.branch, pairs: found.pairs });
+  }
+  if (out.length === 0) return out;
+  let can = false;
+  try {
+    can = hostHas(await readCapabilities(ctx, host), "git.align");
+  } catch {
+    // An host that does not answer hello is treated as one without the capability: the delivery is not held for it.
+  }
+  for (const a of out) ctx.out(`${a.branch}: ${alignCount(a)}${can ? ", the team takes them back" : ""}`);
+  if (!can) {
+    ctx.out("the host cannot take the signed commits back yet (forge update): the team keeps its own commits");
+    return [];
+  }
+  return out;
 }
 
 // What to say after a stop, from leftOver: what left, what did not (nothing
@@ -255,8 +394,8 @@ async function conflictAdvice(ctx: Context, root: string, ticket: string, plans:
   if (plan && foreign > 0) {
     return `GitHub's agent/${plan.task} holds ${commits(foreign)} that are not the team's, and forge ship never replaces them: ` +
       `see them with git log ${githubRef(`agent/${plan.task}`).replace("refs/remotes/", "")}, ` +
-      `have what they change taken into the team's branch (a fix on the sub-task) or remove them from GitHub yourself, ` +
-      `then forge fetch ${ticket} and forge ship ${ticket} again`;
+      `ship from the machine that shipped it before, or have what they change taken into the team's branch (a fix on the sub-task) ` +
+      `(removing the branch from GitHub would close its pull request), then forge fetch ${ticket} and forge ship ${ticket} again`;
   }
   return `The team's stack does not sit on GitHub's: ask for ${ticket} to be restacked ` +
     `(the orchestrator replaces its branches, not you), then forge fetch ${ticket} and forge ship ${ticket} again`;
@@ -276,6 +415,11 @@ export function leftOver(steps: { plan: TaskPlan }[], i: number, sentOut: string
   return { pushed: [...sentOut], notPushed };
 }
 
+// The summary of the walkthrough of a chosen text, with what its links may point at; undefined: none.
+function tourOf(c: ReturnType<Map<string, TextChoice>["get"]>, links: Awaited<ReturnType<typeof tourLinks>>): TourPublication | undefined {
+  return c?.tour === undefined ? undefined : { input: c.tour.input, shown: c.tour.shown, links };
+}
+
 // The pull requests that have a text to show: a new one (the proposal, or the
 // mechanical text when there is none), or an
 // open one whose text on GitHub is not the proposal. An open pull request
@@ -285,19 +429,19 @@ async function textItems(
 ): Promise<TextItem[]> {
   const items: TextItem[] = [];
   for (const [i, step] of steps.entries()) {
-    const found = t.proposals.find((p) => p.subtask === step.subtask.id);
-    const proposal = found && decodeBasicEntities(found);
+    const proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
     const { plan } = step;
     const branch = `agent/${plan.task}`;
     const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.title, carries: step.subtask.carries };
     const mechanical = () => mechanicalPrText(ctx, root, branch, plan.limit, plan.tip, about);
-    const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical };
+    const tour = tourInputFor(t.tour, t.id, ownerRepo, step.subtask.id) ?? undefined;
+    const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical, ...(tour ? { tour } : {}) };
     if (step.open) {
       // Without a proposal an open pull request keeps the text GitHub has.
       if (!proposal) continue;
       const text = await openPrText(ctx, root, ownerRepo, step.open);
-      // What GitHub holds is the neutralized text that was published: the proposal is compared as it would be published.
-      const a = cleanPrText(text), b = neutralizePrText(cleanPrText(proposal)).text;
+      // What GitHub holds is the text that was published, author line included: the proposal is compared as it would be published.
+      const a = cleanPrText({ title: text.title, body: withoutTourBlock(text.body) }), b = withAuthorLine(cleanPrText(proposal));
       if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });
     } else if (plan.commits.length > 0 || plan.rewrite || plan.shipped || (specCommit && i === steps.length - 1)) {
       items.push(base);
@@ -373,8 +517,10 @@ async function specThere(ctx: Context, root: string, plan: TaskPlan | undefined,
 }
 
 // A rewrite without a lease (another clone shipped it, or someone pushed on
-// GitHub): a commit that is not the team's is never replaced, whatever the
-// answer would be (decision of the human). Nothing is signed or pushed: the
+// GitHub): a commit GitHub's branch holds that this clone did not push is never
+// replaced, whatever the answer would be (decision of the human). It may be the
+// team's own, shipped by another clone: with no record of the last ship, forge
+// cannot tell, so it refuses and names it. Nothing is signed or pushed: the
 // commits are named and what to do is said. No such commit: the lease is
 // what GitHub has now.
 async function confirmRewrites(ctx: Context, root: string, plans: TaskPlan[]): Promise<void> {
@@ -386,7 +532,8 @@ async function confirmRewrites(ctx: Context, root: string, plans: TaskPlan[]): P
       ctx.out(`GitHub's ${branch} has ${commits(plan.foreign.length)} that ${plan.foreign.length === 1 ? "is" : "are"} not the team's, and this ship would replace ${plan.foreign.length === 1 ? "it" : "them"}:`);
       for (const line of log.stdout.split("\n").filter(Boolean)) ctx.out(`  ${printable(line)}`);
       throw new ForgeError(`nothing shipped: GitHub's ${branch} holds ${commits(plan.foreign.length)} of someone else, and forge never replaces them. ` +
-        `Have them in the sub-task's branch (forge fix, then forge fetch), or remove them from GitHub's ${branch} yourself, then run forge ship again`);
+        `If this ticket was shipped before, ship it again from the machine that shipped it. Otherwise have them in the sub-task's branch ` +
+        `(forge fix, then forge fetch), then run forge ship again. Removing ${branch} from GitHub would also close its pull request`);
     }
     plan.lease = await resolveRef(ctx, root, githubRef(branch));
   }

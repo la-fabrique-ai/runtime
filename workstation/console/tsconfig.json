@@ -18,6 +18,7 @@
   },
   "include": [
     "screen/**/*.ts",
+    "screen-next/**/*.ts",
     "herdr-types/gpui-kit.d.ts"
   ]
 }

@@ -19,16 +19,22 @@ const LABELS: Record<string, string> = {
   "ticket.prepare": "Prepare the ticket (the Pilot interviews you)",
   "ticket.note": "Add a note",
   "ticket.tell": "Tell the Pilot something",
-  "ticket.spec-request": "Ask for the spec",
+  "ticket.comment": "Comment on the ticket",
+  "ticket.pause": "Pause the ticket: its missions stop (60 seconds to commit), nothing is lost",
+  "ticket.resume": "Resume the ticket: it goes back to its rank",
+  "ticket.merged": "Mark the ticket merged: the host checks every branch is in its base, then it is done with no QA",
   "ticket.approve": "Approve the {file}, version {revision}",
   "ticket.request-change": "Ask for a change of the {file}, version {revision}",
+  "ticket.resume-cancelled": "Resume the cancelled ticket as a new ticket, from its branches",
+  "ticket.decide-brief": "The brief changed and it changes nothing: the ticket's transitions go on",
+  "ticket.withdraw-change": "Withdraw the change you asked: the ticket's transitions go on",
   "ticket.cancel": "Cancel the ticket",
+  "ticket.launch": "Launch the ticket: create its sub-tasks and start the development",
+  "ticket.replace": "Replace the stack on its base, then run the QA again",
   "ticket.cancel-subtask": "Cancel sub-task {subtask}, its executor is released and the ticket goes on",
-  "ticket.follow-up-accept": "Accept the QA's follow-up proposal (creates a ticket, or adds its points to the ticket it names)",
-  "ticket.follow-up-refuse": "Refuse the QA's follow-up proposal (creates nothing)",
   "ticket.retry": "Retry what is stuck",
 };
-const NO_CONFIRMATION = new Set(["ticket.retry"]);
+const NO_CONFIRMATION = new Set(["ticket.launch", "ticket.pause", "ticket.resume", "ticket.retry"]);
 // Asked a yes even though a text (its reason) is asked first: it stops work under way.
 const ALWAYS_CONFIRM = new Set(["ticket.cancel-subtask"]);
 // Ce que la boucle remplit elle-même : le ticket, et un identifiant de geste neuf.
@@ -56,6 +62,9 @@ export function labelOf(a: HostAction): string {
   if (a.verb === "request.answer") {
     return typeof a.params.revision === "number" ? `Answer question ${String(a.params.request)}` : `Answer request ${String(a.params.request)}`;
   }
+  // Enchaîner et faire passer (T-160) : le sens, `on`, change la phrase.
+  if (a.verb === "ticket.chain") return a.params.on === false ? "Stop chaining the ticket: it waits for the delivery of the ticket it starts from" : "Chain the ticket: it starts from the ticket it waits for as soon as that one passes its QA (a review that changes it replaces this one)";
+  if (a.verb === "ticket.pass") return a.params.on === false ? "Remove the mark \"pass now\": the ticket goes back to its rank" : "Pass the ticket now: it goes before every rank, and the worst placed mission may be stopped (its commits are kept)";
   const template = LABELS[a.verb];
   // The sub-tasks stacked on the one to cancel are named in the question the human answers with a yes.
   if (a.verb === "ticket.cancel-subtask" && (typeof a.params.stacked === "string" || typeof a.params.partial === "string" || typeof a.params.pr === "string")) {

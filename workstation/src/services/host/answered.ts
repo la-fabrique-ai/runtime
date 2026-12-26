@@ -64,6 +64,9 @@ export async function onProtocol(ctx: Context, json: boolean | undefined, run: (
 export function said(verb: VerbName, r: Record<string, unknown>): string {
   const again = r.already === true;
   if (verb === "ticket.new") return `${r.ticket}: ${again ? "already created by this gesture" : "created, todo"}.`;
+  if (verb === "ticket.replace") return `${r.ticket}: ${again ? "already back in QA" : "back in QA: the stack is replaced on its base first"}.`;
+  if (verb === "ticket.launch") return `${r.ticket}: ${again ? "already launched" : "launched: its sub-tasks are created and the development starts"}.`;
+  if (verb === "ticket.option") return `${r.ticket}: ${again ? "the option was already as asked" : `the option ${typeof r.option === "string" ? r.option : ""} is changed`}${r.autoLaunched === true ? "; the ticket was launched" : ""}.`;
   if (verb === "ticket.cancel") return `${r.ticket}: ${again ? "already cancelled" : "cancelled"}.`;
   if (verb === "ticket.cancel-subtask") return `${r.ticket}: ${again ? "that sub-task was already cancelled" : "sub-task cancelled, its executor released, the ticket goes on"}.`;
   if (verb === "ticket.retry") return `${r.ticket}: ${again ? "nothing was waiting" : "the orchestrator tries again at its next turn"}.`;

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // Contexte scripté pour les tests unitaires. `exec` répond selon une table de
 // règles ordonnée (première correspondance gagnante, comme un routeur), et
 // `prompt` sert une file de réponses préparées.
@@ -15,6 +16,8 @@ for (const k of ["HERDR_ENV", "HERDR_BIN_PATH", "HERDR_PANE_ID", "HERDR_SOCKET_P
 export type ExecRule = {
   match: string; input?: string; code?: number; stdout?: string; stderr?: string; timedOut?: boolean;
   respond?: (opts: ExecOptions | undefined, argv: string[]) => void;
+  // La réponse calculée de l'appel (un nonce lu de l'argv, par exemple) ; elle l'emporte sur `code`, `stdout`, `stderr` et `timedOut`.
+  reply?: (argv: string[], opts: ExecOptions | undefined) => { code?: number; stdout?: string; stderr?: string; timedOut?: boolean };
 };
 
 export type FakeOptions = {
@@ -57,27 +60,37 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
   const err_lines: string[] = [];
 
   // The shared SSH connections ssh keeps (-fN opens one, -O exit closes it, -O check asks), by destination:
-  // a master is there only once an open asked for it. A rule of the test comes first.
+  // a master is there unless an -O exit closed it. A rule of the test comes first.
+  const closed = new Set<string>();
   const masters = new Set<string>();
   const exec = async (argv: string[], callOpts?: ExecOptions): Promise<ExecResult> => {
+    // The door's `ssh -O check` (workstation/src/services/host/gate.ts) precedes every ssh to a host: it is not a
+    // call a test counts. A host's master is there unless an -O exit closed it.
+    // (The admin's own checks carry a ControlPath option and keep the rule below.)
+    const isCheck = argv.length === 4 && argv[0] === "ssh" && argv[1] === "-O" && argv[2] === "check";
+    if (isCheck) return { code: closed.has(argv.at(-1)!) ? 255 : 0, stdout: "", stderr: "" };
     calls.push(argv);
     execOptions.push(callOpts);
     const joined = argv.join(" ");
     for (const rule of rules) {
       if (joined.includes(rule.match) && (rule.input === undefined || (callOpts?.input ?? "").includes(rule.input))) {
         rule.respond?.(callOpts, argv);
+        if (rule.reply !== undefined) {
+          const r = rule.reply(argv, callOpts);
+          return { code: r.code ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "", ...(r.timedOut ? { timedOut: true } : {}) };
+        }
         return { code: rule.code ?? 0, stdout: rule.stdout ?? "", stderr: rule.stderr ?? "", ...(rule.timedOut ? { timedOut: true } : {}) };
       }
     }
     if (argv[0] === "ssh") {
       const dest = argv.at(-1)!;
-      if (argv.includes("-fN")) { masters.add(dest); return { code: 0, stdout: "", stderr: "" }; }
+      if (argv.includes("-fN")) { closed.delete(dest); masters.add(dest); return { code: 0, stdout: "", stderr: "" }; }
       if (argv.includes("-O") && argv[argv.indexOf("-O") + 1] === "check") return { code: masters.has(dest) ? 0 : 255, stdout: "", stderr: "" };
-      if (argv.includes("-O") && argv[argv.indexOf("-O") + 1] === "exit") { masters.delete(dest); return { code: 0, stdout: "", stderr: "" }; }
+      if (argv.includes("-O") && argv[argv.indexOf("-O") + 1] === "exit") { closed.add(dest); masters.delete(dest); return { code: 0, stdout: "", stderr: "" }; }
     }
     // Après les règles : un test peut toujours forcer la réponse d'un appel
     // précis, le faux à état répond au reste.
-    if (opts.incus && argv[0] === "incus") return opts.incus.run(argv.slice(1), callOpts?.input);
+    if (opts.incus && argv[0] === "incus") return opts.incus.run(argv.slice(1), callOpts?.input ?? (callOpts?.inputFile === undefined ? undefined : readFileSync(callOpts.inputFile, "utf8")));
     return { code: 0, stdout: "", stderr: "" };
   };
 

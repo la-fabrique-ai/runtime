@@ -33,9 +33,9 @@ test("hc-via runs the host's hc-exec over ssh, the line as one quoted word, no a
   ]);
 });
 
-test("hc-via refuses an alias that would be an ssh option, and a name that is not a container", () => {
-  assert.throws(() => cmdHcVia(fakeContext(), "-oProxyCommand=x", "agent-web-dev-1", "hc"), /Usage/);
-  assert.throws(() => cmdHcVia(fakeContext(), "forge-local", "agent-web-dev-1;id", "hc"), /container must be/);
+test("hc-via refuses an alias that would be an ssh option, and a name that is not a container", async () => {
+  await assert.rejects(cmdHcVia(fakeContext(), "-oProxyCommand=x", "agent-web-dev-1", "hc"), /Usage/);
+  await assert.rejects(cmdHcVia(fakeContext(), "forge-local", "agent-web-dev-1;id", "hc"), /container must be/);
 });
 
 test("hc-exec serves a declared container: su - aiuser -c <line>, with hc's own variables, non-interactive", async () => {

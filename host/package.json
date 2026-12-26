@@ -5,6 +5,6 @@
   "scripts": {
     "test:unit": "bash ../tests/lib/run-node-tests.sh tests/*.test.ts",
     "test:contract": "bash ../tests/lib/run-node-tests.sh tests/contract/*.test.ts",
-    "test:bash": "for t in tests/test-*.sh; do bash \"$t\" || exit 1; done"
+    "test:bash": "rc=0; for t in tests/test-*.sh; do bash \"$t\" || rc=1; done; exit $rc"
   }
 }

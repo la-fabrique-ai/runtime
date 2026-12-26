@@ -28,7 +28,7 @@ or the launcher.
 
 While the console it starts is open, the launcher runs `forge sync --watch 10s`
 in the background for each host that `forge hosts` lists: a pass every ten
-seconds, which reads the pull requests and tells the host which are merged. A
+seconds, which reads the pull requests of every ticket that has any (whatever its state) and tells the host which are merged. A
 pull request merged on GitHub then moves its ticket within about ten seconds,
 without a manual `forge sync`. The watch never forwards your SSH agent, so it
 does not fetch a repository without a deploy key (a repository with one is
@@ -47,15 +47,127 @@ TypeScript from the screen and its terminal bar. It writes `main.js` and
 `mod.json` into each of `mods/console/` and `mods/console-bar/` under the app
 home. It also writes `layouts/console.json`, whose theme is set (dark,
 whatever the system's appearance), and points to `workstation/console/engine.sh` in
-this checkout: keep the checkout in place. It then makes `console` the layout
-Herdr opens on (`layout` in the home's `shared.json`, the other keys kept) and
-asks the console to open on the Pilot's page (`console.start`, cleared once the
+this checkout: keep the checkout in place. It then makes the console's layout
+the one Herdr opens on (`layout` in the home's `shared.json`, the other keys kept: see
+[The two consoles](#the-two-consoles) for which) and, for the old console, asks it to open on the Pilot's page
+(`console.start`, cleared once the
 Pilot's terminal is known): until then the page says it is opening the Pilot,
 and gives the project's page back after 30 seconds without its terminal. When the
 console is already open, the launcher tells it through its socket instead
-(`layout.switch`, then the command `console.pilot`), since the running app
+(`layout.switch`, then, for the old console, the command `console.pilot`), since the running app
 writes its own state over the installer's. The standard `forge install` command installs the
 forge status bar.
+
+## The two consoles
+
+The installation holds two consoles, side by side, on **the same engine** (one engine folder, one engine
+process, one path to the forge): the **old console** (`workstation/console/screen/`, module and layout
+`console`), the tool of every day, and the **new console** (`workstation/console/screen-next/`, module and layout
+`console-next`), rebuilt page by page from the maintainer's mockups. The new one answers « qu'est-ce qui
+m'attend ? » first; when it has replaced the old one, the old one will be removed whole. The installer writes both
+modules (`mods/console/`, `mods/console-next/`, each with its own `code.json`, the stamp of the code it was made
+from) and both layouts; what the old console installs is unchanged.
+
+- **Which opens.** The layout the app opens on is **the last one chosen** of the two: Herdr keeps it as `layout` in
+  `shared.json`, however it was chosen (the switch of either console, or by hand), and neither the installer nor
+  `launch.sh` replaces it any more. A new installation, or a value that is neither of the two, gets **the old
+  console**.
+- **Changing the default.** The home of the installation (`~/.mc1` by default) may hold a file `default-layout`
+  whose only content is `console-next`: a new installation then opens on the new console. It changes nothing for
+  an installation that already has a chosen layout, and any other content gives the old console.
+- **The Pilot's page at start.** `console.start: pilot` is written only when the old console is the one opened:
+  written for the new console, it would make the old one jump to the Pilot when it is opened after the new one, so
+  an installer that opens the new console clears it. `launch.sh` on a console that is already open switches to the
+  chosen layout and sends `console.pilot` for the old one only; `install.ts --layout` prints that layout (nothing is
+  installed).
+- **The switch.** The new console has an entry **Ancienne console**, which asks the app for `layout.switch` on
+  `console`. Before it, the new console may write the shared key `next.openOld` (the keys of the new console all
+  start with `next.`; it never reads or writes a `console.*` key, which are the old console's): a page of the old
+  console (`pilot`, `issues`, `team`, `notebook`, `briefs`, `project`) or a ticket (`{host, ticket}`), from a closed
+  list, never a text an agent wrote. The old console does not read this key yet. The entry that switches the other
+  way (**Nouvelle console**, in the old console) and that reading come with the page « À vous ».
+- **The engine is shared, and started once.** Only the copy of the new console that draws the page asks the engine
+  to start; a second start is harmless (the engine that finds another alive leaves). The new console has its own
+  client of the engine's file protocol (`screen-next/engine/`); the names of a request and its answer, the version and
+  two delays are written once, in `shared/src/console-engine/files.ts`, which `engine/spool.ts` reads too;
+  `tests/console-next-engine-link.test.ts` checks the token and runs both sides over one folder. When its code is older
+  than the clone's (`mods/console-next/code.json`), the new console says so.
+
+### The shell of the new console
+
+The new console is **one block** of its layout (no fixed width), so the width of the window decides everything. From
+left to right: the **rail of the hosts** (a mark, one item per host with its initials, a pastille with what waits for
+you on it, its name, the one shown lit, and the **Hôtes** button at the bottom, which opens the old console); the
+**project's menu** (À vous with its count, Tickets, Équipe, Carnet, Briefs, Pilote, Projet); the page column (the
+shared header, the page, a band for messages). Only « À vous » is a page of the new console (below), and **every other entry opens its page of the old console**, marked by a small
+arrow (the same closed list as the switch: the key `next.openOld`, which the old console reads: see « The target left for the old console » below).
+
+- **What the counts are.** The count of a host, of « À vous » and of the header is the number of tickets whose
+  computed state is « à vous » (`ticketState`), read with `issues.list` for each host; the header also says how
+  many of them the human holds back (`paused`, `launch`) and since when the oldest waits. The Carnet shows the
+  **observations waiting for a consolidation** (`pending` of `notebook.read`, read at most every 30 s); the
+  « entrées à lire » of the mockup has no source and is not shown. The lists are read again every 6 s (a tick of
+  3 s, every second tick). Nothing needed a new engine datum.
+- **Nothing jumps.** A block that waits keeps its place and size (grey shapes, a pastille that holds its size); a
+  refresh keeps what is shown until the new data arrive, and a read that fails keeps it, marked old; a host that
+  cannot be read says so and leaves the others as they are; a host that arrives is added after the ones shown.
+- **Widths.** Exact at 1440 px and at 960 px, a blend between. From 1200 px the page's right column is beside the
+  list; under it, below it, and a row's gestures go below its text. Under 960 px the menu keeps its icons. The
+  first drawing asks the window (`viewport_size()`), then `on_size_change` keeps the width.
+- **The band of messages** (T-167 puts « console ancienne » and « Pilote à relancer » there): a band of fixed height
+  at the bottom of the page column, always there. A message is set with `store.setMessage(id, text)` and removed with
+  `store.clearMessage(id)`; the band shows the first one set. The only message today is « code older than the clone's ».
+
+### « À vous » in the new console
+
+The page answers « what is waiting for me? ». It has a list on the left and « Pendant ce temps » on the right (below the list
+under 1200 px, where a row's gestures also go below its text).
+
+- **The rows.** One per ticket whose computed state is « à vous » (`ticketState`), in two groups: **what the forge asks** and
+  **what you hold back** (the reasons `paused` and `launch`, as `shared`'s `HELD_BY_HUMAN` says). The oldest first the
+  first time they are shown (`stateSince`; a ticket with no date after the dated ones, « depuis : inconnu »); afterwards the
+  order shown holds and a row that arrives is added after the others of its group, so a button under the cursor never moves.
+  A wait of three days or more is in red.
+- **What is asked comes from the reason.** A table of the known reasons (`screen-next/you/reasons.ts`) gives, for a reason
+  code of the host, the verb in words, a colour of meaning, an icon, the group and the gestures it may carry. A reason the
+  table does not know gives a generic row that only opens the ticket. A title or a context sentence is shown as a datum:
+  it decides no wording, no colour, no gesture (`tests/console-next-you-boundary.test.ts`).
+- **The sentence of context** is read per ticket « à vous »: the engine's `issues.show` of the **12 oldest** of the shown
+  host (a bound), each read again when its reason or date changes or after 60 s, two at a time. It is the first open
+  question or the version note, or numbers (the version, the number of sub-tasks, of open pull requests). Its place is
+  reserved at two lines, grey while the detail is read, empty at the same height when the detail says nothing. The
+  tickets beyond the bound have a row with no sentence and only the gestures that open.
+- **The gestures** are the ones the host offers for the ticket (the `offers` of the detail read): one it does not offer is
+  not shown. **Done here: « Donner le départ »** (`plan.start`) **and « Reprendre »** (`tickets.resume`), each naming the ticket
+  and the plan version the row shows; the ticket is read again right before, and nothing goes if it no longer offers the gesture
+  or if the version is no longer the one shown. One gesture at a time; an outcome not known is read back before the next. As
+  in the old console, the launch has no confirmation question. **The others open the ticket or the Pilot in the old console**
+  (« Lire et valider », « Répondre », « Relire », « Ouvrir les pull requests », « Demander un changement », « Voir tourner »,
+  « En parler au Pilote »). Approving a spec or a plan is not done here.
+- **The header** says the count and the oldest wait, and carries **« Déposer un brief »**: the system's folder picker, then
+  `briefs.push` with the folder as given. A folder name the host refuses gives a step of naming; the deposit goes through
+  the ledger of writes (one at a time, an unknown outcome read back before the next); a deposit whose notice to the Pilot did
+  not go says « Pilote non prévenu ».
+- **« Pendant ce temps »** (reads): the **executors** with their mission (`team.list`, every 15 s), the **queue of missions**
+  (no count: the lists give the sub-tasks that are `ready`, which holds those that wait for an executor and those held by
+  the sub-task below, so a number drawn from it would be false), the **Pilot** (« Libre » at rest or done, « au travail », any
+  other state said as it is), the **notebook** (observations waiting). Each block opens its page of the old console. The
+  block of the Pilot writes a line: the conversation is named by `pilot.messages` right before, `pilot.send` carries it; one
+  send at a time; an unknown outcome is read back first; a text typed for an earlier conversation waits for the human's
+  consent; the closed refusals are told. Without a Pilot that takes a message, the block offers the Pilot of the old console.
+- **States.** Nothing waiting says so; reading shows grey rows of the size of a row; a host that cannot be read is told on
+  its page and leaves the rail, the other hosts and the column as they are; no host sends to the old console (the first
+  launch is made there).
+
+### The target left for the old console
+
+Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`pilot`, `issues`,
+`team`, `notebook`, `briefs`, `project`) **or a ticket** (`{host, ticket}`: a host alias and a key `T-<n>`), never a text of an
+agent. The old console reads the key **once**, in the tick of its page, **erases it as it reads it**, and opens that page or
+that ticket; a value off the list, or a stale one, is ignored (and erased). The new console clears the key when it starts, so
+a switch that did not happen leaves nothing for a later one. These are the **two only changes of the old console** (`screen/main.ts`):
+an entry « Nouvelle console » in its tools line (it runs `layout.switch` to `console-next`), and the reading of this key
+(`nextTargetGesture`, `takeNextTarget`).
 
 ## Settings and hosts
 
@@ -118,6 +230,34 @@ every turn of three seconds; and the alias `forge` writes (`ServerAliveInterval 
 `ServerAliveCountMax 3`) makes a dead shared connection fail in fifteen seconds
 instead of forty-five.
 
+When that shared connection falls, the engine, the bar, `forge hc-via` (Herdr App's machines) and the commands do
+not all reconnect at once: a door in front of every `ssh` by the alias lets one connection reopen it, the others wait
+and reuse it, and after a failure of the host to answer the next tries follow the ladder of 2 s, 5 s, 15 s, 60 s, kept in a file next to
+the sockets so that separate processes share it; a try on the ladder first asks whether the host answers, without
+authenticating (nothing is signed), and only when it does is the connection opened, once. A request for a signature
+that got no answer is not on the ladder: it is not followed by another (see "A signature was asked and never answered"
+in [troubleshooting](troubleshooting.md)). On a public host the firewall refuses new connections beyond 10 a
+minute; a connection that times out says so (see "The host does not answer the connection" in
+[troubleshooting](troubleshooting.md)). Nothing in the background asks for a touch of a hardware key: the open
+that needs one waits for a command at the keyboard.
+
+### A host's connection state and the Reconnect button
+
+The side menu says, under each project, what its connection is: connected, host that does not answer (no signature was
+asked: the console tries again by itself, without authenticating), or **waiting for you**. The last one is a request
+for a signature that your SSH agent got no answer to (refused, or left unanswered): from then on nothing in the
+background (the engine's reads, `forge sync --watch`, the agents' terminals) asks again for that host, whatever the time,
+a wake of the computer or the return of the network. The Issues page then shows a line and the **Se reconnecter**
+button for that host: it makes one request (answer your agent's prompt when it comes); if it fails the same way, the
+wait starts again. A gesture of yours in the console aimed at that host (a message to the Pilot, an answer, an
+approval, a retry or any other write, a brief deposit) does the same without the button: it lifts the
+wait of that host only, and makes one request. A command in a terminal, `forge connection open` included, lifts it
+too. `sync-<host>.log` says the wait once, then nothing until it is lifted. The state is a file next to the sockets
+(`<host>.waiting`); one that is unreadable stays a wait, so that the loop of requests never restarts by itself.
+`projects.list` carries it as the optional field `connection` of a project (`connected`, `unreachable`,
+`awaiting-human`; absent from an engine of before, ignored by a screen of before), and `host.reconnect` is the
+action of the button.
+
 **What it reads, and when.** One list per host (`tickets.list`, one git command on
 the host for every ticket) answers the menu, the counters and the missions. It is
 read every six seconds while the console page is in front, every fifteen while
@@ -128,8 +268,11 @@ left, reads nothing. Opening a ticket is one reading (`ticket.read`, and one
 `status` for the team, started together, whose answer also feeds the page's
 team): no second reading of the mission follows. After a gesture, the reading it
 concerns starts at once. Briefs reads the folders and their tickets at each
-visit, and the files and texts of a folder only the first time (a folder
-deposited from here reads its own).
+visit, and the files of a folder again only when the list of folders says it
+changed since they were read (a brief sent from a terminal appears at the next
+visit; the texts of a changed folder are read again, those of an unchanged one
+are not). The list sees a file added, removed or resized, not one rewritten in
+place at the same size. Nothing is read while the page stays open.
 
 **The engine that stays open.** The console starts one engine when it opens and keeps talking to it as long as it is
 open, instead of starting a program for each read. A Herdr App mod can run a program and read or write files, not talk
@@ -196,16 +339,11 @@ order of a development, then the project's settings:
 
 Under them, **Projets** lists the chosen forge. Click the project to see its
 tickets: what is under way, then what is to do, with what waits for you first
-in each group. The tickets forge lists as missions (in preparation, handed to
+in each group. A ticket that waits for a deposit of the Pilot says "Attend le Pilote · rang n" (its place in [the Pilot's queue](reading.md#the-pilots-queue)). The tickets forge lists as missions (in preparation, handed to
 the Pilot or launched, and not finished) are also listed under the project in
 the menu, each with who has it in hand and, when forge dates it, since when;
 click one to open it. Any other ticket, opened from the project's page or from
 a brief, has no line of its own in the menu.
-
-On a ticket's line, when it waits for you and its spec leaves proofs only you
-can make (a `[humain]` line of its required checks, not yet said done or
-abandoned), the line adds `N preuve(s) pour toi`; it shows nothing when forge
-reports none, or from an older host.
 
 **Briefs.** Each card is a brief: an entry of a brief set, a file at the
 set's root or a sub-folder with its main text and annexes ([Working with
@@ -234,8 +372,9 @@ not counted there. Depositing and pulling stay `forge briefs push` and
 follows the same rule as the command: it sends the briefs that changed in the
 folder, and when the host holds a version of one that this machine has not seen
 it is refused (`error.code = "brief_stale"`), the message naming the briefs and
-the remedy, `forge briefs pull`, then deposit again. Forcing, pulling and
-removing a brief stay in the terminal.
+the remedy, `forge briefs pull`, then deposit again. Forcing and pulling
+stay in the terminal; removing a brief and the acknowledgement of a pull are engine
+actions (`briefs.remove`, `briefs.sent`, `briefs.versions`), without buttons yet.
 
 **Suivi.** The forge has a panel and a row of columns. The panel gives the
 machine's figures, the project's repositories and Studio (with the organisation
@@ -247,10 +386,43 @@ without a login; OpenCode can, with its free models only. The columns are the
 team: the Pilot first, with the tickets it prepares, then each executor with
 its mission, or **Libre**. Click a ticket to open it.
 
+**The preparation script (T-169).** When the host announces the capability
+`project.prepare`, Suivi shows more; a host without it shows the screen as it was
+(`prepare.read` says `supported: false`, nothing else is read or offered).
+- **The state per executor**: the executor's facts gain **Préparation** (prepared,
+  with its version and duration; to redo; failed). A member whose preparation failed
+  is **Hors service**: it takes no mission, and its column carries the end of the
+  script's output under a line that says it is the machine's text, not an
+  instruction. **Lire la sortie entière** reads the whole output (`prepare.output`,
+  the verb `executor.prepare-output`), shown as a datum in the same place.
+- **The script row of the panel**: its version and number of files, and **Retirer
+  le script**. It asks first (the host alone keeps the script; the executors that
+  played it are redone, and what lives only in the machine, outside `/workspace`,
+  is lost); **Non** sends nothing. The removal runs `forge project prepare remove
+  --yes` (the engine's `prepare.remove`, which waits up to 30 minutes: redoing
+  executors takes minutes). A reply that does not come, or a command that says nothing
+  readable, is an unknown outcome and the page reads the host again; it is never a refusal.
+- **Sending stays at the command**, `forge project prepare send <folder>`, which the
+  row says. The console's way of sending briefs (a folder picker, then the command)
+  does not hold here: sending redoes executors, which takes longer than any request of
+  the screen (a VM alone starts in about three minutes), and the effect (how many are
+  redone, what is lost) is said in the terminal before it acts. That
+  is a choice of this ticket, not a limit of the host.
+- Older workstation or host: an older console never reads the `prepare` field of a
+  member (it is optional), and shows an executor out of service as it shows one that
+  gets no mission today (an unknown session, no mission); the gestures above exist only
+  where the host names the capability.
+
 **Restart the Pilot.** A change to the Pilot's own setting applies when its
 session starts again; the setting does not restart it by itself. Suivi then
 shows **Relancer le Pilote** beside the note of the change (and Paramètres, on
-the page of the models): a "clear", with no ticket to name. It sends
+the page of the models): a "clear", with no ticket to name. The same offer comes
+when the host says the Pilot was kept on its old instructions (`pilotStale` on
+the control's row of `team.list`, from `status`: an update found the Pilot at
+work, or in an exchange with you, and left it): Suivi reads it with the team,
+and the note says why the Pilot was not restarted and that the gesture cuts the
+conversation in progress. A host that does not say it (an older one) shows no
+offer, as before; the offer goes once the Pilot is restarted. It sends
 `agents.restartPilot`, which is `pilot.start` with `fresh`, and the Pilot starts
 a new conversation with the current instructions and setting. When the Pilot is
 working the host cuts nothing and answers `working: true`: the console says
@@ -259,6 +431,41 @@ ticket; a message waiting for it is kept) and asks. **Couper** sends the same
 action with `cut: true`; **Non** sends nothing and nothing changes. A refusal
 shows its reason. When forge does not confirm, the page says to look at the
 Pilot's terminal.
+
+**The restart after an update, on the Pilot's page (T-167).** When an update changes the Pilot's instructions and finds it at work,
+the host notes "to restart" (a closed reason and a date) and restarts the Pilot itself as soon as it is at rest ([updating](updating.md)).
+The control's row of `team.list` then carries `pilotRestart` (`pending`: the reason, its date or `null`, and `since` once the host's
+bound passed; `last`: the host's time of the last fresh start; `canDrop`: the host announces `pilot.restart-note`). The Pilot's page
+(its header) reads it every 15 seconds and adds a row under the title, and the layout gives the header that row's height only while there
+is something to say:
+
+- **Owed**: "to restart to apply the update, as soon as it has finished" (then "to restart since …, nothing is forced" past the bound),
+  with **Relancer maintenant** (the button of Suivi, with its **Couper** / **Non** question when the Pilot works) and **Ne pas relancer**.
+  The second drops the note through `agents.dropRestart` (`pilot.restart-drop`, the human's channel only) and the row says that the
+  Pilot keeps its old instructions and how to restart it by hand. It is offered only when the host announces `pilot.restart-note`.
+- **Done**: for a day after a fresh start the row says when the Pilot started again on its new instructions (the host's time).
+- Suivi and Paramètres keep their note and button, as above. A host that does not say `pilotRestart` (an older one) leaves the page as it
+  was; the dates drawn are only ISO instants, any other text from the host is dropped by the engine and the screen.
+
+**The console's own code, in the strip (T-167).** What already works of the stamp comparison: the engine fixes its stamp at its start and
+looks at the clone's every 10 seconds, the installation writes the screens' (`mods/console/code.json`), and the screen reaches a verdict
+(`current`, `screen`, `engine`, `both`) that it said once, as a notification, in the page's copy only. It sees a clone changed while the
+console runs (a `git pull`). It never compared anything with the host: `forge update` on the host leaves the clone of this machine alone.
+Now the tab strip, under every page, carries two **distinct** notes as long as they hold:
+
+- **The console's code is older than the clone's** (the verdict is not `current`), with **Relancer la console**. It runs the screens'
+  installation again for the running app (`install.ts --reload`: the screens only, never the layout the app opens on): Herdr App reloads
+  an installed module by itself and keeps the last valid version when a file does not load, so nothing quits or restarts the
+  application; the older engine leaves by itself after a few seconds without a request and the next request starts the new one. The gesture
+  says what happened, in the strip and in a notification that outlives the reload; an installation that fails (a screen that does not
+  strip to valid code) writes nothing, says so, and the app keeps what it had. It acts on this machine only: no protocol verb. The note goes
+  once the screens carry the clone's stamp again.
+- **The host is newer than this machine's clone** (`projects.list`: the host's commit date is later than the clone's and the commits
+  differ; the same two commits the project line shows), with no gesture: the clone is updated by `forge update` from this machine.
+
+"Reopen on the same page" is **not established**: Herdr App's commands (`herdr-app commands`, run with `herdr-app do`) could not be listed
+in the environment this was built in (no Herdr App there), so the gesture does not try it. The page the operator was on stays where it is
+while the screens reload; if one does not come back as it was, `launch.sh` shows the Pilot's page again.
 
 **Pin a page.** The pin at the right of the title of Inbox, Suivi, Briefs, a
 project's page and an open ticket keeps that page as a tab of the strip,
@@ -312,7 +519,8 @@ of that repository ([Previewing a ticket](preview.md#the-launch-list)), and its
   pasted `.env` and fills the lines of its block (a name already there takes
   the pasted value). **Enregistrer** writes the whole set; **Supprimer les
   variables** asks first. The values are shown. The screen says, where they are
-  typed, that they are test values only, and a location git did not ignore at
+  typed, that they are test values only and that the previewed code can read
+  them and send them out when the network is open, and a location git did not ignore at
   the last launch carries a warning with the line to add to the `.gitignore`.
 - A host from before the per-repository verbs refuses them, or does not know the
   variables' verbs: the tab then shows the reason and writes nothing, and never
@@ -353,6 +561,10 @@ Validation tab.
 
 On the page of a ticket that waits for another, the chip says `Part de T-3` (it starts from that ticket's branch, once that ticket has passed its QA) or `Attend T-3` (held back until the merge); its status is no longer `Retenu` when it starts from a branch. When the ticket it waits for is cancelled, the chip says `T-3 annulé : en attente de votre réponse`: the ticket stopped and asks you.
 
+A ticket held back by another is not shown as « en file » (that word is for a ticket nothing holds, which only waits for a free executor). Its pill, in the list and on the ticket's page, reads `Bloqué par T-3 · <subject>` (every unmet dependency is named, in order; the subject is taken from the list, and the number alone when the list no longer has it). The pill is a clickable badge: a click opens the ticket that holds it back (the first one named). The console reads nothing more for this: it uses `dependsOn` and `retained` from the ticket line.
+
+**A held ticket's Test tab.** For a ticket held for the human after failed QA rounds, the top of the Test tab (above the passes in order) says what the last round reproaches: a `DERNIER TOUR` block with its defects, each with its sub-task and the commit the QA tested (`commit non noté` for an older verdict, security defects first), then the defects of the earlier rounds of the count apart, each marked only with `un correctif a été livré : T-x.y` when a fix created for it is done (never « corrigé »). A defect the last round repeats word for word is listed only at the head. The banner `Retenu` is unchanged. The engine copies the optional `lastRound` field of `ticket.read` (cleaned and bounded there) and the screen recomputes nothing; from a host that does not send the field, the block says `non lu` and the page keeps today's display.
+
 The board counts finished sub-tasks from their runtime status. Validation
 lists pull requests for implementations. Each fix names the implementation
 it corrects.
@@ -368,19 +580,81 @@ them together. A null report ID leaves the verdict on its own. If the
 association is missing or malformed, the console uses the last report since
 the preceding verdict. A report awaiting a verdict is visible on its own.
 
+**Replace a reviewed ticket's stack.** **Replacer la pile**, beside **Priority** in the header of a ticket in
+review (`À relire`, `PR à fusionner`), asks first (`Replacer T-7 ? …`) and, on **Oui, replacer**, sends
+`ticket.replace`: the stack is replaced on its base, then the QA runs again. **Non** sends nothing. forge leaves
+a reviewed ticket where it is when what arrived on its base does not touch its files (or an agent found nothing to
+do); this is the human's way to ask for the replacement anyway, and Pilot has no such gesture.
+
+**Pass a ticket now.** The console has no screen for this gesture yet: it is `forge ticket <id> pass on|off`
+([the order of the queue](queue-order.md#pass-now-the-gesture-of-the-human)), capability `ticket.pass`. When
+`ticket.read` or the list carries `pass` (`{by, at, interrupted?}`), the ticket is marked: it goes before every
+rank until it ends, and `interrupted` names the mission that was stopped for it. A host that does not announce the
+capability carries no `pass`, and the console shows nothing.
+
+**Change after the launch, and resume a cancelled ticket.** The console has one screen for one of these gestures: the approval of the changed plan of a launched ticket (below). The others have none yet: they are `forge call ticket.request-change`, `ticket.withdraw-change`, `ticket.decide-brief`, `ticket.approve` for the spec after the launch ([change the spec or the plan after the launch](tickets.md#change-the-spec-or-the-plan-after-the-launch)) and `forge call ticket.resume-cancelled` ([resume a cancelled ticket](tickets.md#resume-a-cancelled-ticket)). When `ticket.read` or the list carries `changing` (`file` `spec`, `split` or `brief`) the ticket's state is `you` with the reason `change`; when it carries `resumes` (`{ticket, branch}`) it resumes that cancelled ticket, and `resumedBy` on the old one lists those that resume it. The `actions` of the host offer the gestures the ticket accepts; a host without the capabilities `ticket.change`, `ticket.plan-fates`, `ticket.brief-change` or `ticket.resume-cancelled` carries none of these fields.
+
+**The changed plan of a launched ticket, before its approval** (T-164). When the host offers `ticket.approve` on a version of the split of a ticket in development, test or review, and announces the capability `ticket.plan-fates` (`hello`, read by the engine; an error counts as no), the development page draws a card above the board: each item with its sub-task and its fate on its own line (kept, to redo, removed, new), then what approving does (a count by fate, the missions that stop, the sub-tasks that already have commits, the commits of a removed sub-task that stay under a kept one, the ticket going back to development). The engine computes it with the same function as the loop of `forge` and `forge ticket` (`shared/src/ticket/plan-summary.ts`), with the console's words in French: numbers, sub-task identifiers and fixed sentences, never a text of the Pilot (the titles shown are cleaned by the engine). The button « Approuver le plan changé » sends the existing `ticket.approve {id, file, revision}` at the version shown, with no `confirm` and no `discard`. When approving redoes or removes a sub-task or stops a mission, a first press asks « Oui, approuver / Non » with the summary, and a no sends nothing; a plan that only keeps and adds is approved by the one press. A host without the capability gives the page as before: no version, no fates, no button.
+
+**Cancel a sub-task, and the fix of a merged sub-task** (T-176). **Annuler une sous-tâche**, in the header of a ticket, is shown for the sub-tasks the host offers to cancel: one `ticket.cancel-subtask` action per sub-task in `actions`, which the engine reads into `ticketOffers.cancelSubtasks`. The console no longer works it out from the plan alone, so the gesture is there at any step the host offers it, a ticket stopped on a problem included; a host that sends no such action shows no gesture. The refusals stay the host's (a merged implementation is not cancelled), the sub-tasks stacked on the one chosen are named before a yes, and the reason goes through the safe text as before. A fix placed for a merged sub-task (`repairsMerged` of `ticket.read`, optional) says on its row which sub-task it repairs, already merged, and the branch it is placed on.
+
+**Pause a ticket.** **Mettre en pause**, in the header of an open ticket at any step (preparation, development, QA,
+review), only when the host offers `ticket.pause` in `actions` (the capability `ticket.pause`, with the verbs in
+`hello.verbs`; an older host offers nothing and the console shows no button). The press sends
+`ticket.pause` at once, with no question (the resume takes it back, and the missions stopped keep their work: 60 s to
+commit). The engine action is `tickets.pause`. A paused ticket (`parked`: its state
+is `you` with the reason `paused`) says **En pause** on its page and in the list and the Inbox, and shows **Reprendre**
+when the host offers `ticket.resume`: it sends `ticket.resume` at once (the engine action `tickets.resume`; the resume
+starts nothing and is done again without harm). Launching a paused ticket lifts the pause on the host. The pause does
+not start the Pilot: its answer never carries the warning that makes the engine relaunch it. A refusal of the host (a ticket
+done or cancelled) is shown as the host said it; after an unknown outcome the engine reads the ticket once, and the pause
+mark decides. It is not the pause of an executor (`paused`). The console reads the offers (`ticketOffers` of the mission:
+`pause`, `resume`, `comment`) from `actions` of `ticket.read` for every open ticket, and tries no verb of its own.
+
+**Chain, pass, close a merged ticket, and the briefs verbs (T-160).** The engine exposes the verbs the host
+announces for these gestures; the screen's buttons come with the console's briefs pages, not here.
+
+| Engine action | Payload | Verb (capability) | Success in `data` |
+|---|---|---|---|
+| `tickets.chain` | `{ host?, issueKey, on, confirm? }` | `ticket.chain` (`ticket.chain`) | `{ ticket, already, confirmed, chain, waits, effect, price, phase }` |
+| `tickets.pass` | `{ host?, issueKey, on, confirm? }` | `ticket.pass` (`ticket.pass`) | `{ ticket, already, confirmed, pass, effect, interrupts, phase }` |
+| `tickets.merged` | `{ host?, issueKey, confirm? }` | `ticket.merged` (`ticket.merged`) | `{ ticket, already, confirmed, undoes, merged?, phase }` |
+| `briefs.remove` | `{ host?, set, brief? }` | `briefs.remove` (`briefs.protocol`) | `{ host, set, brief?, removed, tickets }` |
+| `briefs.sent` | `{ host?, set, files: [{ path, hash }] }` | `briefs.sent` (`briefs.protocol`) | `{ host, set, files }` |
+| `briefs.versions` | `{ host?, set }` | `briefs.versions` (`briefs.protocol`) | `{ host, entries }` |
+
+Chain, pass and close go in two steps: without `confirm` the host only reads and says what the gesture would do
+(`confirmed: false`, nothing written); with `confirm: true` it is done. Closing re-reads the ticket's branches on the host,
+never on this machine's word, and a branch absent from the base is a refusal. The engine asks `hello` first: a host that does
+not announce the capability, or does not list the verb in `hello.verbs`, is sent nothing and the answer is
+`error.code = "host_outdated"` (update it with `forge update --host`), never a silent failure. The engine never runs the
+`forge` command for these verbs, never reads an exit code or an error text, and never starts the Pilot: they do not go
+through the gesture path that replays a request after starting a stopped Pilot, so a `pilot-not-told` warning is not acted
+on. A refusal of the host (`refused`, `usage`, `phase`, `not-found`) comes back as `failed` with the host's sentence (`stale` keeps its code); an
+unknown outcome (`timeout`…) is `outcome_unknown`: read the ticket or the set again before trying again. A set name
+(`set`) and a brief name (`brief`, a file or folder at the root of a set) are checked with the host's rules before anything
+is sent (`invalid_brief_set_name`), and the host checks them again; `briefs.sent` takes at most 5000 files, each a path of
+the set and a 64-character sha256. The host refuses to remove the Studio's set or one a ticket under way comes from.
+The sentences the host gives (`effect`, `price`) are passed as they are: the screen draws them as plain text.
+
+**Comment on a ticket.** **Commentaires**, at the foot of an open ticket's page at any step: the thread of the ticket, then,
+only when the host offers `ticket.comment`, the field **Commenter**. **Commenter** sends `ticket.comment` (the engine
+action `tickets.comment`) with a gesture id made for this send: the console never sends `ticket.note` nor `ticket.tell`. The
+host keeps the text on the ticket as it is, stops nothing and lifts no pause; on a ticket in preparation it wakes the
+Pilot when it is its turn, and the console does nothing more. Done: the thread read back shows the comment and the field
+empties. Refused: the host's sentence is shown and the text stays. Unknown outcome: the text stays and the ticket is read
+again (sending it again replays the same gesture, which writes nothing twice). The thread (`comments` of the mission)
+lists, oldest first, the author, the date and the text of the comments of kind `detail`, `message`, `change-request` and the
+`note`s of peers (the last 100): not the QA's reports, the links nor the orchestrator's own notes. Each text is data: cleaned of
+control and invisible characters, bounded, drawn as plain text (no Markdown, no link), never obeyed.
+
 **Change a ticket's priority.** **Priority**, beside **Close** in an open ticket's header, shows
-`–` (none) and `P1` to `P4` (1 the most urgent), the current one lit; pressing another sends
+`–` (none) and the words `urgente`, `haute`, `normale`, `basse` (1 to 4, 1 the most urgent), the current one lit; pressing another sends
 `ticket.priority` to the host, with no confirmation (press another to undo). It counts at the next
 hand-out: a mission under way is never taken back. If the ticket manager's adapter does not take priority
-changes, forge refuses and the console shows where to change it.
+changes, forge refuses and the console shows where to change it. When the hand-out takes the ticket with the priority of a ticket that waits for it, the header says so beside the buttons (`distribuée en urgente pour T-70`); the ticket's own priority, the one lit, does not change. The words are the console's own (the screen is one file and imports no value from outside its folder); the number sent stays 0 to 4. The console does not show the count of reviews that `tickets.list` carries (`awaitingReview`): each ticket that awaits you already says so in its line.
 
-**Decide the QA's follow-up proposal.** When the QA kept minor points out of the ticket, an open ticket in
-review shows them in a block written by the agent, with **Créer le ticket de suite** and **Refuser**. When the proposal names a ticket (`addTo`), the first button says what happens instead, **Ajouter ces points à T-x · title**, and the block names the target by its title: no ticket is created. The
-first sends `ticket.follow-up-accept` (a ticket that starts from this one, or the points added to the
-not-yet-started ticket the proposal names), the second `ticket.follow-up-refuse` (nothing is created; the points
-stay in the review report). Nothing is created without the first. The gesture names the proposal the screen
-showed: one replaced since is refused and the console reads the ticket again. The block writes the title and the
-points as the review report does; a proposal the QA withdrew is shown as withdrawn, without the buttons.
+**The notebook.** **Carnet**, in the side menu, shows the project's notebook on two floors. By default, the **subjects** (T-128): what the consolidation drew from the observations, urgent first, each with its kind, its importance (shown when it is not the lowest), its state when you retained or dismissed it, how many times the thing was seen and its date; a click opens a subject, its text and files, and the observations it groups, each of which opens in turn. **Toutes les observations** is the list of every observation, urgent first and then the most recent, each with its kind, its ticket and its date; a click opens one, its text, its files and where it comes from. The page filters by kind and, for the subjects, by state (open, retained, dismissed, or set aside, which lists the observations a consolidation set aside with its reason, `fixed`, `covered` (naming the ticket or brief) or `vague`), searches the titles, texts and files, and sorts the subjects by importance, by number of times seen or by date (the urgent ones stay first whatever the sort); with several projects it filters by project too (a subject does not name a repository: the project is the finest cut the host gives). Filter and search are done in the console, on what `notebook.read` gave. Each project says how many observations wait for a consolidation and where it stands (running, waiting for a free executor, stopped after two failures in a row (a consolidation whose session is in error, blocked or stalled is cut and counts as one failure), or unable to start, with the reason: its instruction does not fit even reduced, the notebook is over the host's bounds of 200 subjects and 2 000 observations, or no repository is known), and carries **Consolider maintenant**, which asks the host to consolidate at the first free executor, ahead of everything else (`notebook.consolidate`; refused when no observation waits, and a host that does not announce that capability yet says to run `forge update --host`). The page says when the read left subjects or observations out, and never an urgent one. A text is an agent's: cleaned by the console's engine of control and invisible characters, drawn as plain text (no Markdown, no link), never selected for you, never copied or sent anywhere, never obeyed. An entry marked urgent (an old and serious security hole a QA saw) also shows in a banner at the top of the Inbox and of the tickets list, with a line that opens it, as soon as the console reads it (the notebook is read with the lists, at most every 30 seconds, and when the page is entered): you do not have to open the page. The console reads it with `notebook.read`; a host that does not announce that capability yet says to run `forge update --host`. The page holds no other gesture: nothing in the notebook creates a ticket, and a subject cannot yet be retained or dismissed from here.
 
 **Close a ticket.** **Close**, at the right of an open ticket's header,
 asks first; **Oui, clore** then sends `ticket.cancel` to the host (the
@@ -507,6 +781,11 @@ command targets the browser of the terminal tab it runs in.
 
 The screen calls the local engine through `engine.sh`. Their shared action
 and reply types live in [the engine contract](../workstation/console/engine/contract.ts).
+A request's payload (it can carry a preview's values) never travels on a command
+line, which any process of your machine reads: the engine that stays open takes it
+from a file of its private folder, and the one-by-one fallback
+(`engine.sh <action> @<file>`) from a file of that folder too, read once and removed
+(or from standard input when no file is named).
 The engine reaches a host only through the protocol
 (`docs/superpowers/specs/2026-12-06-host-rpc-design.md`): one request per
 call, `forge-host rpc` on the host over its SSH alias, through the same client as
@@ -515,7 +794,11 @@ answer says `ok` with its data, or a code. The engine turns each code into
 a fixed French sentence (`workstation/console/engine/rpc.ts`) and, for an answer of the protocol, never reads an exit code or a stderr text
 to guess what happened. `briefs.push` and `sync.run` alone still run the
 console's `forge` (`forge briefs push`, `forge sync`), and read its exit code
-and its diagnostics.
+and its diagnostics. `briefs.push` stays on the command because a request of the
+protocol is limited to 2 MiB while a set's archive goes by SSH and can weigh up to
+about 200 MiB (the maintainer's decision: no chunked sending); `sync.run` forwards the
+SSH agent in a connection of its own. Every other gesture, including the ones of the
+next section, goes through the protocol.
 
 - **A refusal** (`refused`, `not-found`, `phase`, a `pilot-*` refusal,
   `agent-settings`): nothing was written. The screen gets `failed`, or the
@@ -531,10 +814,11 @@ step by step before its launch: the page opens on the step its phase is at
 approved or not, from `preparation.spec` and `preparation.split`. The
 approval and a change request are the gestures `ticket.read` offers in
 `actions` (`ticket.approve`, `ticket.request-change`), sent with the version
-shown (`spec.validate`, `spec.change`, `plan.launch`, `plan.change`); the
+shown (`spec.validate`, `spec.change`, `plan.launch`, `plan.change`). Approving the split (`plan.launch`) keeps the plan and creates nothing: once the spec and the split in progress are approved, the ticket is **ready**, the page says so (and that launching is a gesture of its own, nothing leaves before it), and the preparation's `offers.launch` is true (the host offers `ticket.launch`). The third gesture, `plan.start`, launches the ticket: the plan page offers **Lancer** in place of the approval buttons, and the Inbox row of a ticket whose reason is « Prêt à lancer » carries the same button. **Lancer** sends `plan.start` at once, with no question: a launched ticket is paused or cancelled, so the gesture is taken back (a refusal of the host is shown as it said it). On the Questions step there is no gesture to ask for the spec (T-165): once the last question has its answer the page says that the Pilot goes on by itself (« Pilot continue… »), then « Pilot écrit la spec… » once the interview is closed; an answer stays changeable until the spec is written. The engine has no `spec.request` action and ignores `ticket.spec-request` if an older host still offers it (`offers.specRequest` is gone). **A version the Pilot deposited during the review** (T-162): when the last version of the spec or the split carries `depositedInReview` (`preparation.spec.revisions[]`, `preparation.split.revisions[]`) and is not approved, the page says it arrived during the review, deposited by the Pilot, to read before approving (the spec page above its note, the split page in its banner, with the note as a text of the agent: a datum, never a request of yours). The engine gives it as `spec.depositedInReview` and `plan.depositedInReview` (with `plan.note`). It changes no gesture: approve and ask for a change are offered as before, and an older host, which leaves the key out, shows nothing more. Before a host that does not announce the `ticket.launch` capability the page stays as it was before T-133: approving the split launches, and no button is drawn (the engine says it through `launchable`, read from `hello`). The
 host refuses a version that is no longer the last one (`stale`), and the
 screen reads the ticket again. A change goes with a gesture made of its
-content: the same change sent twice is recorded once.
+content: the same change sent twice is recorded once. 
+The options of the preparation (`ticket.option`: approve the spec, approve the split, launch, T-133) show on the page of a ticket in preparation, from the `options` field of `ticket.read`: each says who ticked it and when, and **Cocher** / **Décocher** ticks or unticks it (`plan.option`, the human's gesture, never the Pilot's). Next to an approval option the page says what it lets through: an agent's text that nobody has read. « Enchaîner » (T-134) is shown with who set it, but the page has no button for it yet (the engine action `tickets.chain` exists; use `forge ticket <id> chain on|off` meanwhile). A host without `options` in `ticket.read` shows no options block. An option can also be ticked when a brief is sent (`forge briefs push --approve-spec --approve-plan --launch --chain`).
 - **An outcome in doubt** (no answer from the host for a write, `timeout`,
   `connector`, `internal`, a `pilot-*-unconfirmed`): the screen gets
   `outcome_unknown`. For an answer, the engine first reads the ticket once:
@@ -570,6 +854,79 @@ node --test workstation/tests/console-engine.test.ts tests/console-screen.test.t
 The engine tests use a stand-in host: a fake `ssh` that answers `forge-host rpc`
 and records each request. The screen tests cover its conversation,
 navigation and terminal helpers.
+
+### Work on the screen
+
+The new console (`workstation/console/screen-next/`, see [The two consoles](#the-two-consoles)) is a module
+of its own, written the same way and in components; `pnpm run check` and the imports test cover its folder, and
+`pnpm run check:module` checks its module too.
+
+The install **assembles** the new console: `screen-next/main.ts` and what it imports become one `main.js` (rolldown,
+run in a process of its own by `install.ts`). A screen of the new console may import its own folder, `shared/`
+(except what reaches `node:*`), the packages of the closed list `workstation/console/screen-packages.txt` (empty
+today; a line is read by a human like a critical file, with its reason, its fixed version, its licence and pnpm's
+protections held) and the app's modules (`herdr`, `gpui-kit`, `gpui-base`); never `engine/`, `node:*` or another
+project. A refused import fails the install with `file:line: import "x" refused: why` and the chain of imports that
+led there (`main.ts → shared/a.ts → shared/b.ts → node:fs`): change the last link. The assembled file is not
+minified and each source file is announced by a `// path` line, so an error of the app leads back to the source. The
+old screen below is still installed file by file.
+
+The old screen is a Herdr App module (`workstation/console/screen/`), written in
+TypeScript and installed as `.js` by `install.ts`: every `.ts` file under
+`screen/` (except `bar/`, a mod of its own, and `icons/`, copied as they are)
+is installed at the same relative place, types stripped, and its relative
+imports written `./x.ts` are rewritten to `./x.js`. Today's screen is one file.
+The rules for an agent or a person who changes it (the app's manual, what it
+forbids, how a screen is split, what to put in a report) are in
+[`workstation/console/CLAUDE.md`](../workstation/console/CLAUDE.md).
+`tests/console-screen-imports.test.ts` refuses a value import out of the folder
+of the old screen (the new console has the rule above).
+
+`pnpm run check:module` installs the screen and the bar of the clone in a
+throwaway home and runs `herdr-app check` on each mod: the module loads once,
+without a window, and `init()` runs (the screen's starts with `if (checking())
+return;`). It fails on a broken import or a throw at load, with the app's cause.
+It does not check the layout, the later states or the look. Exit code: 0 when
+every module passed, **and 0 when `herdr-app` is absent**, in which case it
+says `non lancée : herdr-app est absent` and nothing was checked; 1 when the
+install or a check failed. It is not part of `pnpm test`.
+
+### The test console and the capture
+
+`sh workstation/console/shot.sh console <state> [folder]` shows the screen of the
+clone on sample data and takes a capture of it with `herdr-app shot`, without a
+physical screen. It prints the path of the PNG on its last line. It runs a test
+console of its own, never the person's:
+
+- a throwaway `HERDR_APP_HOME` marked with `.mission-control`, with the screen
+  and the bar of the clone installed by `install.ts` (its optional third
+  parameter, `engine`, is the script the layout names as the engine; the default
+  stays `engine.sh`);
+- the sample engine (`workstation/console/sample/`): it answers the reads the
+  page makes at its start (`projects.list`, `issues.list`, `issues.show`,
+  `missions.list`, `missions.show`, `team.list`, `host.size`, `agents.read`,
+  `notebook.read`, `pilot.messages`) from invented tickets (`data.ts`), built by
+  the pure functions of `engine/from-runtime.ts` and served by `serve()` of
+  `engine/daemon.ts`. It imports neither `engine.ts`, `forge.ts` nor `rpc.ts`, so
+  no SSH, no `hosts.json`, no token and no host is reachable from it, and every
+  other action gets one fixed refusal; nothing is written;
+- `HOME`, `FORGE_CONSOLE_HOME` and `MISSION_CONTROL_HOME` point to an empty
+  folder, the environment is built from nothing (`env -i`: no model token, no
+  SSH agent), and the app's terminal core runs in a runtime folder of its own, not
+  the machine's;
+- a virtual display (`xvfb-run`), or the session's `DISPLAY` or `WAYLAND_DISPLAY`
+  when `xvfb-run` is absent.
+
+The states are the ones `shared.json` fixes before the app starts, so no click
+is needed (`sample/states.ts`): `issues` (the Issues page, the three sample
+tickets) and `start` (the page the real console opens on, waiting for a Pilot
+terminal the test console does not have). A state that needs a gesture (a ticket
+open, another page of the side menu, a dialog) cannot be reached: `herdr-app do`
+has no command that clicks inside a mod. Without `herdr-app` or without a display
+the command says `non prise : …` and exits 2: no image, no path. The capture is
+a picture of sample data, software-rendered (Mesa lavapipe), 1280×820; it proves
+what the screen draws for that state in this rendering, not the look on another
+machine or theme.
 
 ## Pilot conversation
 
@@ -682,7 +1039,8 @@ the host, which reads `status` and can save the aliases (above).
 | `briefs.file` | `{ host, path }` | `{ host, path, bytes, text }` | `brief.read` |
 | `briefs.entries` | `{ host, set }` | `{ host, set, entries: [{ name, kind, files, main, annexes, state, tickets }], gone: [{ key, entry }] }` | `briefs.list`, `brief.read`, `tickets.list` |
 | `briefs.tickets` | `{ host }` | `{ host, tickets: [{ key, title, status, paths }], unread }` | `tickets.list` |
-| `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart? }]` | `status` |
+| `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart?, pilotStale?, pilotRestart? }]` | `status` (and `hello`, for the capability) |
+| `agents.dropRestart` | `{ host }` | `{ dropped }` | `pilot.restart-drop` |
 | `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio? }` | `project.read` |
 
 `briefs.entries` has no verb of its own: it joins the set's files and the tickets
@@ -715,7 +1073,7 @@ no previous conversation context. On the wire, `pilot.open` and `pilot.start`
 with `fresh` cut nothing while the Pilot is working unless the caller also sends
 `cut: true`: the answer is then `{ working: true }` and the caller asks the human
 (the console already asked before `missions.create` with `fresh`, and sends `cut`). `pilot.open` first pushes the mirrors this machine can push (level 2, no agent), as
-`forge pilot <ticket>` does; your SSH agent is forwarded only when a repository has no other way, the Pilot does not open on a cloud host. A
+`forge pilot <ticket>` does; your SSH agent is forwarded only when a repository has no other way. A
 repository that is not up to date does not refuse the opening: the answer's `warnings` carries a `pilot-mirror-stale` entry
 naming it and the date of its last refresh. Only a repository with no mirror at all is refused.
 

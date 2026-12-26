@@ -1,13 +1,17 @@
-// Strict containers: the proxy settings written inside them, the arguments that
-// launch a container strict, and the hooks that re-apply the settings whenever
-// one starts. The ACL on the NIC is what enforces; these settings only point
-// the tools at the proxy, so a failure to write them is never a way out.
-import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+// Every container of a project goes out by forge-proxy and nothing else ("strict"
+// here is the container's own access rule, the proxy and DHCP: the setting
+// executors.strict only picks the proxy's list). The proxy settings written
+// inside a container, the arguments that launch it on that rule, and the hooks
+// that re-apply the settings whenever one starts. The ACL on the NIC is what
+// enforces; these settings only point the tools at the proxy, so a failure to
+// write them is never a way out. Nothing here, and no command, gives a container
+// a direct way out.
+import { ForgeError, answerText, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { loadConfig } from "../config/config.ts";
 import { requireStrictIncus } from "../incus/host-contract.ts";
 import {
-  configGet, configSetMany, execArgv, execAsAgent, forgeProject, incus, listInstances, listObjects, pullText, pushText,
-  INSTANCE_CALL_MS, startInstance, type Instance,
+  configSetMany, deviceOverride, deviceSet, execAsAgent, execAsAgentArgv, forgeProject, incus, listInstances, listInstancesOrFail, listObjects, pullForgeText, writeForgeFile,
+  INSTANCE_CALL_MS, startInstance,
 } from "../incus/incus.ts";
 import { proxyPlan, type ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import {
@@ -16,7 +20,7 @@ import {
 import { configPath } from "../config/paths.ts";
 import { shellQuote } from "../../../../shared/src/safe-text/shell.ts";
 
-// All three are root's, under /etc. forge writes them as root at every start,
+// All four are root's, under /etc. forge writes them as root at every start,
 // after the agent has run: never as root through a path the agent owns (its
 // home), where a symlink would redirect the write to /etc/passwd or a FIFO
 // would hang the read. systemd applies drop-ins in /etc/systemd/user/<unit>.d/
@@ -25,26 +29,43 @@ export const PROXY_FILES = {
   profile: "/etc/profile.d/agent-forge-proxy.sh",
   apt: "/etc/apt/apt.conf.d/90agent-forge-proxy",
   docker: "/etc/systemd/user/docker.service.d/agent-forge-proxy.conf",
+  // Maven's global settings, read through MAVEN_ARGS (-gs): the user's ~/.m2/settings.xml stays theirs.
+  maven: "/etc/forge/maven-settings.xml",
 } as const;
 
-const EGRESS_KEY = "user.forge.egress";
-const REPO_KEY = "user.forge.repo";
 const PROXY_RECIPE_KEY = "user.forge.proxy_recipe";
 const LOOPBACK = "localhost,127.0.0.1,::1";
 const DOCKER_RESTART = "systemctl --user daemon-reload && systemctl --user restart docker";
 
 // The seven variables, in the order of the instance keys.
 const VARIABLES = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"] as const;
-export const ENV_KEYS: readonly string[] = VARIABLES.map((v) => `environment.${v}`);
+// Maven (3.9 and later) reads extra arguments from this variable.
+const MAVEN_ARGS = `-gs ${PROXY_FILES.maven}`;
+export const ENV_KEYS: readonly string[] = [...VARIABLES, "MAVEN_ARGS"].map((v) => `environment.${v}`);
+
+export const proxyUrl = (plan: ProxyPlan): string => `http://${plan.proxyAddress}:${PROXY_PORT}`;
 
 export function proxyEnv(plan: ProxyPlan): Record<string, string> {
-  const url = `http://${plan.proxyAddress}:${PROXY_PORT}`;
+  const url = proxyUrl(plan);
   return {
     HTTP_PROXY: url, HTTPS_PROXY: url, http_proxy: url, https_proxy: url,
     NO_PROXY: LOOPBACK, no_proxy: LOOPBACK,
     // Makes Node's built-in fetch and http honor the variables above.
     NODE_USE_ENV_PROXY: "1",
   };
+}
+
+// What the instance carries: the proxy variables, and Maven's pointer to its settings file.
+// The Docker daemon gets proxyEnv alone.
+export function instanceEnv(plan: ProxyPlan): Record<string, string> {
+  return { ...proxyEnv(plan), MAVEN_ARGS };
+}
+
+// Maven's proxies, for both protocols: the proxy is an HTTP proxy that tunnels HTTPS.
+export function mavenSettings(plan: ProxyPlan): string {
+  const proxy = (id: string, protocol: string) => `    <proxy>\n      <id>${id}</id>\n      <active>true</active>\n      <protocol>${protocol}</protocol>\n` +
+    `      <host>${plan.proxyAddress}</host>\n      <port>${PROXY_PORT}</port>\n      <nonProxyHosts>localhost|127.0.0.1</nonProxyHosts>\n    </proxy>\n`;
+  return `<settings>\n  <proxies>\n${proxy("forge-proxy-http", "http")}${proxy("forge-proxy-https", "https")}  </proxies>\n</settings>\n`;
 }
 
 // Login shells (su - aiuser, ssh) read /etc/profile.d.
@@ -68,16 +89,42 @@ export function currentPlan(): ProxyPlan {
   return proxyPlan(loadConfig(configPath()).network.ipv4Address, egressNames(forgeProject()).slot);
 }
 
-// Arguments for `incus launch`/`init`: override eth0 three times (ACL, default
-// egress and ingress actions), then the environment and the marker.
+// Arguments for `incus launch`/`init`: override eth0 three times (the container's own ACL, default
+// egress and ingress actions), then the environment. Every container of a project launches with these,
+// the control, the orchestrator, the executors and the preview alike; the profile's open eth0 is never
+// what a new container keeps. There is no marker: the NIC says what a container has.
 export function strictLaunchArgs(plan: ProxyPlan, names: EgressNames): string[] {
   const nic = [
     `security.acls=${names.strictAcl}`,
     "security.acls.default.egress.action=reject",
     "security.acls.default.ingress.action=reject",
   ].flatMap((p) => ["-d", `eth0,${p}`]);
-  const env = Object.entries(proxyEnv(plan)).flatMap(([k, v]) => ["-c", `environment.${k}=${v}`]);
-  return [...nic, ...env, "-c", `${EGRESS_KEY}=strict`];
+  const env = Object.entries(instanceEnv(plan)).flatMap(([k, v]) => ["-c", `environment.${k}=${v}`]);
+  return [...nic, ...env];
+}
+
+// Moves a STOPPED container with the old direct rule behind the proxy: the NIC filter first, then the
+// environment, so that an interruption leaves it stricter, never looser. Conntrack keeps connections opened
+// before an ACL change alive, hence the stopped container. The files inside follow when it runs
+// (applyStrictSettings). Returns one line per step. `forge egress <repo> strict` and the passage of a forge in
+// place both go through here, and nothing else changes a container's rule.
+export async function moveBehindProxy(ctx: Context, container: string, hasLocalNic: boolean): Promise<string[]> {
+  const plan = await requireStrictRuntime(ctx);
+  const names = egressNames(forgeProject());
+  const nic = {
+    "security.acls": names.strictAcl,
+    "security.acls.default.egress.action": "reject",
+    "security.acls.default.ingress.action": "reject",
+  };
+  await mustSucceed(`restricting the eth0 of ${container}`,
+    hasLocalNic ? deviceSet(ctx, container, "eth0", nic) : deviceOverride(ctx, container, "eth0", nic));
+  const proxy = instanceEnv(plan);
+  const env = Object.fromEntries(Object.entries(proxy).map(([k, v]) => [`environment.${k}`, v]));
+  await mustSucceed(`setting the proxy environment of ${container}`, configSetMany(ctx, container, env));
+  return [
+    `eth0 filtered by ${names.strictAcl}, default egress and ingress reject`,
+    `proxy environment set (${ENV_KEYS.length} keys, ${proxy.HTTPS_PROXY})`,
+  ];
 }
 
 // The strict ACL and a completed forge-proxy must exist; both come from
@@ -104,83 +151,138 @@ async function restartDocker(ctx: Context, container: string): Promise<void> {
   }
 }
 
+// What aiuser's own files get, written BY aiuser (never as root through a path the agent owns): the
+// Docker client's file that hands the proxy to builds and containers, Gradle's properties, and the proxy
+// option of the browser tool in ~/.claude.json when that file exists (a new one is written with it:
+// claudeOnboarding). Run by node in the container: `node -e SCRIPT <proxy url> <host> <port>`. Each
+// file is read, merged (what is not forge's stays), and replaced by a renamed temporary file only when
+// it changes. A file that cannot be read as it should is left as it is and named on stderr.
+export const AGENT_PROXY_SCRIPT = `
+const fs = require("fs");
+const path = require("path");
+const [url, host, port] = process.argv.slice(1);
+const home = process.env.HOME;
+const noProxy = "localhost,127.0.0.1,::1";
+const read = (file) => { try { return fs.readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
+const write = (file, text, mode) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = file + ".forge-proxy-" + process.pid;
+  fs.writeFileSync(tmp, text, { mode });
+  fs.renameSync(tmp, file);
+};
+const object = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+const failures = [];
+const step = (name, fn) => { try { fn(); } catch (e) { failures.push(name + ": " + e.message); } };
+step("docker", () => {
+  const file = path.join(home, ".docker", "config.json");
+  const text = read(file);
+  const j = text === null ? {} : JSON.parse(text);
+  if (!object(j)) throw new Error("not a JSON object");
+  const want = { httpProxy: url, httpsProxy: url, noProxy };
+  const current = object(j.proxies) && object(j.proxies.default) ? j.proxies.default : {};
+  if (Object.keys(want).every((k) => current[k] === want[k])) return;
+  j.proxies = { ...(object(j.proxies) ? j.proxies : {}), default: { ...current, ...want } };
+  write(file, JSON.stringify(j, null, 2) + "\\n", 0o600);
+});
+step("gradle", () => {
+  const file = path.join(home, ".gradle", "gradle.properties");
+  const begin = "# >>> forge-proxy (written by forge)";
+  const end = "# <<< forge-proxy";
+  const hosts = "localhost|127.0.0.1";
+  const block = [begin, "systemProp.http.proxyHost=" + host, "systemProp.http.proxyPort=" + port,
+    "systemProp.https.proxyHost=" + host, "systemProp.https.proxyPort=" + port,
+    "systemProp.http.nonProxyHosts=" + hosts, "systemProp.https.nonProxyHosts=" + hosts, end];
+  const text = read(file) ?? "";
+  const lines = text.split("\\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  const from = lines.indexOf(begin);
+  const to = lines.indexOf(end, from);
+  const next = from >= 0 && to >= 0 ? [...lines.slice(0, from), ...block, ...lines.slice(to + 1)] : [...lines, ...block];
+  const out = next.join("\\n") + "\\n";
+  if (out !== text) write(file, out, 0o600);
+});
+step("chrome", () => {
+  const file = path.join(home, ".claude.json");
+  const text = read(file);
+  if (text === null) return;
+  const j = JSON.parse(text);
+  const server = object(j) && object(j.mcpServers) ? j.mcpServers["chrome-devtools"] : undefined;
+  if (!object(server) || !Array.isArray(server.args)) return;
+  const args = [...server.args.filter((a) => !String(a).startsWith("--proxyServer=")), "--proxyServer=" + url];
+  if (JSON.stringify(args) === JSON.stringify(server.args)) return;
+  server.args = args;
+  write(file, JSON.stringify(j, null, 2) + "\\n", 0o600);
+});
+if (failures.length > 0) { console.error(failures.join("; ")); process.exit(1); }
+`;
+
 // Idempotent: writes only what differs, and restarts Docker only when its
-// drop-in changed.
-export async function applyStrictSettings(ctx: Context, container: string, plan: ProxyPlan): Promise<void> {
+// drop-in changed. Everything under /etc is root's; aiuser's own files go through aiuser (above).
+// `agentHome: false` for the orchestrator's container, which has no agent and no tool of an agent.
+export async function applyStrictSettings(ctx: Context, container: string, plan: ProxyPlan, opts: { agentHome?: boolean } = {}): Promise<void> {
   const env = proxyEnv(plan);
   const instance = (await listInstances(ctx)).find((i) => i.name === container);
   const have = instance?.config ?? {};
-  const wanted = Object.fromEntries(Object.entries(env).map(([k, v]) => [`environment.${k}`, v]));
+  const wanted = Object.fromEntries(Object.entries(instanceEnv(plan)).map(([k, v]) => [`environment.${k}`, v]));
   const differing = Object.fromEntries(Object.entries(wanted).filter(([k, v]) => have[k] !== v));
   if (Object.keys(differing).length > 0) {
     await mustSucceed(`setting the proxy environment of ${container}`, configSetMany(ctx, container, differing));
   }
   const files: [string, string][] = [
-    [PROXY_FILES.profile, profileScript(env)],
+    [PROXY_FILES.profile, profileScript(instanceEnv(plan))],
     [PROXY_FILES.apt, aptConf(plan)],
     [PROXY_FILES.docker, dockerDropIn(env)],
+    [PROXY_FILES.maven, mavenSettings(plan)],
   ];
   let dockerChanged = false;
   for (const [path, content] of files) {
-    if ((await pullText(ctx, container, path)) === content) continue;
-    await mustSucceed(`writing ${path} in ${container}`, pushText(ctx, container, path, content, { uid: 0, gid: 0, mode: "644" }));
+    if ((await pullForgeText(ctx, container, path)) === content) continue;
+    await mustSucceed(`writing ${path} in ${container}`, writeForgeFile(ctx, container, path, content, { mode: "644" }));
     if (path === PROXY_FILES.docker) dockerChanged = true;
   }
-  if (dockerChanged) await restartDocker(ctx, container);
+  const agent = opts.agentHome === false ? null : await execAsAgentArgv(ctx, container,
+    ["node", "-e", AGENT_PROXY_SCRIPT, proxyUrl(plan), plan.proxyAddress, String(PROXY_PORT)], { timeoutMs: INSTANCE_CALL_MS });
+  // The ACL already enforces; only these tools' own settings are late.
+  if (agent !== null && agent.code !== 0) ctx.err(`WARNING: could not write the proxy settings of the agent's tools in ${container}: ${answerText(agent.stderr) || `exit code ${agent.code}`}`);
+  if (dockerChanged && opts.agentHome !== false) await restartDocker(ctx, container);
 }
 
-// Removes only forge's own files, by their fixed paths under /etc (`rm -f`
-// removes a link itself, never what it points to). The instance environment
-// keys are not touched: an open container never had them, and a former strict
-// one keeps them harmlessly until recreated (unsetting an absent key would fail).
-export async function clearStrictSettings(ctx: Context, container: string): Promise<void> {
-  const hadDockerDropIn = (await execArgv(ctx, container, ["test", "-e", PROXY_FILES.docker])).code === 0;
-  await mustSucceed(`removing the proxy settings of ${container}`,
-    execArgv(ctx, container, ["rm", "-f", PROXY_FILES.profile, PROXY_FILES.apt, PROXY_FILES.docker]));
-  if (hadDockerDropIn) await restartDocker(ctx, container);
+// The mode a container really has: its NIC says, never a label. Only the old direct one is "open"; a
+// container still on it is one that has not been moved behind the proxy yet.
+async function effectiveMode(ctx: Context, container: string): Promise<EgressMode | null> {
+  const instance = (await listInstances(ctx)).find((i) => i.name === container);
+  if (!instance) return null;
+  const effective = effectiveEgress(instance.expandedDevices, egressNames(forgeProject()));
+  return effective === "?" ? null : effective;
 }
 
-export async function egressMode(ctx: Context, container: string): Promise<EgressMode | null> {
-  const v = await configGet(ctx, container, EGRESS_KEY);
-  return v === "strict" || v === "open" ? v : null;
+// The proxy's address for the tools of a container that is behind it, null for one that is not yet (it
+// could not reach the proxy, so nothing pointing at it is written).
+export async function proxyUrlFor(ctx: Context, container: string): Promise<string | null> {
+  return (await effectiveMode(ctx, container)) === "strict" ? proxyUrl(currentPlan()) : null;
 }
 
-// The marker and the effective NIC disagree on strict (a switch interrupted
-// before its last step, or eth0 changed by hand): the message naming both
-// states and the commands that finish the switch, or null when they agree.
-// An open or absent marker on an unrecognized NIC ("?") is not a disagreement.
-// A strict marker on one is: `forge egress` refuses to overwrite a hand-made
-// eth0 either way, so the message points at the device instead.
-export function egressMismatch(instance: Instance, names: EgressNames): string | null {
-  const marker = instance.config[EGRESS_KEY];
-  const effective = effectiveEgress(instance.expandedDevices, names);
-  if ((marker === "strict") === (effective === "strict")) return null;
-  const markerText = marker === undefined ? "without user.forge.egress" : `marked user.forge.egress=${marker}`;
-  if (effective === "?") {
-    return `${instance.name} is ${markerText} but its eth0 matches neither open nor strict (changed by hand?). ` +
-      `Inspect it: incus --project ${forgeProject()} config device show ${instance.name}`;
-  }
-  const repo = instance.config[REPO_KEY] || instance.name;
-  return `${instance.name} is ${markerText} but its eth0 is ${effective}. ` +
-    `Finish the switch on the stopped container: forge egress ${repo} strict (or forge egress ${repo} open).`;
-}
-
-// Before any `incus start` (also on a running container): the mode comes from
-// the marker, but only when the NIC agrees, or the agent would be told one mode
-// and get the other. A strict container needs a running proxy, otherwise it
-// simply has no egress.
+// Before any `incus start` (also on a running container): a container behind the proxy needs the proxy
+// running, otherwise it simply has no egress. The mode is the NIC's.
 export async function egressBeforeStart(ctx: Context, container: string): Promise<EgressMode | null> {
-  const mode = await egressMode(ctx, container);
-  const instances = await listInstances(ctx);
-  const instance = instances.find((i) => i.name === container);
-  // A failed list (a probe) leaves the NIC unknown: only a strict marker is
-  // then refused, the start itself reports the rest.
-  if (!instance && mode === "strict") {
-    throw new ForgeError(`refusing to start ${container}: it is marked strict, but 'incus list' did not show its eth0.`);
+  // The NIC says what the container has: a list that fails leaves it unknown, and nothing starts on a guess.
+  let instances;
+  try {
+    instances = await listInstancesOrFail(ctx);
+  } catch (e) {
+    throw new ForgeError(`refusing to start ${container}: ${(e as Error).message}`);
   }
-  const mismatch = instance ? egressMismatch(instance, egressNames(forgeProject())) : null;
-  if (mismatch !== null) throw new ForgeError(`refusing to start ${container}: ${mismatch}`);
-  if (mode !== "strict") return mode;
+  const instance = instances.find((i) => i.name === container);
+  if (!instance) return null;
+  // A VM executor keeps its own rule (another brief): it is neither moved nor warned about.
+  if (instance.type === "virtual-machine") return null;
+  const effective = effectiveEgress(instance.expandedDevices, egressNames(forgeProject()));
+  if (effective !== "strict") {
+    // Not moved yet: said at every start, so that a container left on the old direct rule is never silent.
+    ctx.err(`WARNING: ${container} ${effective === "open" ? "still has the old direct rule, from before every container went behind the proxy" : "has an eth0 that is neither the proxy rule nor the old direct one"}. ` +
+      `Move it: forge egress <owner/repo> strict on the stopped container.`);
+    return effective === "open" ? "open" : null;
+  }
   await requireStrictIncus(ctx);
   const proxy = instances.find((i) => i.name === proxyInstance());
   if (!proxy) {
@@ -192,13 +294,13 @@ export async function egressBeforeStart(ctx: Context, container: string): Promis
         `${container} has no egress until it runs. Run 'forge setup'.`);
     }
   }
-  return mode;
+  return "strict";
 }
 
-// After the container runs: strict re-applies the settings, open removes them.
+// After the container runs: one behind the proxy re-applies the settings. A container still on the old
+// direct rule is left as it is: it cannot reach the proxy, and nothing here gives or keeps a direct way out.
 export async function egressAfterStart(ctx: Context, container: string, mode: EgressMode | null): Promise<void> {
   if (mode === "strict") await applyStrictSettings(ctx, container, currentPlan());
-  else if (mode === "open") await clearStrictSettings(ctx, container);
   if (mode !== null) await recordAddress(ctx, container);
 }
 

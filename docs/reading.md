@@ -22,10 +22,16 @@ sends any of them by hand.
 | `forge briefs [--host <name>]` | the brief sets on the host, as values | `briefs.list` |
 | `forge briefs entries <set> [--host <name>]` | a set's entries and where each stands | none of its own: `brief.read`, `tickets.list` |
 | `forge project --json [--host <name>]` | the project and the size of the forge, without any key | `project.read` |
+| `forge call notebook.consolidate` | « Consolidate now » ([below](#the-notebook-notebookread)): asks for a consolidation of the notebook; no `forge` command of its own | `notebook.consolidate` |
+| `forge call notebook.read` | the notebook, urgent entries first ([below](#the-notebook-notebookread)); no `forge` command of its own | `notebook.read` |
 | `forge agents [models] [--json] [--host <name>]`, `forge agents set\|unset …` | the agents' settings, or a change of one | `agents.read`, `agents.write` |
 | `forge call launch.read`, `forge call launch.write --params-file <file\|->` | the launch list of one repository of the project (`{repository}`, `{repository, launch}`), kept on the host (`launch.json`, one list per repository), or a change of it (`null` removes it); `not-found` for a repository the project does not declare; the console's **Paramètres** page uses the same verbs. The list of a project from before becomes its first repository's, without a gesture. A console from before, which names no repository, is refused (`usage`) and writes nothing | `launch.read`, `launch.write` |
 | `forge call preview-env.read`, `forge call preview-env.write --params-file <file\|->` | the preview's environment variables of one repository (`{repository}`, `{repository, env}`; `env` is `{files: [{path, vars}], vars}`, `null` removes them), kept on the host (`preview-env.json`, mode 600), with, per file location, whether git ignored it at the last launch (`ignored`); `not-found` for a repository the project does not declare, `usage` for a location that leaves the repository (`..`, `.git`, a leading or empty segment) or a name that is forge's own. Values are test values and are shown to the human only: no container but the preview's reads them, for one launch. The console's **Paramètres** page uses the same verbs. An older console never calls them, and a console from before talking to an older host sees an unknown verb and shows no variables | `preview-env.read`, `preview-env.write` |
+| `forge call contributor.state`, `contributor.link`, `contributor.key`, `contributor.check`, `contributor.set`, `contributor.remove` (`--params-file <file\|->`) | the steps of the [contributor mode](contributor.md) journey, one verb each, so that a screen can walk it: `contributor.state` says where the host stands (`{relay, key, appId, problem?, repositories: {<name>: {repo, base, contributor}}}`: the relay container, whether it holds a key and the App's id, each repository's flag; never the key itself), `contributor.link` (`{organisation, hostName}`) the pre-filled App creation link and the name it proposes, `contributor.key` (`{key}`, the PEM text in the request on the host's input, never an argument; answers `{installed: true}` and never repeats the key, in an answer or an error; it replaces a key already held, so a screen that reads `key: true` in `contributor.state` skips it), `contributor.check` (`{repository: "<owner>/<name>", branch?, appId?}`) the readiness question with each refusal's `cause` and `remedy`, `contributor.set` (`{repository, action: "on"\|"off", appId?}`) the per-repository setting (asked again for a repository already set, it does nothing more), and `contributor.remove` (`{confirm: true}`), which erases the key and puts every repository back to delivery by the human: without `confirm: true` it is `usage` and nothing is done, so the screen asks first. `refused`: the relay container is missing or incomplete (the message says what to do); `not-found`: a repository the project does not declare. The five scripted subcommands of `forge project` stay the non-interactive form; each verb has a capability of its own name | the same six |
+| `forge call preview-env.orphans`, `forge call preview-env.forget --params-file <file\|->` | the repositories the host keeps preview variables for although the project no longer declares them (`{}` gives `{orphans: [{repository, files, vars}]}`: counts only, never a name or a value), and the removal of one of them (`{repository}` gives the counts that left, and its git verdicts with it). `forget` touches only a repository the project no longer declares: a declared one is `refused` (clear its variables with `preview-env.write`, `null`), one with nothing kept is `not-found`. Nothing else removes these values. `forge preview forget <repository>` is the command that asks first | `preview.env-forget` |
 | `forge` (the loop, at a terminal) | what waits for the human, a ticket and the gestures it accepts now, the Pilot's conversation, the briefs | `tickets.list`, `ticket.read`, `ticket.revision`, `pilot.messages`, `brief.read`; then the verb of each gesture ([below](#the-gestures-of-a-screen)) |
+| `forge call status` | each container of the team with its session, as `forge team status --json --quick`; with `pilotStale: true` when an update kept the Pilot's session on its old instructions (it was at work, or in an exchange with the human): optional, absent when it is not, and from an older host, which a console reads as no offer to restart (the console's **Relancer le Pilote** is then not offered for that reason). With the host capability `pilot.restart-note` it also carries `pilotRestart` (optional, `pilotStale: true` is unchanged): `pending` is the note, `{ reason, at, since? }` with `reason` a fixed word (`instructions-changed`), `at` the date the host wrote it (`null` for the empty note an older host left: date unknown), and `since` only once the note is more than an hour old (the date it counts from); `last` is the time of the host's last fresh start of the Pilot, by any way. The host restarts the Pilot by itself, never cutting, once it is at rest, nothing waits for it and you did not speak to it in the last 30 minutes; past the hour nothing is forced, the reading only says `since` | `status` |
+| `forge call executor.prepare-output --params-file <file\|->` | the whole output of the project's [preparation script](executors.md#the-preparation-script-t-169) in one executor (`{executor}`), as a read: `forge project prepare output <executor>` shows it ([commands](commands.md)), and the console's **Suivi** reads it for an executor out of service ([below](#the-preparation-script-of-the-executors-executorprepare-output)) | `executor.prepare-output` |
 | `forge call <verb> [--params-file <file\|->] [--by <name>] [--host <name>]` | any verb of the protocol, by hand or from a script: its answer line | any |
 | `forge update [--force]`, and the "To do next" block of `forge attach` and `forge sync` | the commit of the host's forge (`hello`'s `commit`, optional: a host that does not give it is treated as before, by the commit this machine deployed) | `hello` |
 | `forge hosts [--json]` | the hosts of this machine and their project, without connecting | none |
@@ -222,11 +228,15 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | Field | Type | Meaning |
 |---|---|---|
 | `id`, `title`, `status` | string | the ticket |
-| `priority` | integer 0 to 4 | 1 the most urgent, 4 the least, 0 none |
+| `priority` | integer 0 to 4 | 1 the most urgent, 4 the least, 0 none; the number is the datum, the words of the readings (`urgent`, `high`, `normal`, `low`, `none`; the console says `urgente`, `haute`, `normale`, `basse`) only name it |
 | `waiting` | integer | its requests (questions) without an answer |
 | `held` | boolean | in `human-review` after a QA loop the orchestrator stopped: its defects wait for the human |
-| `proofsLeft` | integer | the proofs only the human can make that the ticket still leaves to them (a `[humain]` line of the spec's required checks, listed by the orchestrator when the ticket enters `human-review`), until the human says them done or abandoned; `0` when none. Absent from an older host: read it as `0` |
-| `heldReason` | `"two-kos"`, `"no-defect"` or `null` | why it is held: `two-kos`, a second QA in a row found defects; `no-defect`, the QA said ko without naming a defect; `null` when it is not held |
+| `heldReason` | `"two-kos"`, `"no-defect"` or `null` | why it is held: `two-kos`, three QAs in a row found defects (the word is from when the bound was two); `no-defect`, the QA said ko without naming a defect; `null` when it is not held |
+| `heldCause` | `"three-refusals"` or `null` (optional) | T-155: one more field to say why a ticket is held, so that `heldReason` keeps its two values (a new value in that closed list would make an older workstation refuse the reading): `three-refusals` when the QA refused three times in a row naming defects; absent from an older host |
+| `offered` | list of words, optional | T-155: the gestures of the human this state offers (`relaunch` after three refusals, `accept` on a ticket held for the human whose last refusal is not accepted, or after a first or second refusal while its fixes are under way or done); `[]` when none; absent from an older host |
+| `awaiting` | `"dossier"` or `null`, optional | T-155: `dossier` while the ticket waits for the short QA that produces the dossier of a refusal you accepted early (it is in `qa`, not held, not yours yet); `null` otherwise; absent from an older host (capability `ticket.accept-early`). `tickets.list` carries it too |
+| `accepted` | object or `null`, optional | T-155: what the human accepted of the last refusal of the QA: `{event, by, at, defects: [{subtask, text, reason?, security?}]}`; `null` when nothing; absent from an older host (capability `ticket.accept`). `forge team ticket` (read by `forge ship`) carries `accepted: {event, by, at}` or `null` |
+| `ci` | list, optional | T-174: in the answer of `forge team ticket` only (read by `forge ship`, not a field of `ticket.read`): for each branch of the stack, `{branch, state: green|red|unverified, tip, reason}` as the host established it on a commit (`tip`), `reason` one of a closed list (`no-setting`, `base-red`, `base-unverified`, `timeout`, `breakdown`, `not-run`, `other-tip`, `red`) or `null`; absent from an older host, and `forge ship` then says nothing more. It is only shown, never a reason to refuse |
 | `pendingFixes` | integer | the fixes of a human review deposited and not yet created (T-26): 0 when none wait, and 0 on a cancelled or done ticket (the review is closed); absent from an older host |
 | `refusedFixes` | integer | the reviews that forge refused (altered in the ticket base, T-45) and that the human neither redeposited nor discarded: 0 when none, and 0 on a cancelled or done ticket; absent from an older host |
 | `pendingWait` | string or `null` | what those fixes wait for: `replacement` (a rebase not finished), `development` (the current development), `qa` (the QA delay), `answer` (the human's answer to a request), `creation` (the ticket is in review: the next orchestrator turn creates them) or `closed` (the ticket is cancelled or done); `null` when no review is deposited; absent from an older host |
@@ -237,11 +247,16 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `baseBranch` | string or `null` | the base branch of its repository |
 | `repository` | string or `null` | its repository, `owner/repo` |
 | `repositories` | strings | its repositories, by their name in the project |
-| `awaits` | `"answer"`, `"review"`, `"merge"`, `"question"`, `"spec-request"`, `"spec-approval"`, `"split-approval"` or `null` | what it waits for from the human, by the rule of [What "waits for the human" means](#what-waits-for-the-human-means): `review` when held or in `human-review`, the four of a ticket prepared on a screen, `answer` for a developer's request without an answer, `merge` in `pr-review`; `null` when it waits for nothing from the human. The list may grow: show a value you do not know as it is, never refuse the ticket for it |
+| `awaits` | `"answer"`, `"review"`, `"merge"`, `"question"`, `"spec-request"` (no longer produced, T-165: accept it, never expect it), `"spec-approval"`, `"split-approval"`, `"launch"` or `null` | what it waits for from the human, by the rule of [What "waits for the human" means](#what-waits-for-the-human-means): `review` when held or in `human-review`, the four of a ticket prepared on a screen, `answer` for a developer's request without an answer, `merge` in `pr-review`; `null` when it waits for nothing from the human. The list may grow: show a value you do not know as it is, never refuse the ticket for it |
 | `waitingSince` | string or `null` | since when it waits for the human (ISO 8601), by `awaits` ([since when](#since-when)); `null` when it waits for nothing, or when forge wrote no such time |
-| `preparing` | string or `null` | the phase of a ticket prepared on a screen until its launch (`interview`, `spec-writing`, `spec-review`, `splitting`, `split-review`); `null` for a ticket prepared in the terminal, and once launched |
-| `pilot` | `{state, on, since}` or `null` | who owes the next step of a ticket prepared on a screen, as in `forge ticket --json` ([the preparation](#the-preparation)); `null` for a ticket prepared in the terminal |
+| `stage` | string | where the ticket stands, one word of the host: `request`, `need`, `spec`, `plan`, `ready`, `development`, `qa`, `review`, `pull-request`, `done`, `cancelled` ([the stages](stage-and-state.md#the-stages)). `ready`: the spec and the split in progress are approved and nothing is launched (T-133). Absent from an older host, and for a status this host's forge does not know. The list may grow: show a word you do not know as it is |
+| `state` | string or `null` | who must act, one word: `you`, `replacement`, `waiting`, `running` ([the states](stage-and-state.md#the-states)); the pause of a ticket is the reason `paused` of `you`, not a state. `null` for a ticket that is done, cancelled, or still only a request; absent from an older host. Show a word you do not know as it is |
+| `stateReason` | `{code, id?}` or `null` | why it is in that state: a `code` of a closed list ([the reasons](stage-and-state.md#the-reasons)) and at most one `id`, of a ticket (`ticket`) or of an executor (`executor-paused`), never a text an agent wrote; `null` when `state` is `running` or `null`; absent from an older host. A station checks the form (a lowercase word, an `id` of a ticket or an executor) before showing it and refuses the answer otherwise; a code it does not know is shown as it is |
+| `stateSince` | string or `null` | since when, as `waitingSince` says it, when `state` is `you`; `null` otherwise and when nothing says it; absent from an older host |
+| `preparing` | string or `null` | the phase of a ticket prepared on a screen until its launch (`interview`, `spec-writing`, `spec-review`, `splitting`, `split-review`); `null` for a ticket never opened, and once launched |
+| `pilot` | `{state, on, since, queued?, rank?}` or `null` | who owes the next step of a ticket prepared on a screen, as in `forge ticket --json` ([the preparation](#the-preparation)); `null` for a ticket never opened. A ticket that waits for a deposit of the Pilot says `queued: true` and its place `rank` in [the Pilot's queue](#the-pilots-queue); both are absent from an older host, and from a ticket that waits for no one |
 | `updatedAt` | string or `null` | the time of its last change, as its ticket manager says it (ISO 8601) |
+| `options` | list, possibly empty | the options the human ticked (T-133): `{option, by, at}` for each of `approve-spec`, `approve-plan`, `launch`; absent from an older host (capability `ticket.options`) |
 | `createdBy` | string or `null` | the name a screen gave when it created the ticket (`ticket.new`'s `by`); `null` for a ticket created otherwise, or without a name; absent from an older host |
 | `sprint` | `{name, state}` or `null` | the sprint its ticket manager put it in (the Studio bridge): `state` `active`, `planned`, or a newer word to show as it is; `null` outside any sprint, or when the manager says nothing of sprints; absent from an older host |
 | `rank` | string or `null` | its rank in its manager's backlog order: sort by it byte by byte (`<` in JavaScript), and only between tickets of one host; `null` when the manager gives none; absent from an older host |
@@ -250,14 +265,18 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `mirrorWait` | string or `null` | why a ticket is `retained` with every wait satisfied: its repository mirror does not hold the merged work yet, with what lifts it: the host refreshes it by itself (deploy key), within the delay the text gives, or `forge sync` from your machine (no deploy key; the orchestrator then lists it as a problem too). `null` otherwise; absent from an older host |
 | `startsFrom` | `{ticket, branch}` or `null` | the ticket whose branch it starts from, and that branch (`agent/<last sub-task>`): a ticket that waits for one ticket of its repository, once that ticket has passed its QA ([starting from its branch](tickets.md#starting-from-the-branch-of-the-ticket-it-waits-for)). It is not `retained` then. It is read at each answer from the sub-tasks of the waited ticket that are not merged: it is the branch the ticket is placed on, not a candidate, and it turns `null` once every pull request of the waited ticket is merged, when the ticket is placed on the default branch (a ticket already started stays built on those commits: `forge ship` signs only its own, whatever the way the other was merged). `null` otherwise, and for a ticket that waits for several tickets or for a ticket of another repository; absent from an older host, which keeps `retained` |
 | `briefs` | strings | the brief files the ticket comes from, as `<folder>/<file>` paths, as `forge ticket --json` gives them (without their hashes); `[]` for a ticket without any, or whose links file is damaged (`forge ticket` says so); absent from an older host: a client keeps it absent, never reading it as no brief |
-| `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
+| `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase`, `qa`, or `recheck` for a mission of before T-154: no mission of that kind is written any more, the word stays readable; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
+| `resumes`, `resumedBy` | `{ticket, branch}` or `null`; a list of ticket ids | the link of a **resumed ticket** (T-146; capability `ticket.resume-cancelled`): `resumes` names the cancelled ticket it resumes and the branch it starts from (`agent/<sub-task>`, `null`: the base of its repository), `resumedBy` the tickets that resume this one; the same fields in `ticket.read`; absent from a host without the capability |
+| `changing` | `{by, at, file, revision}` or `null` | the **open change** of the ticket (T-146): who asked for a change of the spec or the plan after the launch, when (ISO 8601), the file (`spec` or `split`, or `brief` when a brief changed: `revision` is then the number of the change of the briefs) and the version they saw; `null` without one, and from a ticket base whose adapter does not keep the mark; absent from an older host (capability `ticket.change`). While it is open the ticket's transitions are held and no mission is stopped. A ticket in that state reads `state: "you"`, `stateReason: {"code": "change"}`, `stateSince` the time of the request, and `waitingSince: null`. A paused ticket reads `paused` first |
+| `parked` | `{by, at}` or `null` | the **pause of the ticket** (T-145): who paused it and when (ISO 8601); `null` without a pause, and from a ticket base whose adapter does not keep the mark; absent from an older host. It is a gesture of the human on the whole ticket, and not the pause of an executor, which is the field `paused` below. A ticket in that state reads `state: "you"`, `stateReason: {"code": "paused"}`, `stateSince` the time of the pause, and `waitingSince: null` (a ticket held back does not count in the time a ticket waits for you). In the `dependsOn` lines of a ticket that waits for it, the line of the paused ticket carries `parked: true` (absent otherwise) |
 | `paused` | list of `{executor, subtask, by, since}` | the missions of the ticket that wait behind an executor's pause (T-30): who holds it, the sub-task, who paused it (`human` or `preview`) and since when (ISO 8601); absent when no executor of the ticket is paused, and from an older host |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
 | `problems` | strings | one line each: the tickets the base could not read, a line per VM that holds a mission and stays stopped because it does not fit (named, with the figures; the host starts it once it fits), and the host's `memory:` line when the limits in place of the running instances plus the host's reserve pass the host's RAM and at least one VM runs in that sum (the figures, one limit per running instance as Incus gives it (the instance's own key, else its profile's), and what to do; a host of containers only never gets it) |
 
-The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
+The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number. `awaitingReview` (integer, optional, next to `tickets` and `problems`) is how many of the listed tickets await the human's review (`awaits` `review`, a ticket held after three failed QAs included), counted by the host on the tickets it lists (a list filtered by status counts only those); absent from an older host, which a client reads as unknown, never as zero.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
-`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom`, `proofsLeft` and `paused` are absent from an older host's answer.
+`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom`, `paused`, `stage`, `state`, `stateReason` and `stateSince` are absent from an older host's answer. A station that finds no `stage` keeps its own reading of `awaits`, `held`, `waiting` and the status: nothing here replaces them.
+`proofsLeft` (the proofs left to the human) and, in the answer of `forge-team ticket`, `dispensed` (the checks the human waived) left the answers with T-115: read neither. An older host still sends them, and a station ignores them.
 `waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The answer's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
@@ -271,15 +290,17 @@ the rest. A problem's `code` is absent from an older host's answer.
 |---|---|
 | `branch-missing` | the repository has no commit, or not its base branch: push it, then `forge sync` |
 | `repository-refresh` | the host could not refresh a repository with its deploy key: check the key (`forge project`) or run `forge sync` |
-| `executor-failing` | the host could not prepare an executor's clone (a git running there for more than 10 seconds, a git that timed out, a lock it could not clear; a young git that may be a read by forge is not counted and sets nothing aside; 3 such cuts in a row on one executor give one line, still without setting it aside). The mission went to another executor; after three missions in a row the executor is set aside for 15 minutes (one line for the executor, none per ticket) and then gets a single trial mission. The text says what to do: wait for the git to end, or clear the clone by hand, then wait for its trial mission |
+| `executor-failing` | the host could not prepare an executor's clone (a git running there for more than 10 seconds, a git that timed out, a lock it could not clear; a young git that may be a read by forge is not counted and is not the 15-minute set-aside; 3 such cuts in a row on one executor skip it for 5 turns, then it is tried once more, and one line says so; another cut skips it 5 more turns; the count ends at a turn without such a cut, a successful preparation or a real failure). The mission went to another executor; after three missions in a row the executor is set aside for 15 minutes (one line for the executor, none per ticket) and then gets a single trial mission. The text says what to do: wait for the git to end, or clear the clone by hand, then wait for its trial mission |
 | `executor-down` | a free executor whose state is unknown gets no mission: `forge team up`, then `forge team status` |
 | `session-blocked` | an agent waits for an answer on its screen: `hc read <machine>/agent` |
 | `session-silent` | a session announces nothing for minutes: read its screen |
-| `session-stalled` | a session has been `working` on the same sub-task for over 90 minutes (the host reports no sign of progress, so only the duration counts): read its screen (`hc read <machine>/agent`); forge stops and restarts nothing, and the problem goes away when the session stops working. The timer is in the orchestrator's memory: a restart of the orchestrator starts it again |
-| `no-object-repeated` | a sub-task that carries pending fixes or a pull request was returned as having no object after you had already sent it back twice (each time by answering forge's question, which opens with the line `[forge no-object] <sub-task>`: only the human answers it, the Pilot's `answer-request` refuses it, and an agent's `ask` that starts with that line is kept as `Question: …`): forge no longer gives it out, and no question is opened. Cancel it yourself (`ticket.cancel-subtask`, which names what goes with it) or choose **Retry what is stuck**. The count is in the orchestrator's memory for the set-aside, the questions it counts are in the ticket |
-| `agent-silent` | an agent's turn ended while its development, rebase or QA mission was still held (session `done` or `idle`, no question or hand-in sent). forge types one reminder line, once per mission, after 2 minutes, and the problem shows from then on (the host types it to the session holding any mission of the ticket; a QA's line says to hand in its verdict with `forge-team done --qa-report-file` or to ask, and never mentions commits or `no-object`); if the session is finished again 10 minutes after it, the mission is released, a note says so in the ticket, and the sub-task is given again once (commits not yet handed in are first copied to the team mirror, so the next executor starts from them; uncommitted tracked changes stay in the old clone, which refuses a new mission until they are committed or discarded; a command the agent left running in the background is not seen, and ends with the session if it outlasts the 10 minutes). A release that fails three times in a row (refused, or no answer within the client's delay) is no longer tried: the mission stays held and this problem says so. A second silent end releases it and sets the sub-task aside: this problem repeats every turn until you read the screen (`hc read <machine>/agent`) and choose Retry what is stuck. The counts are in the orchestrator's memory: a restart starts them again. A session that quit is handled by `agent-crashing` |
-| `agent-crashing` | an agent's session ended three times in a row on the same sub-task: forge no longer restarts it, the executor keeps the mission; read its screen (`hc read <machine>/agent`), then **Retry what is stuck** (`ticket.retry`, in the ticket's menu of `forge`) restarts it, three more times at most |
-| `ticket-invalid` | the ticket breaks a rule of its stack (a fix of a merged sub-task, every sub-task cancelled, several repositories, a sub-task whose rank comes before the one below it in the stack): fix it with the Pilot |
+| `session-stalled` | a session had been `working` on the same sub-task for over 90 minutes (the host reports no sign of progress, so only the duration counts; nothing is read of its screen): forge stopped it with the stop operation and gives its sub-task (or its QA) again once; it is a lost mission of kind `stalled`, so the second time is `mission-lost-twice`. The line is for information and no longer makes the ticket yours by itself. The timer is in the orchestrator's memory: a restart of the orchestrator starts it again, the count of losses is in the ticket |
+| `session-idle` | a session was `working` but consumed no tokens for 30 minutes (the host's `usage` total did not move, read at most every 5 minutes), forge typed one fixed line to the agent (look at background commands, stop those that wait, finish the mission), and 15 minutes later nothing had moved: the mission was released by the same path as an error (the committed work is published) and the sub-task is given again once; the second time it is set aside as `mission-lost-twice` (**Retry what is stuck** lifts it). An episode ends as soon as the consumption moves; a paused executor or a session in `error` is outside the rule. The state is in the orchestrator's memory |
+| `no-object-repeated` | a sub-task that carries pending fixes or a pull request was returned as having no object after you had already sent it back twice (each time by answering forge's question, which opens with the line `[forge no-object] <sub-task>`: only the human answers it, by their gesture, and an agent's `ask` that starts with that line is kept as `Question: …`): forge no longer gives it out, and no question is opened. Cancel it yourself (`ticket.cancel-subtask`, which names what goes with it) or choose **Retry what is stuck**. The count is in the orchestrator's memory for the set-aside, the questions it counts are in the ticket |
+| `agent-silent` | an agent's turn ended while its development, rebase or QA mission was still held (session `done` or `idle`, no question or hand-in sent). forge types one reminder line, once per mission, after 2 minutes, and the problem shows from then on (the host types it to the session holding any mission of the ticket; a QA's line says to hand in its verdict with `forge-team done --qa-report-file` or to ask, and never mentions commits or `no-object`); if the session is finished again 10 minutes after it, the mission is released, a note says so in the ticket, and the sub-task is given again once (commits not yet handed in are first copied to the team mirror, so the next executor starts from them; uncommitted tracked changes stay in the old clone, which refuses a new mission until they are committed or discarded; a command the agent left running in the background is not seen, and ends with the session if it outlasts the 10 minutes). A release that fails three times in a row (refused, or no answer within the client's delay) is no longer tried: the mission stays held and this problem says so. A second loss releases it and sets the sub-task aside as `mission-lost-twice` (the count is the ticket's, not the orchestrator's memory). A session that quit is a lost mission too. A session stopped on an error (hc's structured `error` status, whatever the cause: connection lost, overload, rate limit) is shown by the same problem, saying since when and how many relaunches of 3 were made: forge relaunches the same mission on the same executor, with a line that says it resumes after an error, after 2, then 5, then 10 minutes of error; a QA is not relaunched in place and is released after the first 2 minutes. An error after the third relaunch releases the mission as above (commits copied, note in the ticket, sub-task given again once, then `mission-lost-twice`); the relaunches themselves are not losses, their failure is one. A paused executor is never relaunched. The counts are in the orchestrator's memory |
+| `agent-crashing` | no longer written (T-138): a session that quits is a lost mission, see `mission-lost-twice`; the code stays in the list for a reader that knows it |
+| `mission-lost-twice` | a mission was lost twice (T-138): its session quit, its turn ended without handing in, its session consumed nothing, or an error that the relaunches did not clear stopped it, or the QA of the ticket did so. The first time forge gives it again alone, from its last commit; the second time it releases the executor, gives nothing out and the ticket is yours. The text says each loss: its kind (`session-lost`, `unreturned`, `idle`, `error`), its executor and its time. The count is the ticket's (`[forge lost]` notes, below): a restart of the orchestrator does not forget it. **Retry what is stuck** (`ticket.retry`) resets it |
+| `ticket-invalid` | the ticket breaks a rule of its stack (a fix of something that is not an implementation sub-task, every sub-task cancelled, several repositories, a sub-task whose rank comes before the one below it in the stack): fix it with the Pilot |
 | `base-error` | the ticket base, or its adapter, could not read or write the ticket: check it, then **Retry what is stuck** (`ticket.retry`) |
 | `studio-import` | the Studio bridge reports an import or publication problem. Read the affected ticket or the line at the end of `forge tickets` for the permission, task identity, receipt or retry delay |
 | `qa-refused` | a QA said ok without the pull request text of a sub-task to ship, three times in a row (each refusal is a note in the ticket): forge no longer restarts it. Read the QA's last report, then **Retry what is stuck** (`ticket.retry`) gives it three more tries |
@@ -342,11 +363,13 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
                "runs": [{"id": "4", "executor": "agent-executor-1", "kind": "dev",
                          "startedAt": "2026-11-29T09:00:00.000Z", "endedAt": "2026-11-29T10:00:00.000Z",
                          "outcome": "done"}]}],
- "requests": [{"id": "2", "subtask": "T-3.2", "text": "…", "recommended": null, "answer": null}],
+ "requests": [{"id": "2", "subtask": "T-3.2", "text": "…", "type": null, "recommended": null, "answer": null}],
  "comments": [{"id": "000004", "author": "agent-executor-1", "kind": "note", "subtask": "T-3.1",
                "at": "2026-11-29T10:00:00Z", "text": "[forge report] T-3.1\n\n…"}],
  "mission": {"spec": "…", "answers": null, "split": "…"},
  "preparation": null,
+ "dossier": {"deliveryNotes": [{"kind": "variable", "text": "Add FORGE_X to the host configuration."}],
+             "humanTests": [{"run": "forge tickets", "expect": "a new column"}], "frameGap": "Nothing.", "summary": "…"},
  "reviewReport": {"id": "000009", "at": "2026-11-29T11:30:00Z", "text": "[forge review] T-3\n\n## Needs your attention\n…"},
  "prProposals": [{"subtask": "T-3.1", "title": "feat: …", "body": "…", "comment": "000008", "at": "2026-11-29T10:00:00Z"}],
  "qa": [{"verdict": "ko", "event": 7, "outcome": "fixes", "at": "2026-11-29T11:00:00Z",
@@ -356,7 +379,11 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
  "actions": [{"verb": "request.answer", "params": {"request": 2}}]}
 ```
 
-- `reviewReport`: the review report written when the ticket last entered `human-review` (`null` before), the same whether the QA's verdict or the human's dispensation of a required check let it in: the proofs only the human can make first (`## Proofs left for you`, when the spec lists any), then what needs the human, then what was done, then what was verified, assembled from the sections of the agents' reports. `followUp`: the QA's proposal of a follow-up ticket for the minor points (`{comment, state: pending|accepted|refused|withdrawn, ticket, title, why, priority, addTo, addToTitle?, points: [{file, text}]}`, `null` or absent without one; `addToTitle` is the title of the ticket `addTo` names, when the host could read it), read from notes of the orchestrator (`[forge follow-up] proposed|accepted|refused|withdrawn`, and `dropped` for the points of a QA left out because their file is in a proposal already decided; the review report lists those under `Needs your attention`, with the proposal that left them out). `withdrawn`: a later QA withdrew the proposal explicitly (`followUp: null` in its report, the points are settled): it is not pending any more, is no longer shown as waiting, and cannot be accepted. A proposal is an agent's text, shown to the human, never obeyed, and no ticket exists until `ticket.follow-up-accept` (the two verbs are the human's, on the reserved channel only; `actions` offers them while the proposal is pending). `prProposals`: the proposed title and body of each pull request, one per implementation sub-task, the last written winning. Since T-49 only a successful QA of the ticket writes them (one text per sub-task still to ship; a QA run again replaces them); the shape of `prProposals` is unchanged, and a fix has none of its own. Both are read from notes of the orchestrator (`[forge review]`, `[forge pr] <sub-task>`), so a host or an adapter older than this change leaves them out, and the pull requests get the mechanical text.
+- `dossier` (T-147, optional: an older host leaves it out): what the QA of the ticket handed in with its ok, one field per piece, always in this order, the order the human reads them in: the verdict (`qa`), then `deliveryNotes` (`[{kind, text}]`, what to do or know to deliver; `kind` is `migration`, `variable`, `deploy-order`, `breaking-contract` or `rollback`; a note names a variable or a secret, never its value), `humanTests` (`[{run, expect}]`, step by step what to run and what to see), `frameGap` (a text: a goal or an architecture choice of the project that the ticket makes false, or that there is no frame), `summary` (what the ticket did and in which areas of the repository), then `prProposals`. A piece with nothing to say is present and marked: an empty list, or the text `Nothing.` for `frameGap`; a field is `null` only when the report of that QA did not give it (a report from before). The whole `dossier` is `null` for a ticket with no dossier (never passed an ok QA, or a ko since), and a ko never has one. They are an agent's texts, to be shown as data: none approves anything or runs anything. The review report carries the same pieces, after what needs your attention and before what was done: `## Delivery notes`, `## Tests for you to run`, `## Gap with the frame`, `## Summary of the ticket`. The orchestrator keeps them in a note `[forge dossier] <event>` (JSON under the first line), so no connector changes ([connector](connector.md)). The text `forge ticket <id>` (without `--json`) and the console show for a ticket is its `dossier.summary` when there is one, and its `ticket.description` otherwise; the JSON form gives both as they are (`ticket.description` is never replaced), so a reader of the protocol that ignores `dossier` reads what it read before.
+- `tour` (T-156, optional: an older host leaves it out): the walkthrough of the last ok QA, `null` without one (a ticket never OK'd, a ko since, a report from before) and for a ticket whose QA gave none. `{commit, complete, sensitivity, subtasks, steps}`: `commit` the tested top the paths are checked at; `complete` `false` when the program had to put what no step covered in a last step or drop a step that failed its checks (`true` otherwise); `sensitivity` the ticket's, the highest of its steps (`high`, `normal`, `low`, or `null` for no step); `subtasks` the sensitivity of each sub-task a step touches (computed by the host with git: a step cites a file the sub-task's branch changes); `steps` in the order of reading, `[{title, text, files: [{path, ranges?: [{from, to}]}], sensitivity, reason, subtasks?, generated?}]` (`generated` marks the step the program made). Its texts are an agent's: shown as data. A word of sensitivity that a newer host adds is kept and shown as it is. The sensitivity of the ticket is also `sensitivity` on each line of `tickets.list` (absent without a QA ok, and from an older host). **`tourState`** (T-166, optional, next to `tour`, which keeps its meaning: the checked walkthrough or `null`): `{state, cause}` when the host could not check the walkthrough (`unchecked`) or the QA rendered none (`none`), `null` otherwise. Both words are of closed lists the host alone writes, never a text and never an agent's: `unchecked` has the causes `timeout`, `too-large`, `unreadable-diff`, `git-error`, `base-missing`, `subtasks-not-computed` and `too-many-files`; `none` has `not-rendered`. With `subtasks-not-computed` the checked walkthrough is kept, its steps name no sub-task, and the sub-tasks of the ticket that no step names read `unknown`. **While `tourState` is set the sensitivity of the ticket is `unknown`**, on the line of `tickets.list` and, when a walkthrough is kept, in `tour.sensitivity`: never absent. A workstation that does not know `tourState` ignores it and reads the display of before; it keeps the word `unknown` as it is (its guard asks for a word of lowercase letters and hyphens, not for a known one), so no capability announces the field. A newer workstation shows the state and its cause in `forge ticket <id>`. The orchestrator keeps the state in its own note `[forge tour state] <event>` (JSON under the first line): the last ok decides, a later ok without one or a ko drops it. The orchestrator keeps the walkthrough in a note `[forge tour] <event>` (JSON under the first line). The same field is in `forge ticket <id> --json`; the text form prints the steps, their sensitivity and files, and the mark.
+- `record` (T-148, optional: an older host leaves it out; `null` without a record): see [the QA record](#the-qa-record-t-148). In `dossier`, `written` (optional) maps a piece to the full commit where it was written; a piece kept after a QA of the delta keeps its old one.
+- `lastRound` (T-173, optional: an older host leaves it out, and a workstation reads the ticket without it; no capability announces it; `null` for a ticket that is not held after three refusals of the QA): what the last QA round reproaches, and the earlier rounds of the count apart. `{last, earlier}`: `last` is `{event, commit, defects, omitted}` (`commit`: the commit the QA tested, from the `Commit:` line of its verdict, `null` for a verdict from before that line; `defects`: `[{subtask, text, security?}]`, the security ones first, `subtask` `null` for a transverse defect; an empty list says the QA refused without naming a defect); `earlier` is the rounds of the count in progress (since the last verdict that sent the ticket to the human, so since the last relaunch), oldest first, each of the same shape, whose defects may carry `fixDelivered` (the ids of the fixes created for that defect, by the `Fixes:` line of the verdict and the numbered defects of the fix's text, that are `done`; a cancelled or no-object fix does not count; a defect from a relaunch or a human review has no link and no mark). It is the only fate the program states: never "fixed". A defect the last round repeats word for word is listed in `last` only; two different texts stay two defects. `text` is an agent's text, cleaned of control characters and bounded (1000 characters a defect, 30 defects a round, `omitted` counts the rest): shown as data. `held`/`heldReason` keep their words (`two-kos` names the third refusal; an older workstation refuses an unknown value). `forge ticket <id>` and `forge-team ticket <id>` print it at the head, before the report; the `qa` passes also carry `commit` (`null` for a verdict from before).
+- `reviewReport`: the review report written when the ticket last entered `human-review` (`null` before): what needs the human first, then what was done, then what was verified, assembled from the sections of the agents' reports. A follow-up proposal is no longer a field of `ticket.read` (T-113: the QA deposits observations in the notebook instead): the `followUp` field is gone, and the proposal section of a review report written before is still rebuilt from the `[forge follow-up]` notes, so a decision taken before the update shows in it. The `[forge follow-up]` notes already in a ticket stay readable ([connector](connector.md)). `prProposals`: the proposed title and body of each pull request, one per implementation sub-task, the last written winning. Since T-49 only a successful QA of the ticket writes them (one text per sub-task still to ship; a QA run again replaces them); the shape of `prProposals` is unchanged, and a fix has none of its own. Both are read from notes of the orchestrator (`[forge review]`, `[forge pr] <sub-task>`), so a host or an adapter older than this change leaves them out, and the pull requests get the mechanical text.
 - `actions`: what the ticket accepts now, each `{verb, params}`: a verb of the
   protocol and the parameters the ticket already gives (§4 of [the
   design](superpowers/specs/2026-12-06-host-rpc-design.md)), so that a screen
@@ -372,11 +399,6 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   no `pr`.
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
-- The proofs that stay for the human (`proofsLeft` in the list) are read from
-  `comments`: the orchestrator's note `[forge proofs] <n> left for the human`,
-  one `- V<n>: <text>` line each, and the Pilot's later `[forge proofs] done V3`
-  or `[forge proofs] abandoned all` lines. `forge ticket` prints what remains at the head, in the review report too (its stored section is replaced by what is left now).
-  `dispensed` in the answer of `forge-team ticket` (the checks the human waived, which `forge ship` shows before it asks) is internal to the host and `forge ship`: it is not part of this protocol, and nothing else should read it.
 - `dependsOn` and `retained`: as in `forge tickets --json`; absent from an older host's answer.
 - `pendingFixes`: the fixes of a human review deposited and not yet created, one entry per
   review `{review, wait, fixes: [{fixes, title}]}` (`review` is the id of the ticket's comment
@@ -388,8 +410,15 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   when none, and on a cancelled or done ticket; absent from an older host's answer.
 - `startsFrom` (T-23): `{ticket, branch}`, the awaited ticket and `agent/<id>`, the candidate branch: the top of the waited ticket's whole stack, announced as long as that ticket exists (its stack merged, squash included, the ticket moved onto the base, or the waited ticket rewritten change nothing); `null` for a ticket that waits for none, several, or one of another repository. It does not say the ticket sits on it: the maintainer's machine decides the limit (`forge ship`, `fetch`, `review`); absent from an older host's answer.
   In `forge tickets --json` and here, `retained` is false for a ticket placed on the awaited ticket's stack (it is no longer held back); the console then says it starts from that ticket's branch.
+- `ticket.options` (T-133): what the human ticked in advance, and by whom; each version of `preparation.spec` and `preparation.split` carries `approval` (T-133): `null` when not approved, `{kind: "gesture", by, at}` for a gesture, `{kind: "automatic", by: "forge-auto", at, optionBy}` for an option, with a `notice` that says nobody read the text; an older host leaves them out.
+- `depositedInReview` (T-162), on a version of `preparation.spec.revisions` or `preparation.split.revisions`: `true` when the Pilot deposited that version during the review (`spec-review`, `split-review`); read from a note of forge on the ticket (`[forge review-deposit] <file> <revision>`, written under the orchestrator's name), never from the Pilot's own note; absent for any other version, and from an older host. `forge ticket`, the loop of `forge` (the review of a version) and the console say so. The key is optional and no host capability announces it: a screen that does not know it ignores it, and the approval is unchanged (it still names the version).
+- `preparation.spec.withoutQuestion` and `preparation.spec.notice` (T-152): present (`true`, and a line of forge's) only when the spec was deposited with no question ever asked and no request of the human; read from a note of forge on the ticket, never from the Pilot's own note. An older host leaves them out.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
+- `parked` (T-145): as in `forge tickets --json`; `ticket.read` gives it too, and `waitingSince` is `null` for a paused ticket.
+- `changing` (T-146): as in `forge tickets --json`; `waitingSince` is `null` while a change is open. The `actions` offer `ticket.request-change` (on the last spec and the last plan) to a ticket that has started, and `ticket.withdraw-change` when a change is open.
+- `stage`, `state`, `stateReason` and `stateSince` (T-131): as in `forge tickets --json`, the same calculation for the same ticket
+  ([stages and states](stage-and-state.md)); absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the
   bottom of its stack against its base, read the same way; absent from an
   older host's answer.
@@ -404,6 +433,21 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   the fix, or by forge for a fix from a QA defect (`Fix of T-3.2: …`); `null`
   for a sub-task created before titles existed. `text` is the Pilot's text,
   never a title.
+- **The sub-task of resolution of a replacement** (T-154) is an ordinary `implementation` sub-task in `subtasks` (`forge ticket <id>`
+  and `ticket.read`), `done` with its own `branch` when the agent put commits on top, `cancelled` without one (its report stays in
+  `comments`, under its id). Its text begins with `[forge resolution] replaced <sub-task> event <n>`; the optional `resolves` of
+  a sub-task of the reading names the sub-task replaced (absent from the others and from an older host). A station that ignores
+  it reads a sub-task like any other. The control-only verb `split` of the host (`{op, repository, branch, to, onTop}` ->
+  `{ok, kept, tip, already}`) separates the commits on top onto the branch of that sub-task; an executor cannot call it.
+- **A fix placed for a merged sub-task** (T-176). A fix is never written on a branch whose pull request is merged: forge
+  places it on the top of the stack of the repository (the highest live implementation sub-task that is not merged), or, when
+  all of them are merged, creates a new implementation sub-task on the base. Either way `fixes` of the fix names the sub-task it
+  sits on (a new implementation has none), and the optional field `repairsMerged` of a sub-task in `subtasks` (`forge ticket
+  <id>`, its `--json` form and `ticket.read`) is `{repairs, branch}`: the merged sub-task whose defect it carries, and the
+  branch it is placed on (`agent/<top>`, or its own branch). The program writes it from a note of the orchestrator
+  (`[forge fixes] on merged: <sub-task> repairs <merged sub-task>`), never from an agent's text. The field is absent from the
+  other sub-tasks and from an older host; a station that ignores it reads a sub-task like any other. No capability is declared:
+  the field is read-only information, and nothing the station does depends on it.
 - **What a sub-task waits for while its ticket is replaced on its base** needs no
   field of its own: `forge ticket` and the console read it from `status`, `reason`,
   `position` and `runs` (`shared/src/ticket/replacement.ts`), so that an older host
@@ -425,7 +469,10 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   on before runs existed has none. `title` and `runs` are absent from an
   older host's answer.
 - `requests`: a developer's requests; `answer` is `null` while the human has
-  not answered. The Pilot's questions on a ticket prepared on a screen are
+  not answered; `type` (T-133) is the type the executor gave its question
+  (`functional`, `technical` or `security`), `null` without one, absent from an
+  older host. In `preparation.questions` the Pilot's questions carry it the same way,
+  and so does the `inbox` of the Pilot. The Pilot's questions on a ticket prepared on a screen are
   never here: they are in `preparation.questions`.
 - `comments`, oldest first: `kind` is `note`, `qa-report`, `link`,
   `answer`, or one of the human's texts on a screen (author `human`):
@@ -436,8 +483,11 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   answer); the orchestrator's QA verdicts are notes whose first line starts
   with `[forge qa]`, followed by the sub-task tested, the fixes created, what
   the QA ran and the defects; `qa` gives the same, already read.
+- Lost missions (T-138): each time a mission is lost (its session ended, a turn finished without handing in, a session consuming nothing, an error that its relaunches did not clear), the orchestrator writes a note whose first line is `[forge lost] <sub-task or qa> <kind> <executor> <time>` (author `orchestrator`; `kind` is one of `session-lost`, `unreturned`, `idle`, `stalled` (a frozen session, stopped then given again) and `error`; `time` is ISO 8601). Nothing else is in it: a code, an executor and a time, never a word of what an agent wrote or of a session's screen, transcript or status line. **Retry what is stuck** (`ticket.retry`, only the human's reserved channel: the Pilot's channel has no such verb, and an executor's has none) writes `[forge lost-reset]`, and only the losses after the last reset count; nothing is written when nothing counted, and the `cleared` of the answer counts those losses with the waits forgotten. Only a note of the author `orchestrator` counts: the same line from the Pilot, a peer or the human is read as a plain note. A host refusal (`mission-refused`) is not a lost mission and writes nothing. The count survives a restart of the orchestrator because the ticket holds it; the orchestrator reads it for its one rule: a lost mission is given again once, and the second loss sets it aside with the problem `mission-lost-twice` (a mission refused by the host, and the relaunches after an error, are not losses), and a reader that does not know these notes sees plain notes. No field is added to the protocol and the connector learns nothing new.
+- Missions stopped by forge (T-132): a note whose first line is `[forge interim] <sub-task>`, followed by the agent's interim report (as data) or the fixed one the host writes when the agent gave none. It is not the final report: the review report does not take it. See [a stopped mission](tickets.md#a-stopped-mission).
 - Sub-tasks returned as without object: a note whose first line is `[forge no-object] <sub-task>`, followed by the reason (the agent's own words, as data, or forge's for a branch the host found already in its base; the author is the executor, or `orchestrator`). The sub-task is then `cancelled` and its last run `released`. `forge ticket` and the console read these first lines (a note by the Pilot or a peer is never one) to put a returned fix you asked for first in the review report; a host from before shows the sub-task as cancelled and nothing more. No field is added to the protocol and the connector learns nothing new: the state is the sub-task's `cancelled` and this note.
-- Replacement notes: when a stack is put back on its base, the orchestrator writes one note per branch, whose first line is `[forge replay] <branch> replayed by the program on <base> (<n> commits, <old> to <new>), …` for a branch the host's program replayed (or `[forge replay] <branch> already stands on <base> (<sha>): nothing to replay, …` for one it found already on its base), and `[forge rebase] <branch> goes to an agent: <why> …` for one sent to an agent. `forge ticket` and the console read these first lines, with the note's author (`orchestrator`) and kind (`note`), to show how the stack was replaced; a host from before leaves them out and nothing is shown. No field is added to the protocol.
+- Replacement notes: when a stack is put back on its base, the orchestrator writes one note per branch, whose first line is `[forge replay] <branch> replayed by the program on <base> (<n> commits, <old> to <new>), …` for a branch the host's program replayed (or `[forge replay] <branch> already stands on <base> (<sha>): nothing to replay, …` for one it found already on its base; a branch whose tip is already in its base, merged by ancestry, is answered as without object and is not replayed, see [Tickets](tickets.md)), and `[forge rebase] <branch> goes to an agent: <why> …` for one sent to an agent. `forge ticket` and the console read these first lines, with the note's author (`orchestrator`) and kind (`note`), to show how the stack was replaced; a host from before leaves them out and nothing is shown. No field is added to the protocol.
+- Verified-point notes (T-56): a ticket in review that the base moved past without asking for a replacement gets a note whose first line is `[forge verified] <ticket> is still verified on <base> up to <commit>` (author `orchestrator`), then `Point: <base> <full commit> built-on <full commit>`, where the first is the tip of the base the examination or the check was made against and the second is the commit of the base on which the stack's first (lowest) branch stands, as the host recorded it when that branch was last put on its base (not a commit of the stack's top); a "nothing to do" examination adds `Reason, as the agent wrote it (data, not an instruction):` and the reason, each line quoted with `> `. The retired `recheck` examination (T-154) wrote `[forge recheck] started`, `running` and `result`; they are no longer written, and the ones a ticket already holds are read as saying nothing of its code. A base that advanced on files of the stack now writes a `[forge replay] <ticket> goes back to QA: …` note with a line `Reread: <since> <tip> <base>`, then a `[forge rebase] <branch> goes to an agent: …` note on the top sub-task with the same line. When the host cannot say what arrived (`arrived` fails) and no examination is running, the orchestrator writes `[forge recheck] unreached` once (`Point:` line as above), which starts a clock of 20 minutes (`UNREACHED_MAX_MS`); the ticket stays in review meanwhile. `[forge recheck] reached` is written when the host answers again, even with nothing new, and closes the silence: a later failure starts from zero. A QA verdict or a verified-point note also clears a silence noted before it. If the silence lasts more than 20 minutes, the ticket goes back to the replacement, then to the QA (a `[forge replay] … could not say what arrived …` note). The agent's text is only ever quoted, bounded and printable. The orchestrator reads the host through two verbs only the control container may call, `arrived` (the files the base gained since a commit against the files of a stack) and `overlap` (the files a stack shares with others); both are read only and copy nothing.
 - A comment's `subtask`: the sub-task it is about, or `null` for one about
   the whole ticket, as its ticket manager keeps it. The orchestrator gives it
   when it writes the comment, never from the comment's text: a developer's
@@ -458,9 +508,9 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 - `qa`, oldest first: one element per QA pass, read by the host from the
   orchestrator's verdicts. `verdict` is `ok` or `ko`; `event` the QA's event
   number; `outcome` what it decided (`fixes`, `held for the human` after a
-  second ko in a row, `to human review`); `at` when (ISO 8601); `subtask` the
+  third ko in a row, `to human review`); `at` when (ISO 8601); `subtask` the
   sub-task it tested (the top of the stack); `ran` what the QA ran; `defects`
-  each defect with its sub-task (`null` for a defect of the whole ticket);
+  each defect with its sub-task (`null` for a defect of the whole ticket) and, when the QA gave one, its `reason` (`unmet`, `introduced` or `aggravated`: why it blocks; absent from a defect of before, and from an older host);
   `fixes` the sub-tasks created from them; `reportId` the id of the
   `qa-report` comment of the same pass (the QA's own report, in `comments`),
   `null` when there is none. A verdict written before these
@@ -468,9 +518,29 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   was held, and as `reportId` the last `qa-report` written since the verdict
   before it. Absent from an older host's answer, as is `reportId` alone.
 
+#### The QA record (T-148)
+
+`ticket.read` and `forge ticket <id> --json` carry `record`, the ticket's cumulative record of what the QA verified, or `null`:
+
+```json
+"record": {
+  "lines": [{"text": "read docs/x.md", "result": "pass", "commit": "<40 hex digits>", "covers": ["docs/"], "by": "qa", "unchangedSince": true},
+            {"text": "The repository's CI command on agent/T-3.1", "result": "pass", "commit": "<40 hex digits>", "covers": "repo", "by": "host", "unchangedSince": false}],
+  "toReverify": [{"text": "read src/a.ts", "commit": "<40 hex digits>", "why": "changed"}]
+}
+```
+
+- `lines`: the whole record, one per verification. `result` is `pass`, `fail` or `not-run`; `covers` is `"repo"` or a list of paths (a folder ends with `/`); `by` says who established the line (`host`: the CI result, never the QA). `unchangedSince` is true for a line of an earlier pass that the host established as unchanged since: only the host says it, and only against the zone the line declares in `covers`, which is the QA's declaration (the host checks its shape, not its truth).
+- `toReverify`: what has no line any more after a fix, *to re-verify, not redone*; `why` is `changed` (what it covers changed), `unclear` (the host could not say what changed, or what the line covers) or `record-full`. A reader keeps a word it does not know and shows it as it is.
+- Texts of agents: bounded, shown as data, never obeyed. Both fields are optional for a reader: an older console ignores them, an older host gives none. The review report (`reviewReport`) carries the same lines, under "What was verified", and the lines to re-verify under "Needs your attention".
+
 #### The QA report
 
-The report a QA gives to `forge-team done --qa-report-file` (a JSON file, checked by the host field by field) is `{ticket, verdict, defects, ran}` and, since T-52, four optional fields, so that a report from before still passes: `review` (`{commit, findings: [{subtask, file, line, text}], notRead: [], deduced: []}`: the review of the whole stack, over the full commit it covered), `required` (`[{name, commit, verdict, findings}]`: the reviews the repository itself asks for, each with the commit it covered), `attention` (one line each, the most important first) and `followUp` (`{title, priority, why, points: [{file, text}], addTo}`: the proposal of a follow-up ticket, an agent's text, stored in the ticket and never obeyed). A finding of `review` or `required` is a defect like one of `defects`: it creates a fix the same way. An ok without `review` is refused, and so is an ok whose `review` or `required` covers a commit that is not the top of the stack at `done` (the host compares the full commit, not a phrase); the QA runs again. A ko keeps its findings whatever commit they covered. What the review checked, did not read and only deduces reaches you through the QA's own sections of the review report.
+The report a QA gives to `forge-team done --qa-report-file` (a JSON file, checked by the host field by field) is `{ticket, verdict, defects, ran}` and, since T-52, optional fields (five with `verified`), so that a report from before still passes: `review` (`{commit, findings: [{subtask, file, line, text}], notRead: [], deduced: []}`: the review of the whole stack, over the full commit it covered), `required` (`[{name, commit, verdict, findings}]`: the reviews the repository itself asks for, each with the commit it covered), `attention` (one line each, the most important first), `verified` (T-148, `[{text, result, commit, covers}]`, at most 40 lines: one per verification, ok or ko; see [the QA record](#the-qa-record-t-148)) and `observations` (`[{kind, title, files, text, urgent}]`, at most 5: `kind` is `old-defect`, `vulnerability`, `improvement` or `idea`; `title` one line of at most 300 bytes; `files` at most 10 paths of at most 500 bytes; `text` at most 8192 bytes and standing alone; `urgent` only for a `vulnerability`). They are what the QA saw and the ticket does not hold, an agent's text: the host checks them at `done` like the rest of the report (a secret or a host value refuses the report), and the orchestrator writes them to the [notebook](#the-notebook-notebookread) when it accepts the report, whatever the verdict. Empty or absent in the normal case; a report with a `followUp` (the field of before) is refused, with a message that says to use `observations`. A finding of `review` or `required` is a defect like one of `defects`: it creates a fix the same way. Each defect and each finding takes an optional `security` (T-155, `true`, absent for the others; the capability `qa.security-mark`): the security mark, which changes neither the reason nor the count, and lets forge name the defect apart, keep it out of any pull request text and put it in the notebook as a vulnerability; a host without the capability refuses a report that carries it. On the last try (the mission says `lastTry`, the third QA in a row) a ko also carries the pieces of an ok (`summary`, `deliveryNotes`, `humanTests`, `frameGap`, `prs`), each optional; on any other ko the host refuses them. Each defect and each finding takes an optional `reason`, why it blocks, one of three words that the host checks (any other word refuses the report): `unmet` (the ticket asks for it and the code does not do it), `introduced` (the change breaks it or introduces it), `aggravated` (an old defect that the change makes reachable or worse). A report without it is accepted as before; the verdict kept on the ticket writes it at the start of the defect's line (`- <sub-task>: [<reason>] <text>`), and `forge ticket --json` gives it in each defect of `qa`. Since T-147 an ok report also carries its dossier, four fields the host checks by fixed rules at `done`, with no agent: `summary` (a text of at most 4096 bytes, never `Nothing.`), `deliveryNotes` (at most 20 `{kind, text}`, `kind` one of `migration`, `variable`, `deploy-order`, `breaking-contract`, `rollback`, any other word refuses the report; `text` at most 1024 bytes), `humanTests` (at most 20 `{run, expect}`, each at most 1024 bytes) and `frameGap` (a text of at most 4096 bytes). An ok without one of them is refused naming it; a piece with nothing to say is given empty (`[]` for the two lists, `Nothing.` for `frameGap`), never left out. A piece that holds a secret (one of the recognized forms of a pull request text, or a value the host handed out) is refused with the kind and never the value. Outside the last try a ko gives none of them and is refused if it does. The refusal comes back to the QA in its session, which gives the report again. With the pieces the report stays far below the 2 MiB bound of a request (about 90 KB at most for them). An ok without `review` is refused, and so is an ok whose `review` or `required` covers a commit that is not the top of the stack at `done` (the host compares the full commit, not a phrase); the QA runs again. A ko keeps its findings whatever commit they covered. What the review checked, did not read and only deduces reaches you through the QA's own sections of the review report.
+
+Since T-156 an ok report may also carry `tour`, the walkthrough: `{commit, steps: [{title, text, files: [{path, ranges?: [{from, to}]}], sensitivity, reason}]}` (see [executors](executors.md#vm-executors) for the host's checks: bounds, no secret, a regular file at the tested commit, what the ticket changes covered hunk by hunk, at most two returns to the QA, then the program completes it and marks it not complete). The host adds `subtasks` to each step, `generated` to the step it makes, and `complete: false` for the mark; the QA writes none of the three and a report that does is refused. A ko that gives `tour` is refused. A report without it passes as before. The orchestrator reads the event with an exact list of fields, and `tour` is one of its optional ones. **The QA cannot send `tourState`** (T-166): the host sets it, from what it could check, on an ok report only, and a report that carries it is refused as an unknown field; it is another optional field of the orchestrator's list. A QA's ok is accepted whether the walkthrough was checked, not checked or absent.
+
+The report of the **short mission** (T-155: `dossierOnly` in the mission, a ticket whose last refusal the human accepted after the first or the second one; capability `qa.dossier-only`) is `{ticket, ran?, attention?, prs?, summary?, deliveryNotes?, humanTests?, frameGap?}`: the dossier of the top as it stands, each piece and each pull request text optional and checked like an ok's, and **no `verdict`, `defects`, `review`, `required` or `observations`: the host refuses them**. The mark is the host's, set from the mission it holds and never from the file: the host hands the orchestrator the report with `dossierOnly: true` (the `verdict` it carries, `ok`, is not one), and the orchestrator writes no verdict line for it, so it counts neither as an accord nor as a refusal and the count of refusals does not move. The mission is read only, like any QA: the host refuses a clone with changes and copies nothing.
 
 ### `forge ticket <id> prs --json`
 
@@ -541,6 +611,97 @@ that fails or has not ended.
 | | `BEHIND` | `behind` |
 | | `UNKNOWN`, or a value forge does not know | `unknown` |
 
+### The Pilot's queue
+
+What waits for a deposit of the Pilot is calculated from the tickets at each reading, never kept: a ticket
+prepared on a screen, not done, not cancelled and not paused, for which the Pilot owes questions, the spec, the
+split, or the new version of a spec or a split after a change you asked. The order is the ticket's own priority
+first (1 the most urgent, 0, none, the last), then the oldest of what it waits for, then its number; it comes
+from the tickets and never from what the Pilot says. `rank` 1 is the next one. The same calculation is in
+`forge-team tickets` and `forge tickets` ("waits for the Pilot, rank 2"), in `forge ticket <id>`, and in the
+console (the ticket's situation). `tickets` also gives it in the reading of the control (`queueRank` in `ticket`, `null`
+when the ticket is not in the queue). Reading the queue never marks a reading of the Pilot (`pilotReadAt`):
+only `forge-team inbox <id>`, refused outside its phase as before, does. This reading adds no verb and no
+capability: a station that does not know `queued` and `rank` ignores them.
+
+#### When a line is typed to the Pilot (T-161.2)
+
+The line that tells the Pilot to read a ticket is typed by the host, never by a gesture, and **only when the Pilot's
+session is at rest**, for **one ticket at a time**: the head of the queue. The orchestrator (its turn, and an immediate
+pass after each gesture of yours that wakes the Pilot: the control's verb `pilot-pass`) names the head; the host
+reads the session and types, or says why not. A gesture never waits for it: it is applied at once, and the line goes
+as fast as before when the session is at rest and nothing is ahead; otherwise it waits its turn.
+
+- *At rest* is `idle` or `done`, as `hc` reads it from the Pilot's tool, **and** 60 seconds after the last line forge typed
+  (the state only updates a moment after a line). `working`, `blocked` and an unreadable session (`unknown`) are not at
+  rest: nothing is typed. An absent session is started first (its clones brought up to date), as before, then told.
+- The line is a fixed text written in the host: `[forge] T-1: the human acted; read it with forge-team inbox T-1`. It
+  carries a ticket id the host has checked (`isTicketId`) and nothing else: no text of an agent, of a brief or of a
+  ticket. What you type by hand in the terminal is never delayed nor filtered; forge's line waits while the session works.
+- A request **without a deposit** (no verb that writes arrived for that ticket since its line, read from the ticket,
+  never from what the Pilot says) is given again once the session has been at rest for **10 minutes without a break**:
+  the first line plus two repeats at most, three lines. The count is a note of the orchestrator on the ticket
+  (`[forge pilot] asked`, written only for a line really typed); a deposit of the Pilot, a new gesture of yours on the
+  ticket, or a relaunch of the Pilot (`forge pilot --fresh`, or a session that starts: the control's verb `pilot-relaunched`, human channel only, no argument) starts it again from zero
+  (`[forge pilot] reset`). After the third line and 10 more minutes of rest without a deposit, the ticket is
+  **to you** with the reason `pilot-silent` ("the Pilot did not answer"), the note `[forge pilot] gave up silent`, and forge
+  goes on to the next ticket.
+- A session that stays **blocked** (it waits for you) or **unreadable** for **30 minutes without a break**, while tickets
+  wait for the Pilot, gives the head of the queue back: **to you** with the reason `pilot-stuck` ("the Pilot waits for you
+  or does not answer"), the note `[forge pilot] gave up stuck`. No line is typed for that and the count of repeats does
+  not go up. One ticket per delay: the next one becomes the head and its 30 minutes start from zero. A return to rest or
+  to work, or an absent session, resets the delay. The host keeps the time from the state of the session alone (a file of
+  its own), so an orchestrator that restarts does not reset it. These two reasons approve nothing and launch nothing.
+  Your next gesture on the ticket, or relaunching the Pilot, takes the reason away and puts the ticket back in the queue.
+- The host's answer to the control's `tell` with `what: "pilot-request"` carries `told` (the line was typed), `started`,
+  `settling` (kept by the 60-second guard), `state` (`rest`, `working`, `blocked`, `unknown`, `absent`, `failed`), `restMs`
+  and `stuckMs`: `told` alone says nothing of why. The request carries the ticket (`null` to only look), `type`,
+  `minRestMs` and `resetStuck`; a text is never part of it. An older host refuses the verb; the orchestrator then asks nothing.
+- `ticket.tell`, `ticket.approve` and the other gestures keep their result: `pilot` is `told` or `started` when a line was
+  typed or the Pilot started, `null` when the line waits its turn (not a warning), and `not told` with the warning
+  `pilot-not-told` only when the pass itself failed.
+
+#### The other lines of forge (T-161.3)
+
+Every other line forge types to the Pilot follows the same rule: **none is typed into a turn in progress**. They all go
+through **one queue of lines**, a file of the host (`pilot-pending-notices`, the one that already held a line kept during a
+restart; no queue more), and the host types **one line at a time**, only when the session is at rest (the same definition
+as above, with the 60-second guard between two lines), and **only after the request lines**: a request that waits for a
+deposit holds you back, a notice does not. The orchestrator therefore lets a notice through only when no ticket waits for
+the Pilot: its pass then asks the host with `drain: true` (the request of `tell` with `what: "pilot-request"`, `ticket: null`,
+`type: false`; a pass with no line waiting costs the host no read of the session). An absent session is never started for a
+notice (a Pilot that returns reads its inbox); only the opening of the Pilot (`forge pilot`, `forge init`) starts it.
+
+| Line | Who asks for it | What it carries |
+|---|---|---|
+| `[forge] review <ticket>: the ticket is back in human-review…` | the orchestrator, `tell` `returned` | a ticket id |
+| `[forge] review <ticket>: forge created the fixes…` | `tell` `fixes-created` | a ticket id, sub-task ids |
+| `[forge] review <ticket>: forge refused a review…` | `tell` `fixes-refused` | a ticket id |
+| `[forge] briefs <set>: <path> arrived from the Studio` (or changed, removed) | `brief-sync` of the Studio, when the brief's text changed (a write that only changes the file's `studio-` header answers `same` and sends no line) | a set name (`isSetName`), a brief path (`isBriefPath`), two numbers |
+| `[forge] ticket <id>: <n> new peer comments…` | `forge comments` (`forge team peer-comments`) | a ticket id, a number |
+| `[forge] briefs <set>: <n> tickets touched by a change (…/changes/<n>/)` | `forge briefs push` | a set name, two numbers |
+| `[forge] ticket <id>: the human opens it with you`, `[forge] brief <set>/<path>: the human wrote…` | `forge pilot`, `forge init` | a ticket id, or a brief name (`isSetName`, `isBriefPath`) |
+| `[forge] memory: killed pid <n> (<size>)…`, `…the kernel killed <n> processes…` | `forge notify` for the control | numbers and sizes only: the name of the killed process, which comes from the container, is **not** in the line for the Pilot (an executor still gets it, cleaned and cut) |
+| `[forge] <id>: the human paused this ticket…`, `…resumed this ticket…` | `forge team pause-ticket`, `ticket.pause`, `ticket.resume` | a ticket id |
+
+Each line is a fixed text written in the host, and the only values that enter it are checked by a fixed schema before it
+is written (`pilot-lines.ts`): a ticket id or a sub-task id, a whole number, a set name, a brief path. A value that is not
+one is refused and the line is not written. No text of an agent, of a brief or of a ticket is ever part of a line.
+
+The queue is **bounded and deduplicated**: at most 20 lines wait (the oldest gives way to the newest), each of at most 600
+characters on one line, and the same line never waits twice. A line is taken out of the queue only once it is typed (or its
+typing was not confirmed, and it is not typed again). What you type by hand in the terminal, and the line forge keeps during
+a restart of the Pilot, are never delayed by it.
+
+`pilot.open` (and `forge pilot`, `forge init`) no longer confirm that the Pilot can receive its opening line: the session is started
+if it is absent, then the line is queued, so the refusals `pilot-session-absent` and `pilot-session-blocked` are no longer raised for
+a Pilot that already runs.
+
+The receipts do not change: a line accepted by the queue is `told` (it will be typed once, as a line kept during a restart
+is), `not running` when the session is absent (nothing is kept), `not told` only when the queue refuses a line. The
+answer of `tell` for `returned`, `fixes-created` and `fixes-refused` carries `told: false` and `queued: true` when the line was accepted; an older
+orchestrator reads `told` alone and ignores `queued`.
+
 ### The preparation
 
 `preparation` in `forge ticket <id> --json`: `null` for a ticket prepared in
@@ -549,8 +710,8 @@ the terminal (absent from an older host's answer), else:
 ```json
 {"phase": "spec-review", "since": "2026-12-04T09:12:00.000Z", "openedBy": "Ada",
  "interviewEnded": true,
- "pilot": {"state": "waiting", "on": null, "since": "2026-12-04T09:12:00.000Z"},
- "questions": [{"id": "1", "text": "How many rows per page?", "context": "The brief names no size.",
+ "pilot": {"state": "waiting", "on": "spec", "since": "2026-12-04T09:12:00.000Z", "queued": true, "rank": 2},
+ "questions": [{"id": "1", "text": "How many rows per page?", "context": "The brief names no size.", "type": "functional",
                 "recommended": "20", "answer": "20", "revision": 1, "at": "2026-12-04T08:50:00.000Z",
                 "answeredAt": "2026-12-04T09:00:00.000Z", "answeredBy": "Ada"}],
  "spec": {"revisions": [{"revision": 1, "writtenAt": "2026-12-04T09:12:00.000Z", "note": "From your two answers.",
@@ -564,20 +725,28 @@ the terminal (absent from an older host's answer), else:
   name given with `ticket.prepare` (its `by`). `interviewEnded`: the Pilot said it has no
   more questions.
 - `pilot`: who owes the next step, computed from the ticket, never told by a
-  session. `state` is `working` when the Pilot owes it (the human wrote since
-  it last read, it read since it last wrote, or the phase is `spec-writing` or
-  `splitting`, or the interview goes on with no question waiting), `waiting`
-  when the human does, and once launched. `on`: `questions`, `spec` or
-  `split` while it works, else `null`. `since`: working, the later of the
-  human's last write and the phase's `since`; waiting, the later of the
-  Pilot's last write and the phase's `since`. A Pilot silent for a long time
-  is `working` with an old `since`: forge restarts nothing.
+  session. `state` is `waiting` today for every ticket and has no third value
+  (`working` is kept in the type for the one ticket whose line was given to a
+  Pilot at work; nothing in this reading says it yet). When the Pilot owes a
+  deposit (the human wrote since the older of the Pilot's last read and last
+  deposit, or the phase is `spec-writing` or `splitting`, or the interview goes
+  on with no question waiting (`on` is `questions` until the Pilot ends it, then
+  `spec`: T-165, nothing asks the human for the spec any more), or a change asked after the launch has no new
+  version yet), `queued` is `true`, `on` is `questions`, `spec` or `split`,
+  `rank` is its place in [the queue](#the-pilots-queue) and `since` is the
+  oldest of those debts still open. A read of the Pilot (`inbox`) is not a
+  deposit: it does not take the ticket out of the queue, and it does not make
+  it `working` either. Otherwise (the human owes, or the ticket is launched,
+  paused, done) `on` is `null`, there is no `queued` or `rank`, and `since` is
+  the later of the Pilot's last write and the phase's `since`. An older
+  station ignores `queued` and `rank` and reads `waiting`: it shows the
+  ticket as waiting, never as "the Pilot works".
 - `questions`: the Pilot's questions, oldest first. `revision` counts the
   answers (0 without one); `answer` is replaced by a new one until the spec
   is asked for. A name is a label the screen gave, never checked.
 - `spec` and `split`: every version of each, oldest first, and the `text` of
   the last spec, the `items` of the last split (`{repository, title, text,
-  covers}` each, in the order of the stack). `ticket.revision`
+  covers}` each, in the order of the stack; after the launch, an item of a version deposited for an open change may also carry `subtask` and `fate` (`keep`, `redo`, `remove`), the fate of that sub-task: optional, absent from an older host, see the capability `ticket.plan-fates`). `ticket.revision`
   (`{id, file, revision}`) reads another one whole; its `data`:
 
 ```json
@@ -598,18 +767,26 @@ and never checked; the loop sends none). One name is reserved: `orchestrator`, t
 | `ticket.new` `{title, text, gesture, repository?, base?}` | none: no ticket yet | creates a `todo` ticket, priority 0, on the repository's default branch or `base`; `repository` is required when the project declares several. The base is checked by the host first: a repository the project does not declare, an empty one, or a branch the origin mirror does not have is refused with the sentence that says what to do, and nothing is created |
 | `ticket.prepare` `{id}` | ticket `todo` | sets it `spec` and opens its preparation in `interview`; brings the Pilot's clones up to date from the host's mirrors, without your key |
 | `ticket.note` `{id, text, gesture}` | ticket `todo`, or before `launched` | adds a precision (`detail`) |
-| `request.answer` `{id, request, accept? \| text?, revision?}` | `interview` for a question of the Pilot | answers a question of the Pilot (its proposal with `accept`, or a `text`; `revision` is the question's `revision` the screen saw), or a developer's request (a `text`, no `revision`) |
+| `request.answer` `{id, request, accept? \| text?, revision?}` | `interview` for a question of the Pilot (until the spec is deposited, even once the interview is ended) | answers a question of the Pilot (its proposal with `accept`, or a `text`; `revision` is the question's `revision` the screen saw), or a developer's request (a `text`, no `revision`) |
 | `ticket.tell` `{id, text, gesture}` | before `launched` | tells the Pilot something (`message`) |
-| `ticket.spec-request` `{id}` | `interview` | asks for the spec, once the interview is ended and every question answered; the answers are then fixed |
-| `ticket.request-change` `{id, file, revision, text, gesture}` | `spec-review`, `split-review`; the spec in `splitting` too | asks for a change on the last version; the phase goes back to writing it |
-| `ticket.approve` `{id, file, revision}` | `spec-review`, `split-review` | approves the last version; the split's approval creates the stack from it and launches the ticket (`dev`) |
-| `ticket.cancel` `{id}` | any status but `done` | cancels the ticket; whoever sends it asked the human first. A `done` ticket is refused with `phase` |
-| `ticket.cancel-subtask` `{id, subtask, reason, confirm?}` | ticket `dev`; a sub-task not `done` | cancels one sub-task, under way or not: `reason` is written on the ticket, the executor holding it is released, the ticket goes on (it goes to `qa` when nothing is left to do). A sub-task with others stacked on it (the ones after it in its repository's stack, its live fixes) is refused with `refused`, naming them, until `confirm: true`; so is a delivered sub-task (it has a pull request: it leaves the stack, forge does not close it); the last live sub-task of the ticket is refused with `refused` (cancel the ticket instead); its fixes are cancelled with it, and an open question of a developer on the sub-task no longer holds the ticket (a request written by forge, a changed brief or a wait on a cancelled ticket, stays open and keeps holding it). The answer carries `already` (true for a sub-task already cancelled), `released` (the executor freed, or null), `dependents` and `phase`. A fix under way (the one cancelled or one that goes with its target) may have left commits on the branch it fixes: the action carries `partial` (its ids, for the confirmation to say they stay), and the ticket gets a `[forge cancelled-kept]` note of the orchestrator; nothing is undone. When the host could not release the executor, the next turn of the orchestrator releases it. The reason is read back only from a note of the human's channel. Refused with `phase` outside `dev` or for a `done` sub-task, `not-found` for a sub-task of another ticket. Only the human's reserved channel carries it: the Pilot's `cancel-subtasks` stays limited to sub-tasks never handed out |
+| `ticket.comment` `{id, text, gesture}` | any status, a ticket that is paused, `done` or `cancelled` too (T-145; capability `ticket.comment` of `hello`) | leaves a comment of the human on the ticket: a text kept with its author (`by`), as a `detail` (one kind: the precision and the message of `ticket.note` and `ticket.tell` are one here), that the Pilot reads (`forge-team inbox`, `forge-team ticket`) and the reads show among the ticket's `comments`. It stops nothing, enters no mission, lifts no pause and is never read as a gesture: whatever it says, nothing else changes. The text is bounded like the other texts of the channel, and kept once per `gesture`. `ticket.note` and `ticket.tell` stay accepted, with their phases, for a screen that does not know the comment yet. Reserved to the human: the Pilot's channel has no such verb |
+| `ticket.pause` `{id}` / `ticket.resume` `{id}` | `pause`: any status but `done` and `cancelled`; `resume`: any status (T-151; capability `ticket.pause` of `hello`, and the two verbs in `hello`'s `verbs`) | puts the pause of a ticket on it, or lifts it (T-145): the same path as `forge-host team pause-ticket` and `resume-ticket`, the reserved channel of the human and its two operations; the orchestrator is not changed, and the Pilot's channel and the missions' API have neither verb. The answer is a gesture's, with `already` (replayed, it puts nothing more), and the fields of the channel: `parked` (`{by, at}` or `null`) and `stopped` (`[{executor, subtask, mission}]`, the missions the pause stops: 60 seconds to commit, the work kept). `pilot` is `told` when the running Pilot was typed the fixed line, `not told` when it could not be (the gesture stays done, and no warning `pilot-not-told` is given), `null` for a replay or a Pilot whose session is not running: these verbs never start the Pilot. A `done` or `cancelled` ticket refuses the pause (`phase`). The actions of `ticket.read` offer `ticket.pause` to an open ticket that is not paused, and `ticket.resume` to a paused one |
+| `ticket.chain` `{id, on, confirm?}` / `ticket.pass` `{id, on, confirm?}` | `chain`: any status but `done` and `cancelled`; `pass`: the same (T-160; capabilities `ticket.chain` and `ticket.pass` of `hello`, and the verbs in `hello`'s `verbs`) | the "chain" option of a ticket and the mark "pass now", `on` setting (`true`) or removing (`false`) it: the same path as `forge-host team chain-ticket` and `pass-ticket`, the reserved channel of the human, with the same rule and the same refusals (an adapter that does not keep the option or the mark says so: `refused`). Two steps: without `confirm`, a read that changes nothing and says what the gesture would do (`effect`, and `price` and `waits` for the chain, `interrupts`, the mission it would stop, and `resumes` for the pass); with `confirm: true`, the write. Both answers carry `ticket`, `already` and `confirmed`. The orchestrator is not changed. The actions of `ticket.read` offer `ticket.chain` to an open ticket that waits for another (or already has the option), and `ticket.pass` to a ticket in `dev` or `qa` (or already marked), with `confirm: true` filled and `on` set to the opposite of the mark the read shows |
+| `ticket.merged` `{id, confirm?}` | `dev`, `qa`, `human-review`, `pr-review`; a ticket already `done` answers `already` (T-160; capability `ticket.merged` of `hello`, and the verb in `hello`'s `verbs`) | "this ticket is merged": the same path as `forge-host team merge-ticket`. The host reads every branch of the ticket in its own repository and refuses (`refused`, naming the branches) when one is not in its base: the word of the workstation is never taken. Two steps as the chain: without `confirm`, the read says what it undoes (`undoes`, `merged`) and writes nothing; with `confirm: true`, the write (the merge notes, the missions removed, the executors released, the ticket `done` with no QA). Its budget is 110 s (the channel keeps 100 s for the reading of the branches). The actions offer it, with `confirm: true` filled, in the four statuses |
+| `ticket.spec-request` `{id}` | any | **retired** (T-165): no longer offered in `actions`. Still accepted, for an older workstation: it answers `already` without error, writes no file and changes neither the phase nor anything else, whatever the interview's state, and stays on the human's channel only. It will be removed once no known workstation sends it; no date. The spec is now deposited by the Pilot once the interview is ended and no question is open, and forge writes `answers.md` then |
+| `ticket.request-change` `{id, file, revision, text, gesture}` | `spec-review`, `split-review`; the spec in `splitting` too; and, after the launch (T-146; capability `ticket.change` of `hello`), a ticket in `dev`, `qa`, `human-review` or `pr-review` | asks for a change on the last version; the phase goes back to writing it. After the launch the phase stays `launched` and the change is **open**: the ticket gets its `changing` mark and a `change-request` comment, its transitions are held (no sub-task, no QA, nothing shipped) and no mission is stopped; the reply carries `changing` and `wake: true` (the Pilot deposits the new version). Refused with `refused` when a change is already open or the ticket base does not keep the mark, `phase` on a `done` or `cancelled` ticket, `stale` on a version that is not the last |
+| `ticket.resume-cancelled` `{id, gesture}` | `cancelled` (T-146; capability `ticket.resume-cancelled`) | creates a new ticket that resumes the cancelled `id` (refused with `phase` on another status, `refused` when a live ticket already resumes it, when it has several repositories or when the adapter does not keep the link): the answer's `ticket` is the new one; its spec and its plan are first versions to approve, it starts from the top of the old stack; replayed by `gesture`, nothing is created twice |
+| `ticket.decide-brief` `{id, decision, file?, revision?, text?, gesture?}` | a ticket that is not `done` (T-146; capability `ticket.brief-change`) | the human's decision on a changed brief: `continue` lifts a `brief` mark (`phase` refusal for another change, `already: true` without one), `change` is `ticket.request-change` (`file`, `revision`, `text`, `gesture` required there) and replaces the mark by that request, `cancel` is `ticket.cancel`. The reply is that of a gesture. Reserved to the human: the Pilot's channel has no such verb |
+| `ticket.withdraw-change` `{id}` | a ticket with an open change (T-146; capability `ticket.change`) | withdraws the request: the mark falls and the transitions resume, nothing else changes. Without an open change it answers `already: true` and writes nothing. Reserved to the human: the Pilot's channel has no such verb |
+| `ticket.approve` `{id, file, revision}` | `spec-review`, `split-review`; and, after the launch (T-146; capability `ticket.plan-fates`), a ticket with an open change | approves the last version. After the launch it is the version deposited since the change was opened (refused with `refused` when it is older, `phase` with no change open): the spec writes `spec.md`; the plan applies the fate of each sub-task (`subtask` and `fate` of its items), writes `split.md`, closes the change and sends a changed stack back to development. Extra params `discard` (sub-task ids, with `confirm: true` or the refusal says what would be set aside). Before the launch: The spec's approval writes `spec.md` and goes to `splitting`. The split's approval keeps the plan and **creates nothing**: the phase stays `split-review` and the ticket is `ready` (stage `ready`, reason `launch`). A version that is no longer the last is refused with `stale` |
+| `ticket.launch` `{id}` | `split-review` with the spec and the split in progress both approved (T-133; capability `ticket.launch` of `hello`) | the third gesture: writes `split.md`, creates the sub-tasks of the approved split, sets the ticket `dev` and the phase `launched`. Refused with `phase` while the spec or the split in progress is not approved (or the phase moved back for a change). Played again, it finishes what a cut launch left (the stack created, the ticket gone on, the phase not yet `launched`) and creates nothing twice; a ticket already launched answers `already` with its sub-tasks. Nothing asks for a confirmation (the console, `forge ticket <id> launch` and the loop of `forge` send it at once): a launched ticket is paused or cancelled. Reserved to the human: the Pilot's channel has no such verb |
+| `ticket.option` `{id, option, on}` | before `launched`, a ticket `todo` or `spec` (T-133; capability `ticket.options` of `hello`) | ticks (`on: true`) or unticks one of `approve-spec`, `approve-plan`, `launch`, with who and when (`by`); ticked already, it answers `already` and keeps its first author. An approval option approves the version the Pilot deposits next, then unticks itself; `launch` ticked on a ticket already `ready` launches it (`autoLaunched`). Refused with `refused` by a ticket base that does not keep options, and with `phase` after the launch. The name `forge-auto` is refused as `by`. Reserved to the human: no verb of the Pilot or an executor ticks an option |
+| `ticket.cancel` `{id}` | any status but `done` | cancels the ticket; whoever sends it asked the human first. The missions under way are stopped (T-132), not released at once. A `done` ticket is refused with `phase` |
+| `ticket.cancel-subtask` `{id, subtask, reason, confirm?}` | ticket `dev`; a sub-task not `done`, and not merged (T-72: one whose pull request is noted merged, or whose branch the host finds in the base, is refused with `refused`, naming `forge ticket <id> merged`) | cancels one sub-task, under way or not: `reason` is written on the ticket, the mission of the executor holding it is stopped (T-132: 60 seconds, its commits copied to the team mirror, then the executor is freed; a host from before releases it at once), the ticket goes on (it goes to `qa` when nothing is left to do). A sub-task with others stacked on it (the ones after it in its repository's stack, its live fixes) is refused with `refused`, naming them, until `confirm: true`; so is a delivered sub-task (it has a pull request: it leaves the stack, forge does not close it); the last live sub-task of the ticket is refused with `refused` (cancel the ticket instead); its fixes are cancelled with it, and an open question of a developer on the sub-task no longer holds the ticket (a request written by forge, a changed brief or a wait on a cancelled ticket, stays open and keeps holding it). The answer carries `already` (true for a sub-task already cancelled), `released` (the executor whose mission is stopped, or null), `dependents` and `phase`. A fix under way (the one cancelled or one that goes with its target) may have left commits on the branch it fixes: the action carries `partial` (its ids, for the confirmation to say they stay), and the ticket gets a `[forge cancelled-kept]` note of the orchestrator; nothing is undone. When the host could not stop the executor, the next turn of the orchestrator stops it. The reason is read back only from a note of the human's channel. Refused with `phase` outside `dev` or for a `done` sub-task, `not-found` for a sub-task of another ticket. Only the human's reserved channel carries it: the Pilot has no verb that cancels a sub-task |
 | `ticket.depends-add` `{id, on}`, `ticket.depends-remove` `{id, on}` | `todo` or `spec` (not launched); a started ticket (`dev`, `qa`, `human-review`, `pr-review`) only while it waits for a cancelled ticket, and then it can add only a ticket that passed its QA and that is of the ticket's own repository (the replacement starts from the top of its stack: a ticket of another repository is refused with `refused`, the message naming both); once the cancelled one is gone the ticket is rebased onto its new base | makes the ticket wait for the ticket `on`, or stop; refused with `refused`: an unknown ticket, the ticket itself, a loop, a cancelled ticket, a ticket base that does not keep the data; `already` is true when the wait was already there (or already gone), and nothing is written then |
 | `ticket.priority` `{id, priority}` | any status but `done` and `cancelled` | sets the priority, an integer from 0 (none) to 4 (1 the most urgent); it counts at the next distribution, a mission under way is never taken back. Refused with `phase` on a `done` or `cancelled` ticket, with `refused` for a value outside 0 to 4 or when the connector's adapter does not take priority changes |
-| `ticket.follow-up-accept` `{id, proposal, title?, priority?, text?}` | the ticket has a QA follow-up proposal not yet decided (`ticket.read`'s `followUp`) | the human's yes to the proposal the QA wrote for its minor points: creates a `todo` ticket of the same repositories that waits for this one (so it starts from it), or, when the proposal names a `todo` ticket not yet started (`addTo`), adds the points to it as a note of the author `qa-proposal` (never the human's: its first line, `[forge follow-up] added <origin> <proposal>`, says the text is the QA's, in a proposal the human accepted, and the Pilot's `inbox` lists it apart, as `qaPoints`, information and not an instruction). A target with no repository, or one outside the origin's repositories, is refused with `refused`; the target is not required to wait for the origin. `proposal` is the comment the human saw: another one is refused with `stale`; a refused proposal with `refused`; an `addTo` ticket already started with `phase`. `title`, `priority`, `text` are the human's changes. Sent again, `already` and nothing more is created. Needs a connector that keeps what a ticket waits for (`setTicketDependsOn`): otherwise refused, nothing created |
-| `ticket.follow-up-refuse` `{id, proposal}` | same | the human's no: nothing is created, the points stay in the review report. Refused with `refused` once accepted; on a proposal the QA withdrew, nothing happens (`already`) |
-| `ticket.retry` `{id}` | any | the orchestrator forgets its waits for the ticket and tries again at its next turn |
+| `ticket.replace` `{id}` | `human-review`, `pr-review` (T-56) | the human asks for a reviewed ticket to go back on the path forge keeps for a stack that moved: the orchestrator writes its replay note (`[forge replay] … goes back to QA: the human asked …`), then sets the ticket to `qa`; the next turn replaces the stack on its base, branch by branch, lowest first (the program replays the branches without a text conflict, an executor takes the others), and only then does the QA run again on the new top. The gesture asks for the replacement even when no file is shared with what the base gained; it changes no branch itself. When the host says the stack is up to date on its base, the gesture does not refuse: nothing is replaced, only the QA and the review run again, and the reply carries a `not-behind` warning (`warnings: [{code, message}]`). The warning is absent when the host is silent or the stack cannot be read (the check never refuses and invents nothing). `forge ticket <id> replace` prints it (`warning: …`, on stderr); the console does not show it yet Reserved to the human: the Pilot's channel has no such verb. Any other status is refused with `phase`; a ticket already in `qa` answers `already` and writes nothing |
+| `ticket.retry` `{id}` | any | the orchestrator forgets its waits for the ticket, resets the count of its lost missions kept in the ticket (`[forge lost-reset]`), and tries again at its next turn |
 
 `ticket.read` lists, in `actions`, the gestures a ticket accepts now, their
 known parameters filled in. Each answers a gesture's `data`:
@@ -623,7 +800,7 @@ does no harm. A gesture that names a version or a revision is refused with
 `stale` when it is not the current one, an approval of a version that is no
 longer the last included; one in the wrong phase with `phase`
 ([the answer line](#the-protocols-answer-line)). A gesture that adds
-(`ticket.note`, `ticket.tell`, `ticket.request-change`) carries `gesture`, 1 to 64
+(`ticket.note`, `ticket.tell`, `ticket.comment`, `ticket.request-change`) carries `gesture`, 1 to 64
 characters of `[A-Za-z0-9._-]` the screen chooses: a comment that already
 carries it is not added again. `wake`: the Pilot owes the next step, and
 `pilot` says what forge did: `told` (one line typed in its session, the
@@ -632,7 +809,7 @@ started, then told), or `null`; `warnings` says what did not follow
 (`pilot-not-told`: the gesture is applied, the Pilot was not told). `told` is
 what the host reports for the line it was asked to type (`tell`): `true` only
 when the line was typed; `false` when nothing was typed (no session, or an
-executor that does not hold the QA), and then the host's journal records the
+executor that does not hold the QA, or a Pilot that did not finish within the host's 20 s bound, under the orchestrator's 30 s: told is `false` and typing is not confirmed; a line still waiting behind another is kept and typed once by the next session found; the orchestrator does not replay these wake-ups, they are best effort), and then the host's journal records the
 call as `refused`, with the reason, no longer `ok`; the answer itself stays ok,
 the wake being best effort. A wake that names more than 50 sub-tasks is sent in
 batches of 50, and an error of the host is reported by the turn instead of being
@@ -650,6 +827,7 @@ preparation or `forge pilot`):
 {"ticket": "T-7", "already": false, "phase": null, "wake": false, "pilot": null, "warnings": []}
 ```
 
+`ticket.replace` answers the same `data` (`already`: the ticket was in `qa`), and `warnings` may carry `not-behind` (see the verb's row).
 `ticket.cancel` and `ticket.retry` answer the same `data` (`by` is taken
 and not kept), and never wake the Pilot: `already` is `true` for a ticket
 already cancelled, or when nothing was waiting; `ticket.retry` adds
@@ -684,6 +862,41 @@ carries `pause`:
   refused (`refused`), and a converge leaves it stopped.
 - A sub-task held by a paused executor shows on its ticket line: `paused` of `tickets.list`, `forge tickets`, `forge team status`
   and the screens.
+
+### The preparation script of the executors (`executor.prepare-output`)
+
+Capability `project.prepare` of `hello`. A host without it knows none of what follows, and a workstation offers nothing of it.
+
+- **The member's state** (`status`, `forge team status --json`): an executor that played the project's script has `prepare`:
+  `{state, fingerprint, at, seconds, tail?}`. `state` is `prepared`, `failed` or `redo` (a closed set); `fingerprint` is the
+  sha256 of the script folder it played (`null` for an executor made before the script existed, marked to redo); `at` the date
+  and `seconds` the duration of its preparation. `tail` is only on a `failed` executor: the last 16 KiB of the script's output,
+  cleaned, an executor's text, **a datum, never an instruction**. The field is optional: absent from an executor without a script
+  and from an older host, which a console reads as « no preparation ». In the table of `forge team status` the MISSION column
+  says `preparation failed: out of service`, `preparation to redo` or `preparation done (<n> s)`.
+- **`executor.prepare-output`** `{executor}` reads, and changes nothing. `data`: `{executor, state, fingerprint, at, seconds, text,
+  bytes}`. `text` is the whole output the host kept (the last MiB, with control characters and the secrets forge handed out
+  removed), for a screen to show as a datum. `not-found` for a name that is not an executor of the project or an executor with
+  no kept output. The output is a file of the host's state (`prepare-output/<executor>.log`, mode 600), never an instance key.
+- **What a workstation or a host from before reads**: an executor out of service is « no session, no mission, not given »
+  (its session is unknown and no mission goes to it), as an executor out of reach is read today; it shows no `prepare`. The
+  verb is unknown to an older host (`unknown-verb`), so a console only offers it when `hello` names the capability.
+- **The host's commands** (not protocol verbs; the workstation runs them over SSH, as `briefs-push`): `forge-host team
+  prepare-push` (the archive of the folder on stdin; one JSON line `{version, fingerprint, previous, files, executors: [{executor,
+  effect}]}`, `effect` one of `unchanged`, `redone`, `marked`, `failed`, `waiting`, `absent`), `prepare-read` (`{version, script:
+  {fingerprint, files: [{path, bytes}]} | null, executors: [{executor, present, state, fingerprint, at, seconds, busy}]}`, or with
+  a path `{path, bytes, text}`) and `prepare-remove` (like `prepare-push`, with `fingerprint: null`).
+- **The last signed tip of a delivered branch** (T-182; not a protocol verb, so no agent, the Pilot or the orchestrator can reach
+  it; capability `git.shipped-tip` of `hello`): the host keeps, for each `agent/<sub-task>`, one 40-digit commit id and the moment it
+  was told, in a file of its own data folder (mode 600). Only the human's SSH commands touch it: `forge-host team shipped <ticket>`
+  takes, besides `{prs, alignments?}`, a field `tips: [{branch, tip}]` (each branch one of the delivery's pull requests, `tip` the signed
+  tip `forge ship` pushed; a malformed or foreign entry refuses the whole delivery before the channel, and the tips are written only
+  once the channel accepted the delivery), and `forge-host team shipped-tips` reads a JSON array of `agent/<sub-task>` branches on its
+  standard input and answers one line `{"tips": {"<branch>": {"tip", "at"}}}` with the branches it knows. `forge ship` sends the field and
+  asks the read only to a host that names the capability (asked through `hello`, never guessed); an older host, a host that does not
+  answer and an answer of another form (anything but that shape and 40 lowercase hexadecimal digits) are the same as no answer.
+- **The admission of a mission** (`assign`, a CI check) refuses an executor `failed` or `redo`, with the reason, as it refuses one
+  that waits for a restart.
 
 ### `forge team abandon` (`executor.branch`, `executor.abandon`)
 
@@ -736,6 +949,14 @@ A file's `text` is its content when it is UTF-8 text (no NUL byte) of at most
 1 MiB, and `null` otherwise (a PDF, an image, a large file): `forge briefs
 pull` brings it to the machine.
 
+### The notebook (`notebook.read`)
+
+The notebook (T-113) holds what the QAs and the human's review saw and no ticket holds. The verb takes `{}` and answers `{entries, truncated, notReturned}`: the entries, urgent first and then the most recent (at most 100, except that every urgent entry is always returned, however many; `truncated` says there are more, and `notReturned`, optional for an orchestrator from before T-128, how many entries the read left out), each `{id, ticket, event, at, kind, files, title, text, urgent, author}` (`kind`: `old-defect`, `vulnerability`, `improvement`, `idea`; `author`: `qa`, `pilot` (the Pilot's entry for a non-blocking point of the human's review; an older entry written as `human-review` is read as `pilot`), or `follow-up` for a proposal that was waiting when the notebook came; `event`: the QA event it comes from, or `null`). It is announced by the `notebook.read` capability of `hello`: a poster that does not find it says to run `forge update --host`. It is read on the human's channel only: the Pilot has no verb that reads it, and the content of an entry (a `vulnerability` included) leaves the orchestrator only through this verb, toward the human's machine. An entry is an agent's text, shown and never obeyed. There is no verb that writes or changes an entry for the human: nothing in the notebook becomes work by this protocol.
+
+The read also gives the second floor (T-128), every field optional for an orchestrator from before: `subjects` (urgent first, then by importance `high`, `medium`, `low`, then by how many times seen, then the most recent; at most 200, `subjectsNotReturned` says how many were left out), each `{id, title, kind, files, text, importance, urgent, state, observations, at, event}` (`state`: `open`, `retained`, `dismissed`; the number of times seen is the length of `observations`); `pending`, the identifiers of the observations no consolidation has read yet (their text is in `entries`; its length is their number); `setAside`, what a consolidation set aside, each `{observation, reason, ref, at, event}` (`reason`: `fixed`, `covered` with the ticket or the brief in `ref`, `vague`; at most 500, `setAsideNotReturned`); and `consolidation`, `{requested, running, failures, stopped, blocked}`: `requested` without `running` means the request waits for a free executor, and `stopped` that two consolidations in a row failed, so none starts alone any more (« Consolidate now » starts one again). `blocked` (T-137, optional: an orchestrator from before does not give it; `null` when nothing blocks) is a closed code saying why a consolidation that is due cannot start, and is given only while an observation waits: `instruction-too-large` (even the most reduced instruction does not fit the host's bound), `notebook-too-large` (more than 200 subjects, or the subjects already hold 2 000 observations: the host's bounds) or `no-repository` (no ticket names a repository). It is the answer of the last attempt, retried every five minutes; a request that merely waits for an executor has no code. No capability announces it: a console that does not know the field ignores it. The importance sorts and does nothing else: it starts no work and the urgency does not depend on it. The console's **Carnet** page ([console](console.md)) filters, searches and sorts these on the workstation, on what the read gave, and cleans every text of them (control and invisible characters) in its engine before drawing it.
+
+`notebook.consolidate` takes `{}` and answers `{pending, running, already}`. It is « Consolidate now », announced by the `notebook.consolidate` capability, on the human's channel only (the Pilot has no such verb). It starts nothing by itself: the request is kept, and the orchestrator gives the consolidation mission to the first free executor, ahead of every other rank, at its next turn (one runs at a time: if one is running the request waits for it; with no free executor it waits and the read says so). The console sends it from « Consolider maintenant ». It is refused (`refused`) when no observation is waiting. Alone, a consolidation starts when at least five observations are pending, nothing else waits for an executor (it is the last rank), and one observation is new since the last one; a failure or a refused result leaves the notebook as it was, and two failures in a row stop the start alone. A consolidation whose session no longer advances is cut like an ordinary mission's, with the same delays (gone at once; finished or idle without a result after the grace of an unreturned mission, 2 minutes; in error or blocked on its screen after the first error delay, 2 minutes; working without finishing for 90 minutes): the executor goes back to the queue, the notebook is unchanged and one failure is counted, once, after the release (a release that failed counts nothing and is retried). An event replayed after a missed release counts nothing more, and a result already written (recognised by its event on the subjects or the set-aside observations) is not refused again. Its clones are detached and hold no commit, so cutting it loses nothing. A consolidation always starts, whatever the size of the notebook: what the instruction cannot carry is reduced by a fixed rule, a cut made by the program and never by an agent, in this order (the mission is told what was reduced): a retained or dismissed subject by its identifier and title only; the oldest open subjects, one by one, with their text cut to 300 characters (given back as shown, such a subject keeps its full text); the indexes of tickets and briefs cut down to what concerns the pending observations, then to identifier and title, then left out; then fewer pending observations, the urgent ones always first, then the oldest. The result is still checked in full, by the host and by the orchestrator, against the notebook as it is, not against the instruction.
+
 ### `forge briefs` (`briefs.list`)
 
 `data`: the brief sets of the host, by name, as values. The size is in bytes
@@ -746,18 +967,41 @@ files the Pilot wrote in the set that have not been pulled.
 {"sets": [{"set": "shop", "files": 12, "bytes": 482130, "modified": "2026-12-01T10:00:00.000Z", "pilot": 1}]}
 ```
 
+Each set carries `actions` (T-160, optional: an older host does not send it): `[{"verb": "briefs.remove", "params": {"set": "shop"}}]`,
+empty for the set Le Studio keeps in step (the host refuses to remove it). The host still reads the tickets under way at the removal.
+
 `forge briefs --host` prints these values. A host older than this verb answers
 `unknown-verb`; the client says it as `host-outdated` (`forge update --host <name>`).
 Nothing is written and no agent is forwarded.
 
-The state of each brief (`forge briefs`, below the sets) is not a verb either:
-the client reads the version and file hashes of each brief by `forge-host team
-briefs-versions <set>` (over SSH, like the push and the pull, whose archives are
-not requests of the protocol) and joins them with what it recorded of its last
-push or pull. A host without that command (before versions) tells no state of
+The state of each brief (`forge briefs`, below the sets): the client reads the version and file hashes of
+each brief by the verb `briefs.versions` (T-160) when `hello` lists it with the capability `briefs.protocol`, and by
+`forge-host team briefs-versions <set>` over SSH otherwise (the push and the pull, whose archives are not requests of
+the protocol, stay on SSH), and joins them with what it recorded of its last push or pull. A host without that command (before versions) tells no state of
 its side, and a push to it is refused with the remedy `forge update`; a client
 before versions pushing to a host with them is refused by the host too
 (`briefs-receive` is no longer taken): neither replaces a set it cannot see.
+
+### Removing a brief, acknowledging a pull, reading the versions (`briefs.remove`, `briefs.sent`, `briefs.versions`)
+
+T-160, capability `briefs.protocol` of `hello` (and the verbs in its `verbs`). Each does what its host command does, with the
+same checks and bounds: `briefs.remove` `{set, brief?}` is `forge-host team briefs-remove` (`forge briefs remove`; the
+yes is asked on the machine, before the verb), `briefs.sent` `{set, files: [{path, hash}]}` is `briefs-sent` (the last
+step of `forge briefs pull`), `briefs.versions` `{set}` is `briefs-versions` (`{entries: {<brief>: {version, files}}}`;
+a set that is not there has none).
+
+- The names come from the machine: `set` is checked by `isSetName` and `brief` by `isBriefPath` (a file or a folder at the root of
+  a set, never a deeper path) by the schema, and again by the host, which never uses either as a path before.
+- `briefs.remove` refuses (`refused`) the set Le Studio keeps in step, a set a ticket under way comes from, and any set whose
+  tickets it cannot read (nothing removed); `not-found` for a set or a brief that is not there; it renames under the briefs
+  lock, raises a removed brief's number and drops its Pilot marks. Its answer: `{set, brief?, removed, tickets}`.
+- `briefs.sent`: at most 5000 lines (`BRIEF_BOUNDS.files`), each a path of the set and a sha256, nothing else; and a request of the
+  protocol holds 2 MiB. The machine takes the command instead when the acknowledgement would not fit. `not-found` for a set that
+  is not there; the answer is `{set, files}`, the number of lines taken.
+- Sending a set (`briefs-push`) and bringing it back (`briefs-send`) are not verbs: an archive of up to 200 MiB does not fit a
+  request. They stay on SSH, with the same bounds.
+- A machine uses a verb only when `hello` lists it with the capability; otherwise (an older host, or a host that does not
+  answer `hello`) it runs the host command as before.
 
 ### `forge briefs entries <set>` (no verb of its own)
 
@@ -790,7 +1034,9 @@ sets show as before.
   never the key, its public half or its path), `base` (the configured one,
   `null` for the default branch) and `contributor` (a boolean: the repository is in
   [contributor mode](contributor.md); optional, absent from a host older than the capability
-  `contributor.setting`, read as false); `executors.count`, `memory`, `kind`, `disk`
+  `contributor.setting`, read as false) and `ci` (`{command, timeoutSeconds}`, the command the repository's CI runs
+  and its time in seconds, see [the project](project.md#the-ci-command); optional, absent when the repository has none or
+  from a host older than the capability `project.ci`); `executors.count`, `memory`, `kind`, `disk`
   and `packages`; `control.memory`. A size is `null` when the profile's limit
   applies. A host older than VM executors gives no `kind`, `disk` or `packages`: a project of containers.
 - `vm`: whether the host can start a VM executor (Incus's QEMU driver and
@@ -821,7 +1067,8 @@ no preview.
 `forge team project-write` reads the same shape on its standard input, a
 `deployKey` being `true` (keep it), `false` (none) or `"create"` (create it
 on the host); `kind`, `disk` and `packages` left out stay as they are on the
-host, and `"kind": "container"` takes the disk and the packages out; its line adds `"publicKeys"`, the public half of each key
+host, and `"kind": "container"` takes the disk and the packages out; a repository's `ci` left out stays as it is, `null` removes it,
+`{command, timeoutSeconds}` sets it (`timeoutSeconds` defaults to 1800; announced by the capability `project.ci`); its line adds `"publicKeys"`, the public half of each key
 created. `forge team repo-check <repository>…` checks each repository named,
 in one call, and prints
 `{"version": 1, "repositories": {"web": {"readable": true, "base": "main", "error": null}}}`.
@@ -863,12 +1110,16 @@ concurrent pushes lose no date.
 takes. The bound is the disk of the host and the mirror's `fsckObjects` check; a push
 that is too large is stopped by the machine that sends it (or fills the host's disk), not by the host.
 
+### Not restarting the Pilot (`pilot.restart-drop`)
+
+`pilot.restart-drop` (write, `{}`, answers `{ dropped }`) removes the note "the Pilot is to restart" and nothing else: the session is not touched and keeps its old instructions, and the host's last fresh start stays readable. `dropped` is false when there was no note. It is a verb of the human's protocol only, announced by the host capability `pilot.restart-note`: no verb of the control or of an executor writes or removes the note, and the folder that holds it is mounted in no container. A console offers it only when the host announces the capability.
+
 ### The Pilot's opening and the mirrors (`pilot.open`, `forge pilot <ticket>`)
 
 Opening a ticket brings the origin mirrors up to date by level before the Pilot starts: your machine pushes the
 level 2 repositories (`forge team receive`, no agent), the host reads the level 1 ones with their deploy key, and
-your SSH agent is forwarded (the verb is marked `forwardAgent`) only when a repository has no other way (level 3),
-never to a cloud host. A repository that cannot be brought up to date no longer refuses the opening: the answer's
+your SSH agent is forwarded (the verb is marked `forwardAgent`) only when a repository has no other way (level 3).
+A repository that cannot be brought up to date no longer refuses the opening: the answer's
 `warnings` gets `{"code": "pilot-mirror-stale", "message": "web is not up to date: <why>; last refreshed <ISO date | never>"}`
 for each one (an optional code: a reader that does not know it shows the message as any other warning). The opening is
 refused (`refused`) only for a repository with no mirror at all: none on the host, or a level 2 repository of which
@@ -884,14 +1135,14 @@ request is still validated and authorised as before.
 
 ```json
 {"protocol": 1, "commit": "1a2b3c4d5e6f", "verbs": ["hello", "status", "tickets.list"],
- "capabilities": ["studio.write"], "commitDate": "2026-12-17T09:30:00+01:00"}
+ "capabilities": ["orchestrator.socket", "studio.write"], "commitDate": "2026-12-17T09:30:00+01:00"}
 ```
 
 - `capabilities`: short, stable names (`domain.subject`, lower case), one for
   each novelty a machine may need to know before it sends: a new field of a
   verb, a new verb, a behaviour, or a command of the host outside the protocol
   (`forge-host team studio-write`, the capability `studio.write`, as long as the command
-  exists; `forge-host team relay-key`, the capability `contributor.relay-key`, the App's key on stdin; `forge-host team contributor`, the capability `contributor.setting`, the per-repository setting: `{"action":"on"|"off","repository":"<name>"}` or `{"action":"remove"}` on stdin, one line `{version:1, changed, contributor, repository, ready?, refusals?, blocked?}` (or `{version:1, removed:true, repositories}`), and `contributor` in `project-read`, `repositories` and `team status --json` (`contributor: [<names>]`, absent when none); `forge-host team relay-ready`, the capability `contributor.relay-ready`, the readiness question: `{"repository","branch"?,"appId"?}` on stdin, one line `{version:1, ready, repository, branch, refusals:[{code, detail?, cause, remedy}]}`). Each is declared beside the code that carries it, in a
+  exists; `forge-host team relay-key`, the capability `contributor.relay-key`, the App's key on stdin; `forge-host team contributor`, the capability `contributor.setting`, the per-repository setting: `{"action":"on"|"off","repository":"<name>"}` or `{"action":"remove"}` on stdin, one line `{version:1, changed, contributor, repository, ready?, refusals?, blocked?}` (or `{version:1, removed:true, repositories}`), and `contributor` in `project-read`, `repositories` and `team status --json` (`contributor: [<names>]`, absent when none); the verbs `contributor.state`, `contributor.link`, `contributor.key`, `contributor.check`, `contributor.set` and `contributor.remove`, each with the capability of its own name; `forge-host team relay-ready`, the capability `contributor.relay-ready`, the readiness question: `{"repository","branch"?,"appId"?}` on stdin, one line `{version:1, ready, repository, branch, refusals:[{code, detail?, cause, remedy}]}`; the capability `project.ci`, the optional `ci` of a repository in `project-read` and `project-write`; `forge-host team shipped <ticket>`, the capability `git.align`: besides the former JSON array of `{subtask, url}`, stdin may be `{"prs":[…], "alignments":[{"repository", "branch":"agent/<sub-task>", "pairs":[["<team commit id>", "<signed commit id>"], …]}]}`, the one-for-one list of each branch `forge ship` re-signed, bottom first, at most 100 pairs a branch; the control keeps each list in the ticket (a note `[forge align] list: <repository> <branch> <n>`, then one `<team> <signed>` line per pair) and, at its next pass, asks the host to take the signed commits back, see [Tickets](tickets.md#ship); a host without the capability gets the array alone, and `forge ship` says the team keeps its own commits; `forge-host team chain-ticket <ticket> on|off [confirm]`, the capability `ticket.chain`, the human's "chain" option of a ticket: it reads and, with `confirm`, does; one line `{ok, already, confirmed, chain, waits, effect: "starts-now"|"starts-at-qa"|"waits"|"none", price: "replaced-on-review"|null, phase}`; `chain` (`{by, at}` or `null`, optional) is read in `tickets.list` lines and in `ticket.read`, and means the option is set; `forge-host team relaunch-ticket <ticket>`, the capability `ticket.relaunch` (T-155), the instruction on stdin: one line `{ok, already, fixes: [<sub-task>…], phase, wake}`, the channel verb `relaunch-ticket` being in the human's set only; the capability `qa.last-try`, the optional `lastTry` mark of a QA mission, with which the host accepts on a ko the pieces of an ok; the capability `qa.security-mark`, the optional `security` boolean of a defect and of a review finding; `forge-host team pause-ticket <ticket>` and `resume-ticket <ticket>`, the capability `ticket.pause`, the human's pause of a whole ticket: one line `{ok, already, parked: {by, at}|null, stopped: [{executor, subtask, mission}], phase, pilot: "told"|"not told"|null}` (since T-151 the verbs `ticket.pause` and `ticket.resume` take the same path, under the same capability: a client that finds them in `hello`'s `verbs` uses them); `parked` is read in `tickets.list` lines and in `ticket.read`; `launch` answers `resumed` (true when it lifted a pause) and `pass-ticket` answers `resumes`; the capability `ticket.change`, the change of a ticket that has started: the verb `ticket.request-change` accepted at any stage after the launch (the ticket's transitions held, no mission stopped), the verb `ticket.withdraw-change` (reserved channel op `withdraw-change`), and the optional field `changing` of `tickets.list` lines and `ticket.read`; the capability `ticket.plan-fates`, `ticket.approve` after the launch with `discard` and `confirm`, and the optional `subtask` and `fate` of the items of a plan version; `forge-host team pass-ticket <ticket> on|off [confirm]`, the capability `ticket.pass`, the human's "pass now": it reads and, with `confirm`, does; one line `{ok, already, confirmed, pass, effect: "free-executor"|"interrupts"|"waits"|"running"|"nothing", interrupts: {ticket, subtask, mission}|null, phase}`; `pass` (`{by, at, interrupted?}` or `null`, optional) is read in `tickets.list` lines and in `ticket.read`, and means the mark is set, `interrupted` being the mission the gesture stopped for the ticket; `forge-host team merge-ticket`, the capability `ticket.merged`, the human's "this ticket is merged": it reads and, with `confirm`, does, after checking every branch in the host's repository; no verb of the protocol changes); `forge-host team briefs-remove`, `briefs-sent` and `briefs-versions`, the capability `briefs.protocol` (T-160: the verbs `briefs.remove`, `briefs.sent` and `briefs.versions` take the same path). Each is declared beside the code that carries it, in a
   `<code>.capabilities.ts` of the host; `hello` assembles the list, and no file
   lists them all. No version number is kept in the repository: the order of two
   versions is read in git.
@@ -956,18 +1207,21 @@ review read. A failed fetch prints nothing on standard output and exits with an 
 `awaits`, in `forge tickets --json`, gives it per ticket. In this order of
 precedence, the first that holds:
 
-1. `held` is true: a ticket in `human-review` after two failed QAs, or a
+1. `held` is true: a ticket in `human-review` after three failed QAs, or a
    failed QA that named no defect (`heldReason` says which), its defects in the ticket (`awaits`: `review`).
 2. A ticket prepared on a screen, by its phase: a question of the Pilot
-   waits for an answer (`question`); the interview is ended and every
-   question answered (`spec-request`); a version of the spec or of the split
-   waits for approval (`spec-approval`, `split-approval`).
+   waits for an answer (`question`); a version of the spec or of the split
+   waits for approval (`spec-approval`, `split-approval`); the spec and the
+   split in progress are approved and the ticket waits for the gesture that
+   launches it (`launch`).
 3. `waiting` is more than 0: a developer's question waits for an answer
    (in the loop of `forge`, on a screen, or through the Pilot; `awaits`: `answer`).
 4. `status` is `human-review`: the ticket waits for the human's review
    (`awaits`: `review`).
 5. `status` is `pr-review`: its pull requests wait to be merged (`awaits`:
    `merge`).
+
+A ticket you paused ([pause a ticket](tickets.md#pause-a-ticket)) is `you` with the reason `paused`, whatever else it waits for (a question included, since answering does not make it start again); the list above is what a ticket *not* paused waits for. `launch` and `paused` are what you hold back, the other reasons what forge asks of you ([the reasons](stage-and-state.md#the-reasons)).
 
 ### Since when
 
@@ -976,13 +1230,14 @@ developer wrote:
 
 - `answer`: when its oldest request without an answer was opened;
 - `question`: when the oldest question of the Pilot without an answer was
-  asked; `spec-request`: the later of the interview's end and the last
-  answer; `spec-approval`, `split-approval`: when the version to approve
-  was written;
+  asked; `spec-approval`, `split-approval`: when the version to approve
+  was written; `launch`: when the split was approved;
 - `review`: the time of the last QA verdict that sent it to `human-review`
   (`[forge qa] … to human review`, or `held for the human`);
 - `merge`: the time of its shipping, the orchestrator's `[forge ship]` note
   written when `forge ship` moved it to `pr-review`.
+
+A ticket that you hold back (paused, or `launch`) has no `waitingSince`: it is `null`, and the time of a pause is `stateSince`.
 
 The verdict or the note counts only when it is forge's last step on the
 ticket (a verdict or a shipping): one from an earlier cycle is not what put
@@ -1002,8 +1257,9 @@ should not ask more often than every few seconds.
 
 A call costs the same few steps each time: the SSH channel on the alias's shared connection, the shell of the host,
 the launcher (`shared/launcher.sh`: the Node check, the dependencies check), Node running `forge-host`, loading
-its modules, and, for a verb that asks the orchestrator, `incus exec` into the control container, then the
-reserved channel's client. One thing shortens it on the host, not visible to a client:
+its modules, and, for a verb that asks the orchestrator, either a connection to its socket (a host with the
+orchestrator's container, [below](#the-orchestrators-socket-orchestratorsocket)) or, on a host not yet migrated,
+`incus exec` into the control container, then the reserved channel's client. One thing shortens it on the host, not visible to a client:
 
 - the launcher keeps Node's compile cache for `forge-host` (`$XDG_CACHE_HOME/agent-forge/node-compile`, or
   `~/.cache/agent-forge/node-compile`, mode 0700, the user's own; a directory it cannot make costs only the cache),
@@ -1039,15 +1295,40 @@ as a request of its own and does not try a session on that host for a minute: it
 session counts as one channel of the shared connection (`MaxSessions`), where six reads at once counted six.
 A session kept open across `forge update --host` still runs the old program: an answer of it that says `unknown-verb` or
 `version`, or whose data does not fit the verb's schema, is not shown as `host-outdated`: the client closes that session
-and sends the read again as a request of its own, which starts the new program. Only that answer counts.
+and sends the read again as a request of its own, which starts the new program. Only that answer counts. A session also notices the update itself: it reads the release's
+`COMMIT` on each request and, when it is not the one it started with, answers that request with `version` and closes, so the
+client opens a new session on the new program. A session already open on a host that runs a program from before this check
+keeps its old program until its own end (at most 10 minutes); the update that installs the check is the last one that leaves them.
+
+### The orchestrator's socket (`orchestrator.socket`)
+
+On a host that has the orchestrator's container (`agent-orchestrator`), `forge-host` reads the tickets and sends
+the human's gestures straight to the orchestrator's sockets, which the host holds in a folder only the forge user
+opens (`human.sock` for the gestures, `pilot.sock` for the reads): no `incus list`, no `incus exec`, no `forge-team`,
+no Node per read. What the container answers stays a text:
+
+- one connection and one line per request; the answer is bounded (8 MiB, longer is refused as `control-unreachable`),
+  read as JSON and checked against the shape the read expects (a ticket without its `subtasks`, a list without its
+  `problems`, is refused the same way); nothing else of the answer leaves the host;
+- each request has its own delay (15 s): an orchestrator that does not answer fails that request with
+  `control-unreachable` and holds neither the host nor the other requests (each is its own connection). A connection
+  closed without a line says so and does not retry: the request may have been carried out;
+- a refusal keeps its `code` and its `current`, as before.
+
+A host without the container (installed before it, not yet updated by `forge team up`) has no socket file: it reads the
+control by `forge-team` as it always did. The protocol does not change, so a new console works with an old host and an old
+console with a new host; the host says `orchestrator.socket` in `hello`, a capability that describes this path and
+authorizes nothing. After `forge update`, each open session closes at its next request (see above, « A session kept open ») and
+the console opens a new one by itself.
 
 ## The reading budget
 
 The budget is for the console only (the terminal's commands keep one call per launch): **300 ms, hot, to read a ticket
 and open its page**, from a machine against a remote host. "Hot" means the console is open, its engine has answered
-once, and the host's connection is shared. The list is expected at 600 to 750 ms at this stage, and the first read after
-the console opens may cost up to a second (it opens the session). These are the figures the script below checks; a
-figure over its budget needs a reason said in the report, not a bigger budget.
+once, and the host's connection is shared. The same 300 ms is the aim for **reading the list**: the script gives its
+figure and does not judge it (before the orchestrator had its own container it was 600 to 750 ms, the figure of the table
+below). The first read after the console opens may cost up to a second (it opens the session). The script checks the
+page; a figure over its budget needs a reason said in the report, not a bigger budget.
 
 **To measure it**, on your machine, against your host, with its alias (the shared connection open: `forge connection open`):
 
@@ -1081,6 +1362,15 @@ over the session already open starts none, and waits for nothing. Before T-54.4 
 paid at least a second whatever the host did, hot or cold. The first real run (page 1692 ms hot, 1426 ms cold) carried
 that wait; the second, after the fix, confirms it (hot page 447 ms).
 
+**The door, between processes.** `HostGate` is memory: it spaces nothing between the engine, `forge hc-via` (Herdr App's
+machines) and the commands, which are separate processes. Every `ssh` by the alias (`remote.ts`, the engine's session,
+`hc-via`) first asks the shared connection (`ssh -O check`); if it is gone, one process reopens it under the lock, the
+others wait (bounded by their own timeout) and reuse it, and a failed open sets the next rung of T-6's ladder
+(2, 5, 15, 60 s) in `~/.ssh/forge-cm/<host>.ladder` (0600), read by every process. A caller with no keyboard never opens
+a connection that asks for a hardware-key gesture (T-10), and a command at the keyboard is not held by the ladder.
+A connection that times out (not a refusal) is told apart by `ssh`'s text: on a public host the line says the firewall
+may be blocking this address and to stop retrying.
+
 **What was measured, and the budget is not held yet.** Two runs from the maintainer's machine against a remote host, on
 18 December, from the copy of the branch at `013a9d4d`, then at `a28bbe6a`, the shared connection open, ticket T-52. The
 host's three executors were working (a fix and two QA runs, most probably tests), so it was busy: load 9.5 then 16.3 on
@@ -1106,7 +1396,8 @@ into the control container to call `forge-team` (the page's `status` also probes
 reads started together and waits for the slower. **The hot page is over its budget (447 ms against 300) and the script
 keeps its OVER verdict; the rest is on the host's side.** It is the object of the next parts of the design: the host's
 session speaks to the orchestrator's socket directly, and the orchestrator moves to its own container, so a read starts
-no `incus` and no `forge-team`. The page is not yet shown after `ticket.read` alone (the state completed later): it would
+no `incus` and no `forge-team`. **The figures above are the "before" of that part**: the "after" are run by the maintainer,
+on a migrated host, with this script, and are written beside them when they exist. The page is not yet shown after `ticket.read` alone (the state completed later): it would
 gain at most the 125 ms between the two reads (468 against 343), and is left for those parts. The programs-per-minute
 count of the first run (0 with the console open, 272 closed) was drowned by the host's own load and is not a figure of
 the console's; the second run skipped it (`--rest 0`).

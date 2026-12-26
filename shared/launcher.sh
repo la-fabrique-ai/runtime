@@ -24,7 +24,7 @@ unset NODE_COMPILE_CACHE
 link="${BASH_SOURCE[0]}"
 while :; do
   if [ ! -L "$link" ]; then
-    echo "$(basename "$link"): run forge, forge-host or forge-relay, links to this launcher" >&2
+    echo "$(basename "$link"): run forge or forge-host, links to this launcher" >&2
     exit 1
   fi
   target="$(readlink "$link")"
@@ -72,10 +72,9 @@ fi
 # que déclare un projet dont le programme exécute le code, depuis ce projet : sous
 # shared/node_modules dans un checkout (pnpm isolé), sous node_modules à la racine dans une release
 # (node-linker=hoisted). forge-host exécute shared, qui déclare zod ; forge exécute aussi
-# workstation, qui déclare @clack/prompts (ses questions) ; forge-relay n'exécute que contributor,
-# qui ne déclare rien (plan des sous-projets, étape 5 ; plan de la petite CLI, tâche 1).
+# workstation, qui déclare @clack/prompts (ses questions) (plan des sous-projets, étape 5 ; plan de la
+# petite CLI, tâche 1).
 case "$name" in
-  forge-relay) projects="" ;;
   forge) projects="shared workstation" ;;
   *) projects="shared" ;;
 esac

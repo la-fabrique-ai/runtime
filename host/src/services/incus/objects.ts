@@ -84,7 +84,9 @@ export function desiredAcl(): DesiredAcl {
 // profil, la plage s'applique à chaud aux containers qui tournent (vérifié) :
 // le contrôle, les exécuteurs container et l'instance de construction d'image
 // la reçoivent d'une fois. Un `limits.cpu` posé sur l'instance l'emporte.
-export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boolean }, hostCpus: number = cpus().length): DesiredProfile {
+// `names` : la carte du profil est celle du proxy (sa règle, le proxy et le DHCP) ; sans, c'est l'ancienne carte
+// ouverte, que le profil garde tant qu'un container en hérite (le passage la change en dernier, egress/agent-profile.ts).
+export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boolean; names?: EgressNames }, hostCpus: number = cpus().length): DesiredProfile {
   const config: Record<string, string> = {
     "environment.HOME": "/home/aiuser",
     "security.privileged": "false",
@@ -118,9 +120,9 @@ export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boo
         network: BRIDGE,
         // At NIC level, the ACL also covers container → host and container →
         // container traffic (spike, point 5).
-        "security.acls": ACL,
-        "security.acls.default.egress.action": "allow",
-        "security.acls.default.ingress.action": "reject",
+        ...(opts.names === undefined
+          ? { "security.acls": ACL, "security.acls.default.egress.action": "allow", "security.acls.default.ingress.action": "reject" }
+          : { "security.acls": opts.names.strictAcl, "security.acls.default.egress.action": "reject", "security.acls.default.ingress.action": "reject" }),
       },
       root: { type: "disk", path: "/", pool: cfg.storagePool, size: cfg.limits.rootDisk },
     },
@@ -205,6 +207,9 @@ export function proxyInstance(project: string = forgeProject()): string {
 export type EgressNames = { slot: number; proxyAcl: string; strictAcl: string; relayAcl: string };
 
 // The relay container of `project`, named like the proxy and for the same reason.
+// The instance `forge image build` launches, with a card of its own (never the profile's); a failed build keeps it.
+export const BUILD_INSTANCE = "forge-image-build";
+
 export function relayInstance(project: string = forgeProject()): string {
   return project === DEFAULT_PROJECT ? RELAY_INSTANCE : `${RELAY_INSTANCE}-${project}`;
 }
@@ -221,15 +226,19 @@ export function egressNames(project: string): EgressNames {
   return { slot, proxyAcl: `forge-proxy-${project}`, strictAcl: `forge-egress-strict-${project}`, relayAcl: `forge-relay-${project}` };
 }
 
-// forge-proxy: attached to the proxy only. Lets the bridge subnet reach the
-// proxy's listening port and nothing else (the default ingress is reject).
+// forge-proxy: attached to the proxy only. Lets the bridge subnet reach the proxy's listening port, and the
+// relay's own address (a fixed one, see ProxyPlan) the relay port, nothing else (the default ingress is reject).
 export function desiredProxyAcl(plan: ProxyPlan): DesiredAcl {
   return {
-    description: "agent-forge: the proxy accepts the bridge subnet on its port only (managed by forge setup)",
+    description: "agent-forge: the proxy accepts the bridge subnet on its port and the relay on the relay port only (managed by forge setup)",
     config: {},
-    // PROXY_PORT for the containers; RELAY_PORT is the relay container's, and only its own ACL
-    // (desiredRelayAcl) lets a sender reach it: every other container's egress rules close it.
-    ingress: [{ action: "allow", state: "enabled", protocol: "tcp", source: plan.subnet, destination_port: `${PROXY_PORT},${RELAY_PORT}` }],
+    // PROXY_PORT for the containers. RELAY_PORT is the relay container's: only its address reaches it, so a
+    // container that never had the relay's ACL cannot reach it either, whatever its egress rules say. No relay
+    // address (a test slot without one) means no rule: the relay port stays closed.
+    ingress: [
+      { action: "allow", state: "enabled", protocol: "tcp", source: plan.subnet, destination_port: String(PROXY_PORT) },
+      ...(plan.relayAddress === "" ? [] : [{ action: "allow", state: "enabled", protocol: "tcp", source: plan.relayAddress, destination_port: String(RELAY_PORT) }]),
+    ],
     egress: [],
   };
 }

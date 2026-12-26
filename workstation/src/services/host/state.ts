@@ -8,17 +8,17 @@ import { laptopStateDir } from "../install/paths.ts";
 import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
 import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 
-export type InstallStep = "vm" | "inventory" | "playbook" | "ssh" | "identity" | "claude" | "setup" | "image" | "relay";
+export type InstallStep = "vm" | "inventory" | "playbook" | "ssh" | "identity" | "claude" | "setup" | "image";
 
-const STEPS: readonly string[] = ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image", "relay"];
-const KINDS: readonly string[] = ["lima", "remote", "cloud"];
+const STEPS: readonly string[] = ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image"];
+const KINDS: readonly string[] = ["lima", "remote"];
 const EXPOSURES: readonly string[] = ["local", "public", "lan"];
 
 export const PERSIST = /^[1-9][0-9]*[smhdw]?$/;
 
 export type LaptopHost = {
   name: string;
-  kind: "lima" | "remote" | "cloud";
+  kind: "lima" | "remote";
   address: string;
   port: number;
   user: string;
@@ -28,19 +28,16 @@ export type LaptopHost = {
   adminKey: string;
   exposure: "local" | "public" | "lan";
   identityAgent?: string;
-  // Asked once for a new remote or cloud host: the inventory then installs QEMU (incus_vm_support), for
+  // Asked once for a new remote host: the inventory then installs QEMU (incus_vm_support), for
   // executors that are VMs (#347). Absent: no.
   vmSupport?: boolean;
   // How long the shared SSH connection outlives its last use (OpenSSH's
   // ControlPersist: a number and s, m, h, d or w); absent means 8h.
   sshPersist?: string;
-  // A cloud host's relay, by its public address (an Elastic IP, kept when the
-  // relay is rebuilt); recorded once OpenTofu has created it.
-  relayAddress?: string;
   // The checkout commit the playbook last deployed: another one, after a git
   // pull, is deployed again on the next forge install.
   deployed?: string;
-  // The sha256 of the inventories (the host's, and a cloud host's relay's) the
+  // The sha256 of the inventory the
   // playbook last ran with: an edit after a failed step is deployed again on
   // the next forge install. Absent (an older state) counts as changed.
   deployedInventory?: string;
@@ -87,21 +84,6 @@ export function forgeKeyPath(name: string): string {
   return join(hostDir(name), "forge-key.pub");
 }
 
-// A cloud host's relay: its inventory (written once, like inventory.yml), the
-// public data contributor.yml gets about it, and the dev VM's relay client
-// key (its public half), which contributor.yml fetches and relay.yml installs.
-export function relayInventoryPath(name: string): string {
-  return join(hostDir(name), "relay-inventory.yml");
-}
-
-export function relayLinkPath(name: string): string {
-  return join(hostDir(name), "relay-link.json");
-}
-
-export function relayClientKeyPath(name: string): string {
-  return join(hostDir(name), "relay-client.pub");
-}
-
 export function knownHostsPath(): string {
   return join(laptopStateDir(), "known_hosts");
 }
@@ -118,7 +100,6 @@ function isHost(h: unknown): h is LaptopHost {
     (o.identityAgent === undefined || typeof o.identityAgent === "string") &&
     (o.vmSupport === undefined || typeof o.vmSupport === "boolean") &&
     (o.sshPersist === undefined || (typeof o.sshPersist === "string" && PERSIST.test(o.sshPersist))) &&
-    (o.relayAddress === undefined || typeof o.relayAddress === "string") &&
     (o.attached === undefined || typeof o.attached === "boolean") &&
     (o.deployed === undefined || typeof o.deployed === "string") &&
     (o.deployedInventory === undefined || typeof o.deployedInventory === "string") &&
@@ -149,10 +130,22 @@ export function loadHosts(): LaptopHost[] {
   } catch (e) {
     throw new ForgeError(`${path}: not valid JSON (${(e as Error).message}); fix or remove the file`);
   }
-  if (!Array.isArray(parsed) || !parsed.every(isHost)) {
-    throw new ForgeError(`${path}: not a list of forge hosts; fix or remove the file`);
-  }
-  return parsed;
+  if (!Array.isArray(parsed)) throw new ForgeError(`${path}: not a list of forge hosts; fix or remove the file`);
+  const hosts = parsed.map(fromCloud);
+  if (!hosts.every(isHost)) throw new ForgeError(`${path}: not a list of forge hosts; fix or remove the file`);
+  return hosts;
+}
+
+// A host that forge cloud created (kind "cloud", with a relay) is an ordinary remote host now: forge no
+// longer creates, starts, stops or rebuilds a VM at a provider. Its record is read as a remote's, without
+// the relay it had; the next write saves it so. Its folder keeps what forge cloud wrote there, which nothing reads.
+function fromCloud(h: unknown): unknown {
+  if (typeof h !== "object" || h === null) return h;
+  const o = { ...(h as Record<string, unknown>) };
+  if (o.kind === "cloud") o.kind = "remote";
+  delete o.relayAddress;
+  if (Array.isArray(o.done)) o.done = o.done.filter((s) => s !== "relay");
+  return o;
 }
 
 // Atomic write: temp file next to the target, then rename; 0600 file in a 0700 directory.

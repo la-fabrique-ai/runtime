@@ -1,0 +1,65 @@
+// `forge ticket <id> merged`, sur la machine de l'humain (T-72) : « ce ticket est fusionné », dans tout état où du
+// code vit (dev, qa, human-review, pr-review). L'hôte vérifie dans son dépôt que chaque branche est dans le socle
+// (`forge-host team merge-ticket`, jamais sur la parole de cette machine), dit ce qu'il défait (un exécuteur libéré,
+// la QA qui ne partira pas), puis la commande demande avant de le faire : un non ne change rien. Un refus nomme la
+// branche qui n'est pas dans le socle. Un hôte qui n'a pas la capacité `ticket.merged` répond par une phrase.
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { hostHasVerb, readCapabilities, requireCapability } from "../../services/host/capability.ts";
+import { request } from "../../services/host/answered.ts";
+import { remoteExec } from "../../services/host/remote.ts";
+import { selectHost } from "../../services/host/state.ts";
+
+const USAGE = "forge ticket <id> merged [--host <name>]";
+// L'hôte relit chaque branche dans son dépôt : plus long qu'un geste (host/src/commands/team/merged.ts).
+const MS = 110_000;
+
+type Said = { already: boolean; undoes: string[]; merged: string[] };
+
+function parse(stdout: string): Said {
+  let r: unknown;
+  try {
+    r = JSON.parse(stdout.trim());
+  } catch {
+    throw new ForgeError("the host answered something that is not a reading of the merge");
+  }
+  return toSaid(r);
+}
+
+function toSaid(r: unknown): Said {
+  const o = (r ?? {}) as { already?: unknown; undoes?: unknown; merged?: unknown };
+  const list = (v: unknown): string[] => (Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : []);
+  return { already: o.already === true, undoes: list(o.undoes), merged: list(o.merged) };
+}
+
+export async function cmdTicketMerged(ctx: Context, id: string | undefined, opts: { host?: string } = {}): Promise<number> {
+  if (id === undefined || !isTicketId(id)) throw new ForgeError(USAGE);
+  const host = await selectHost(ctx, opts.host);
+  const hello = await readCapabilities(ctx, host);
+  requireCapability(hello, "ticket.merged", "the gesture \"this ticket is merged\"");
+  // L'hôte qui annonce le verbe (T-160) : le protocole, les deux temps par le même verbe (son budget est le délai de la relecture
+  // des branches) ; sinon la commande de l'hôte, comme avant. Dans les deux cas l'hôte relit chaque branche, jamais cette machine.
+  const viaVerb = hostHasVerb(hello, "ticket.merged");
+  const ask = async (confirm: boolean): Promise<Said> => {
+    if (viaVerb) return toSaid(await request(ctx, host, "ticket.merged", { id, ...(confirm ? { confirm: true as const } : {}) }));
+    const r = await remoteExec(ctx, host, ["forge-host", "team", "merge-ticket", id, ...(confirm ? ["confirm"] : [])], undefined, MS);
+    if (r.code !== 0) throw new ForgeError(printable(r.stderr.trim()) || `forge-host team merge-ticket ${id}${confirm ? " confirm" : ""} failed: exit code ${r.code}`);
+    return confirm ? toSaid({}) : parse(r.stdout);
+  };
+  // La lecture : rien n'est écrit, qu'une branche manque ou non.
+  const said = await ask(false);
+  if (said.already) {
+    ctx.out(`${id} is already done.`);
+    return 0;
+  }
+  ctx.out(`${id}: every branch is in its base on the host (${said.merged.join(", ")}). Marking it merged:`);
+  for (const u of said.undoes) ctx.out(`  - ${printable(u)}`);
+  if ((await ctx.prompt.pick(`Mark ${id} merged?`, ["yes", "no"])) !== 1) {
+    ctx.out("Nothing was changed.");
+    return 1;
+  }
+  await ask(true);
+  ctx.out(`${id} is done: merged, with no QA.`);
+  return 0;
+}

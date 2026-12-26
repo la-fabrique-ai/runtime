@@ -6,7 +6,9 @@ import { join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { isBriefPath } from "../../../../shared/src/ticket/brief-links.ts";
 import { hashFile } from "../../../../shared/src/workstation-api/briefs-archive.ts";
+import { callHost } from "../host/rpc-client.ts";
 import { remoteExec } from "../host/remote.ts";
+import { hostHasBriefsVerb } from "./protocol.ts";
 import type { LaptopHost } from "../host/state.ts";
 import { briefOf, seenVersion, type Record_ } from "./local.ts";
 
@@ -25,21 +27,29 @@ export type BriefStanding = {
   differing: string[];
 };
 
-/** The versions and file hashes of a set on the host; null from a host before versions (or an answer that is not one). */
+/** What the host says of a set's briefs, checked as a deposit's names are: null when it is not a well-formed answer. */
+function parseEntries(entries: unknown): HostBriefs | null {
+  if (typeof entries !== "object" || entries === null || Array.isArray(entries)) return null;
+  const out: HostBriefs = Object.create(null);
+  for (const [name, e] of Object.entries(entries as Record<string, { version?: unknown; files?: unknown }>)) {
+    // Names and paths the host gives are checked as a deposit's are: they end up in the record and in what a pull deletes.
+    if (!isBriefPath(name) || name.includes("/") || !Number.isSafeInteger(e?.version) || (e.version as number) < 0 || typeof e.files !== "object" || e.files === null ||
+      !Object.entries(e.files).every(([p, h]) => isBriefPath(p) && briefOf(p) === name && typeof h === "string")) return null;
+    out[name] = { version: e.version as number, files: { ...(e.files as Record<string, string>) } };
+  }
+  return out;
+}
+
+/** The versions and file hashes of a set on the host (the verb `briefs.versions` when the host lists it, else its command); null from a host before versions (or an answer that is not one). */
 export async function hostBriefs(ctx: Context, host: LaptopHost, set: string): Promise<HostBriefs | null> {
   try {
+    if (await hostHasBriefsVerb(ctx, host, "briefs.versions")) {
+      const a = await callHost(ctx, host, "briefs.versions", { set });
+      return a.ok ? parseEntries(a.data.entries) : null;
+    }
     const v = await remoteExec(ctx, host, ["forge-host", "team", "briefs-versions", set]);
     if (v.code !== 0) return null;
-    const entries = (JSON.parse(v.stdout.trim().split("\n").at(-1) ?? "") as { entries?: unknown }).entries;
-    if (typeof entries !== "object" || entries === null || Array.isArray(entries)) return null;
-    const out: HostBriefs = Object.create(null);
-    for (const [name, e] of Object.entries(entries as Record<string, { version?: unknown; files?: unknown }>)) {
-      // Names and paths the host gives are checked as a deposit's are: they end up in the record and in what a pull deletes.
-      if (!isBriefPath(name) || name.includes("/") || !Number.isSafeInteger(e?.version) || (e.version as number) < 0 || typeof e.files !== "object" || e.files === null ||
-        !Object.entries(e.files).every(([p, h]) => isBriefPath(p) && briefOf(p) === name && typeof h === "string")) return null;
-      out[name] = { version: e.version as number, files: { ...(e.files as Record<string, string>) } };
-    }
-    return out;
+    return parseEntries((JSON.parse(v.stdout.trim().split("\n").at(-1) ?? "") as { entries?: unknown }).entries);
   } catch {
     return null;
   }

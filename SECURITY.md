@@ -33,11 +33,14 @@ design is meant to guarantee.
 
 What the shipping of a ticket is meant to guarantee:
 
-- **The reserved channel.** The orchestrator serves a second socket,
-  `/run/forge-orch/human.sock`, mode 600 to the orchestrator's user, created
-  under a restrictive umask. The host reaches it by running
-  `human-client.ts` in the control container as that user, for the human's
-  gestures from their machine. Its verbs: `shipped` (a reviewed
+- **The reserved channel.** The orchestrator runs in its own container,
+  `agent-orchestrator`, and serves a second socket, `human.sock`, mode 600 to
+  the orchestrator's user, created under a restrictive umask. A `proxy` device
+  in `bind=host` mode exposes it on the host, in a folder that only the forge
+  user reads and that no device mounts, so no container can replace or move it;
+  `forge-host rpc` connects to it directly, for the human's gestures from their
+  machine. No other container has it: the Pilot's channel, `pilot.sock`, is
+  relayed into the control container. Its verbs: `shipped` (a reviewed
   ticket's pull request links, then `pr-review`), `merged` (`pr-review` to
   `done`), `pr-states` (the merged pull requests), `peer-comments`, `answer`,
   `cancel` and `retry` (the orchestrator forgets its waits for a ticket: it
@@ -59,8 +62,8 @@ What the shipping of a ticket is meant to guarantee:
   agreement.
 - **The orchestrator's state stays the orchestrator's.** Its cursor lives in
   a host folder of the project (`~/.local/share/agent-forge/orchestrator/<project>`,
-  the forge user's, mode 0700), mounted on `/var/lib/forge-orch/state` in the
-  control container. Inside, an ACL opens it to the orchestrator's user; the
+  the forge user's, mode 0700), mounted on `/var/lib/forge-orch/state` in
+  `agent-orchestrator`, not in the control container. Inside, an ACL opens it to the orchestrator's user; the
   folder sits under that user's 0700 home, which the agents' user cannot
   enter, so the Pilot can neither read the cursor nor move it back to replay
   events. forge never chowns it: the host folder stays the forge user's. The
@@ -74,7 +77,7 @@ What the shipping of a ticket is meant to guarantee:
   deposit), a path that stays in the set, and the bounds (5,000 files, 25 MiB
   per file, 200 MiB per set, 400-byte paths of `[A-Za-z0-9._ -]`). The set is
   swapped in one move. The host alone writes the store: the control container
-  mounts it read-only, for the Pilot's user and the orchestrator's, so no file
+  (for the Pilot's user) and the orchestrator's container mount it read-only, so no file
   or link can be planted in it from a container. The Pilot writes a brief only
   through the orchestrator's `write-brief`, bounded to 1 MiB of Markdown,
   which the orchestrator asks the host to write through its API; the host
@@ -95,10 +98,10 @@ What the shipping of a ticket is meant to guarantee:
   `/etc/forge/mission/briefs/`, at most 50 MiB per mission.
 - **A ticket adapter is third-party code with a credential.** With
   `project.tickets.adapter`, an executable the human chose runs in the
-  control container as the orchestrator's user, at every operation on the
+  orchestrator's container as the orchestrator's user, at every operation on the
   tickets, with the ticket manager's credential (its file, mode 600, passed by
   `FORGE_ADAPTER_CREDENTIAL_FILE`). It reads and writes every ticket the
-  orchestrator can, and reaches the network as the control container does. The
+  orchestrator can, and reaches the network as that container does. The
   agents' user can neither read nor run it. Choose it as you would any code you
   give that credential to; whoever may write in the ticket manager is the
   adapter's business (decision 24).
@@ -138,11 +141,11 @@ What the shipping of a ticket is meant to guarantee:
   is said, with the commands for the human to run. A `git clone` of a working
   clone, a VM resized, a deploy key created: each after a yes that says what
   it does.
-- **`base` answers the control container** with a repository's base branch
+- **`base` answers the orchestrator's container** with a repository's base branch
   and whether the host's origin mirror has a branch: a read of the mirror,
   for declared repositories only, nothing written.
-- **`refresh` lets the control container make the host fetch**: an API verb
-  of the control's socket only, with no field. The host fetches only the
+- **`refresh` lets the orchestrator's container make the host fetch**: an API verb
+  of that container's socket only, with no field. The host fetches only the
   declared repositories that have a deploy key, only from their declared
   address, at most every five minutes each.
 - **`pr-states` changes a status**, so it goes through the reserved channel,

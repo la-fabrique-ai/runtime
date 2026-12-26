@@ -1,0 +1,78 @@
+// Une fusion apprise remet le ticket d'aplomb (T-72), d'où que la fusion vienne : le passage du poste
+// (`pr-states`, le canal réservé à l'humain : la parole de son poste, comme avant T-72, que le geste vérifié de la sous-tâche 3 complète) ou l'orchestrateur lui-même (une branche qui a une pull request
+// et que le dépôt de l'hôte dit déjà dans son socle). Les deux écrivent la même note `[forge pr] merged:`
+// puis appellent `retireMerged` : la sous-tâche fusionnée est marquée `done` (elle sort de la pile par la
+// note), son passage ouvert est clos, et l'exécuteur qui la tient (un replacement en cours sur du code déjà
+// fusionné) est libéré. Chaque étape est sans effet quand on la rejoue : un envoi répété finit le travail.
+import { isResearchQuestion } from "../../../../shared/src/ticket/research-questions.ts";
+import type { Connector } from "../tickets/connector.ts";
+import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
+import { live } from "../../../../shared/src/ticket/model.ts";
+import { FORGE_ANSWERER } from "../../../../shared/src/ticket/waiting.ts";
+import { HostError, type HostApi } from "./host-client.ts";
+
+// Les exécuteurs libérés. Une erreur de l'hôte ou de la base remonte : la note est déjà écrite, l'appelant
+// la dit et la reprise (le tour suivant, ou le même envoi) refait ce qui manque.
+export async function retireMerged(
+  tickets: Connector, host: HostApi | null | undefined, ticket: string, subtasks: Subtask[], ids: string[],
+): Promise<string[]> {
+  const released: string[] = [];
+  for (const id of ids) {
+    const s = subtasks.find((x) => x.id === id);
+    if (s === undefined || s.kind !== "implementation") continue;
+    if (s.status === "cancelled") continue;
+    // Les correctifs de la sous-tâche partagent sa branche : leur mission porte sur du code fusionné aussi.
+    const mine = new Set([s.id, ...live(subtasks).filter((x) => x.kind === "fix" && x.fixes === s.id).map((x) => x.id)]);
+    const holder = host ? (await host.status()).find((e) => mine.has(e.mission?.subtask ?? ""))?.name : undefined;
+    // L'exécuteur d'abord, la sous-tâche `done` ensuite : une libération qui échoue laisse la sous-tâche
+    // telle qu'elle est, et le même envoi reprend ici.
+    if (holder !== undefined) {
+      await host!.release(holder);
+      released.push(holder);
+    }
+    for (const r of await tickets.listRuns({ ticket })) {
+      if (r.endedAt === null && mine.has(r.subtask ?? "")) await tickets.closeRun({ ticket, id: r.id, outcome: "released" });
+    }
+    // Une demande ouverte d'une sous-tâche fusionnée n'a plus d'objet (T-126) : elle est close, avec une note qui dit
+    // pourquoi, sinon le ticket fini garderait une question en attente. Rejoué, plus rien d'ouvert.
+    for (const q of (await tickets.listRequests({ ticket, open: true })).filter((r) => mine.has(r.subtask ?? "") && !isResearchQuestion(r))) {
+      await tickets.answerRequest({ ticket, id: q.id, text: `${s.id} is merged into its base: nothing is left to answer.\n`, by: FORGE_ANSWERER });
+    }
+    // Déjà `done` (une pull request livrée, que `pr-states` note le plus souvent) : la sous-tâche reste telle
+    // quelle, mais un correctif vivant sur sa branche garde son exécuteur et son passage, libérés ci-dessus.
+    if (s.status === "done") continue;
+    await tickets.setSubtaskStatus({ id: s.id, status: "done", ...(s.reason === "rebase" ? { reason: "rebase" as const } : {}) });
+    s.status = "done";
+  }
+  return released;
+}
+
+// Toutes les sous-tâches d'implémentation vivantes sont fusionnées : le ticket est fini, sans QA.
+export function allMerged(subtasks: Subtask[], merged: Set<string>): boolean {
+  const impl = subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
+  return impl.length > 0 && impl.every((s) => merged.has(s.id));
+}
+
+// La QA d'un ticket dont tout le code est fusionné n'a plus d'objet (T-72) : l'exécuteur qui la tient est libéré.
+export async function releaseQa(host: HostApi | null | undefined, ticket: string): Promise<string[]> {
+  const released: string[] = [];
+  if (!host) return released;
+  for (const e of await host.status()) {
+    if (e.mission?.kind === "qa" && e.mission.ticket === ticket) {
+      await host.release(e.name);
+      released.push(e.name);
+    }
+  }
+  return released;
+}
+
+// Une branche de sous-tâche est-elle dans le socle de son dépôt ? Lue par le programme de l'hôte, jamais sur la
+// parole d'un agent ni du poste : le sommet est dans le socle, ou son rejeu sur lui est vide (la fusion par
+// écrasement). Une erreur de l'hôte remonte : « je ne sais pas » n'est jamais « fusionnée ».
+export async function branchInBase(host: HostApi, ticket: Ticket, s: Subtask): Promise<{ merged: boolean; base: string }> {
+  const repo = ticket.repositories.find((r) => r.name === s.repository);
+  if (!repo || repo.base.startsWith("stack:")) throw new HostError(`${s.id}: the base of ${s.repository} is not a branch of the repository`);
+  const base = `origin/${repo.base}`;
+  const out = await host.inBase({ repository: s.repository, branch: `agent/${s.id}`, base });
+  return { merged: out.kind === "no-object", base };
+}

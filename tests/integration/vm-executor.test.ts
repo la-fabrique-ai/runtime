@@ -114,7 +114,7 @@ test("a VM executor: created by converge, its forge-team reaches the API over TC
   assert.match(must("team status", h!.forge(["team", "status"])).stdout, new RegExp(`^${EX1}\\s+executor \\(vm\\)\\s+Running`, "m"));
 
   // L'orchestrateur s'arrête : la suite joue son rôle sur la socket du contrôle.
-  must("stop the orchestrator", h!.inControl(["systemctl", "stop", "forge-orchestrator"]));
+  must("stop the orchestrator", h!.inOrchestrator(["systemctl", "stop", "forge-orchestrator"]));
   h!.stubAgent(EX1, "#!/bin/sh\nprintf '\\033]7501;state=idle:app=stub\\033\\\\'\nexec sleep infinity\n");
   await h!.serve(cfg);
 

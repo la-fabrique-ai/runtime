@@ -1,0 +1,20 @@
+---
+- name: Run the exception check for {{ unit_case.name }}
+  block:
+    - name: Include the exception check for {{ unit_case.name }}
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../../roles/firewall/tasks/check_exceptions.yml"
+      vars:
+        firewall_output_exceptions: ["{{ unit_case.exception }}"]
+    - name: Record that it passed for {{ unit_case.name }}
+      ansible.builtin.set_fact:
+        unit_exception_outcome: passed
+  rescue:
+    - name: Record that it failed for {{ unit_case.name }}
+      ansible.builtin.set_fact:
+        unit_exception_outcome: failed
+
+- name: Check the exception outcome for {{ unit_case.name }}
+  ansible.builtin.assert:
+    that:
+      - unit_exception_outcome == unit_case.expect
+    fail_msg: "Case {{ unit_case.name }}: expected {{ unit_case.expect }}, got {{ unit_exception_outcome }}"

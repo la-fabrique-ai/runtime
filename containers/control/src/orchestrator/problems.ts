@@ -15,9 +15,11 @@ export const PROBLEM_CODES = [
   "executor-down", // un exécuteur libre dont l'état est inconnu : forge team up
   "session-blocked", // l'agent attend une réponse à son écran : hc read
   "session-silent", // une session muette depuis des minutes : lire son écran
-  "session-stalled", // une session working depuis plus de 90 minutes sur la même sous-tâche : lire son écran
+  "session-stalled", // une session working depuis plus de 90 minutes sur la même sous-tâche : arrêtée puis relancée une fois (T-138), la seconde est `mission-lost-twice` ; n'est plus « à vous » à elle seule
+  "session-idle", // une session working qui ne consomme rien depuis 30 minutes, avertie sans effet 15 minutes : libérée, la sous-tâche est redonnée une fois ; lire son écran
   "agent-silent", // un tour fini sans rendre la mission, relancé une fois : lire son écran, puis Retry what is stuck dans la boucle de forge
-  "agent-crashing", // la session d'une sous-tâche a fini trois reprises de suite : lire son écran, puis Retry what is stuck dans la boucle de forge
+  "agent-crashing", // n'est plus écrit depuis T-138 (gardé : un poste ancien le lit) ; sa place est `mission-lost-twice`
+  "mission-lost-twice", // une mission perdue deux fois (relancée seule une fois) : mise de côté, le ticket est à vous ; lire ce qui s'est passé, puis Retry what is stuck dans la boucle de forge
   "no-object-repeated", // une sous-tâche qui porte des correctifs ou une PR, rendue sans objet malgré deux renvois de l'humain : mise de côté ; l'annuler, ou Retry what is stuck
   "ticket-invalid", // le ticket enfreint une règle de la pile : le corriger avec le Pilote
   "base-error", // la base des tickets (ou son adaptateur) n'a pas pu lire ou écrire

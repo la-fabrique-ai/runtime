@@ -15,7 +15,7 @@
 //      TARGET (its key in the store, the ledger's entry for that target, a field drawn for it, or a send of that very
 //      text after its last keystroke); never by likeness with an older send or another owner's text.
 // On failure: the seed, the minimal sequence found, and the broken invariant.
-// CONSOLE_GESTES=<sequences> lengthens the run, CONSOLE_GESTES_SEED=<n> starts from another seed, CONSOLE_GESTES_REJOUER
+// CONSOLE_GESTES=<sequences> lengthens the run (default 100; CI runs 1500 on main), CONSOLE_GESTES_SEED=<n> starts from another seed, CONSOLE_GESTES_REJOUER
 // replays a sequence (and fails on a violation), CONSOLE_GESTES_MUTATION=<name> injects a control defect in memory.
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -377,10 +377,16 @@ async function play(seed: number, length: number, script?: Played[]): Promise<{ 
   const blocks = (tree: any, out: Record<string, unknown>[] = []) => { if (tree?.content?.mod === "console") out.push(tree.content.props); for (const one of tree?.children ?? []) blocks(one, out); return out; };
   let overlay: Record<string, unknown> | null = null;
   let closed = false;
+  const sent = new Map<string, string>();
   Object.assign(H, {
-    exec: async (_sh: string, args: string[]) => {
+    // The payload reaches the engine through a file, never the arguments (see tests/console-engine.test.ts).
+    appHome: () => "/app",
+    writeTextFile: async (path: string, text: string) => { sent.set(path, text); return null; },
+    exec: async (command: string, args: string[]) => {
+      if (command !== "sh") return { code: 0, stdout: "", stderr: "" };
       const action = args[1]!;
-      const payload = JSON.parse(args[2]!);
+      if (!args[2]!.startsWith("@")) throw new Error("the payload was put on the command line");
+      const payload = JSON.parse(sent.get(args[2]!.slice(1))!);
       if (trace) console.log(`    ${action} ${JSON.stringify(payload)}`);
       if (kindOf[action]) onWrite(action, payload);
       return { stdout: JSON.stringify(await engine(action, payload)) };
@@ -1007,7 +1013,9 @@ async function shrink(seed: number, gestures: Played[]): Promise<{ gestures: Pla
   return { gestures: best, failure };
 }
 
-const SEQUENCES = Number(process.env.CONSOLE_GESTES ?? 1500);
+// The short run is the default of every `pnpm test` (about 3 s); the whole exploration, 1500 sequences (about 40 s), runs
+// in CI on each push to main (.github/workflows/ci.yml: CONSOLE_GESTES=1500). Ask for it with the variable.
+const SEQUENCES = Number(process.env.CONSOLE_GESTES ?? 100);
 const FIRST = Number(process.env.CONSOLE_GESTES_SEED ?? 1);
 const LENGTH = Number(process.env.CONSOLE_GESTES_LONGUEUR ?? 40);
 

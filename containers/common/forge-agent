@@ -5,7 +5,7 @@
 # l'environnement d'Incus ou du core hc : seul ce processus et son enfant le voient.
 # Usage : forge-agent [--forge-task <nom>] [--instruction-file <fichier>]
 #   [--forge-agent claude|codex|opencode] [--forge-model <nom>] [--forge-effort <niveau>]
-#   [--forge-mission] [arguments de claude…]
+#   [--forge-small-model <nom>] [--forge-mission] [--forge-executor] [--forge-tmpdir <dossier>] [arguments de claude…]
 # `--instruction-file` : le contenu du fichier, s'il est non vide, est le premier
 # message de claude (dernier argument). Un texte d'agent ne passe jamais par un
 # argv de l'hôte : il arrive en fichier, et c'est ce lanceur qui le lit.
@@ -24,9 +24,19 @@
 # opencode, forge-agent traduit les arguments de claude que forge passe
 # (--permission-mode) ; codex lit sa connexion dans ~/.codex/auth.json, opencode
 # dans ~/.local/share/opencode/auth.json s'il y en a une (pas de token exporté).
+# `--forge-small-model <nom>` : le petit modèle des sous-agents du kit dont la source dit « petit »
+# (T-121), un réglage de l'humain par profil. Les fichiers du kit sont posés au converge, ce profil est
+# lu au départ de la session : avant de lancer l'outil, ce lanceur écrit le nom juste après la ligne
+# `# forge:small-model` de ces fichiers. Sans nom : haiku sous claude, rien sous opencode et codex (le
+# sous-agent prend le modèle de la session : forge ne devine pas un nom chez un fournisseur).
 # `--forge-mission` : la session est une mission d'exécuteur, que l'outil fait
 # sans écran quand il le peut (opencode run) ; sans elle, c'est le Pilote, à
 # son écran. Les autres outils l'ignorent.
+# `--forge-executor` : la session est celle d'un exécuteur (jamais du Pilote ni d'un
+# autre rôle du contrôle). Seul ce marqueur pose, pour claude,
+# CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 (T-77, décision de l'humain) :
+# un exécuteur est une machine jetable sans personne pour répondre, et une question de
+# Claude Code y bloque la mission. docs/security-principles.md dit la raison et le coût.
 set -e
 
 # FORGE_TOKEN_FILE et FORGE_ENV_FILE ne sont surchargés que par les tests.
@@ -50,16 +60,35 @@ case "$INSTRUCTION" in -*) INSTRUCTION=" $INSTRUCTION" ;; esac
 AGENT=claude
 MODEL=""
 EFFORT=""
+SMALL=""
 MISSION=""
+TMPDIR_MISSION=""
+EXECUTOR=""
 while :; do
   case "${1:-}" in
     --forge-agent) AGENT="${2:-}"; shift 2 || shift ;;
     --forge-model) MODEL="${2:-}"; shift 2 || shift ;;
     --forge-effort) EFFORT="${2:-}"; shift 2 || shift ;;
+    --forge-small-model) SMALL="${2:-}"; shift 2 || shift ;;
     --forge-mission) MISSION=1; shift ;;
+    --forge-executor) EXECUTOR=1; shift ;;
+    --forge-tmpdir) TMPDIR_MISSION="${2:-}"; shift 2 || shift ;;
     *) break ;;
   esac
 done
+# `--forge-tmpdir <dossier>` : le dossier temporaire de la mission, créé par l'hôte
+# (T-77). Seule la forme /tmp/forge-mission/<nom> passe ; un dossier absent est ignoré.
+# TMPDIR, TMP, TEMP et le dossier de Claude Code y pointent : l'hôte le retire au retour de la mission.
+if [ -n "$TMPDIR_MISSION" ]; then
+  if ! [[ "$TMPDIR_MISSION" =~ ^/tmp/forge-mission/[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then
+    echo "forge-agent: dossier temporaire invalide." >&2; exit 1
+  fi
+  if [ -d "$TMPDIR_MISSION" ]; then
+    export TMPDIR="$TMPDIR_MISSION" TMP="$TMPDIR_MISSION" TEMP="$TMPDIR_MISSION" CLAUDE_CODE_TMPDIR="$TMPDIR_MISSION"
+  else
+    echo "forge-agent: $TMPDIR_MISSION n'existe pas : /tmp reste le dossier temporaire." >&2
+  fi
+fi
 # Les mêmes motifs que l'hôte (agent-settings.ts) : une valeur ne devient
 # jamais une option de l'outil.
 case "$AGENT" in claude | codex | opencode) ;; *) echo "forge-agent: outil inconnu (claude, codex ou opencode)." >&2; exit 1 ;; esac
@@ -72,11 +101,48 @@ OPENCODE_MODEL_RE='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9]'
 if [ "$AGENT" = opencode ] && [ -n "$MODEL" ] && ! [[ "$MODEL" =~ $OPENCODE_MODEL_RE ]]; then
   echo "forge-agent: un modèle d'OpenCode s'écrit fournisseur/modèle (anthropic/claude-sonnet-5-5)." >&2; exit 1
 fi
+if [ -n "$SMALL" ] && ! [[ "$SMALL" =~ $MODEL_RE ]]; then
+  echo "forge-agent: nom de petit modèle invalide." >&2; exit 1
+fi
+if [ "$AGENT" = opencode ] && [ -n "$SMALL" ] && ! [[ "$SMALL" =~ $OPENCODE_MODEL_RE ]]; then
+  echo "forge-agent: un petit modèle d'OpenCode s'écrit fournisseur/modèle (anthropic/claude-haiku-5-5)." >&2; exit 1
+fi
 case "$EFFORT" in "" | low | medium | high | xhigh | max) ;; *) echo "forge-agent: effort invalide." >&2; exit 1 ;; esac
 # Le model_reasoning_effort de Codex s'arrête à xhigh : max lui ferait refuser sa config.
 if [ "$AGENT" = codex ] && [ "$EFFORT" = max ]; then
   echo "forge-agent: Codex n'a pas d'effort max (low, medium, high, xhigh)." >&2; exit 1
 fi
+
+# Le petit modèle dans les fichiers des sous-agents de l'outil (T-121) : après chaque ligne
+# `# forge:small-model`, la ligne du modèle (ou aucune), l'ancienne retirée. Le nom est déjà vérifié
+# (MODEL_RE : ni espace, ni saut de ligne, ni guillemet) et passe par l'environnement d'awk, pas par son
+# programme. Un fichier qui ne s'écrit pas garde son modèle d'avant : dit sur stderr, la session part.
+apply_small_model() {
+  local dir ext small="$SMALL" f tmp
+  case "$AGENT" in
+    claude) dir="$HOME_DIR/.claude/agents"; ext=md; : "${small:=haiku}" ;;
+    opencode) dir="$HOME_DIR/.config/opencode/agents"; ext=md ;;
+    codex) dir="$HOME_DIR/.codex/agents"; ext=toml ;;
+  esac
+  [ -d "$dir" ] || return 0
+  for f in "$dir"/*."$ext"; do
+    [ -f "$f" ] || continue
+    grep -q '^# forge:small-model$' "$f" || continue
+    tmp="$(mktemp "$f.XXXXXX")" || { echo "forge-agent: $f : petit modèle non écrit." >&2; continue; }
+    if FORGE_SMALL="$small" FORGE_EXT="$ext" awk '
+      skip && /^model[ :=]/ { skip = 0; next }
+      { skip = 0 }
+      $0 == "# forge:small-model" {
+        print
+        if (ENVIRON["FORGE_SMALL"] != "") print (ENVIRON["FORGE_EXT"] == "toml" ? "model = \"" ENVIRON["FORGE_SMALL"] "\"" : "model: " ENVIRON["FORGE_SMALL"])
+        skip = 1; next
+      }
+      { print }' "$f" > "$tmp" && cat "$tmp" > "$f"; then :; else echo "forge-agent: $f : petit modèle non écrit." >&2; fi
+    rm -f "$tmp"
+  done
+}
+HOME_DIR="${FORGE_HOME_DIR:-/home/aiuser}"
+apply_small_model
 
 if [ "$AGENT" = claude ]; then
   if [ ! -s "$TOKEN_FILE" ] || [ ! -r "$TOKEN_FILE" ]; then
@@ -85,6 +151,9 @@ if [ "$AGENT" = claude ]; then
   fi
   CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
   export CLAUDE_CODE_OAUTH_TOKEN
+  # Une valeur héritée ne passe jamais au Pilote : seul le marqueur la pose.
+  unset CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS
+  if [ -n "$EXECUTOR" ]; then export CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1; fi
   extra=()
   if [ -n "$MODEL" ]; then extra+=(--model "$MODEL"); fi
   if [ -n "$EFFORT" ]; then extra+=(--effort "$EFFORT"); fi

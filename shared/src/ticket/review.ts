@@ -16,7 +16,11 @@
 // proposition de pull request, que la QA dépose à part : voir
 // containers/common/agent-instructions.md.
 import { isSubtaskId, type Comment, type Subtask } from "./model.ts";
-import { itemsOf, reviewsOf } from "./deposit.ts";
+import { discardedLine, discardedReviews, itemsOf, reviewsOf } from "./deposit.ts";
+import { STOP_LOSSES, type StopLoss } from "../container-api/missions.ts";
+import { dossierSections } from "./dossier-text.ts";
+import { recordSections, type RecordReading } from "./qa-record-reading.ts";
+import type { QaDossier } from "../container-api/qa-dossier.ts";
 import { droppedLines, followUpLines, type DroppedGroup, type StoredFollowUp } from "./follow-up.ts";
 
 export const REPORT_AUTHOR = "orchestrator";
@@ -27,6 +31,31 @@ const REPORT_MARK = /^\[forge report\] (\S+)$/;
 // `[forge report]` ; le connecteur n'apprend rien (la sous-tâche est `cancelled`).
 const NO_OBJECT_MARK = /^\[forge no-object\] (\S+)$/;
 export const noObjectText = (subtask: string, reason: string): string => `[forge no-object] ${subtask}\n\n${reason}`;
+
+// T-132 : le compte rendu d'étape d'une mission que forge a arrêtée (« interrompue »). Une marque à part de
+// `[forge report]` : il n'entre pas dans le compte rendu de relecture, qui est celui de la fin.
+// T-141 : quand l'arrêt a perdu du travail, la deuxième ligne de la note est `[forge lost] <code>`, un code de la liste
+// fermée STOP_LOSSES (jamais un texte de l'instance) ; la mission suivante le dit en une phrase fixe.
+const INTERIM_MARK = /^\[forge interim\] (\S+)$/;
+const LOST_MARK = /^\[forge lost\] (\S+)$/;
+export const interimText = (subtask: string, text: string, lost?: StopLoss): string =>
+  `[forge interim] ${subtask}\n${lost === undefined ? "" : `[forge lost] ${lost}\n`}\n${text}`;
+// Le dernier compte rendu d'étape de la sous-tâche, sauf si un compte rendu final est venu après, et la perte de l'arrêt
+// (un code fermé, sinon null). Un texte d'agent : une donnée.
+export function interimStopOf(comments: Comment[], subtask: string): { text: string; lost: StopLoss | null } | null {
+  let last: { text: string; lost: StopLoss | null } | null = null;
+  for (const c of comments) {
+    if (c.kind !== "note" || c.author === "pilot" || c.author === "peer" || c.author === "human") continue;
+    const lines = c.text.split("\n");
+    if (INTERIM_MARK.exec(lines[0] ?? "")?.[1] === subtask) {
+      const code = LOST_MARK.exec(lines[1] ?? "")?.[1];
+      const lost = (STOP_LOSSES as readonly string[]).includes(code ?? "") ? (code as StopLoss) : null;
+      last = { text: lines.slice(lost === null ? 1 : 2).join("\n").trim(), lost };
+    } else if (REPORT_MARK.exec(lines[0] ?? "")?.[1] === subtask) last = null;
+  }
+  return last;
+}
+export const interimOf = (comments: Comment[], subtask: string): string | null => interimStopOf(comments, subtask)?.text ?? null;
 
 // T-48 : une sous-tâche annulée par l'humain (ticket.cancel-subtask), avec sa raison. Même forme.
 const CANCELLED_MARK = /^\[forge cancelled\] (\S+)$/;
@@ -84,8 +113,17 @@ export function sectionsOf(report: string): Section[] {
 export const ATTENTION = "needs your attention";
 export const DONE = "what was done";
 export const VERIFIED = "what was verified";
+export const CHOICES = "choices made";
+export const NOT_DONE = "not done";
+// T-141 : le mot d'une section qui n'a rien à dire. Une section qui ne porte que lui n'est reprise ni dans le fichier
+// des comptes rendus d'avant ni dans le compte rendu de relecture.
+export const NOTHING = "Nothing.";
+export const isNothing = (text: string): boolean => /^nothing\.?$/i.test(text.trim());
 
-const find = (s: Section[], title: string) => s.find((x) => x.title === title && x.text !== "")?.text ?? null;
+const find = (s: Section[], title: string) => {
+  const t = s.find((x) => x.title === title && x.text !== "")?.text ?? null;
+  return t !== null && isNothing(t) ? null : t;
+};
 
 // Une proposition : la première ligne non vide est le titre, le reste le corps.
 export type PrProposal = { title: string; body: string };
@@ -157,10 +195,11 @@ export function qaTextsToWrite(pile: string[], comments: Comment[], texts: { sub
 }
 
 // Les comptes rendus des exécuteurs, du plus ancien au plus récent.
-function reportsOf(comments: Comment[]): { id: string; subtask: string; text: string }[] {
+export function reportsOf(comments: Comment[]): { id: string; subtask: string; text: string }[] {
   const out: { id: string; subtask: string; text: string }[] = [];
   for (const c of comments) {
-    if (c.kind !== "note") continue;
+    // Ni le Pilote (son `comment` écrit une note libre), ni un pair, ni l'humain ne parlent pour un exécuteur (T-141).
+    if (c.kind !== "note" || c.author === "pilot" || c.author === "peer" || c.author === "human") continue;
     const lines = c.text.split("\n");
     const m = REPORT_MARK.exec(lines[0] ?? "");
     if (!m) continue;
@@ -174,6 +213,29 @@ function reportsOf(comments: Comment[]): { id: string; subtask: string; text: st
 
 const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
 
+const FOLLOW_UP_HEAD = "## Follow-up proposal";
+const followUpSection = (f: StoredFollowUp): string[] => [
+  FOLLOW_UP_HEAD,
+  "",
+  f.state === "pending"
+    ? "Written by the QA, waiting for you: nothing is created until you accept it (forge ticket, the console)."
+    : "Written by the QA; its state is in the first line below.",
+  "",
+  ...followUpLines(f),
+  "",
+];
+
+// La QA ne propose plus de suite (T-113) : le compte rendu d'un ticket n'a plus de section de proposition, et rien du carnet
+// n'y entre. Un compte rendu déjà écrit en garde la sienne : celui qui le relit en montre l'état courant.
+// Le compte rendu stocké porte l'état de la proposition au moment où il a été écrit ; une décision (acceptée, refusée,
+// retirée) vient après. Celui qui le relit en montre l'état courant : la section de la proposition (la dernière du
+// texte) est refaite de la proposition lue maintenant. Le texte stocké, lui, n'est pas réécrit.
+export function withCurrentFollowUp(review: string, current: StoredFollowUp | null): string {
+  const at = review.lastIndexOf(`\n${FOLLOW_UP_HEAD}\n`);
+  if (at < 0 || current === null) return review;
+  return `${review.slice(0, at + 1)}${followUpSection(current).join("\n")}`;
+}
+
 // Le compte rendu de relecture, à l'entrée en `human-review` : ce qui demande
 // l'attention de l'humain d'abord, puis ce qui a été fait, puis ce qui a été
 // vérifié. Il est assemblé des sections que les agents ont écrites, sans rien
@@ -182,14 +244,22 @@ const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
 // l'attention le dit.
 export function assembleReview(a: {
   ticket: string; subtasks: Subtask[]; comments: Comment[]; qa: { subtask: string | null; text: string } | null; notes: string[];
-  // Les preuves que seul l'humain peut faire (#380), une ligne chacune : en tête du compte rendu.
-  proofs?: string[];
-  // La proposition de ticket de suite de la QA (T-52), avec ce que l'humain en a fait ; un bloc de plus, que
-  // les agents n'écrivent pas : il porte les points mineurs que la QA ne retient pas.
-  followUp?: StoredFollowUp | null;
   // Les points qu'une QA n'a pas proposés parce que leur fichier est dans une proposition déjà décidée :
   // ils vont à l'humain, dans « Needs your attention », avec la proposition qui les a écartés.
   dropped?: DroppedGroup[];
+  // Ce que chaque QA du ticket a couvert (T-118), en tête de « What was verified » : l'humain sait quelle QA a lu quoi.
+  coverage?: string[];
+  // La vérification de CI avant la QA (T-127.3, ci-notes.ts) : ce qui demande l'attention en tête (la base rouge, une retenue), puis une ligne par branche.
+  ci?: { attention: string[]; verified: string[] };
+  // Les versions de la spec et du plan qu'une option a approuvées (T-133, `approvalLine`) : l'humain lit en clair qu'un
+  // texte d'agent est passé sans que personne le lise.
+  approvals?: string[];
+  // T-147 : le dossier de la dernière QA qui a dit ok, ou rien (un ticket d'avant, un ko) : ses sections suivent l'attention, dans l'ordre fixe des lectures.
+  dossier?: QaDossier | null;
+  // T-148 : le relevé cumulé de ce que la QA a vérifié (chaque ligne avec son commit et sa marque), et ce qui est à revérifier.
+  record?: RecordReading | null;
+  // T-148 : les commits où les pièces du dossier ont été écrites.
+  dossierWritten?: Record<string, string>;
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -203,18 +273,26 @@ export function assembleReview(a: {
     return fixes.length === 0 ? [] : [`- ${x.id}: you cancelled this sub-task; ${fixes.map((f) => `${f.id} (${f.status})`).join(", ")}, ${fixes.length === 1 ? "its fix" : "its fixes"}, went with it.`];
   });
   const attention: string[] = [
+    ...(a.ci?.attention ?? []).map((n) => `- ${indent(n)}`),
+    ...(a.approvals ?? []).map((n) => `- ${indent(n)}`),
     ...none.filter((n) => asked.has(n.subtask)).map((n) => line(n, "a fix you asked for")),
     ...goneWith,
     ...a.notes.map((n) => `- ${indent(n)}`),
     ...none.filter((n) => !asked.has(n.subtask)).map((n) => line(n, "this sub-task")),
   ];
+  // Une revue refusée que le Pilote a écartée ne se lit plus dans les lectures de l'humain (T-63) : elle est ici, avec sa raison.
+  for (const x of discardedReviews(a.comments)) attention.push(`- ${indent(discardedLine(x))}`);
   const droppedAll = droppedLines(a.dropped ?? []);
   if (droppedAll.length > 0) {
-    attention.push("- The QA found minor points that were not proposed again (their file is in a proposal you already decided): decide whether they deserve a ticket.");
+    attention.push("- The QA found bugs or security holes that were not proposed again (their file is in a proposal you already decided): decide whether they deserve a ticket.");
     for (const l of droppedAll) attention.push(`  - ${indent(l)}`);
   }
   const done: string[] = [];
-  const verified: string[] = [];
+  const verified: string[] = (a.coverage ?? []).length === 0 ? [] : [`### What each QA covered\n\n${(a.coverage ?? []).join("\n")}`];
+  if ((a.ci?.verified ?? []).length > 0) verified.push(`### CI command, branch by branch\n\n${a.ci!.verified.join("\n")}`);
+  const recordParts = recordSections(a.record);
+  verified.push(...recordParts);
+  if ((a.record?.toReverify.length ?? 0) > 0) attention.push(`- ${a.record!.toReverify.length} line${a.record!.toReverify.length === 1 ? "" : "s"} of the QA's record to re-verify, not redone: see "To re-verify, not redone" under What was verified.`);
   const entries = reportsOf(a.comments).map((r) => ({ label: r.subtask, text: r.text }));
   if (a.qa !== null) entries.push({ label: a.qa.subtask === null ? "QA" : `QA of ${a.qa.subtask}`, text: a.qa.text });
   for (const e of entries) {
@@ -223,7 +301,9 @@ export function assembleReview(a: {
     const did = find(sections, DONE);
     const ver = find(sections, VERIFIED);
     if (att !== null) attention.push(`- ${e.label}: ${indent(att)}`);
-    if (did === null && ver === null && att === null) {
+    // Une section « Nothing. » est reconnue, pas reprise : seul un compte rendu sans aucun des trois titres est repris entier.
+    const known = sections.some((x) => [ATTENTION, DONE, VERIFIED].includes(x.title) && x.text !== "");
+    if (!known) {
       attention.push(`- ${e.label}: its report has none of the sections of the review report: read it whole below.`);
       done.push(`### ${e.label}\n\n${e.text}`);
       continue;
@@ -233,28 +313,16 @@ export function assembleReview(a: {
   }
   const block = (title: string, items: string[], empty: string) =>
     `## ${title}\n\n${items.length === 0 ? empty : items.join(title === "Needs your attention" ? "\n" : "\n\n")}`;
-  const proofs = a.proofs ?? [];
   return [
     `${REVIEW_MARK} ${a.ticket}`,
     "",
-    ...(proofs.length === 0 ? [] : [`## Proofs left for you (${proofs.length})`, "", ...proofs.map((l) => `- ${l}`), ""]),
     block("Needs your attention", attention, "Nothing was reported."),
     "",
+    ...(a.dossier == null ? [] : dossierSections(a.dossier, a.dossierWritten).flatMap((x) => [x, ""])),
     block("What was done", done, "Nothing was reported."),
     "",
     block("What was verified", verified, "Nothing was reported."),
     "",
-    // La proposition est montrée avec son état (en attente, acceptée, refusée, retirée) : une retirée reste lisible, avec ses points.
-    ...(a.followUp == null ? [] : [
-      "## Follow-up proposal",
-      "",
-      a.followUp.state === "pending"
-        ? "Written by the QA, waiting for you: nothing is created until you accept it (forge ticket, the console)."
-        : "Written by the QA; its state is in the first line below.",
-      "",
-      ...followUpLines(a.followUp),
-      "",
-    ]),
   ].join("\n");
 }
 

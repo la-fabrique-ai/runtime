@@ -51,11 +51,19 @@ async function prReviewTickets(ctx: Context, repository: string): Promise<string
   });
 }
 
-// L'entrée du dépôt dans le fichier tel qu'il est, pour n'y changer que `contributor`.
-function setFlag(path: string, names: string[], on: boolean): void {
+// L'entrée du dépôt dans le fichier tel qu'il est, pour n'y changer que `contributor`. `checked` : le dépôt et la
+// base que « prêt ? » a vérifiés ; le contrôle dure (GitHub), le fichier a pu changer entre-temps : l'entrée est relue
+// ici, et un dépôt retiré ou changé (autre dépôt, autre base) ne reçoit pas le drapeau.
+function setFlag(path: string, names: string[], on: boolean, checked?: { name: string; repo: string; base: string | null }): void {
   const { raw, text } = readRaw(path);
   const project = isObject(raw.project) ? raw.project : {};
   const repos = isObject(project.repositories) ? project.repositories : {};
+  if (checked !== undefined) {
+    const now = parseConfig(path, raw).project?.repositories[checked.name];
+    if (now === undefined || now.repo !== checked.repo || now.base !== checked.base) {
+      throw new ForgeError(`${JSON.stringify(checked.name)} changed in the project while forge checked it (its repository or its base): nothing was set; check again`);
+    }
+  }
   const next: Raw = {};
   for (const [name, r] of Object.entries(repos)) {
     const entry: Raw = isObject(r) ? { ...r } : {};
@@ -92,6 +100,6 @@ export async function contributorSetting(ctx: Context, path: string, req: Contri
   if (!answer.ready || answer.refusals.length > 0) {
     return { version: 1, changed: false, contributor: false, repository: req.repository, ready: false, refusals: answer.refusals };
   }
-  setFlag(path, [req.repository], true);
+  setFlag(path, [req.repository], true, { name: req.repository, repo: r.repo, base: r.base });
   return { version: 1, changed: true, contributor: true, repository: req.repository, ready: true };
 }

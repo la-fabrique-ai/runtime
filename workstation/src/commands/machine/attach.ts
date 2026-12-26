@@ -21,12 +21,12 @@ import { callHost } from "../../services/host/rpc-client.ts";
 import { readBrief } from "../../services/host/reading.ts";
 import { request } from "../../services/host/answered.ts";
 import { forgeKeyPath, hostDir, knownHostsPath, loadHosts, saveHost, validHostName, type LaptopHost } from "../../services/host/state.ts";
-import { openClone } from "../../services/git/clone.ts";
+import { openClone, originRefusal } from "../../services/git/clone.ts";
 import { writeRecord } from "../../services/briefs/local.ts";
 import { consoleDir, consoleReady, herdrAppSource, setUpConsole } from "../../services/herdr/console.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 import { behindAction } from "../../services/host/behind.ts";
-import { askHostName, sshConfig, stepsFor } from "./install.ts";
+import { askHostName, INSTALL_STEPS, sshConfig } from "./install.ts";
 import { forgetOnThisMachine, knownHostKeys } from "./remove.ts";
 
 export const ATTACH_USAGE = "Usage: forge attach [<user>@]<address>";
@@ -88,8 +88,8 @@ export async function cmdAttach(ctx: Context, target: string | undefined, deps: 
     await forgetOnThisMachine(ctx, host, [], knownHostKeys(host));
     throw e;
   }
-  // Attached counts as installed wherever stepsFor is tested (start, update, init).
-  host.done = [...stepsFor(host.kind)];
+  // Attached counts as installed wherever INSTALL_STEPS is tested (start, update, init).
+  host.done = [...INSTALL_STEPS];
   saveHost(host);
   ctx.out(`${name}: attached (${basis.kind === "certificate" ? "its key is certified by your key" : "its key is pinned after your yes"}).`);
 
@@ -173,7 +173,9 @@ async function projectAndClones(ctx: Context, host: LaptopHost): Promise<boolean
     try {
       const c = await openClone(ctx, dir);
       if (c.root !== dir || c.ownerRepo.toLowerCase() !== repositories[n].repo.toLowerCase()) {
-        ctx.out(`${printable(dir)} is not the top of a clone of ${repo}: ${n} has no clone here (forge project --host ${host.name} sets it).`);
+        ctx.out(c.root === dir
+          ? `${printable(dir)}: ${printableText(originRefusal(c, repositories[n].repo))}\n${n} has no clone here.`
+          : `${printable(dir)} is not the top of a clone of ${repo}: ${n} has no clone here (forge project --host ${host.name} sets it).`);
         continue;
       }
       clones[n] = dir;

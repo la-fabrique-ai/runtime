@@ -8,7 +8,8 @@
 //      `forge team sync <name>` with the agent forwarded in a connection of its own
 //      (level 3, only a pass the human asks for: `--watch` never forwards the
 //      agent). It says which repositories it leaves, why, and the remedy;
-//   2. the tickets in `pr-review`, and the state of each of their pull
+//   2. the tickets that have pull requests, whatever their state (T-72: a merge
+//      is recognised in any state), and the state of each of those pull
 //      requests, read with gh (no key of the human's reaches the host);
 //   3. `forge team pr-states <ticket>` for a ticket with a merged sub-task.
 // `--watch [<minutes>|<seconds>s]` repeats 2 and 3 (and says what 1 leaves)
@@ -18,6 +19,7 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { baseCommits, mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts";
 import { retryDelayMs } from "../../services/host/backoff.ts";
+import { awaitingHuman, waitingSentence } from "../../services/host/human-wait.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
@@ -35,10 +37,13 @@ export type SyncOptions = { host?: string; json?: boolean; watch?: boolean; stop
 // leaves to the human's own `forge sync` (`by` "manual"). `tickets` : null when the pull
 // requests could not be read, `ticketsError` saying why.
 type RepoLine = { name: string; refreshed: boolean | null; by: "agent" | "deploy-key" | "machine" | "manual"; error: string | null };
-type TicketPass = { id: string; merged: number; total: number; done: boolean };
+// `unproven` (optional): the sub-tasks GitHub says merged and the host did not find in its base; absent from a host from before.
+type TicketPass = { id: string; merged: number; total: number; done: boolean; unproven?: string[] };
 type Pass = { version: 1; at: string; repositories: RepoLine[]; tickets: TicketPass[] | null; ticketsError: string | null };
 
 export { ghReady };
+// The states a pass reads (T-72): a merged pull request is recognised in any of them, not in pr-review alone.
+const READ_STATES = ["pr-review", "human-review", "qa", "dev"];
 const p = (s: string) => printableText(s);
 // Why a watch leaves a repository without a deploy key, and what to do (the console says the same).
 export const MANUAL_WHY = "no deploy key, and no gh login with a known clone to refresh it from your machine, so only your SSH agent can fetch it, and nothing in the background uses that";
@@ -83,6 +88,7 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
   // keeps about one line a minute, not one per pass.
   let refreshedAt = -Infinity;
   let failures = 0;
+  let saidWait = false;
   const last = new Map<string, string>();
   for (;;) {
     const refresh = Date.now() - refreshedAt >= 60_000;
@@ -92,6 +98,20 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
       if (refresh || last.get(key) !== l) stamped(l);
       last.set(key, l);
     };
+    // T-130: a host that waits for the human (a signature asked and not given) is said ONCE, not at every pass, and no pass
+    // runs for it meanwhile (a watch has no terminal: it asks nothing). A pass is tried again as soon as the wait is lifted.
+    if (!process.stdin.isTTY && awaitingHuman(host)) {
+      if (!saidWait) { ctx.err(`${time()} ${waitingSentence(host.name)}`); saidWait = true; }
+      if (opts.stop?.aborted) return 1;
+      await new Promise<void>((r) => {
+        const timer = setTimeout(r, Math.min(seconds, 10) * 1000);
+        opts.stop?.addEventListener("abort", () => { clearTimeout(timer); r(); }, { once: true });
+      });
+      if (opts.stop?.aborted) return 1;
+      refreshedAt = -Infinity;
+      continue;
+    }
+    if (saidWait) { stamped("the wait for you is over: passes go on"); saidWait = false; }
     const code = await onePass(ctx, host, opts, changed, (l) => ctx.err(`${time()} ${l}`), refresh);
     // A failed pass is retried later and later (2 s, 5 s, 15 s, 60 s, then 60 s), never sooner than the interval:
     // a host that does not answer, or refuses a banned address, is not asked every few seconds.
@@ -176,19 +196,19 @@ async function run(
     const error = await refreshWithAgent(ctx, host, r.name);
     repositories.push({ name: r.name, refreshed: error === null, by: "agent", error });
     say(error === null ? `${r.name}: refreshed${heldNote(r.name, "it starts at the orchestrator's next turn")}` : `${r.name}: not refreshed: ${error}${heldNote(r.name, "it stays until the repository is refreshed")}`);
-    // A cloud host never gets the agent: running forge sync again cannot fix it (its line says: a deploy key).
-    if (error !== null && host.kind !== "cloud") todo.push({ todo: "refresh the repository again", command: `forge sync --host ${host.name}`, why: [`${r.name} was not refreshed`], canWait: true });
+    if (error !== null) todo.push({ todo: "refresh the repository again", command: `forge sync --host ${host.name}`, why: [`${r.name} was not refreshed`], canWait: true });
   }
   const tickets: TicketPass[] = [];
   if (gh !== null) {
     say(`pull requests not read: ${gh}`);
     return { version: 1, at, repositories, tickets: null, ticketsError: gh };
   }
-  const { reply } = await readTickets(ctx, host, ["pr-review"]);
+  const { reply } = await readTickets(ctx, host, READ_STATES);
   // The state of each sub-task's pull request, kept for the console.
   const notes: Record<string, PrLine[]> = {};
   for (const t of reply.tickets) {
-    if (t.status !== "pr-review") continue;
+    // A ticket outside pr-review is read only once it has a pull request: one without has nothing to merge.
+    if (!READ_STATES.includes(t.status) || (t.status !== "pr-review" && t.prs.length === 0)) continue;
     if (typeof t.repository !== "string") {
       say(`${t.id}: the host does not say its repository: update forge on ${host.name}`);
       todo.push({ todo: "update forge on the host", command: `forge update --host ${host.name}`, why: [`${t.id}: the host does not say its repository`], canWait: true });
@@ -198,9 +218,10 @@ async function run(
     const live = whole.subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
     const base = whole.ticket.repositories.find((r) => r.name === t.repository)?.base ?? t.baseBranch ?? "main";
     const merged: string[] = [];
+    let done = false;
+    const unproven: string[] = [];
     // The merge commit of each merged pull request: what proves the host's mirror holds it, whether it
     // was merged, squashed or rebased (T-28).
-    const commits: Record<string, string[]> = {};
     const lines: PrLine[] = (notes[t.id] = []);
     for (const s of live) {
       const branch = s.branch ?? `agent/${s.id}`;
@@ -210,6 +231,7 @@ async function run(
         note("none", null);
         continue;
       }
+      let fresh: { id: string; commits: Record<string, string[]> } | null = null;
       try {
         // forge ship's rule: merged, and no newer pull request open on the branch;
         // merged into the repository's base, not into the branch below it.
@@ -219,8 +241,10 @@ async function run(
         else if (await reachedBase(ctx, homedir(), t.repository, pr, base)) {
           merged.push(s.id);
           const inBase = await baseCommits(ctx, homedir(), t.repository, pr, base);
-          if (inBase.length > 0) commits[s.id] = inBase;
           note("merged", pr.mergedUrl ?? s.pr);
+          // Sent as soon as it is read, not after the whole ticket: two merges a second apart are two
+          // short messages, and the orchestrator's turn between them finds the first already noted (T-72).
+          fresh = { id: s.id, commits: inBase.length > 0 ? { [s.id]: inBase } : {} };
         } else {
           say(`${t.id}: ${s.id}: ${mergedElsewhere(pr, base)}`);
           note("elsewhere", pr.mergedUrl ?? s.pr, pr.mergedInto);
@@ -229,11 +253,24 @@ async function run(
         if (!(e instanceof ForgeError)) throw e;
         say(`${t.id}: ${s.id}: ${p(e.message)}`);
       }
+      // `done` is the host's answer to the last send: merged ids accumulate there, so the last one says whether the ticket is done.
+      if (fresh !== null) {
+        const sent = await sendMerged(ctx, host, t.id, [fresh.id], fresh.commits);
+        done = sent.done;
+        // The host did not find the branch in its base (a mirror not yet refreshed, or a branch GitHub rewrote that
+        // it cannot match): said branch by branch, with what follows, never as a plain "merged".
+        for (const id of sent.unproven) {
+          const b = live.find((x) => x.id === id)?.branch ?? `agent/${id}`;
+          unproven.push(id);
+          say(`${t.id}: ${id}: GitHub says ${p(b)} is merged, but the host does not find it in origin/${base}: forge sync again once the mirror is refreshed, then forge ticket ${t.id} merged; if it still refuses, the branch is not in ${base}`);
+          todo.push({ todo: `check ${b}, which GitHub says merged and the host does not find in ${base}`, command: `forge ticket ${t.id} merged --host ${host.name}`, why: [`${t.id}: ${id} is not proven in the host's ${base}`], canWait: true });
+        }
+      }
     }
-    let done = false;
-    if (merged.length > 0) done = await sendMerged(ctx, host, t.id, merged, commits);
-    tickets.push({ id: t.id, merged: merged.length, total: live.length, done });
-    say(done ? `${t.id}: every pull request is merged, the ticket is done.` : `${t.id}: ${merged.length} of ${live.length} merged`);
+    tickets.push({ id: t.id, merged: merged.length - unproven.length, total: live.length, done, ...(unproven.length > 0 ? { unproven } : {}) });
+    say(done ? `${t.id}: every pull request is merged, the ticket is done.`
+      : unproven.length > 0 ? `${t.id}: ${merged.length - unproven.length} of ${live.length} merged; ${unproven.join(", ")} not proven by the host, the ticket stays open`
+      : `${t.id}: ${merged.length} of ${live.length} merged`);
   }
   try {
     writeSyncNotes(host.name, notes);
@@ -261,9 +298,8 @@ async function heldBack(ctx: Context, host: LaptopHost): Promise<Map<string, str
   return out;
 }
 
-// null when refreshed; the reason otherwise. A cloud host never gets the agent.
+// null when refreshed; the reason otherwise.
 async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): Promise<string | null> {
-  if (host.kind === "cloud") return "a cloud host never gets your SSH agent: give the repository a deploy key";
   const r = await remoteExecForwarding(ctx, host, ["forge-host", "team", "sync", name]);
   return r.code === 0 ? null : said(r.stderr, r.code);
 }
@@ -271,7 +307,8 @@ async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): P
 // The merged sub-tasks, through the reserved channel; whether the ticket is done.
 // `commits`: their merge commits, which the host keeps for the orchestrator (T-28). A host from before
 // reads only the array of ids: it refuses the object, and the ids go alone.
-async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[], commits: Record<string, string[]>): Promise<boolean> {
+// `unproven`: the ids the host did not prove (an optional field of the answer; none from a host from before).
+async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[], commits: Record<string, string[]>): Promise<{ done: boolean; unproven: string[] }> {
   const withCommits = Object.keys(commits).length > 0;
   let r = await remoteExec(ctx, host, ["forge-host", "team", "pr-states", id], JSON.stringify(withCommits ? { merged, commits } : merged));
   if (withCommits && r.code === 1 && /JSON array of sub-task ids/.test(r.stderr)) {
@@ -280,8 +317,9 @@ async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: st
   if (r.code === 1) throw new ForgeError(`${id}: ${said(r.stderr, r.code)}`);
   if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code));
   try {
-    const done = (JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { done?: unknown }).done;
-    if (typeof done === "boolean") return done;
+    const a = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { done?: unknown; unproven?: unknown };
+    const unproven = Array.isArray(a.unproven) ? a.unproven.filter((x): x is string => typeof x === "string") : [];
+    if (typeof a.done === "boolean") return { done: a.done, unproven: unproven.filter((x) => merged.includes(x)) };
   } catch {}
   throw new ForgeError(`${host.name} answered something unreadable to pr-states`);
 }

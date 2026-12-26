@@ -20,12 +20,11 @@ test("a developer's request without an answer can be answered", () => {
   assert.deepEqual(actionsOf(t)[0], { verb: "request.answer", params: { request: 2 } });
   assert.equal(actionsOf(t).filter((a) => a.verb === "request.answer").length, 1);
 });
-test("in the interview, an open question is answered at its revision; once ended with none open, the spec is asked for", () => {
+test("in the interview, an open question is answered at its revision; once ended with none open, nothing is offered (T-165)", () => {
   const open = reading({ status: "spec", preparation: prep("interview", { questions: [{ id: "3", answer: null, revision: 0 }] }) });
   assert.deepEqual(actionsOf(open)[0], { verb: "request.answer", params: { request: 3, revision: 0 } });
-  assert.ok(!verbs(open).includes("ticket.spec-request"));
   const ended = reading({ status: "spec", preparation: prep("interview", { interviewEnded: true, questions: [{ id: "3", answer: "x", revision: 1 }] }) });
-  assert.ok(verbs(ended).includes("ticket.spec-request"));
+  assert.ok(!verbs(ended).includes("ticket.spec-request"), "the retired verb is never offered");
 });
 test("a spec in review can be approved or sent back, at its last revision", () => {
   const t = reading({ status: "spec", preparation: prep("spec-review", { spec: { revisions: [{ revision: 1 }, { revision: 2 }] } }) });
@@ -43,13 +42,18 @@ test("a split in review can be approved or sent back, and the spec still changed
   ]);
 });
 test("a todo ticket not prepared can be prepared or given a note", () => {
-  assert.deepEqual(verbs(reading({ status: "todo" })), ["ticket.prepare", "ticket.note", "ticket.cancel"]);
+  assert.deepEqual(verbs(reading({ status: "todo" })), ["ticket.prepare", "ticket.note", "ticket.comment", "ticket.pause", "ticket.cancel"]);
 });
 test("a ticket in preparation takes a message and a note, once each", () => {
-  assert.deepEqual(verbs(reading({ status: "spec", preparation: prep("spec-writing") })), ["ticket.tell", "ticket.note", "ticket.cancel"]);
+  assert.deepEqual(verbs(reading({ status: "spec", preparation: prep("spec-writing") })), ["ticket.tell", "ticket.note", "ticket.comment", "ticket.pause", "ticket.cancel"]);
 });
 test("a ticket with a problem can be retried", () => {
   assert.ok(verbs(reading({ status: "dev", problems: [{ code: "mission-refused", text: "x", retryAt: null }] })).includes("ticket.retry"));
+});
+// T-56: the replacement on request is offered to a ticket in review, and only there (the channel refuses the others with `phase`).
+test("a ticket in review can be replaced on request; no other status offers it", () => {
+  for (const status of ["human-review", "pr-review"]) assert.ok(verbs(reading({ status })).includes("ticket.replace"), status);
+  for (const status of ["todo", "dev", "qa", "done", "cancelled"]) assert.ok(!verbs(reading({ status })).includes("ticket.replace"), status);
 });
 test("a done ticket accepts nothing", () => assert.deepEqual(actionsOf(reading({ status: "done" })), []));
 
@@ -72,10 +76,7 @@ test("a ticket in dev offers to cancel each live sub-task not done; the ones sta
   assert.equal(verbs(reading({ status: "qa", subtasks: [sub("T-1.1", 1, "in-dev")] })).includes("ticket.cancel-subtask"), false);
 });
 
-test("a follow-up proposal of the QA not yet decided can be accepted or refused, on the comment the human saw; a decided one cannot (T-52)", () => {
-  const pending = reading({ status: "human-review", followUp: { comment: "000004", state: "pending" } });
-  assert.deepEqual(actionsOf(pending).filter((a) => a.verb.startsWith("ticket.follow-up")).map((a) => [a.verb, a.params]), [
-    ["ticket.follow-up-accept", { proposal: "000004" }], ["ticket.follow-up-refuse", { proposal: "000004" }],
-  ]);
-  assert.ok(!verbs(reading({ status: "human-review", followUp: { comment: "000004", state: "refused" } })).includes("ticket.follow-up-accept"));
+test("a pending follow-up proposal of an older ticket offers no gesture: the verbs are gone (T-113)", () => {
+  const pending = reading({ status: "human-review", followUp: { comment: "000004", state: "pending" } } as never);
+  assert.deepEqual(actionsOf(pending).filter((a) => a.verb.includes("follow-up")), []);
 });

@@ -9,8 +9,10 @@ import { briefChanged } from "../orchestrator/channel.ts";
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
 import { parseStudioSettings, studioId, studioKey, type StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
-import { StudioBaseError, type MarkdownBase, type StudioPlanning } from "../tickets/markdown-base.ts";
+import { StudioBaseError, type MarkdownBase, type StudioLine, type StudioPlanning } from "../tickets/markdown-base.ts";
 import { isGitRef, isRank, isSprint, isTitle, type Ticket } from "../../../../shared/src/ticket/model.ts";
+import { parseEnvelope } from "../../../../shared/src/ticket/envelope.ts";
+import { StudioTooOld, tooOld } from "./format.ts";
 import type { HostApi } from "../orchestrator/host-client.ts";
 
 import { object, readStudioCredential, StudioError, studioRequest, type Obj } from "../../../../shared/src/studio-http.ts";
@@ -53,9 +55,42 @@ function planningOf(item: Obj): StudioPlanning | null {
   return planning as StudioPlanning;
 }
 
-function keepPlanning(db: MarkdownBase, origin: string, ticket: string, item: Obj) {
+// Les lignes `studio-` de l'en-tête que le Studio rend pour une tâche (`document`,
+// dans le détail comme dans chaque ligne de la liste), copiées telles quelles dans
+// ticket.md. Une clé `studio-` inconnue passe ; une clé qui n'est pas `studio-` ne
+// passe jamais, ni `studio-origin`, que le runtime écrit depuis sa configuration.
+// Le JSON fait foi : l'identité de l'en-tête doit être celle du JSON, et le sprint
+// et le rang du JSON, quand il les donne, remplacent ceux de l'en-tête.
+const STUDIO_KEY = /^studio-[a-z-]+$/;
+function studioLines(item: Obj, id: string, key: string, backlog: string): StudioLine[] {
+  if (typeof item.document !== "string") throw tooOld("nothing is imported");
+  let lines: StudioLine[];
+  try {
+    lines = parseEnvelope(item.document).fields.filter(([k]) => STUDIO_KEY.test(k) && k !== "studio-origin");
+  } catch {
+    throw new StudioError("unreadable Studio document.");
+  }
+  const at = (k: string) => lines.find(([x]) => x === k);
+  if (at("studio-id")?.[1] !== id || at("studio-key")?.[1] !== key || at("studio-backlog")?.[1] !== backlog) {
+    throw new StudioError("Studio document does not match the task.");
+  }
   const planning = planningOf(item);
-  if (planning !== null) db.setStudioPlanning(origin, ticket, item.id as string, planning);
+  if (planning !== null) {
+    const set = (k: string, v: string) => {
+      const line = at(k);
+      if (line === undefined) lines.push([k, v]);
+      else line[1] = v;
+    };
+    set("studio-sprint", planning.sprint?.name ?? "");
+    set("studio-sprint-state", planning.sprint?.state ?? "");
+    set("studio-rank", planning.rank ?? "");
+  }
+  // Ce que ticket.md relit à chaque lecture du ticket : un sprint ou un rang illisible n'y entre pas.
+  const sprint = at("studio-sprint")?.[1] ?? "", rank = at("studio-rank")?.[1] ?? "";
+  if ((sprint !== "" && !isSprint({ name: sprint, state: at("studio-sprint-state")?.[1] ?? "" })) || (rank !== "" && !isRank(rank))) {
+    throw new StudioError("invalid sprint or rank.");
+  }
+  return lines;
 }
 
 export type ImportResult = { problems: string[]; retryAfterMs: number; quota?: boolean; afterReport?: () => void };
@@ -67,7 +102,7 @@ function report(problems: string[], message: string) {
 
 export function createStudioImport(settings: StudioSettings, db: MarkdownBase, base: HostApi["base"], send = fetch) {
   const { origin, epic, backlog, repository } = settings;
-  const itemUrl = (key: string) => new URL("/api/v1/items/" + key, origin);
+  const itemUrl = (key: string) => new URL("/api/v1/items/" + key + "?format=document", origin);
   let scan: Scan | null = null;
   const backoff: ExportBackoff = new Map();
   return async (signal?: AbortSignal): Promise<ImportResult> => {
@@ -75,19 +110,12 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
     try {
       const imports = db.scanStudioImports(origin);
       recovery = imports.problems;
-      const fresh = scan === null;
       scan ??= { epics: null, found: { ids: new Set(), backlogId: null, configured: false }, cursor: null, seen: new Set(), pages: 0, page: null, problems: [] };
       let token: string;
       try {
         token = readStudioCredential(settings.credential);
       } catch {
         throw new StudioError("cannot read the private token file. Check its ownership and run forge team up.");
-      }
-      // Les tickets locaux partent avant chaque lecture de l'epic : un item
-      // tout juste créé y est déjà rattaché à son ticket.
-      if (fresh) {
-        const exported = await exportToStudio(settings, db, token, send, signal, backoff);
-        scan.problems.push(...exported.problems);
       }
       const read = (url: URL) => studioRequest(url, token, send, signal);
       // Le quota peut interrompre un détail ou la lecture de la page suivante.
@@ -100,7 +128,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         if (!state.page) {
           if (state.pages >= MAX_PAGES) throw new StudioError(`page limit reached (${MAX_PAGES}). Check the backlog and Studio pagination.`);
           const url = new URL("/api/v1/items", origin);
-          url.search = new URLSearchParams({ backlog, type: state.epics ? "tache" : "epic", limit: "100" }).toString();
+          url.search = new URLSearchParams({ backlog, type: state.epics ? "tache" : "epic", limit: "100", format: "document" }).toString();
           if (state.cursor !== null) url.searchParams.set("cursor", state.cursor);
           const { items, nextCursor } = await read(url);
           if (!Array.isArray(items) || items.length > 100 || !(nextCursor === null ||
@@ -122,6 +150,8 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
                 (found.backlogId !== null && found.backlogId !== b.id)) {
               throw new StudioError("invalid epic identity. Check project.tickets.studio.");
             }
+            // Chaque ligne d'une liste porte son en-tête ; sans lui, le Studio est trop ancien et rien n'est lu ni envoyé.
+            if (typeof match.document !== "string") throw tooOld("nothing is imported");
             found.backlogId = b.id;
             found.ids.add(match.id);
             if (match.key === epic) found.configured = true;
@@ -130,6 +160,12 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
             if (!found.configured || found.backlogId === null) {
               throw new StudioError("epic not found in the configured backlog. Check project.tickets.studio.");
             }
+            // Les tickets locaux partent avant chaque lecture des tâches : un item
+            // tout juste créé y est déjà rattaché à son ticket. Après celle des epics :
+            // le Studio vient de montrer qu'il sert le format, donc l'échelle de
+            // priorité commune ; rien ne part vers un Studio trop ancien.
+            const exported = await exportToStudio(settings, db, token, send, signal, backoff);
+            state.problems.push(...exported.problems);
             state.epics = { ids: found.ids, backlogId: found.backlogId };
             state.cursor = null;
             state.page = null;
@@ -154,17 +190,24 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
         const key = studioKey(summary.key, backlog) ? summary.key : null;
         try {
           if (!key || !studioId(summary.id)) throw new StudioError("invalid Studio item identity.");
-          // Le sprint et le rang suivent la tâche à chaque passe, qu'elle soit
-          // ouverte ou finie : seule une tâche déjà importée a un ticket à tenir.
+          // Chaque ligne d'une liste porte son en-tête ; sans lui, le Studio est trop ancien (D8).
+          if (typeof summary.document !== "string") throw tooOld("nothing is imported");
+          // Les lignes `studio-` (le sprint et le rang, l'état de la tâche dans le
+          // Studio) suivent la tâche à chaque passe, qu'elle soit ouverte ou finie :
+          // seule une tâche déjà importée a un ticket à tenir, et seul son en-tête
+          // est lu. Celui d'une tâche à importer se lit dans son détail ; celui d'une
+          // tâche qui ne concerne pas ce runtime n'est pas lu du tout.
           const known = imports.ticketOf(summary.id);
           if (known !== undefined) {
             // L'UUID décide : sous une autre clé (backlog renommé), le ticket suit.
             db.setStudioKey(origin, known, summary.id, key, backlog);
-            keepPlanning(db, origin, known, summary);
+            db.setStudioHeader(origin, known, summary.id, studioLines(summary, summary.id, key, backlog));
           }
           if (eligible(summary, backlog, state.epics!) && known === undefined && !db.resumeStudioTicket(origin, summary.id)) {
             const task = object((await read(itemUrl(key))).item);
             if (task.key !== key || task.id !== summary.id) throw new StudioError("Studio detail does not match the selected task.");
+            // L'en-tête du détail est celui que le ticket et son reçu d'import prennent.
+            const lines = studioLines(task, summary.id, key, backlog);
             if (!eligible(task, backlog, state.epics!)) {
               page.index++;
               continue;
@@ -180,13 +223,16 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
               branch = resolved.base;
             }
             const id = db.importStudioTicket({ origin, id: summary.id, key, backlog }, {
-              title, description: description ?? "", priority: (priority === 0 ? 0 : 5 - priority) as Ticket["priority"],
+              title, description: description ?? "", // La même échelle des deux côtés (0 aucune, 1 urgente … 4 basse) : aucune conversion.
+              priority: priority as Ticket["priority"],
               repositories: [{ name: repository, base: branch }],
-            });
-            keepPlanning(db, origin, id, summary);
+            }, lines);
+            // Un ticket retrouvé par son reçu (une passe interrompue) suit aussi.
+            db.setStudioKey(origin, id, summary.id, key, backlog);
+            db.setStudioHeader(origin, id, summary.id, lines);
           }
         } catch (error) {
-          if (error instanceof StudioBaseError || (error instanceof StudioError && [401, 429].includes(error.status))) throw error;
+          if (error instanceof StudioBaseError || error instanceof StudioTooOld || (error instanceof StudioError && [401, 429].includes(error.status))) throw error;
           const reason = error instanceof StudioError ? error.message : "cannot import the task. Check the Markdown base and repository.";
           report(state.problems, `Studio ${key ?? "item"}: ${reason}`);
         }

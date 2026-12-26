@@ -23,7 +23,7 @@ function previewProject(executors: Record<string, unknown> = {}, extra: Record<s
 }
 
 function host(): FakeIncus {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   return fake;
 }
@@ -46,29 +46,30 @@ test("the preview container gets the mirrors read-only and nothing of an executo
   assert.equal(c.config["limits.memory"], "2GiB");
   assert.equal(c.devices["forge-api"], undefined);
   for (const d of ["origin-web", "team-web"]) assert.equal(c.devices[d]?.readonly, "true", d);
-  assert.deepEqual(Object.keys(c.devices).sort(), ["origin-web", "team-web"]);
-  // Deux fichiers de forge seulement, sans aucune clé : le lanceur des étapes et des services, et le relais des ports.
-  const pushed = [...fake.files.keys()].filter((k) => k.startsWith(`agent-forge/${PREVIEW}/`));
+  assert.deepEqual(Object.keys(c.devices).sort(), ["eth0", "origin-web", "team-web"]);
+  // Trois fichiers de forge seulement, sans aucune clé : le lanceur des étapes et des services, le relais des ports et
+  // le poseur d'environnement ; plus, sous /etc, les réglages du proxy que reçoit tout container.
+  const pushed = [...fake.files.keys()].filter((k) => k.startsWith(`agent-forge/${PREVIEW}/`) && !k.startsWith(`agent-forge/${PREVIEW}/etc/`));
   assert.deepEqual(pushed.sort(), [`agent-forge/${PREVIEW}/usr/local/bin/forge-pipe`, `agent-forge/${PREVIEW}/usr/local/bin/forge-preview-env`, `agent-forge/${PREVIEW}/usr/local/bin/forge-preview-run`]);
   // Aucune commande d'un exécuteur : ni identité git, ni connexion d'agent, ni client de l'API, ni plugin.
-  const execs = flat(ctx).filter((c) => c.includes(`exec ${PREVIEW}`) || c.includes(`file push`));
+  // (Le script du proxy, que tout container reçoit, nomme ~/.claude.json pour y régler Chrome seulement s'il y existe.)
+  const execs = flat(ctx).filter((c) => (c.includes(`exec ${PREVIEW}`) || c.includes(`file push`)) && !c.includes("# >>> forge-proxy"));
   assert.ok(!execs.some((c) => /git config --global|\.claude|claude plugin|codex|opencode|\/usr\/local\/bin\/forge-team/.test(c)), execs.join("\n"));
   assert.equal(c.status, "Running");
 });
 
-// Raison 1 : le projet en mode strict a un aperçu strict : l'ACL stricte sur sa carte réseau et la marque,
-// comme ses exécuteurs (la sortie passe par le proxy de l'hôte).
-test("a strict project's preview container gets the strict ACL and marker", async () => {
-  previewProject({ strict: true });
-  const fake = host();
-  fake.addProfile("agent-forge", "agent-forge", { devices: { eth0: { type: "nic", network: "forgebr0", "security.acls": "forge-egress" } } });
-  fake.addInstance("agent-forge", "forge-proxy", { status: "Running", config: { "user.forge.proxy_recipe": "1" } });
-  fake.acls.set("forge-egress-strict", { name: "forge-egress-strict", description: "", config: {}, ingress: [], egress: [] });
-  assert.equal(await cmdTeam(fakeContext({ incus: fake, rules: RULES }), ["preview", "start"]), 0);
-  const c = preview(fake)!;
-  assert.equal(c.devices.eth0?.["security.acls"], "forge-egress-strict");
-  assert.equal(c.devices.eth0?.["security.acls.default.egress.action"], "reject");
-  assert.equal(c.config["user.forge.egress"], "strict");
+// Raison 1 : l'aperçu n'a que la règle du proxy et du DHCP, quel que soit le réglage de la liste : l'ACL propre sur sa
+// carte réseau, sans marqueur (la carte dit tout).
+test("the preview container gets its own rule, the proxy and DHCP, whatever the list setting", async () => {
+  for (const strict of [true, false]) {
+    previewProject({ strict });
+    const fake = host();
+    assert.equal(await cmdTeam(fakeContext({ incus: fake, rules: RULES }), ["preview", "start"]), 0);
+    const c = preview(fake)!;
+    assert.equal(c.devices.eth0?.["security.acls"], "forge-egress-strict");
+    assert.equal(c.devices.eth0?.["security.acls.default.egress.action"], "reject");
+    assert.equal(c.config["user.forge.egress"], undefined);
+  }
 });
 
 // Raison 1 : chaque aperçu repart de l'état propre ; ce qu'un aperçu a écrit n'atteint pas le suivant. Le fichier
@@ -115,20 +116,20 @@ test("a changed setting, or an unfinished build, rebuilds the preview container"
   assert.ok(flat(again).some((c) => c.includes(`launch agent-base ${PREVIEW}`)), flat(again).join("\n"));
 });
 
-// Raison 1 : un projet qui passe en mode strict n'a jamais un aperçu resté ouvert (l'état propre gardait la
-// carte réseau ouverte) ; un aperçu de ce rôle qui serait une VM est reconstruit en container.
-test("turning strict on rebuilds an open preview strict, and a VM preview is rebuilt as a container", async () => {
+// Raison 1 : un aperçu d'avant (carte ouverte du profil, sans l'étiquette de la règle propre) est reconstruit, et un aperçu de
+// ce rôle qui serait une VM l'est en container.
+test("an old open preview is rebuilt behind the proxy, and a VM preview is rebuilt as a container", async () => {
   previewProject();
   const fake = host();
-  fake.addProfile("agent-forge", "agent-forge", { devices: { eth0: { type: "nic", network: "forgebr0", "security.acls": "forge-egress" } } });
-  fake.addInstance("agent-forge", "forge-proxy", { status: "Running", config: { "user.forge.proxy_recipe": "1" } });
-  fake.acls.set("forge-egress-strict", { name: "forge-egress-strict", description: "", config: {}, ingress: [], egress: [] });
   assert.equal(await cmdTeam(fakeContext({ incus: fake, rules: RULES }), ["preview", "start"]), 0);
-  assert.notEqual(preview(fake)!.devices.eth0?.["security.acls"], "forge-egress-strict");
-  previewProject({ strict: true });
+  // The preview of before: its descriptor did not say where it goes out, and its eth0 was the profile's.
+  const old = preview(fake)!;
+  const spec = JSON.parse(old.config[PREVIEW_SPEC_KEY]);
+  delete spec.egress;
+  old.config[PREVIEW_SPEC_KEY] = JSON.stringify(spec);
+  delete old.devices.eth0;
   assert.equal(await cmdTeam(fakeContext({ incus: fake, rules: RULES }), ["preview", "start"]), 0);
   assert.equal(preview(fake)!.devices.eth0?.["security.acls"], "forge-egress-strict");
-  assert.equal(preview(fake)!.config["user.forge.egress"], "strict");
 
   preview(fake)!.vm = true;
   const ctx = fakeContext({ incus: fake, rules: RULES });

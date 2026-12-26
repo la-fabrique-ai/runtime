@@ -121,11 +121,11 @@ const strictFake = () => {
 test("launch applies -d device overrides on top of the profile device, and -c keys", () => {
   const fake = strictFake();
   const r = fake.run([...P, "launch", "agent-base", "c1", "--profile", "agent-forge",
-    "-d", "eth0,security.acls=forge-egress-strict", "-c", "user.forge.egress=strict"]);
+    "-d", "eth0,security.acls=forge-egress-strict", "-c", "user.a=1"]);
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(fake.expandedDevices("agent-forge", "c1").eth0,
     { type: "nic", network: "forgebr0", "security.acls": "forge-egress-strict" });
-  assert.equal(fake.instances.get("agent-forge")!.get("c1")!.config["user.forge.egress"], "strict");
+  assert.equal(fake.instances.get("agent-forge")!.get("c1")!.config["user.a"], "1");
   // a device created by launch -d accepts device set
   assert.equal(fake.run([...P, "config", "device", "set", "c1", "eth0", "ipv4.address=10.77.0.9"]).code, 0);
   assert.equal(fake.expandedDevices("agent-forge", "c1").eth0["ipv4.address"], "10.77.0.9");

@@ -1,0 +1,67 @@
+---
+- name: Render the firewall for {{ unit_case.name }}
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/../../roles/firewall/templates/nftables.conf.j2"
+    dest: "{{ unit_tmp.path }}/{{ unit_case.name }}.nft"
+    mode: "0644"
+  vars:
+    forge_exposure: "{{ unit_case.exposure }}"
+    forge_ssh_allowed_sources: []
+    forge_ssh_port: 2222
+    forge_external_interface: eth9
+    forge_ssh_interface: ""
+    incus_vm_support: false
+    firewall_resolv_conf: "{{ unit_case.resolv }}"
+    firewall_output_exceptions: "{{ unit_case.exceptions }}"
+    firewall_host_facts:
+      default_ipv4: {interface: eth9, gateway: "{{ unit_case.gateway }}"}
+      default_ipv6: {gateway: "{{ unit_case.gateway6 }}"}
+      dns: {nameservers: [127.0.0.53]}
+
+- name: Check the egress chain for {{ unit_case.name }}
+  ansible.builtin.assert:
+    that:
+      # Open by default, never a flushed ruleset; this table only.
+      - unit_out is search('policy accept;')
+      - unit_nft is not search('(?m)^\\s*flush\\s+ruleset')
+      - unit_rules | select('search', 'drop') | list == []
+      # What is established and the loopback come first, before any refusal.
+      - unit_rules[0:2] == ['ct state established,related accept', 'oif lo accept']
+      # Refused, as a reject (the command fails at once), IPv4 and IPv6: the
+      # metadata service, the local gateway, the private ranges. Nothing else.
+      # Each refusal counts, and nothing is ever logged.
+      - unit_rejects == unit_expected_rejects
+      - unit_rejects | reject('search', ' counter reject$') | list == []
+      - unit_rules | select('search', '(^|\\s)log(\\s|$)') | list == []
+      # Neighbor discovery to the unique-local range: the two neighbor types
+      # and no other ICMPv6 anywhere in the chain; it comes before every refusal.
+      - unit_icmp == [unit_neighbor_rule]
+      - unit_rules.index(unit_neighbor_rule) < unit_rules.index(unit_rejects[0])
+      # The multicast and the IPv6 link-local addresses (neighbor discovery,
+      # DHCPv6, MLD) are not refused.
+      - unit_rejects | select('search', 'fe80|ff0|224|icmpv6|546|547') | list == []
+      # The DHCP exception is by ports alone, no address anywhere in it.
+      - unit_rules | select('search', 'sport (68|546)') | list == ['udp sport 68 udp dport 67 accept', 'udp sport 546 udp dport 547 accept']
+      # Every exception is named: the accept rules are these, in this order.
+      - unit_accepts == unit_expected_accepts
+      # The private lists of the role are the ones the sets hold.
+      - unit_nft is search('elements = \\{ 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 \\}')
+      - unit_nft is search('elements = \\{ fc00::/7 \\}')
+    fail_msg: "Case {{ unit_case.name }} failed; rendered file: {{ unit_tmp.path }}/{{ unit_case.name }}.nft"
+  vars:
+    unit_nft: "{{ lookup('ansible.builtin.file', unit_tmp.path ~ '/' ~ unit_case.name ~ '.nft') }}"
+    unit_out: "{{ unit_nft | regex_search('(?s)chain output \\{.*?\\n\\t\\}') }}"
+    unit_rules: "{{ unit_out.splitlines()[1:-1] | map('trim') | reject('match', '^(#|$)') | reject('match', 'type filter') | list }}"
+    unit_rejects: "{{ unit_rules | select('search', ' reject$') | list }}"
+    unit_accepts: "{{ unit_rules | select('search', ' accept$') | list }}"
+    unit_icmp: "{{ unit_rules | select('search', 'icmp') | list }}"
+    unit_neighbor_rule: ip6 daddr @private_v6 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+    unit_expected_rejects: >-
+      {{ ['ip daddr 169.254.169.254 counter reject', 'ip6 daddr fd00:ec2::254 counter reject']
+         + unit_case.expect_gateways
+         + ['ip daddr @private_v4 counter reject', 'ip6 daddr @private_v6 counter reject'] }}
+    unit_expected_accepts: >-
+      {{ ['ct state established,related accept', 'oif lo accept',
+          'udp sport 68 udp dport 67 accept', 'udp sport 546 udp dport 547 accept',
+          'tcp sport { 22, 2222 } meta skuid 0 ct state new accept', 'oifname "forgebr0" accept']
+         + unit_case.expect_dns + unit_case.expect_exceptions + [unit_neighbor_rule] }}

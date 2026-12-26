@@ -26,7 +26,7 @@ The agents write the specs, the code and the QA.
 - 🎫 **Driven by tickets.** A Pilot agent turns your brief into tickets, specs
   and sub-tasks with you, and an orchestrator hands each one to a free executor.
 - 🧪 **Tested before you look.** Each finished ticket goes through QA on its
-  own. Defects become fixes, and after two failed QAs in a row the ticket
+  own. Defects become fixes, and after three failed QAs in a row the ticket
   comes back to you.
 - 📚 **Stacked and reviewable.** You get one pull request per sub-task, stacked
   on GitHub, re-signed with your key.
@@ -92,9 +92,10 @@ again, review, approve; `forge tickets` shows what is under way.
 | [The project and its configuration](docs/project.md) | `forge project`, another ticket manager, every configuration key |
 | [Working with briefs](docs/briefs.md) | Depositing documents, what the Pilot writes, a brief that changes |
 | [A ticket's life](docs/tickets.md) | The Pilot, questions, QA, review, shipping, several tickets at once |
+| [The order of the queue](docs/queue-order.md) | What goes first: the ranks, the priority, the number |
 | [Commands and daily use](docs/commands.md) | Every command, Herdr App, taking a hand |
 | [Contributor mode](docs/contributor.md) | The GitHub App, its key, the relay container |
-| [Executors, egress and security](docs/executors.md) | Strict egress, Docker and the browser, the image, VM executors, the security model |
+| [Executors, egress and security](docs/executors.md) | Egress through the proxy, Docker and the browser, the image, VM executors, the security model |
 | [Updating and release notes](docs/updating.md) | `forge update` (it never goes back), what changed |
 | [When something goes wrong](docs/troubleshooting.md) | Troubleshooting |
 | [Reading tickets from your machine](docs/reading.md) | The protocol (`forge rpc`) and the `--json` output of `forge tickets`, `ticket`, `init` and the others |
@@ -121,8 +122,7 @@ FORGE_INTEGRATION=1 pnpm run test:integration   # against a real, throwaway Incu
 ```
 
 `host/ansible/tests/vm-test.sh` provisions a fresh machine and verifies it (see
-[host/ansible/README.md](host/ansible/README.md)). An agent can also develop Runtime
-on its own VM, as a [contributor](docs/contributor-model.md). Designs and
+[host/ansible/README.md](host/ansible/README.md)). Designs and
 plans live in `docs/superpowers/`.
 
 ## License

@@ -4,7 +4,9 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFi
 import { dirname, join } from "node:path";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { apiDataDir } from "../services/config/paths.ts";
-import type { HeldMission, QaReport } from "../../../shared/src/container-api/missions.ts";
+import type { ResearchQuestion } from "../../../shared/src/ticket/research-questions.ts";
+import type { ConsolidationResult } from "../../../shared/src/ticket/subjects.ts";
+import type { HeldMission, QaReport, StopLoss } from "../../../shared/src/container-api/missions.ts";
 import type { MissionVerb } from "./missions.ts";
 
 // Les verbes de mission (api/missions.ts). Un journal tenu avant le modèle à
@@ -12,7 +14,8 @@ import type { MissionVerb } from "./missions.ts";
 // verbes des équipes) n'est plus écrit.
 // `pause` et `resume` : la main de l'humain seulement (forge team pause | resume), jamais un verbe d'une socket.
 // `abandon` : le geste de l'humain qui abandonne la branche d'un clone (`forge team abandon`), jamais un verbe du socket.
-export type JournalOp = MissionVerb | "pause" | "resume" | "abandon";
+// `stopped` : la fin d'un arrêt de mission (T-132), que l'hôte écrit lui-même ; l'orchestrateur la lit comme évènement.
+export type JournalOp = MissionVerb | "pause" | "resume" | "abandon" | "stopped";
 
 // `op` est null pour une ligne que le protocole n'a pas pu lire : elle n'a pas de verbe.
 // `notify` n'est pas un verbe : c'est un avis que forge a écrit de lui-même
@@ -30,8 +33,22 @@ export type Entry = {
   mission?: HeldMission;
   // La réponse recommandée d'un ask, quand le développeur en donne une.
   recommended?: string;
+  // `stopped` : le texte est le compte rendu d'étape de l'agent (sinon, celui, fixe, de l'hôte).
+  interim?: true;
+  // Le type de la question d'un ask (T-133), quand le développeur en donne un.
+  type?: "functional" | "technical" | "security";
+  // `stopped` (T-135) : la cause, un code fermé, quand le travail non commité n'a pas pu être gardé.
+  lost?: StopLoss;
   // Le compte rendu structuré du `done` d'une QA.
   qa?: QaReport;
+  // Le résultat vérifié du `done` d'une consolidation (T-128).
+  consolidation?: ConsolidationResult;
+  // `done --no-commit` (T-144) : la sous-tâche est finie sans commit, sans branche à livrer.
+  noCommit?: true;
+  // Les questions vérifiées d'un `done` de recherche (T-144).
+  questions?: ResearchQuestion[];
+  // T-154 : le `done` d'un replacement dont l'hôte a comparé les commits à ceux d'avant : combien de commits par-dessus la pile.
+  onTop?: number;
 };
 
 export type NewEntry = Omit<Entry, "id" | "time">;

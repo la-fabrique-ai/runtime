@@ -385,3 +385,87 @@ test("le fetch de la base est borné (30 s) et l'échec le dit, sans toucher la 
   assert.deepEqual(waits, [30_000]);
   assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
 });
+
+test("la signature de la livraison (gpgsig, et ses lignes de suite) tombe au rejeu : le commit rejoué est non signé, le message est intact", async () => {
+  g(work, "checkout", "-q", "-B", "sg", main1);
+  write("sg.txt", "1\n");
+  const real = commit("feat: sg\n\ncorps");
+  const raw = g(work, "cat-file", "commit", real);
+  const cut = raw.indexOf("\n\n");
+  const forged = `${raw.slice(0, cut)}\ngpgsig -----BEGIN SSH SIGNATURE-----\n AAAA\n \n -----END SSH SIGNATURE-----${raw.slice(cut)}\n`;
+  const sha = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: work, env: ENV, input: forged, encoding: "utf8" }).trim();
+  g(work, "push", "-q", "-f", repoTeamMirror(REPO), `${sha}:refs/heads/agent/sg`);
+  recordBranch({ branch: "agent/sg", repository: REPO, ticket: "T-1", subtask: "sg", base: "origin/main", executor: null });
+  setBuilt("agent/sg", main1);
+  g(work, "checkout", "-q", "-B", "up-sg", main1);
+  write("c2.txt", "c\n");
+  commit("main moves for sg");
+  g(work, "push", "-q", "-f", repoOriginMirror(REPO), "HEAD:refs/heads/main");
+  const r = await replayBranch(ctx, REPO, "agent/sg", "origin/main");
+  assert.equal(r.kind, "replaced");
+  const text = bare(repoTeamMirror(REPO), "cat-file", "commit", "refs/heads/agent/sg");
+  assert.equal(text.includes("gpgsig"), false);
+  assert.ok(text.endsWith("feat: sg\n\ncorps"));
+});
+
+// T-72, règle 6 : la pile de T-50 avait en bas trois commits déjà fusionnés ; la base avait bougé sur les mêmes
+// lignes depuis, et le rejeu y lisait un conflit qu'il envoyait à un agent. Un sommet dans le socle est sans objet.
+test("le sommet de la branche est déjà dans le socle : sans objet, même si la base a bougé sur les mêmes lignes", async () => {
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const s = scenario("merged", { file: "z.txt", text: "z\n" }, [{ file: "a.txt", text: "from branch\n", msg: "feat: merged" }]);
+  setBuilt(s.branch, main1);
+  // La fusion, puis un commit de la base sur la même ligne.
+  g(work, "checkout", "-q", "-B", "up-merged-2", s.newMain);
+  g(work, "merge", "-q", "--no-ff", "-m", "Merge pull request", s.oldTip);
+  write("a.txt", "edited after the merge\n");
+  commit("main edits the same line");
+  g(work, "push", "-q", "-f", repoOriginMirror(REPO), "HEAD:refs/heads/main");
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind, "no-object");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
+});
+
+// T-72.2, règle 6 : une branche sans commit propre, dont la base a avancé, comptait pour fusionnée (la
+// sous-tâche ne pouvait plus s'annuler, et le ticket pouvait se dire fusionné sans son dernier commit).
+test("une branche sans commit propre n'est pas fusionnée, même si la base a avancé", async () => {
+  const s = scenario("no-own", { file: "n.txt", text: "n\n" }, []);
+  setBuilt(s.branch, main1);
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind === "needs-agent" && r.reason, "odd-commit");
+});
+
+// T-72.2, règle 6 : un `builtOn` absent du miroir (gc, force-push) faisait lever `rev-list` : une erreur au
+// lieu d'une fusion reconnue. L'ascendance seule fait foi, jamais une erreur.
+test("un builtOn absent du miroir ne fait pas échouer la reconnaissance d'une fusion", async () => {
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const s = scenario("lost-built", { file: "l.txt", text: "l\n" }, [{ file: "l2.txt", text: "own\n", msg: "feat: merged" }]);
+  setBuilt(s.branch, "1".repeat(40));
+  g(work, "checkout", "-q", "-B", "up-lost-2", s.newMain);
+  g(work, "merge", "-q", "--no-ff", "-m", "Merge pull request", s.oldTip);
+  g(work, "push", "-q", "-f", repoOriginMirror(REPO), "HEAD:refs/heads/main");
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind, "no-object");
+});
+
+// T-72.3, règle 4 : le geste « ce ticket est fusionné » ne se fie qu'à cette lecture. Elle ne déplace rien, ni
+// réf ni fiche, même quand la branche serait replacée ; elle reconnaît le sommet dans le socle et l'écrasement.
+test("dryRun : une branche qui n'est pas dans le socle n'est ni replacée ni notée ; fusionnée ou écrasée, elle est sans objet", async () => {
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const open = scenario("dry-open", { file: "c.txt", text: "c\n" }, [{ file: "d.txt", text: "d\n", msg: "feat: open" }]);
+  setBuilt(open.branch, main1);
+  const r = await replayBranch(ctx, REPO, open.branch, "origin/main", { dryRun: true });
+  assert.equal(r.kind, "replaced");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${open.branch}`), open.oldTip);
+  assert.equal(branchRecord(REPO, open.branch)?.builtOn, main1);
+
+  // Écrasée : la base porte le même arbre dans un commit qui n'est pas celui de la branche.
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const sq = scenario("dry-squash", { file: "z.txt", text: "z\n" }, [{ file: "e.txt", text: "e\n", msg: "feat: squashed" }]);
+  setBuilt(sq.branch, main1);
+  g(work, "checkout", "-q", "-B", "up-squash-2", sq.newMain);
+  write("e.txt", "e\n");
+  commit("squash of the pull request");
+  g(work, "push", "-q", "-f", repoOriginMirror(REPO), "HEAD:refs/heads/main");
+  assert.equal((await replayBranch(ctx, REPO, sq.branch, "origin/main", { dryRun: true })).kind, "no-object");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${sq.branch}`), sq.oldTip);
+});

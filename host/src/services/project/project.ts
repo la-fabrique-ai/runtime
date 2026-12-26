@@ -21,6 +21,9 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
 
 export const CONTROL = "agent-control";
+// Le conteneur de l'orchestrateur (T-75) : sans agent, sans jeton Claude, sans clone. Il n'est pas
+// un membre du projet (ni un exécuteur ni le contrôle) : le contrôle le réclame, converge le tient.
+export const ORCHESTRATOR = "agent-orchestrator";
 
 export function executorName(n: number): string {
   const name = `agent-executor-${n}`;
@@ -124,8 +127,14 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team resume <executor>   (starts it again, its agent back in its conversation)
        forge team remove <executor> [--force]   (an executor left after executors.count went down; --force: no question)
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
-       forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
-         (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
+       forge team merge-ticket <ticket> [confirm]   (the human's "this ticket is merged": checks every branch in the repository, says what it undoes, and only with confirm does it)
+       forge team chain-ticket <ticket> on|off [confirm]   (the human's "chain" option: starts from the ticket it waits for as soon as its QA passes; without confirm it only says what it would change)
+       forge team pass-ticket <ticket> on|off [confirm]   (the human's "pass now": the ticket goes before every rank of the queue; without confirm it only says which mission it would stop, or that it waits)
+       forge team pause-ticket <ticket> | resume-ticket <ticket>   (the human's pause of a whole ticket, and its resumption; not the pause of an executor)
+       forge team accept-ticket <ticket> [<verdict> confirm]   (the human's "accept despite the QA's refusal" on a ticket held for them: without confirm it reads the verdict and its defects; with the verdict read and confirm it accepts)
+       forge team relaunch-ticket <ticket>   (the human's "relaunch with an instruction" on a ticket held after three refusals of the QA; the instruction on stdin)
+       forge team ticket <ticket> | shipped <ticket> | shipped-tips | merged <ticket> | peer-comments <ticket>
+         (read by forge fetch, forge ship and forge comments; shipped, shipped-tips and peer-comments read JSON on stdin)
        forge team briefs-push <set> <seen> | briefs-versions <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change> | briefs-remove <set>
        forge team pr-states <ticket>   (called by forge sync: merged sub-tasks, and their merge commits, as JSON on stdin)
        forge team receive init|pack|default|end <repository>   (a repository your machine pushes to: pack is what git push --receive-pack runs, default reads a branch name on stdin)
@@ -134,6 +143,7 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team preview run <ticket> [--ports <c>=<m>,…]   (the launch list run in it, on the commit, until Ctrl-C)
        forge team preview pipe <port>   (one connection to a port the running preview forwards, on stdin and stdout)
        forge team apply install|restart…   (called by forge project: applies a change of the VMs' settings now, to the executors that hold no mission)
+       forge team prepare-push | prepare-read [<path>] | prepare-remove   (called by forge project: the project's preparation script; prepare-push reads its archive on stdin)
        forge team project-read | project-write | project-waits | repo-check <repository>…   (called by forge project; project-write and project-waits read the project on stdin)
        forge team studio-write   (called by forge connect studio: the bridge and its token as JSON on stdin)
        forge team relay-key [check]   (called by forge project app-key: the GitHub App's key on stdin, into the relay container; check says whether one is there)
@@ -172,6 +182,7 @@ export function missionLabel(m: ProjectMember, held: HeldMission | null | "unrea
   // Une mission dev se lit comme avant ; une autre dit son genre (une QA, son
   // ticket ; un correctif, la sous-tâche dont il prend la branche).
   if (held.kind === "qa") return `qa ${held.ticket} (${held.repository})`;
+  if (held.kind === "recheck") return `recheck ${held.ticket} (${held.repository})`;
   if (held.kind === "dev" && held.branch !== `agent/${held.subtask}`) {
     return `fix ${held.subtask} of ${held.branch.replace(/^agent\//, "")} (${held.repository})`;
   }

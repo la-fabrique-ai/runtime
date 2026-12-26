@@ -19,8 +19,8 @@ const HOST = `Usage: forge <command> [args]   (on the forge host)
   image build                       Build the agent-base image (Ansible, through Incus)
   rpc                               One request of a screen in JSON on stdin, one answer line (the protocol,
                                     docs/superpowers/specs/2026-12-06-host-rpc-design.md)
-  egress [<owner/repo>] [strict|open]
-                                    Show or switch a stopped container's egress
+  egress [<owner/repo>] [strict]
+                                    Show a container's egress, or put a stopped one behind the proxy
   egress log [<owner/repo>]         Show the proxy's recent requests (old lines may name the
                                     wrong container: addresses are reused)
   list                              Show all containers: repo, mode, egress, state, build
@@ -45,7 +45,7 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   completion repos                  List managed owner/repo, one per line (the completion reads it)
   team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>
                                     Read by forge fetch and forge ship
-  team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
+  team ticket <ticket> | shipped <ticket> | shipped-tips | merged <ticket> | peer-comments <ticket>
                                     Read by forge fetch, forge ship and forge comments
   team briefs-push <set> <seen> [force] | briefs-versions <set> | briefs-send <set> [<briefs>] | briefs-sent <set> | briefs-list | briefs-changed <change>
                                     Called by forge briefs: an archive on stdin or stdout
@@ -66,13 +66,7 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   team relay-ready                  Called by forge project app-check: is this repository ready for contributor mode (request on stdin,
                                     answered by the relay container; no key or token comes out)
   team contributor                  Called by forge project contributor and app-remove: the per-repository setting (request on stdin;
-                                    on only when ready, off, or erase the key; one JSON line)
-  relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay
-  relay pr <task> --title <text> --body-file <file|->
-  relay comment <pr> --body-file <file|->
-  relay reply <pr> <comment-id> --body-file <file|->
-  relay read <number>
-  relay ci <pr> [<job-id>]          The dev VM agent's pull requests, comments and CI, through the relay`;
+                                    on only when ready, off, or erase the key; one JSON line)`;
 
 export type HelpList = "laptop" | "host" | "internal";
 

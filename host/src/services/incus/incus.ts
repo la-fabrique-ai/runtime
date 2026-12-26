@@ -1,8 +1,8 @@
 // Couche transport : parle à Incus, ne sait rien de forge. Tout ce qui est
 // spécifique au domaine vit dans containers.ts / worktrees.ts.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { answerText, ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
 
 export type Instance = {
@@ -50,7 +50,7 @@ export const SERVICE_STOP_MS = 120_000;
 // probe reads that one executor "unreadable", never a refusal of the whole team;
 // mustSucceed names it. Without it, the call gets INSTANCE_CALL_MS and either is
 // a refusal: a probe's code 124 or 125 must never read as "absent".
-export type InstanceCallOptions = { timeoutMs?: number; input?: string };
+export type InstanceCallOptions = { timeoutMs?: number; input?: string; inputFile?: string };
 
 // The words that name a call in a refusal: the command after `--`, a script
 // reduced to its first words, never its content (a node -e program, a shell line).
@@ -64,6 +64,7 @@ function callName(args: string[]): string {
 export async function instanceCall(ctx: Context, name: string, args: string[], opts: InstanceCallOptions = {}): Promise<ExecResult> {
   const r = await ctx.exec(incus(...args), {
     ...(opts.input === undefined ? {} : { input: opts.input }),
+    ...(opts.inputFile === undefined ? {} : { inputFile: opts.inputFile }),
     timeoutMs: opts.timeoutMs ?? INSTANCE_CALL_MS,
     maxOutputBytes: INSTANCE_OUTPUT_MAX,
   });
@@ -190,7 +191,7 @@ export async function deviceNames(ctx: Context, name: string): Promise<string[]>
 // Les mutateurs ci-dessous rendent leur ExecResult au lieu de le jeter :
 // c'est l'appelant qui décide (via mustSucceed) d'échouer bruyamment. Renvoyer
 // void revenait à avaler le code de sortie ET le stderr capturé.
-// `timeoutMs` (facultatif, ici et pour startInstance, configUnset, pushText) :
+// `timeoutMs` (facultatif, ici et pour startInstance, configUnset, writeForgeFile) :
 // un appel fait dans la file d'`exclusive()` de l'API, qu'un incus muet ne doit
 // pas bloquer ; le résultat porte alors `timedOut`, que l'appelant tranche.
 const withTimeout = (opts: { timeoutMs?: number }) => (opts.timeoutMs === undefined ? undefined : { timeoutMs: opts.timeoutMs });
@@ -341,7 +342,8 @@ export async function waitReady(
       throw new ForgeError(
         `${name} did not finish booting (systemd state: ${answerText(state) || "unknown"}): ${answerText(r.stderr) || `exit code ${r.code}`}`);
     }
-    await new Promise((res) => setTimeout(res, delayMs));
+    // L'horloge du contexte (les tests la rendent immédiate), sinon un vrai délai.
+    await (ctx.sleep ? ctx.sleep(delayMs) : new Promise<void>((res) => setTimeout(res, delayMs)));
   }
 }
 
@@ -373,27 +375,96 @@ export async function imageFingerprint(ctx: Context, alias: string): Promise<str
   }
 }
 
-// Écrit un fichier en aiuser, dans un dossier qu'aiuser possède : le contenu
-// arrive sur stdin, jamais dans un argv ni dans une chaîne de shell. Root n'écrit
-// jamais là (incus file push suit un lien symbolique planté par l'agent, et
-// donne la cible au propriétaire demandé). Le fichier est écrit à côté puis
-// renommé : un lien symbolique à sa place est remplacé, jamais suivi. Mode 600.
+// La règle des écritures de l'hôte dans une instance (T-114) : jamais en root dans un chemin
+// qu'un utilisateur de l'instance peut changer, à quelque niveau que ce soit (`incus file push`
+// s'exécute en root, suit un lien symbolique posé par cet utilisateur et donne à la cible le
+// propriétaire demandé). Deux portes, et aucune autre :
+//   - writeForUser : un fichier de l'utilisateur, écrit PAR lui ;
+//   - writeForgeFile : un fichier de forge, en root, sous un parent à root, hors du dossier d'un
+//     utilisateur (une destination dessous est refusée).
+// Les lectures suivent : pullAsUser pour un fichier d'un utilisateur, pullForgeText pour un fichier de forge.
+export type InstanceUser = { uid: number; gid: number; home: string };
+export const AIUSER: InstanceUser = { uid: 1001, gid: 1001, home: "/home/aiuser" };
+// L'utilisateur de l'orchestrateur dans son conteneur (provision.ts : ORCH_USER, ORCH_HOME).
+export const ORCH_ACCOUNT: InstanceUser = { uid: 1002, gid: 1002, home: "/var/lib/forge-orch" };
+
+// Un fichier de forge n'est écrit que sous un de ces dossiers, que l'image ou l'hôte (en root) possède et
+// qu'aucun utilisateur de l'instance ne change : une liste d'autorisés, pas d'interdits (une maison,
+// /tmp, /workspace, /run… n'y sont pas, ni /var/lib/forge-orch, qui n'est pas sous /var/lib/forge).
+const FORGE_DIRS = ["/etc", "/usr", "/opt", "/var/lib/forge"];
+
+function assertAbsolute(path: string): void {
+  if (!path.startsWith("/") || path.includes("\0") || posix.normalize(path) !== path) {
+    throw new ForgeError(`${path}: not an absolute, normalized path`);
+  }
+}
+
+// Un fichier de forge n'a pas le droit d'être dans un dossier que l'agent change : un lien à un niveau du chemin
+// ferait écrire (ou lire) en root n'importe où.
+function assertForgePath(path: string): void {
+  assertAbsolute(path);
+  if (!FORGE_DIRS.some((d) => path.startsWith(`${d}/`))) {
+    throw new ForgeError(`${path}: a forge file goes under ${FORGE_DIRS.join(", ")} only, where an instance user cannot plant a link; ` +
+      "for a file of that user, write it as that user (writeForUser)");
+  }
+}
+
+// Le programme que l'utilisateur lance pour écrire son fichier : le contenu arrive sur stdin, jamais dans
+// un argv ni dans une chaîne de shell. Le fichier est écrit à côté puis renommé : un lien symbolique à sa
+// place est remplacé, jamais suivi. Le mode est le second argument (600 par défaut), le dossier parent
+// est créé 0700. Le troisième argument est le nombre d'octets attendus : une entrée plus courte (fichier
+// de l'hôte illisible, flux coupé) fait échouer la commande sans toucher à la destination.
 export const AGENT_WRITE_SCRIPT = `
+// forge:write-for-user
 const fs = require("fs");
 const path = require("path");
 const file = process.argv[1];
+const mode = parseInt(process.argv[2] || "600", 8);
 fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+const expected = process.argv[3];
 const tmp = file + ".forge-" + process.pid;
-fs.writeFileSync(tmp, fs.readFileSync(0), { mode: 0o600, flag: "wx" });
-fs.renameSync(tmp, file);
+try {
+  const data = fs.readFileSync(0);
+  if (expected !== undefined && data.length !== Number(expected)) {
+    throw new Error("input is " + data.length + " bytes, expected " + expected);
+  }
+  fs.writeFileSync(tmp, data, { mode, flag: "wx" });
+  fs.chmodSync(tmp, mode);
+  fs.renameSync(tmp, file);
+} catch (e) {
+  try { fs.unlinkSync(tmp); } catch {}
+  throw e;
+}
 `;
+
+// Porte 1 : écrit un fichier de l'utilisateur, en tant que lui. Root n'y touche jamais.
+export async function writeForUser(
+  ctx: Context, name: string, user: InstanceUser, file: string, content: string | { file: string }, opts: { mode?: string; timeoutMs?: number } = {},
+): Promise<ExecResult> {
+  assertAbsolute(file);
+  const mode = opts.mode ?? "600";
+  if (!/^[0-7]{3,4}$/.test(mode)) throw new ForgeError(`${file}: ${mode} is not an octal mode`);
+  // La taille attendue : un fichier de l'hôte illisible ou coupé en route ne remplace jamais la destination.
+  let size: number;
+  try {
+    size = typeof content === "string" ? Buffer.byteLength(content) : statSync(content.file).size;
+  } catch (e) {
+    return { code: 1, stdout: "", stderr: `${typeof content === "string" ? file : content.file}: ${String(e)}` };
+  }
+  const args = ["exec", name, "--user", String(user.uid), "--group", String(user.gid), "--env", `HOME=${user.home}`, "--",
+    "node", "-e", AGENT_WRITE_SCRIPT, file, mode, String(size)];
+  return instanceCall(ctx, name, args, {
+    ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+    // Un fichier de l'hôte (un secret) est branché sur l'entrée de la commande : il ne passe ni par un argv
+    // ni par la mémoire de forge-host.
+    ...(typeof content === "string" ? { input: content } : { inputFile: content.file }),
+  });
+}
 
 export function writeAsAgent(
   ctx: Context, name: string, file: string, content: string, opts: { timeoutMs?: number } = {},
 ): Promise<ExecResult> {
-  const args = ["exec", name, "--user", "1001", "--group", "1001", "--env", "HOME=/home/aiuser", "--",
-    "node", "-e", AGENT_WRITE_SCRIPT, file];
-  return instanceCall(ctx, name, args, { ...opts, input: content });
+  return writeForUser(ctx, name, AIUSER, file, content, opts);
 }
 
 // Comme execAsAgent, mais sans shell : chaque valeur est un élément d'argv.
@@ -408,26 +479,50 @@ export async function imageExists(ctx: Context, alias: string): Promise<boolean>
   return (await ctx.exec(incus("image", "info", alias))).code === 0;
 }
 
-// Écrit le contenu dans un fichier temporaire (répertoire neuf, retiré dans
-// tous les cas) puis le pousse avec son propriétaire et son mode.
-export async function pushText(
-  ctx: Context, instance: string, dest: string, content: string,
-  owner: { uid: number; gid: number; mode: string }, opts: { timeoutMs?: number } = {},
+// Porte 2 : écrit un fichier de forge, en root (propriétaire root, `gid` en plus pour un fichier que
+// ce groupe lit), sous un parent à root. Refuse une destination sous le dossier d'un utilisateur de
+// l'instance. Le contenu passe par un fichier temporaire de l'hôte (répertoire neuf, retiré dans tous les cas).
+export async function writeForgeFile(
+  ctx: Context, instance: string, dest: string, content: string | { file: string },
+  opts: { mode?: string; gid?: number; timeoutMs?: number } = {},
 ): Promise<ExecResult> {
+  assertForgePath(dest);
+  const push = (src: string) => instanceCall(ctx, instance, [
+    "file", "push", src, `${instance}${dest}`,
+    "--uid", "0", "--gid", String(opts.gid ?? 0), "--mode", opts.mode ?? "644", "--create-dirs"],
+  opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs });
+  // Un fichier de l'hôte (le Node du relais, un brief) est poussé tel quel.
+  if (typeof content !== "string") return push(content.file);
   const dir = mkdtempSync(join(tmpdir(), "forge-push-"));
   try {
     const src = join(dir, "content");
     writeFileSync(src, content);
-    return await instanceCall(ctx, instance, [
-      "file", "push", src, `${instance}${dest}`,
-      "--uid", String(owner.uid), "--gid", String(owner.gid), "--mode", owner.mode, "--create-dirs"], opts);
+    return await push(src);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-// Sonde : null si le fichier n'existe pas (ou n'est pas lisible).
-export async function pullText(ctx: Context, instance: string, path: string): Promise<string | null> {
+// Une lecture est bornée en taille et en temps, et l'hôte ne croit pas ce qu'il lit : il s'en sert pour
+// dire « a changé ou non ». Un texte plus long que la borne revient coupé à READ_MAX_BYTES + 1 octets,
+// ce qu'aucun texte écrit par forge n'égale.
+export const READ_MAX_BYTES = 1024 * 1024;
+export const READ_TIMEOUT_S = 10;
+
+// Sonde : le fichier d'un utilisateur de l'instance, lu EN TANT QUE lui (un lien qu'il a planté ne lui
+// donne que ce qu'il lit déjà). null si le fichier n'existe pas, n'est pas lisible ou ne répond pas à temps.
+export async function pullAsUser(ctx: Context, instance: string, user: InstanceUser, path: string): Promise<string | null> {
+  assertAbsolute(path);
+  const r = await instanceCall(ctx, instance, ["exec", instance, "--user", String(user.uid), "--group", String(user.gid),
+    "--env", `HOME=${user.home}`, "--", "timeout", String(READ_TIMEOUT_S), "head", "-c", String(READ_MAX_BYTES + 1), "--", path],
+  { timeoutMs: (READ_TIMEOUT_S + 5) * 1000 });
+  return r.code === 0 && !r.timedOut ? r.stdout : null;
+}
+
+// Sonde : un fichier de forge (sous un parent à root, que l'agent ne change pas). Borné par instanceCall
+// (taille de la réponse, délai). null s'il n'existe pas.
+export async function pullForgeText(ctx: Context, instance: string, path: string): Promise<string | null> {
+  assertForgePath(path);
   const r = await instanceCall(ctx, instance, ["file", "pull", `${instance}${path}`, "-"]);
   return r.code === 0 ? r.stdout : null;
 }

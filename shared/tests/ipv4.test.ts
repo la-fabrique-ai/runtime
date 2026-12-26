@@ -44,13 +44,23 @@ test("the ACL's ranges, in order", () => {
 
 test("the default bridge gives the proxy 10.77.0.2 and DHCP from .10 to .254", () => {
   assert.deepEqual(proxyPlan("10.77.0.1/24", 0), {
-    bridgeAddress: "10.77.0.1", subnet: "10.77.0.0/24", proxyAddress: "10.77.0.2", dhcpRanges: "10.77.0.10-10.77.0.254",
+    bridgeAddress: "10.77.0.1", subnet: "10.77.0.0/24", proxyAddress: "10.77.0.2", relayAddress: "10.77.0.9", dhcpRanges: "10.77.0.10-10.77.0.254",
   });
 });
 
 test("a bridge address inside the reserved block is skipped when picking slots", () => {
   assert.equal(proxyPlan("10.77.0.2/24", 0).proxyAddress, "10.77.0.3");
   assert.equal(proxyPlan("10.77.0.2/24", 1).proxyAddress, "10.77.0.4");
+});
+
+test("the relay sits at the other end of the block and never on a proxy slot", () => {
+  assert.equal(proxyPlan("10.77.0.1/24", 1).relayAddress, "10.77.0.8");
+  assert.equal(proxyPlan("10.77.0.2/24", 0).relayAddress, "10.77.0.9");
+  for (let slot = 0; slot < 4; slot++) {
+    const proxies = [0, 1, 2, 3].map((o) => proxyPlan("10.77.0.1/24", o).proxyAddress);
+    assert.ok(!proxies.includes(proxyPlan("10.77.0.1/24", slot).relayAddress));
+  }
+  assert.equal(proxyPlan("10.77.0.1/24", 5).relayAddress, "");
 });
 
 test("slot 1 is the next reserved address", () => assert.equal(proxyPlan("10.77.0.1/24", 1).proxyAddress, "10.77.0.3"));

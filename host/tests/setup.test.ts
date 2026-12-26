@@ -33,6 +33,9 @@ function writeConfig(config: unknown) {
   writeFileSync(join(xdg, "agent-forge", "config.json"), JSON.stringify(config));
 }
 
+// A project with the closed list (executors.strict true): the proxy then serves the allowlist's three layers.
+const strictProject = () => writeConfig({ project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1, strict: true } } });
+
 const opts = (over: Partial<SetupOptions> = {}): SetupOptions =>
   ({ proc: fakeProc(), ids: { uid: 501, gid: 20 }, interfaces: () => ({}), virt: () => "kvm", aptDelayMs: 0, waitDelayMs: 0, ...over });
 // Every mutating call: object create/edit, instance lifecycle, file push, config changes, and every exec
@@ -57,15 +60,14 @@ test("an empty Incus gives every creation, in order", async () => {
     "project agent-forge: created",
     "network forgebr0: created",
     "network acl forge-egress: created",
-    "profile agent-forge: created",
     "network acl forge-proxy: created",
     "network acl forge-egress-strict: created",
+    "profile agent-forge: created",
     "profile forge-proxy: created",
-    "allowlist: created (default list, 3 entries)",
+    "allowlist: every public name on ports 80 and 443 (executors.strict is false)",
     "instance forge-proxy: created",
     "network acl forge-relay: created",
     "profile forge-relay: created",
-    "instance forge-relay: created",
   ]);
   assert.equal(profile(fake).config["raw.idmap"], "uid 501 1001\ngid 20 1001");
   assert.ok(profile(fake).config["raw.lxc"]);
@@ -73,14 +75,36 @@ test("an empty Incus gives every creation, in order", async () => {
   assert.equal(fake.expandedDevices("agent-forge", "forge-proxy").eth0["ipv4.address"], "10.77.0.2");
 });
 
+// A machine of states (rule 3): the relay container serves a host with a repository in contributor mode.
+test("the relay container is made only on a host with a repository in contributor mode (or asking), and stays once there", async () => {
+  const exists = (fake: FakeIncus) => fake.instances.get("agent-forge")!.has("forge-relay");
+  const none = new FakeIncus();
+  await cmdSetup(fakeContext({ incus: none, rules: [NO_HERDR] }), opts());
+  assert.equal(exists(none), false);
+  const asked = new FakeIncus();
+  await cmdSetup(fakeContext({ incus: asked, rules: [NO_HERDR] }), opts({ withRelay: true }));
+  assert.equal(exists(asked), true);
+  assert.equal(asked.expandedDevices("agent-forge", "forge-relay").eth0["ipv4.address"], "10.77.0.9");
+  // The last repository leaves the mode: the container (and its key) stays.
+  await cmdSetup(fakeContext({ incus: asked, rules: [NO_HERDR] }), opts());
+  assert.equal(exists(asked), true);
+  const contributor = new FakeIncus();
+  writeConfig({ project: { repositories: { web: { repo: "o/web", contributor: true } }, executors: { count: 1 } } });
+  const c = fakeContext({ incus: contributor, rules: [NO_HERDR] });
+  await cmdSetup(c, opts());
+  assert.equal(exists(contributor), true);
+  assert.ok(c.out_lines.includes("instance forge-relay: created"));
+});
+
 test("a second run reports only unchanged and makes no mutating call", async () => {
+  strictProject();
   const fake = new FakeIncus();
   await cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts());
   const before = writes(fake).length;
   const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
   await cmdSetup(c, opts());
   assert.equal(writes(fake).length, before, writes(fake).slice(before).map((w) => w.argv.join(" ")).join("\n"));
-  assert.ok(c.out_lines.every((l) => l.endsWith(": unchanged") || l === "allowlist: 3 entries"), c.out_lines.join("\n"));
+  assert.ok(c.out_lines.every((l) => l.endsWith(": unchanged") || l === "allowlist: 3 entries (3 from the host's file)"), c.out_lines.join("\n"));
 });
 
 test("every object goes to Incus as JSON on stdin", async () => {
@@ -127,18 +151,26 @@ test("the proxy is created after IPv4 forwarding is checked", async () => {
   assert.ok(!fake.calls.some((c) => c.argv.includes("launch")));
 });
 
-test("an Incus below the version gate skips the strict objects with a notice, and still sets the DHCP range", async () => {
-  const fake = new FakeIncus();
-  fake.serverVersion = "7.0.1";
-  const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
-  assert.equal(await cmdSetup(c, opts()), 0);
-  assert.equal(c.out_lines.length, 4, c.out_lines.join("\n"));
-  assert.ok(c.err_lines.some((l) => /NOTICE: .*7\.0\.1.*strict mode/.test(l)), c.err_lines.join("\n"));
-  assert.equal(fake.acls.has("forge-proxy"), false);
-  assert.equal(fake.acls.has("forge-egress-strict"), false);
-  assert.equal(fake.profiles.get("agent-forge")!.has("forge-proxy"), false);
-  assert.equal(fake.instances.get("agent-forge")!.has("forge-proxy"), false);
-  assert.ok(fake.networks.get("forgebr0")!.config["ipv4.dhcp.ranges"]);
+// Rule 4 (an irreversible-ish gesture): the version is read before anything exists, so a refusal leaves nothing behind.
+for (const version of ["7.0.1", "7.3.0", "6.0.5"]) {
+  test(`an Incus ${version} is refused before any object is created or changed`, async () => {
+    const fake = new FakeIncus();
+    fake.serverVersion = version;
+    const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
+    await assert.rejects(() => cmdSetup(c, opts()), (e: Error) => e.message.includes(version));
+    assert.deepEqual(writes(fake), []);
+  });
+}
+
+test("an Incus 7.1 to 7.4 is not sent to forge install, which cannot give the right version; 7.0.1 is", async () => {
+  const say = async (version: string) => {
+    const fake = new FakeIncus();
+    fake.serverVersion = version;
+    try { await cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts()); } catch (e) { return (e as Error).message; }
+    return "";
+  };
+  assert.ok(!/run forge install/.test(await say("7.2.0")));
+  assert.ok(/forge install/.test(await say("7.0.1")));
 });
 
 test("the test override creates the strict objects on a 7.0.1 Incus, with a WARNING", async () => {
@@ -177,16 +209,13 @@ test("a test project's proxy gets its own name, next to the real one on the same
   }
 });
 
-test("the override set for the default project still gives the notice and no strict objects", async () => {
+test("the override set for the default project still refuses an Incus below the gate, creating nothing", async () => {
   process.env.FORGE_TEST_ALLOW_INCUS_BELOW_GATE = "1";
   try {
     const fake = new FakeIncus();
     fake.serverVersion = "7.0.1";
-    const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
-    assert.equal(await cmdSetup(c, opts()), 0);
-    assert.ok(c.err_lines.some((l) => /NOTICE: .*7\.0\.1.*strict mode/.test(l)), c.err_lines.join("\n"));
-    assert.equal(fake.acls.has("forge-proxy"), false);
-    assert.equal(fake.instances.get("agent-forge")!.has("forge-proxy"), false);
+    await assert.rejects(() => cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts()), /7\.0\.1/);
+    assert.deepEqual(writes(fake), []);
   } finally {
     delete process.env.FORGE_TEST_ALLOW_INCUS_BELOW_GATE;
   }
@@ -203,6 +232,7 @@ test("a container holding the proxy address stops setup before the proxy, naming
 });
 
 test("an edited allowlist gives one push and one reconfigure", async () => {
+  strictProject();
   const fake = new FakeIncus();
   await cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts());
   writeFileSync(allowlistFile(), "api.anthropic.com\n.github.com\n");
@@ -210,19 +240,20 @@ test("an edited allowlist gives one push and one reconfigure", async () => {
   const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
   await cmdSetup(c, opts());
   const calls = fake.calls.slice(n).map((x) => x.argv.join(" "));
-  assert.ok(c.out_lines.includes("allowlist: 2 entries"), c.out_lines.join("\n"));
+  assert.ok(c.out_lines.some((l) => l.startsWith("allowlist: 4 entries (2 from the host's file)")), c.out_lines.join("\n"));
   assert.ok(c.out_lines.includes("instance forge-proxy: updated"));
   assert.equal(calls.filter((x) => x.includes("/etc/squid/allowlist") && x.includes(" push ")).length, 1);
   assert.equal(calls.filter((x) => x.includes("squid -k reconfigure")).length, 1);
 });
 
 test("an empty allowlist is applied and said", async () => {
+  strictProject();
   const fake = new FakeIncus();
   await cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts());
   writeFileSync(allowlistFile(), "");
   const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
   await cmdSetup(c, opts());
-  assert.ok(c.out_lines.some((l) => l.startsWith("allowlist: empty")), c.out_lines.join("\n"));
+  assert.ok(c.out_lines.some((l) => l.startsWith("allowlist: 3 entries (0 from the host's file)")), c.out_lines.join("\n"));
   assert.ok(c.out_lines.includes("instance forge-proxy: updated"));
 });
 

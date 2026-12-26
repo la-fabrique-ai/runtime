@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdAttach } from "../src/commands/machine/attach.ts";
 import { cmdDetach } from "../src/commands/machine/detach.ts";
-import { cmdInstall, stepsFor } from "../src/commands/machine/install.ts";
+import { cmdInstall, INSTALL_STEPS } from "../src/commands/machine/install.ts";
 import { hostDir, knownHostsPath, loadHosts } from "../src/services/host/state.ts";
 import { VERBS, type VerbName } from "../../shared/src/workstation-api/verbs.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
@@ -108,11 +108,11 @@ test("a host with no project yet: attach ends cleanly and never asks briefs.list
   assert.equal(loadHosts()[0].name, "forge-acme");
 });
 
-test("an attached host counts as installed: start, update and init test stepsFor against done", async () => {
+test("an attached host counts as installed: start, update and init test INSTALL_STEPS against done", async () => {
   const ctx = fakeContext({ rules: attachRules(...CERTIFIED), answers: ANSWERS });
   await cmdAttach(ctx, ADDRESS, { platform: "linux" });
   const [h] = loadHosts();
-  assert.ok(stepsFor(h.kind).every((s) => h.done.includes(s)), h.done.join(","));
+  assert.ok(INSTALL_STEPS.every((s) => h.done.includes(s)), h.done.join(","));
 });
 
 // Règle 1 : un test par voie de refus. Aucune ne mène au oui de l'empreinte sans la question, aucune n'écrit.

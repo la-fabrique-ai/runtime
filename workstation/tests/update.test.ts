@@ -40,7 +40,10 @@ function host(o: Partial<LaptopHost> = {}): LaptopHost {
 const ROWS = JSON.stringify({ members: [{ name: "agent-control", present: true }] });
 // Un hôte qui répond à hello sans commit (une forge plus ancienne) : le poste se rabat sur ce qu'il a déployé.
 const HELLO_NO_COMMIT: ExecRule = { match: "'forge-host' 'rpc'", stdout: `${JSON.stringify({ v: 1, ok: true, data: { protocol: 1, commit: null, verbs: [] } })}\n` };
+const incusAt = (version: string): ExecRule =>
+  ({ match: "'incus' 'query' '/1.0'", stdout: JSON.stringify({ environment: { server_version: version } }) });
 const rules = (head = NEW, ancestor = 1): ExecRule[] => [
+  incusAt("7.0.2"),
   HELLO_NO_COMMIT,
   { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${head}\n` },
   { match: `merge-base --is-ancestor ${OLD} ${head}`, code: ancestor === 0 ? 1 : 0 },
@@ -69,6 +72,34 @@ test("update deploys with the forge-deploy tag only, then runs setup, then conve
   const converge = a.findIndex((c) => c.endsWith("'forge-host' 'team' 'converge'"));
   assert.ok(play >= 0 && play < setup && setup < converge, a.join("\n"));
   assert.equal(loadHosts()[0].deployed, NEW);
+});
+
+// Rule 4: nothing is half done. The version is read before the playbook, so a refusal deploys nothing.
+for (const version of ["7.0.1", "7.2.0"]) {
+  test(`update refuses an Incus ${version} before it deploys anything`, async () => {
+    host();
+    const ctx = fakeContext({ rules: [incusAt(version), ...rules()] });
+    await assert.rejects(run(ctx), (e: Error) => e.message.includes(version) && e.message.includes("Nothing was deployed"));
+    assert.deepEqual(ctx.attachCalls, []);
+    assert.equal(loadHosts()[0].deployed, OLD);
+  });
+}
+
+test("update does not promise forge install for an Incus 7.1 to 7.4, and does for 7.0.1", async () => {
+  const say = async (version: string): Promise<string> => {
+    host();
+    try { await run(fakeContext({ rules: [incusAt(version), ...rules()] })); } catch (e) { return (e as Error).message; }
+    return "";
+  };
+  assert.ok(!/run forge install/.test(await say("7.4.0")));
+  assert.ok(/run forge install/.test(await say("7.0.1")));
+});
+
+test("update refuses when the Incus version cannot be read, deploying nothing", async () => {
+  host();
+  const ctx = fakeContext({ rules: [{ match: "'incus' 'query' '/1.0'", code: 1, stderr: "denied" }, ...rules()] });
+  await assert.rejects(run(ctx), /could not be read/);
+  assert.deepEqual(ctx.attachCalls, []);
 });
 
 test("a host whose install is not finished is refused before any call", async () => {
@@ -128,15 +159,6 @@ test("a host that does not answer the playbook exits 2", async () => {
   assert.ok(!attached(ctx).some((c) => c.endsWith("'forge-host' 'setup'")));
 });
 
-test("a cloud host is deployed and nothing more", async () => {
-  host({ name: "forge-dev", kind: "cloud", done: ["vm", "inventory", "playbook", "ssh", "claude", "relay"] });
-  const ctx = fakeContext({ rules: rules() });
-  assert.equal(await run(ctx, { host: "forge-dev" }), 0);
-  const a = attached(ctx);
-  assert.ok(a.some((c) => c.startsWith("ansible-playbook") && c.includes("--tags forge-deploy")), a.join("\n"));
-  assert.ok(!a.some((c) => c.includes("'forge-host' 'setup'") || c.includes("converge")), a.join("\n"));
-});
-
 test("a host running a commit this checkout does not know is refused, after a fetch", async () => {
   host({ deployed: OLD });
   const ctx = fakeContext({ rules: [
@@ -161,6 +183,7 @@ test("a host that stops answering after the converge exits 2", async () => {
   host();
   let status = 0;
   const ctx = fakeContext({ rules: [
+    incusAt("7.0.2"),
     HELLO_NO_COMMIT,
     { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${NEW}\n` },
     { match: `merge-base --is-ancestor ${OLD} ${NEW}`, code: 0 },
@@ -186,7 +209,7 @@ test("a release that changes a role outside forge-deploy ends on forge install; 
   host();
   const outside = fakeContext({ rules: [diff(["cli/lib/x.ts", "ansible/roles/firewall/tasks/main.yml"]), ...rules()] });
   assert.equal(await run(outside), 0);
-  assert.ok(outside.calls.some((c) => c.join(" ").includes(`diff --name-status -M ${OLD} ${NEW} -- host/ansible ansible contributor/infra infra`)), outside.calls.map((c) => c.join(" ")).join("\n"));
+  assert.ok(outside.calls.some((c) => c.join(" ").includes(`diff --name-status -M ${OLD} ${NEW} -- host/ansible ansible`)), outside.calls.map((c) => c.join(" ")).join("\n"));
   assert.match(outside.out_lines.join("\n"), /ansible\/roles\/firewall[^]*\n    forge install --host forge-local$/);
 
   host();
@@ -244,6 +267,11 @@ test("a Pilot left on old instructions is an action of the final block, with its
   assert.equal(hits.length, 1, out.join("\n"));
   assert.ok(out.indexOf(hits[0]) > out.indexOf("To do next:"), out.join("\n"));
   assert.ok(!out.some((l) => l.startsWith("NOTE: the Pilot")));
+  // A host that restarts the Pilot by itself (it reports pilotRestart) asks for nothing.
+  const own = JSON.stringify({ members: [{ name: "agent-control", present: true }], pilotStale: true, pilotRestart: { pending: { reason: "instructions-changed", at: null } } });
+  const waits = fakeContext({ rules: [{ match: "'forge-host' 'team' 'status' '--json'", stdout: own }, ...rules()] });
+  await run(waits);
+  assert.ok(!waits.out_lines.some((l) => l.includes("forge pilot")));
   // Nothing stale: no pilot action.
   const fresh = fakeContext({ rules: rules() });
   await run(fresh);
@@ -269,11 +297,13 @@ test("forge update skips a file moved unchanged, and names a moved and changed o
     "R100\tansible/roles/forge_users/tasks/forge.yml\thost/ansible/roles/forge_users/tasks/forge.yml",
     "M\thost/ansible/roles/forge_users/tasks/forge.yml",
   ].join("\n") + "\n";
-  assert.deepEqual(outsideAreas(nameStatus, false, ["host/ansible", "ansible"], ["contributor/infra", "infra"]),
+  assert.deepEqual(outsideAreas(nameStatus, ["host/ansible", "ansible"]),
     ["host/ansible/roles/forge_memory_watchdog"]);
   // Today's roots: a change under ansible/ keeps today's line.
-  assert.deepEqual(outsideAreas("M\tansible/roles/firewall/tasks/main.yml\nM\tansible/roles/forge_users/tasks/forge.yml\n", false),
+  assert.deepEqual(outsideAreas("M\tansible/roles/firewall/tasks/main.yml\nM\tansible/roles/forge_users/tasks/forge.yml\n"),
     ["ansible/roles/firewall"]);
+  // What the retired contributor model took out of Ansible was never deployed to a host: its removal is no news.
+  assert.deepEqual(outsideAreas("D\thost/ansible/relay.yml\nD\thost/ansible/roles/forge_relay/tasks/main.yml\nD\thost/ansible/contributor.yml\n"), []);
 });
 
 
@@ -289,15 +319,16 @@ test("a clone behind the host is an action of the block, and a clone ahead of it
 test("a host that does not answer hello is not guessed from what this machine deployed: refused, --force after a yes", async () => {
   host({ deployed: OLD });
   const silent: ExecRule = { match: "'forge-host' 'rpc'", code: 255, stderr: "ssh: connect timed out" };
-  const refused = fakeContext({ rules: [silent, ...rules(NEW).slice(1)] });
+  const incus = incusAt("7.0.2");
+  const refused = fakeContext({ rules: [incus, silent, ...rules(NEW).slice(2)] });
   assert.equal(await run(refused), 1);
   assert.deepEqual(refused.attachCalls, []);
 
-  const no = fakeContext({ rules: [silent, ...rules(NEW).slice(1)], answers: [false] });
+  const no = fakeContext({ rules: [incus, silent, ...rules(NEW).slice(2)], answers: [false] });
   assert.equal(await cmdUpdate(no, { checkout: CHECKOUT, now: () => NOW, force: true }), 1);
   assert.deepEqual(no.attachCalls, []);
 
-  const yes = fakeContext({ rules: [silent, ...rules(NEW).slice(1)], answers: [true] });
+  const yes = fakeContext({ rules: [incus, silent, ...rules(NEW).slice(2)], answers: [true] });
   assert.equal(await cmdUpdate(yes, { checkout: CHECKOUT, now: () => NOW, force: true }), 0);
   assert.ok(attached(yes).some((c) => c.startsWith("ansible-playbook")));
 });

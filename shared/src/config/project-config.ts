@@ -5,6 +5,7 @@ import { bool, configHelpers, envPath, memory, plugins } from "./config-fields.t
 import { ForgeError } from "../system/context.ts";
 import { parseBriefsStudio, parseStudioSettings, type BriefsStudio, type StudioSettings } from "../ticket/studio-source.ts";
 import { validateRepo } from "../safe-text/validate.ts";
+import { domainCovers, domainEntryProblem } from "../egress/domain-entry.ts";
 import { isGitRef, isTicketId, REPO_NAME } from "../ticket/model.ts";
 
 // Le clone d'un dépôt dans un container (le Pilote, un exécuteur) : la machine de dev le nomme aussi.
@@ -12,6 +13,10 @@ export const cloneDir = (repo: string) => `/workspace/${repo}`;
 
 // Un membre du projet : le contrôle, ou l'exécuteur n (index 1 à N).
 export type ProjectMember = { name: string; kind: "control" | "executor"; index: number | null };
+
+// Le réglage `ci` d'un dépôt, écrit par l'humain (forge project) : une commande (une ligne, lancée par
+// `sh -c` dans un exécuteur) et son temps en secondes. Aucun texte d'un ticket ou du dépôt ne la donne.
+export type CiSetting = { command: string; timeoutSeconds: number };
 
 export type ProjectConfig = {
   // `specDir` : le dossier du dépôt où `forge ship` copie la spec d'un ticket
@@ -22,7 +27,8 @@ export type ProjectConfig = {
   // lue chez le distant (repo-base.ts).
   // `contributor` : le dépôt est en mode contributeur (l'hôte publie avec la GitHub App) ; faux : la
   // livraison par l'humain (absent). Il ne se pose que par `forge project contributor`, après « prêt ? ».
-  repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null; base: string | null; contributor?: boolean }>;
+  // `ci` : la commande que la CI du dépôt lance et le temps qu'on lui laisse ; absent : forge ne la lance pas.
+  repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null; base: string | null; contributor?: boolean; ci?: CiSetting }>;
   // `kind` : des containers (le défaut) ou des VM Incus où l'agent est root
   // (#347). `packages` : les paquets apt que l'image VM ajoute ; `disk` : la
   // taille du disque racine de la VM, null : celle du profil. Les deux, et
@@ -44,6 +50,9 @@ export type ProjectConfig = {
   // mémoire ; absent ou null, 2 GiB (DEFAULT_PREVIEW_MEMORY de l'hôte).
   preview?: { memory: string | null };
   gitIdentity: { name: string; email: string } | null;
+  // Les domaines que le projet ajoute à la liste fermée (`executors.strict` vrai), écrits par l'humain
+  // seul (forge project) : s'ajoutent au fichier de l'hôte, qui reste la base. Absent : aucun.
+  egress?: { allowlist: string[] };
 };
 
 // Le nom d'un dépôt du projet : des mots [a-z0-9] séparés d'un tiret, le
@@ -57,6 +66,16 @@ export const PACKAGE_NAME = /^[a-z0-9][a-z0-9+.-]{1,63}$/;
 export const MAX_PACKAGES = 64;
 export const DEFAULT_BRIEFS_DIR = "~/.local/share/agent-forge/briefs";
 
+export const DEFAULT_CI_TIMEOUT_SECONDS = 1800;
+export const MAX_CI_TIMEOUT_SECONDS = 7200;
+export const MAX_CI_COMMAND_BYTES = 1000;
+
+// Une commande de CI : une ligne de texte imprimable, non vide, 1000 octets au plus.
+export const isCiCommand = (v: unknown): v is string =>
+  typeof v === "string" && v.trim() !== "" && Buffer.byteLength(v, "utf8") <= MAX_CI_COMMAND_BYTES && !/[\u0000-\u001f\u007f]/.test(v);
+export const isCiTimeout = (v: unknown): v is number =>
+  typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_CI_TIMEOUT_SECONDS;
+
 // Un dossier relatif d'un dépôt : des segments de [A-Za-z0-9._-], ni « / » en
 // tête, ni « . » ni « .. », ni segment vide ; 200 octets au plus.
 export function isSpecDir(v: unknown): v is string {
@@ -67,14 +86,14 @@ export function isSpecDir(v: unknown): v is string {
 export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   if (raw === undefined || raw === null) return null;
   const { invalid, fields } = configHelpers(path);
-  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "control", "preview", "gitIdentity"]);
+  const p = fields(raw, "project", ["repositories", "executors", "tickets", "briefs", "control", "preview", "gitIdentity", "egress"]);
 
   const reposRaw = fields(p.repositories ?? {}, "project.repositories", Object.keys((p.repositories as object) ?? {}));
   const repositories: ProjectConfig["repositories"] = {};
   for (const [name, value] of Object.entries(reposRaw)) {
     const at = `project.repositories.${name}`;
     if (!REPO_NAME.test(name)) throw invalid(at, "a repository name such as web or api-2 ([a-z0-9], dashes)", name);
-    const r = fields(value, at, ["repo", "lfs", "specDir", "deployKey", "base", "contributor"]);
+    const r = fields(value, at, ["repo", "lfs", "specDir", "deployKey", "base", "contributor", "ci"]);
     if (typeof r.repo !== "string") throw invalid(`${at}.repo`, "an owner/repo string", r.repo);
     try {
       validateRepo(r.repo);
@@ -91,8 +110,16 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     }
     const base = r.base ?? null;
     if (base !== null && !isGitRef(base)) throw invalid(`${at}.base`, "null or a branch name, such as develop", r.base);
+    let ci: CiSetting | undefined;
+    if (r.ci !== undefined && r.ci !== null) {
+      const c = fields(r.ci, `${at}.ci`, ["command", "timeoutSeconds"]);
+      if (!isCiCommand(c.command)) throw invalid(`${at}.ci.command`, `a one-line command of at most ${MAX_CI_COMMAND_BYTES} bytes, such as pnpm test`, c.command);
+      const timeoutSeconds = c.timeoutSeconds ?? DEFAULT_CI_TIMEOUT_SECONDS;
+      if (!isCiTimeout(timeoutSeconds)) throw invalid(`${at}.ci.timeoutSeconds`, `an integer number of seconds from 1 to ${MAX_CI_TIMEOUT_SECONDS}`, c.timeoutSeconds);
+      ci = { command: c.command, timeoutSeconds };
+    }
     repositories[name] = { repo: r.repo, lfs: bool(invalid, `${at}.lfs`, r.lfs), specDir, deployKey: deployKey as string | null, base: base as string | null,
-      ...(bool(invalid, `${at}.contributor`, r.contributor) && { contributor: true }) };
+      ...(bool(invalid, `${at}.contributor`, r.contributor) && { contributor: true }), ...(ci && { ci }) };
   }
   // Un dépôt GitHub déclaré deux fois aurait deux miroirs et deux piles.
   const seen = new Map<string, string>();
@@ -185,10 +212,37 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
       throw new ForgeError((error as Error).message);
     }
   }
+  const egress = parseEgress(invalid, fields, p.egress);
   return {
     repositories, executors, tickets: { base, prefix, adapter, ...(studio && { studio }) },
     briefs: { dir, ...(briefsStudio && { studio: briefsStudio }) }, control, preview, gitIdentity,
+    ...(egress && { egress }),
   };
+}
+
+export const MAX_EGRESS_ENTRIES = 200;
+
+// `egress.allowlist` : des entrées de domaine (« example.com », « .example.com »), les mêmes règles que le
+// fichier de l'hôte ; ni doublon ni entrée couverte par une autre. [] ou absent : rien.
+function parseEgress(
+  invalid: ReturnType<typeof configHelpers>["invalid"], fields: ReturnType<typeof configHelpers>["fields"], raw: unknown,
+): { allowlist: string[] } | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const g = fields(raw, "project.egress", ["allowlist"]);
+  const list = g.allowlist ?? [];
+  if (!Array.isArray(list) || list.length > MAX_EGRESS_ENTRIES) {
+    throw invalid("project.egress.allowlist", `a list of at most ${MAX_EGRESS_ENTRIES} domains such as example.com or .example.com`, g.allowlist);
+  }
+  list.forEach((entry, i) => {
+    const bad = typeof entry === "string" ? domainEntryProblem(entry) : "a string";
+    if (bad !== null) throw invalid(`project.egress.allowlist[${i}]`, bad, entry);
+    for (const earlier of list.slice(0, i) as string[]) {
+      if (domainCovers(earlier, entry) || domainCovers(entry, earlier)) {
+        throw invalid(`project.egress.allowlist[${i}]`, `a domain not already covered (${earlier} overlaps)`, entry);
+      }
+    }
+  });
+  return list.length === 0 ? undefined : { allowlist: list as string[] };
 }
 
 // `kind`, `packages` et `disk` des exécuteurs : un fichier sans eux est un

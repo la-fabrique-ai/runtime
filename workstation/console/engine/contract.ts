@@ -18,6 +18,15 @@ export interface Project {
   autoPreview?: boolean;
   /** `forge preview --main --yes --host <host>`, when the project's first repository has a launch list; absent otherwise. */
   mainPreview?: string[];
+  /** T-167: the host's commit is later than this machine's clone (both dates known, the commits differ): the host was updated, this clone was not. */
+  hostNewer?: true;
+  /**
+   * What the connection to the host is (T-130): `connected` (it answered), `unreachable` (it does not answer: no signature was
+   * asked), `awaiting-human` (a signature was asked and not given: forge asks no more until the human's gesture, the button
+   * "Se reconnecter"). Optional: an engine of before does not say it, a screen of before ignores it; a word of a newer engine
+   * is shown as no state.
+   */
+  connection?: "connected" | "unreachable" | "awaiting-human";
 }
 
 interface OnHost {
@@ -36,6 +45,15 @@ export interface IssueSummary extends OnHost {
   title: string;
   status: string;
   missionStage?: Stage;
+  /**
+   * The stage and the state the host gives (T-131, `ticketStage` and `ticketState`; `stage`: request, need, spec, plan, ready, development, qa, review, pull-request, done, cancelled;
+   * `state`: paused, you, replacement, waiting, running), with the reason (a code, at most one id) and since when. A word of a newer host is given as it
+   * is. Absent from an older host, or when its form is not the host's: `missionStage` and `waits` are then the console's own calculation.
+   */
+  ticketStage?: string;
+  ticketState?: string;
+  stateReason?: { code: string; id?: string };
+  stateSince?: string;
   problems?: TicketProblem[];
   /**
    * What the ticket waits for from the human, as forge says it (docs/reading.md, "What waits for the human"):
@@ -47,10 +65,10 @@ export interface IssueSummary extends OnHost {
   waitingSince?: string;
   /** The sprint its tracker put it in (`state` "active", "planned", or a newer word): absent outside any sprint. */
   sprint?: { name: string; state: string };
-  /** How many proofs only the human can make the ticket still leaves to them (`proofsLeft`); absent when none or from an older host. */
-  proofsLeft?: number;
   /** Its priority, from 0 (none) to 4 (1 the most urgent); absent when forge did not say. */
   priority?: number;
+  /** The priority the hand-out gives it (T-79) when it differs from its own: that of a ticket that waits for it, `for` its key. Absent otherwise. */
+  effectivePriority?: { priority: number; for: string };
   /** Its rank in its tracker's backlog order, compared byte by byte, only between tickets of one host. */
   rank?: string;
   /** The tickets it waits for, each with its status as the list words it, and whether it is satisfied (`done`, merged). */
@@ -64,13 +82,15 @@ export interface IssueSummary extends OnHost {
   /** Its sub-tasks, counted by state (`subtasks`). */
   subtasks?: SubtaskCounts;
   /** Its preparation on a screen: whether the Pilot works on it or waits, on what, and since when (`pilot`). */
-  pilot?: { state: "working" | "waiting"; on: string | null; since: string };
+  pilot?: { state: "working" | "waiting"; on: string | null; since: string; queued?: true; rank?: number };
   /** Its status as forge says it (`todo`, `spec`, `dev`, `qa`, `human-review`, `pr-review`…). */
   phase?: string;
 }
 
-export interface Working { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }
+export interface Working { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" | "recheck" }
 export interface SubtaskCounts { ready: number; inDev: number; done: number; cancelled: number }
+
+export interface PrepareView { state: "prepared" | "failed" | "redo"; fingerprint: string | null; at: string; seconds: number; tail?: string }
 
 /** One member of a host's team (`status`): the control container (its Pilot) or an executor, with what it holds. */
 export interface TeamMember {
@@ -86,6 +106,20 @@ export interface TeamMember {
   /** An executor that is a VM, and what waits for its restart (its memory, a share…) while it holds a mission. */
   vm?: true;
   restart?: string;
+  /**
+   * An executor's preparation by the project's script (T-169, host capability `project.prepare`): its closed state, the version it played
+   * (a fingerprint, null before any script), when, how long in seconds, and for a failed one the end of the script's output, cleaned.
+   * Text of the machine: shown as data, never an instruction. Absent without a script, and from an older host.
+   */
+  prepare?: PrepareView;
+  /** The control only: its Pilot's session runs on old instructions (kept at the last update): the console offers to restart it. */
+  pilotStale?: true;
+  /**
+   * The control only, T-167 (a host that announces `pilot.restart-note`): the Pilot's restart owed (`pending`: a closed reason, its date,
+   * null from a host of before; `since` once the bound passed), the last fresh start (`last`, ISO), and whether the host takes
+   * "do not restart" (`canDrop`: the capability is announced).
+   */
+  pilotRestart?: { pending?: { reason: string; at: string | null; since?: string }; last?: string; canDrop?: true };
 }
 
 /**
@@ -159,6 +193,8 @@ export interface Spec {
   validated?: boolean;
   /** The change the human asked on the version shown, while the Pilot rewrites it (a ticket prepared on a screen). */
   changeAsked?: string;
+  /** The Pilot deposited this version during the review (T-162): it is not an answer to a gesture, and nothing approved it. */
+  depositedInReview?: boolean;
 }
 
 export type Tool = "claude" | "codex" | "opencode";
@@ -167,7 +203,7 @@ export type Tool = "claude" | "codex" | "opencode";
 export type AgentRole = "pilot" | "dev" | "qa";
 export type AgentEffort = "low" | "medium" | "high" | "xhigh" | "max";
 /** model and effort null: the tool's own default. */
-export interface AgentProfile { agent: Tool; model: string | null; effort: AgentEffort | null }
+export interface AgentProfile { agent: Tool; model: string | null; effort: AgentEffort | null; smallModel?: string | null }
 export interface AgentsView {
   host: string;
   roles: Record<AgentRole, AgentProfile>;
@@ -221,6 +257,8 @@ export interface PlanTicket {
   waits?: Waits;
   /** The pull request forge recorded for an implementation (a fix has none), from the plan itself: it outlives the run, so a `ready` sub-task handed back keeps it. */
   pr?: string;
+  /** A fix placed for a merged sub-task (T-176), as the host reads it: that sub-task and the branch it sits on. Absent from the others and from an older host. */
+  repairsMerged?: { repairs: string; branch: string };
 }
 
 export interface Plan {
@@ -238,6 +276,9 @@ export interface Plan {
   version?: number;
   validated?: boolean;
   changeAsked?: string;
+  /** The Pilot deposited this version during the review (T-162), with this note: an agent's text, shown as data. */
+  depositedInReview?: boolean;
+  note?: string;
 }
 
 /** Locally observed work on one sub-task. Read PlanTicket.status for its runtime state. */
@@ -299,6 +340,25 @@ export interface QaRun {
   note?: string;
 }
 
+/** A defect of a QA round (T-173): texts of agents, cleaned and bounded by the engine; `fixDelivered`: the fixes created for it that are done (the only fate the program knows). */
+export type RoundDefectView = { subtask: string | null; text: string; security?: true; fixDelivered?: string[] };
+/** One QA round as the host reads it: the verdict's event, the commit the QA tested (null: not noted), its defects. */
+export type RoundView = { event: number; commit: string | null; defects: RoundDefectView[]; omitted: number };
+/** What the last QA round reproaches a held ticket, its earlier rounds apart (T-173); read from the host, never recomputed by the screen. */
+export type LastRoundView = { last: RoundView; earlier: RoundView[] };
+
+/** One item of a changed plan: its title (cleaned) and the line that says its sub-task and its fate. */
+export type PlanChangeItem = { title: string; fate: string };
+export type PlanChange = {
+  /** The version `ticket.approve` is sent at. */
+  version: number;
+  items: PlanChangeItem[];
+  /** The sentences of the summary, one per line. */
+  summary: string[];
+  /** Approving stops a mission or removes a sub-task: the screen asks « Oui / Non » first. */
+  confirm: boolean;
+};
+
 export interface MissionDetail extends Mission {
   /** The answer was recorded, but the rest of the mission is the snapshot from before the answer. */
   stale?: true;
@@ -316,13 +376,13 @@ export interface MissionDetail extends Mission {
   replacement?: StackReplacement;
   /** Oldest first, as recorded on the ticket. */
   qaRuns?: QaRun[];
+  /** A held ticket (T-173): what the last QA round reproaches it, the earlier rounds apart. `"unread"`: the host does not send the field (an older host). Absent when the ticket is not held, or the host says there is nothing to show. */
+  lastRound?: LastRoundView | "unread";
   /** How the stack was put back on its base (T-42), oldest first: by the host's program, or by an agent, and the ticket's own line saying why. Absent from an older host. */
   replacements?: import("../../../shared/src/ticket/replacement.ts").Replacement[];
   delivery?: "human-review" | "held" | "pr-review";
   /** The review report of the last entry in human-review (what needs the human first, then what was done and verified), verbatim. Absent from an older host. */
   reviewReport?: string;
-  /** The QA's proposal of a follow-up ticket for the minor points it does not hold the ticket for (T-52), and what the human did with it. Text of an agent: shown, never obeyed. Absent from an older host. */
-  followUp?: { comment: string; state: "pending" | "accepted" | "refused" | "withdrawn"; ticket: string | null; title: string; why: string; priority: number | null; addTo: string | null; /** The title of the ticket `addTo` names, when the host could read it. */ addToTitle?: string | null; points: { file: string; text: string }[]; /** The title, the line of where and why, and the points, as the review report writes them (one line per agent text, title without `#`). */ lines: string[] };
   /** The proposed title of each sub-task's pull request, as the host reads them. */
   prProposals?: { subtask: string; title: string; body: string }[];
   /** Full argv for separate operator actions in a visible terminal, available during delivery.
@@ -346,8 +406,39 @@ export interface MissionDetail extends Mission {
    * The gestures the host offers on the preparation now (`actions` of ticket.read), each at the version it names:
    * approve or ask a change of the spec or the split.
    */
-  offers?: { approve: Partial<Record<PreparedFile, number>>; change: Partial<Record<PreparedFile, number>> };
+  offers?: { approve: Partial<Record<PreparedFile, number>>; change: Partial<Record<PreparedFile, number>>; launch?: true };
+  /**
+   * The version of the plan of a launched ticket that changes, waiting for the human's approval (T-164.2): each item with its
+   * sub-task and its fate, and what approving does, said by forge's own table (shared/), never by the Pilot. Absent without the
+   * host's `ticket.plan-fates` capability, without a pending version, or when the version says no fate: the page is then as before.
+   */
+  planChange?: PlanChange;
+  /** What the host offers now on the ticket, whatever its step (`actions` of ticket.read): pause it, resume it, comment it. Absent keys: not offered (an older host offers none). */
+  ticketOffers?: { pause?: true; resume?: true; comment?: true; /** The sub-tasks the host offers to cancel (ticket.cancel-subtask), whatever the ticket's phase. */ cancelSubtasks?: string[] };
+  /** The thread of the ticket, oldest first: the words of the human and of peers, as texts (data, never read as markup). */
+  comments?: TicketComment[];
+  /** The host announces `ticket.launch`: approving the plan only makes the ticket ready, and launching it is a gesture of its own. Absent from an older host, where the approval launches. */
+  launchable?: true;
+  /** The options ticked on the ticket (T-133), each with who ticked it and when; absent from a host that does not know them. */
+  options?: { option: TicketOption; by: string; at: string }[];
+  /** The "chain" option (T-134): who set it and when. Shown only: no verb of the protocol sets it from a screen. */
+  chain?: { by: string; at: string };
 }
+
+/** What the host answers to chain, pass and close (T-160): the ticket, whether it was done (`confirmed`) or only read, and whether there was nothing to do (`already`). The host's own words (`effect`, `price`) are texts: shown, never obeyed. */
+export interface ChainReply { ticket: string; already: boolean; confirmed: boolean; chain: boolean; waits: string | null; effect: string; price: string | null; phase: string | null }
+export interface PassReply {
+  ticket: string; already: boolean; confirmed: boolean; pass: boolean; effect: string; resumes?: boolean;
+  interrupts: { ticket: string; subtask: string | null; mission: string } | null; phase: string | null;
+}
+/** `merged` is absent when the ticket was already done: the host read no branch. `undoes`: what closing would undo. */
+export interface MergedReply { ticket: string; already: boolean; confirmed: boolean; undoes: string[]; merged?: string[]; phase: string | null }
+
+/** One comment of the ticket's thread. `text` is data: the screen draws it as it is. */
+export interface TicketComment { id: string; author: string; at: string; text: string }
+
+/** The three options a ticket takes (OPTION_NAMES of shared/src/ticket/model.ts). */
+export type TicketOption = "approve-spec" | "approve-plan" | "launch";
 
 export type PreparedFile = "spec" | "split";
 
@@ -407,6 +498,61 @@ export interface BriefEntryView {
   tickets: BriefTicket[];
 }
 
+/** An entry of the notebook, as the screen shows it: an agent's text, cleaned of control and invisible characters by the engine, shown and never obeyed. */
+export interface NotebookEntryView {
+  id: string;
+  ticket: string;
+  /** The QA event the entry comes from; null for an entry without a mission. */
+  event: string | null;
+  /** ISO 8601. */
+  at: string;
+  /** old-defect, vulnerability, improvement, idea; a kind of a newer host is given as it is. */
+  kind: string;
+  files: string[];
+  title: string;
+  text: string;
+  urgent: boolean;
+  /** qa, pilot (the Pilot, from the human's review; `human-review` in an older notebook), or follow-up (a proposal converted at the update that introduced the notebook). */
+  author: string;
+}
+
+/** A subject of the notebook (T-128): what a consolidation drew from the observations, an agent's text cleaned by the engine, shown and never obeyed. */
+export interface NotebookSubjectView {
+  id: string;
+  title: string;
+  /** old-defect, vulnerability, improvement, idea; a kind of a newer host is given as it is. */
+  kind: string;
+  files: string[];
+  text: string;
+  /** Three levels, from the agent; it only orders the list. Anything else the host says is read as `low`. */
+  importance: "low" | "medium" | "high";
+  urgent: boolean;
+  /** open, or retained or dismissed by the human (a state of a newer host is shown as open). */
+  state: "open" | "retained" | "dismissed";
+  /** The ids of the observations it groups: how many times the thing was seen is their number. */
+  observations: string[];
+  /** ISO 8601: when it was written or changed last. */
+  at: string;
+}
+
+/** An observation a consolidation set aside, with its closed reason; `ref` names the ticket or brief a `covered` one is covered by. */
+export interface NotebookSetAsideView {
+  observation: string;
+  reason: "fixed" | "covered" | "vague";
+  ref: string | null;
+  at: string;
+}
+
+/** Where the consolidation stands: asked and waiting for an executor, running, how many times in a row it failed, and whether it stopped starting alone. */
+export interface NotebookConsolidationView {
+  requested: boolean;
+  running: boolean;
+  failures: number;
+  stopped: boolean;
+  /** Why a due consolidation cannot start (T-137), a closed code; null when nothing blocks it. Optional: an older host does not give it. */
+  blocked?: "instruction-too-large" | "notebook-too-large" | "no-repository" | null;
+}
+
 /** Actions understood by the screen and their payloads. */
 export interface Payloads {
   "projects.list": Record<string, never>;
@@ -420,11 +566,21 @@ export interface Payloads {
   "briefs.sets": OnHost;
   "briefs.file": OnHost & { path: string };
   "briefs.tickets": OnHost;
+  /** Remove a set, or one brief at its root (`brief`) (briefs.remove, T-160; capability `briefs.protocol`): the host refuses the Studio's set and a set a ticket under way comes from. The screen asked first. */
+  "briefs.remove": OnHost & { set: string; brief?: string };
+  /** Tell the host which files the Pilot wrote were pulled to this machine (briefs.sent, T-160): at most 5000, each a path and its sha256. */
+  "briefs.sent": OnHost & { set: string; files: { path: string; hash: string }[] };
+  /** The number and the hashes of each brief of a set, as the host last sent them (briefs.versions, T-160). */
+  "briefs.versions": OnHost & { set: string };
   /** A set's entries and where each stands (optional: an engine or host without it shows the sets whole). `files`, `tickets`
    *  and `unread`: what the screen already read (`briefs.list`, `briefs.tickets`); given together, the engine reads nothing on the host. */
   "briefs.entries": OnHost & { set: string; files?: { path: string; bytes: number; text: boolean }[]; tickets?: BriefTicket[]; unread?: number };
   "issues.list": OnHost;
   "issues.show": OnHost & { key: string };
+  /** The host's notebook (T-113): what the QAs and the human's review deposited, read as it is, never acted on. */
+  "notebook.read": OnHost;
+  /** "Consolider maintenant" (T-128): the host's consolidation takes the first free executor, ahead of every rank. Refused when no observation waits; an older host (no `notebook.consolidate` capability) answers `host_outdated`. */
+  "notebook.consolidate": OnHost;
   /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the
    * models take seconds: Codex and OpenCode are asked for theirs). */
   "agents.read": OnHost & { models?: boolean };
@@ -434,6 +590,8 @@ export interface Payloads {
   /** Start the Pilot's session anew (a "clear"): it takes its setting and its current instructions, its conversation
    * starts over. When it works the host cuts nothing and answers `working: true`; `cut: true` is the operator's yes. */
   "agents.restartPilot": OnHost & { cut?: boolean };
+  /** T-167: "do not restart": the human drops the Pilot's restart note (`pilot.restart-drop`); the session and its instructions stay. */
+  "agents.dropRestart": OnHost;
   /** A repository's launch list (launch.read; the project's first without `repository`): null when it has none, and Voir is then greyed. */
   "launch.read": OnHost & { repository?: string };
   /** Write a repository's launch list (launch.write), checked by the host's schema first; null removes it. */
@@ -446,9 +604,28 @@ export interface Payloads {
   "sync.mirrors": OnHost;
   /** A `forge sync` the human asks for: the host's repositories without a deploy key are fetched through the SSH agent, forwarded in a connection of its own. */
   "sync.run": OnHost;
+  /** The human's button "Se reconnecter" (T-130): lifts the wait of the host and makes one request for the connection. */
+  "host.reconnect": OnHost;
   "tickets.retry": OfMission;
   /** Close the ticket: ticket.cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
   "tickets.cancel": OfMission;
+  /** Put a ticket in review back on the QA path (ticket.replace): its stack is replaced on its base, then the QA runs again. */
+  "tickets.replace": OfMission;
+  /** Put a ticket on hold (ticket.pause), confirmed on the screen: its missions are stopped with their delay, their work kept. Only on the host's offer. */
+  "tickets.pause": OfMission;
+  /** Lift the pause of a ticket (ticket.resume): it starts nothing. Only on the host's offer. */
+  "tickets.resume": OfMission;
+  /** Comment a ticket at any step (ticket.comment): a free text, once per `gesture` (an id the screen made for this send). Only on the host's offer. */
+  "tickets.comment": OfMission & { text: string; gesture: string };
+  /**
+   * Chain, pass and close a merged ticket (T-160), the human's gestures, each in two steps the screen asks for: without `confirm` the host only
+   * reads and says what the gesture would do (nothing is written); with `confirm: true` it is done. Only on a host that announces the
+   * capability (`ticket.chain`, `ticket.pass`, `ticket.merged`) and lists the verb: else `host_outdated`, nothing sent. None of them wakes the Pilot.
+   * Closing re-reads the ticket's branches on the host, never on this machine's word.
+   */
+  "tickets.chain": OfMission & { on: boolean; confirm?: true };
+  "tickets.pass": OfMission & { on: boolean; confirm?: true };
+  "tickets.merged": OfMission & { confirm?: true };
   /** Cancel one sub-task of a ticket in development (ticket.cancel-subtask), with the reason; `confirm`: the sub-tasks stacked on it were shown. Its executor is released and the ticket goes on. */
   "tickets.cancelSubtask": OfMission & { subtask: string; reason: string; confirm?: true };
   /** Make the ticket wait for the ticket `on` (ticket.depends-add), until it is launched. */
@@ -457,8 +634,6 @@ export interface Payloads {
   "tickets.undepend": OfMission & { on: string };
   /** Change the ticket's priority (ticket.priority), from 0 (none) to 4; it counts at the next hand-out. Refused when the ticket manager's adapter does not take it. */
   "tickets.priority": OfMission & { priority: number };
-  /** The human's decision on the QA's follow-up proposal (ticket.follow-up-accept or -refuse), on the proposal the screen showed (`proposal`). Accepting creates the ticket (or adds the points to the one the proposal names); `title`, `priority` and `text` are the human's changes. Refusing creates nothing. */
-  "tickets.followUp": OfMission & { proposal: string; accept: boolean; title?: string; priority?: number; text?: string };
   /** Hand the ticket to Pilot. fresh: true stops its current session and opens this ticket in a new conversation
    * without the previous context. Omit fresh or pass false to keep a running session. */
   "missions.create": OfMission & { details?: string[]; fresh?: boolean };
@@ -466,6 +641,12 @@ export interface Payloads {
   "missions.show": OfMission;
   /** The host's team: its control (Pilot) and its executors, each with its session and mission (forge status). */
   "team.list": OnHost;
+  /** Whether the host knows the preparation script (capability `project.prepare`), and the script it keeps (its version, its number of files). Reads only. */
+  "prepare.read": OnHost;
+  /** The whole output of the script on one executor (executor.prepare-output): cleaned, bounded, a text of the machine. */
+  "prepare.output": OnHost & { executor: string };
+  /** Remove the project's script (`forge project prepare remove --yes`): the screen asked first. The executors that played it are redone, which can take minutes. */
+  "prepare.remove": OnHost;
   /** The forge's size: its executors, its control and its machine (forge project --json). Reads only. */
   "host.size": OnHost;
   /** Validate the current proposal of a question. */
@@ -479,11 +660,15 @@ export interface Payloads {
   /**
    * A ticket prepared on a screen: approve the spec or the split, or ask a change of it, at the `revision` the screen
    * showed (`Spec.version`, `Plan.version`). The host refuses a version that is no longer the last one (`stale`).
-   * Approving the split launches the ticket.
+   * Approving the split creates nothing: the ticket is then ready, and launching it is a gesture of its own (`plan.start`).
    */
   "spec.validate": OfMission & { revision: number };
   "spec.change": OfMission & { text: string; revision: number };
   "plan.launch": OfMission & { revision: number };
+  /** Launch a ticket whose spec and plan are approved (ticket.launch, T-133): its sub-tasks are created and the development starts. Approving the plan (plan.launch above) creates nothing. */
+  "plan.start": OfMission;
+  /** Tick (`on`) or untick an option of a ticket still in preparation (ticket.option, T-133): the human's gesture, never Pilot's. */
+  "plan.option": OfMission & { option: TicketOption; on: boolean };
   "plan.change": OfMission & { text: string; revision: number };
 
   /** These gestures are handled in Pilot's terminal. The engine returns an explanatory error. */
@@ -516,14 +701,34 @@ export interface Results {
   "briefs.file": { host: string; path: string; bytes: number; text: string | null };
   /** `unread`: how many tickets could not be read, so that a list that may be short says so. */
   "briefs.tickets": { host: string; tickets: BriefTicket[]; unread: number };
+  /** `brief` absent: the whole set; `tickets`: the finished or cancelled ones a link led there. */
+  "briefs.remove": { host: string; set: string; brief?: string; removed: true; tickets: string[] };
+  /** How many files the host took as received. */
+  "briefs.sent": { host: string; set: string; files: number };
+  /** For each brief of the set: its number and the hash of each of its files. */
+  "briefs.versions": { host: string; entries: Record<string, { version: number; files: Record<string, string> }> };
   /** `gone`: tickets that cite an entry the set no longer holds (renamed or removed), with that entry's name. */
   "briefs.entries": BriefSet & { entries: BriefEntryView[]; gone: { key: string; entry: string }[] };
+  /** Urgent entries first, then the most recent; `truncated`: the host holds more than it sent. An older host (no `notebook.read` capability) answers `host_outdated`. */
+  "notebook.read": {
+    host: string; entries: NotebookEntryView[]; truncated: boolean;
+    /** How many observations the read did not give (never an urgent one); absent from an older host. */
+    notReturned?: number;
+    /** The second floor (T-128), absent from a host that does not know it: the subjects, the ids of the observations still waiting, what was set aside. */
+    subjects?: NotebookSubjectView[]; subjectsNotReturned?: number;
+    pending?: string[];
+    setAside?: NotebookSetAsideView[]; setAsideNotReturned?: number;
+    consolidation?: NotebookConsolidationView;
+  };
+  /** `pending`: the observations waiting; `running`: a consolidation is under way; `already`: the same request was already waiting for an executor. */
+  "notebook.consolidate": { host: string; pending: number; running: boolean; already: boolean };
   "issues.list": IssueSummary[];
   "issues.show": IssueDetail;
   "agents.read": AgentsView;
   /** The settings after the change, without the models. */
   "agents.set": AgentsView;
   "agents.restartPilot": { working: boolean };
+  "agents.dropRestart": { dropped: boolean };
   /** The list of a repository as the host keeps it after the read or the write (`repository`: whose it is). */
   "launch.read": { repository: string; launch: LaunchList | null };
   "launch.write": { repository: string; launch: LaunchList | null };
@@ -533,22 +738,36 @@ export interface Results {
   "sync.mirrors": { manual: string[] };
   /** `refreshed`: the repositories fetched; `failed`: those that were not, with why; `manual`: those without a deploy key. */
   "sync.run": { manual: string[]; refreshed: string[]; failed: { name: string; error: string }[] };
+  /** What the connection is after the one request: `connected`, or `awaiting-human` again (the signature was not given), or `unreachable`. */
+  "host.reconnect": { connection: NonNullable<Project["connection"]> };
   /** forge accepted the retry. Problems are read again on the next poll. */
   "tickets.retry": null;
+  /** forge put the ticket back on the QA path (replacement, then QA). Its new status is read again. */
+  "tickets.replace": null;
   /** forge cancelled the ticket. Its new status is read again. */
   "tickets.cancel": null;
+  /** The ticket as the host has it after the pause, the resume or the comment (a refusal of the host carries its own sentence). */
+  "tickets.pause": MissionDetail;
+  "tickets.resume": MissionDetail;
+  "tickets.comment": MissionDetail;
+  /** What the host answers (`ticket` names the ticket): `confirmed` false is the read, which wrote nothing; `already`: nothing to set or close. Never read from an exit code. */
+  "tickets.chain": ChainReply;
+  "tickets.pass": PassReply;
+  "tickets.merged": MergedReply;
   /** forge cancelled the sub-task. The ticket is read again. */
   "tickets.cancelSubtask": null;
   /** forge changed what the ticket waits for. It is read again. */
   "tickets.depend": null;
   "tickets.undepend": null;
   "tickets.priority": null;
-  "tickets.followUp": null;
   "missions.create": Mission;
   "missions.list": Mission[];
   "missions.show": MissionDetail;
   "team.list": TeamMember[];
   "host.size": HostSize;
+  "prepare.read": { host: string; supported: boolean; script: { fingerprint: string; files: number } | null };
+  "prepare.output": { host: string; executor: string; state: PrepareView["state"] | null; fingerprint: string | null; at: string | null; seconds: number | null; text: string; bytes: number };
+  "prepare.remove": { host: string; removed: true; executors: { executor: string; effect: string }[] };
   "questions.validate": MissionDetail;
   "questions.reply": MissionDetail;
   "spec.write": MissionDetail;
@@ -557,6 +776,8 @@ export interface Results {
   "pilot.spec": MissionDetail;
   "plan.team": MissionDetail;
   "plan.launch": MissionDetail;
+  "plan.start": MissionDetail;
+  "plan.option": MissionDetail;
   "plan.change": MissionDetail;
   "develop.start": MissionDetail;
   "requests.answer": MissionDetail;
@@ -574,7 +795,7 @@ export interface Results {
 export type Action = keyof Payloads;
 /** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
 /** dependencies: the checkout that runs the engine lacks node_modules (pnpm install). */
-export type ErrorCode = "issue_not_allowed" | "failed" | "stale" | "host_outdated" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "brief_stale" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
+export type ErrorCode = "issue_not_allowed" | "failed" | "stale" | "host_outdated" | "awaiting_human" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "brief_stale" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
 /** On issues.list and missions.list, each global diagnostic starts with its host alias. */
 export type Reply<A extends Action> = {
   data: Results[A];

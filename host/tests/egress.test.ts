@@ -7,8 +7,6 @@ import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
 import { cmdEgress } from "../src/commands/runtime/egress.ts";
-import { parseSquidLine } from "../src/commands/runtime/egress-log.ts";
-import { ENV_KEYS, currentPlan, proxyEnv } from "../src/services/egress/strict.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "forge-egress-"));
 process.env.XDG_CONFIG_HOME = dir;
@@ -22,6 +20,8 @@ const STRICT_NIC = {
   "security.acls.default.egress.action": "reject", "security.acls.default.ingress.action": "reject",
 };
 
+// `mode` is the container's effective eth0: "open" is the old direct rule of a container made before
+// every container went behind the proxy, "manual" a hand-made one.
 function setup(opts: { mode?: "open" | "strict" | "manual"; status?: "Running" | "Stopped"; version?: string } = {}) {
   const fake = FakeIncus.withRuntime();
   if (opts.version) fake.serverVersion = opts.version;
@@ -30,15 +30,11 @@ function setup(opts: { mode?: "open" | "strict" | "manual"; status?: "Running" |
   fake.acls.set("forge-egress-strict", { name: "forge-egress-strict", description: "", config: {}, ingress: [], egress: [] });
   fake.addInstance(PROJECT, "forge-proxy", { config: { "user.forge.proxy_recipe": "1" }, ipv4: "10.77.0.2" });
   const mode = opts.mode ?? "open";
-  const strict = mode === "strict";
   fake.addInstance(PROJECT, NAME, {
     status: opts.status ?? "Stopped",
     profiles: ["agent-forge"],
-    config: {
-      "user.forge.repo": "o/r", "user.forge.egress": strict ? "strict" : "open",
-      ...(strict ? Object.fromEntries(Object.entries(proxyEnv(currentPlan())).map(([k, v]) => [`environment.${k}`, v])) : {}),
-    },
-    devices: strict ? { eth0: STRICT_NIC } : mode === "manual" ? { eth0: { ...OPEN_NIC, "security.acls": "mine" } } : {},
+    config: { "user.forge.repo": "o/r" },
+    devices: mode === "strict" ? { eth0: STRICT_NIC } : mode === "manual" ? { eth0: { ...OPEN_NIC, "security.acls": "mine" } } : {},
     ipv4: "10.77.0.57",
   });
   return { fake, ctx: fakeContext({ incus: fake }) };
@@ -46,7 +42,7 @@ function setup(opts: { mode?: "open" | "strict" | "manual"; status?: "Running" |
 const cmds = (ctx: { calls: string[][] }) => ctx.calls.map((c) => c.join(" "));
 const writes = (ctx: { calls: string[][] }) => cmds(ctx).filter((c) => / config (set|unset|device) /.test(c));
 
-test("without a mode it prints the effective egress, and for strict the allowlist, never creating it", async () => {
+test("without a mode it prints the effective egress, and for a container behind the proxy the allowlist, never creating it", async () => {
   const path = join(dir, "agent-forge", "egress-allowlist");
   const { ctx } = setup({ mode: "strict" });
   assert.equal(await cmdEgress(ctx, "o/r"), 0);
@@ -64,42 +60,17 @@ test("without a mode it prints the effective egress, and for strict the allowlis
   } finally {
     rmSync(path);
   }
+});
+
+test("a container still on the old direct rule is reported with the way behind the proxy; a hand-made eth0 is named", async () => {
   const open = setup();
   await cmdEgress(open.ctx, "o/r");
   assert.deepEqual(open.ctx.out_lines, ["o/r: open"]);
-  assert.deepEqual(open.ctx.err_lines, []);
-});
-
-test("without a mode, a marker/NIC mismatch is reported with the commands that finish the switch", async () => {
-  // Marked strict, eth0 override removed by hand.
-  const lost = setup({ mode: "strict" });
-  lost.fake.instances.get(PROJECT)!.get(NAME)!.devices = {};
-  assert.equal(await cmdEgress(lost.ctx, "o/r"), 0);
-  assert.equal(lost.ctx.out_lines[0], "o/r: open");
-  assert.match(lost.ctx.err_lines.join("\n"), /^WARNING: .*user\.forge\.egress=strict but its eth0 is open/);
-  // A switch to strict interrupted before the marker: strict NIC, marker open.
-  const half = setup();
-  half.fake.instances.get(PROJECT)!.get(NAME)!.devices.eth0 = { ...STRICT_NIC };
-  await cmdEgress(half.ctx, "o/r");
-  assert.equal(half.ctx.out_lines[0], "o/r: strict");
-  assert.match(half.ctx.err_lines.join("\n"), /user\.forge\.egress=open but its eth0 is strict/);
-  // Marked strict, eth0 changed by hand: forge egress would refuse it, the device is named instead.
-  const manual = setup({ mode: "strict" });
-  manual.fake.instances.get(PROJECT)!.get(NAME)!.devices.eth0 = { ...OPEN_NIC, "security.acls": "mine" };
+  assert.match(open.ctx.err_lines.join("\n"), /forge egress o\/r strict/);
+  const manual = setup({ mode: "manual" });
   await cmdEgress(manual.ctx, "o/r");
   assert.equal(manual.ctx.out_lines[0], "o/r: ?");
-  assert.match(manual.ctx.err_lines.join("\n"), /matches neither open nor strict/);
-});
-
-test("without a mode, a half-done switch whose marker agrees is reported with the command that finishes it", async () => {
-  const strict = setup({ mode: "strict" });
-  for (const k of ENV_KEYS) delete strict.fake.instances.get(PROJECT)!.get(NAME)!.config[k];
-  await cmdEgress(strict.ctx, "o/r");
-  assert.match(strict.ctx.err_lines.join("\n"), /^WARNING: the switch of agent-o-r to strict is not complete/);
-  const open = setup();
-  open.fake.instances.get(PROJECT)!.get(NAME)!.config["environment.HTTPS_PROXY"] = "http://10.77.0.2:3128";
-  await cmdEgress(open.ctx, "o/r");
-  assert.match(open.ctx.err_lines.join("\n"), /the switch of agent-o-r to open is not complete/);
+  assert.match(manual.ctx.err_lines.join("\n"), /neither the proxy rule/);
 });
 
 test("a running container is refused: stop it first", async () => {
@@ -108,18 +79,18 @@ test("a running container is refused: stop it first", async () => {
   assert.deepEqual(writes(ctx), []);
 });
 
-test("→ strict on a stopped open container: override first, then environment, then the marker", async () => {
+test("→ strict on a stopped old container: the override first, then the environment, and no marker", async () => {
   const { fake, ctx } = setup();
   assert.equal(await cmdEgress(ctx, "o/r", "strict"), 0);
   const w = writes(ctx);
-  assert.equal(w.length, 3);
+  assert.equal(w.length, 2);
   assert.equal(w[0], `incus --project agent-forge config device override ${NAME} eth0 security.acls=forge-egress-strict ` +
     "security.acls.default.egress.action=reject security.acls.default.ingress.action=reject");
   assert.ok(w[1].startsWith(`incus --project agent-forge config set ${NAME} environment.HTTP_PROXY=http://10.77.0.2:3128`));
-  assert.equal(w[2], `incus --project agent-forge config set ${NAME} user.forge.egress=strict`);
   const inst = fake.instances.get(PROJECT)!.get(NAME)!;
   assert.equal(inst.config["environment.NODE_USE_ENV_PROXY"], "1");
   assert.equal(inst.devices.eth0["security.acls"], "forge-egress-strict");
+  assert.equal(inst.config["user.forge.egress"], undefined);
 });
 
 test("→ strict with a local eth0 already there uses device set", async () => {
@@ -141,117 +112,41 @@ test("→ strict checks the gate, the ACL and the proxy first", async () => {
   assert.deepEqual(writes(noAcl.ctx), []);
 });
 
-test("→ open: the marker, then the environment, then the override last", async () => {
-  const { fake, ctx } = setup({ mode: "strict" });
-  assert.equal(await cmdEgress(ctx, "o/r", "open"), 0);
-  const w = writes(ctx);
-  assert.equal(w.length, 9);
-  assert.equal(w[0], `incus --project agent-forge config set ${NAME} user.forge.egress=open`);
-  assert.deepEqual(w.slice(1, 8), ENV_KEYS.map((k) => `incus --project agent-forge config unset ${NAME} ${k}`));
-  assert.equal(w[8], `incus --project agent-forge config device remove ${NAME} eth0`);
-  const inst = fake.instances.get(PROJECT)!.get(NAME)!;
-  assert.deepEqual(inst.devices, {});
-});
-
-test("→ open skips what is already absent", async () => {
-  const { fake, ctx } = setup({ mode: "strict" });
-  const inst = fake.instances.get(PROJECT)!.get(NAME)!;
-  delete inst.config["environment.NO_PROXY"];
-  await cmdEgress(ctx, "o/r", "open");
-  assert.equal(writes(ctx).filter((c) => c.includes(" config unset ")).length, 6);
-});
-
 test("a hand-made eth0 override is refused, not overwritten", async () => {
-  for (const mode of ["strict", "open"] as const) {
-    const { ctx } = setup({ mode: "manual" });
-    await assert.rejects(() => cmdEgress(ctx, "o/r", mode), /eth0/);
+  const { ctx } = setup({ mode: "manual" });
+  await assert.rejects(() => cmdEgress(ctx, "o/r", "strict"), /eth0/);
+  assert.deepEqual(writes(ctx), []);
+});
+
+test("asking for the current rule changes nothing", async () => {
+  const { ctx } = setup({ mode: "strict" });
+  assert.equal(await cmdEgress(ctx, "o/r", "strict"), 0);
+  assert.deepEqual(writes(ctx), []);
+});
+
+// The way back to a direct rule: it does not exist, whatever is typed.
+test("open and any unknown mode change nothing", async () => {
+  for (const word of ["open", "loose"]) {
+    const { ctx } = setup({ mode: "strict" });
+    await assert.rejects(() => cmdEgress(ctx, "o/r", word), ForgeError);
     assert.deepEqual(writes(ctx), []);
   }
 });
 
-test("asking for the current mode changes nothing", async () => {
-  const { ctx } = setup({ mode: "strict" });
-  assert.equal(await cmdEgress(ctx, "o/r", "strict"), 0);
-  assert.deepEqual(writes(ctx), []);
-});
-
-// A typo never switches: any mode but strict would go to open (egress.ts sends it to toOpen).
-test("an unknown mode is a usage error", async () => {
-  const { ctx } = setup({ mode: "strict" });
-  await assert.rejects(() => cmdEgress(ctx, "o/r", "loose"), /Usage: forge egress/);
-  assert.deepEqual(writes(ctx), []);
-});
-
-test("a half-done → strict switch (override landed, marker open, no env) is completed", async () => {
-  const { fake, ctx } = setup();
-  fake.instances.get(PROJECT)!.get(NAME)!.devices.eth0 = { ...STRICT_NIC };
-  assert.equal(await cmdEgress(ctx, "o/r", "strict"), 0);
-  const inst = fake.instances.get(PROJECT)!.get(NAME)!;
-  assert.equal(inst.config["user.forge.egress"], "strict");
-  assert.equal(inst.config["environment.HTTPS_PROXY"], "http://10.77.0.2:3128");
-  assert.ok(writes(ctx).some((c) => c.includes("config device set")));
-  assert.ok(!writes(ctx).some((c) => c.includes("device override")));
-});
-
-test("a half-done → open switch (marker open, env partly unset, override left) is completed", async () => {
-  const { fake, ctx } = setup({ mode: "strict" });
-  const inst = fake.instances.get(PROJECT)!.get(NAME)!;
-  inst.config["user.forge.egress"] = "open";
-  for (const k of ENV_KEYS.slice(0, 4)) delete inst.config[k];
-  assert.equal(await cmdEgress(ctx, "o/r", "open"), 0);
-  const w = writes(ctx);
-  assert.equal(w.filter((c) => c.includes(" config unset ")).length, 3);
-  assert.ok(w[w.length - 1].includes("config device remove"));
-  assert.deepEqual(inst.devices, {});
-  assert.ok(!ENV_KEYS.some((k) => k in inst.config));
-});
-
-test("squid lines parse into time, client, result, method and host", () => {
-  assert.deepEqual(parseSquidLine("1760745600.123     45 10.77.0.57 TCP_TUNNEL/200 3901 CONNECT api.anthropic.com:443 - HIER_DIRECT/160.79.104.10 -"),
-    { time: "2025-10-18T00:00:00Z", client: "10.77.0.57", result: "allowed", method: "CONNECT", host: "api.anthropic.com:443" });
-  assert.equal(parseSquidLine("1760745600.123 0 10.77.0.57 TCP_DENIED/403 3870 CONNECT example.org:443 - HIER_NONE/- text/html")!.result, "denied");
-});
-
-test("an origin 403 over plain HTTP is allowed: the proxy let it through", () => {
-  assert.equal(parseSquidLine("1760745600.1 3 10.77.0.57 TCP_MISS/403 10 GET http://example.com/ - HIER_DIRECT/x text/html")!.result, "allowed");
-});
-
-test("the result: denied for TCP_DENIED, error for NONE (invalid requests, squid errors), allowed otherwise", () => {
-  const result = (action: string, method = "CONNECT", url = "example.com:443") =>
-    parseSquidLine(`1760745600.1 0 10.77.0.57 ${action} 10 ${method} ${url} - HIER_NONE/- -`)!.result;
-  assert.equal(result("TCP_DENIED/403"), "denied");
-  assert.equal(result("TCP_DENIED_REPLY/403"), "denied");
-  assert.equal(result("NONE_NONE/400", "NONE", "error:invalid-request"), "error");
-  assert.equal(result("NONE/503"), "error");
-  assert.equal(result("NONE_NONE/000"), "error");
-  assert.equal(result("TCP_TUNNEL/200"), "allowed");
-  assert.equal(result("TCP_MISS/200", "GET", "http://example.com/"), "allowed");
-  // A URL without a host keeps its field: the column is never empty.
-  assert.equal(parseSquidLine("1760745600.1 0 10.77.0.57 NONE_NONE/400 10 NONE error:invalid-request - HIER_NONE/- -")!.host,
-    "error:invalid-request");
-});
-
-test("odd squid lines are skipped, plain HTTP URLs give their host", () => {
-  assert.equal(parseSquidLine(""), null);
-  assert.equal(parseSquidLine("1760745600.123 0 10.77"), null);
-  assert.equal(parseSquidLine("x.y 0 10.77.0.57 TCP_MISS/200 10 GET http://example.com/a/b - HIER_DIRECT/x text/html"), null);
-  assert.equal(parseSquidLine("1760745600.1 3 fd00::5 TCP_MISS/200 10 GET http://example.com/a/b - HIER_DIRECT/x text/html")!.host, "example.com");
-});
-
 const LOG = [
-  "1760745600.123 45 10.77.0.57 TCP_TUNNEL/200 3901 CONNECT api.anthropic.com:443 - HIER_DIRECT/1.2.3.4 -",
+  "1760745600.123 10.77.0.57 api.anthropic.com 443 TCP_TUNNEL/200 3901",
   "garbage",
-  "1760745660.000 0 10.77.0.99 TCP_DENIED/403 3870 CONNECT example.org:443 - HIER_NONE/- text/html",
+  "1760745660.000 10.77.0.99 example.org 443 TCP_DENIED/403 3870",
 ].join("\n");
 
 test("log maps addresses to container names and filters by repo", async () => {
-  const c = fakeContext({ incus: setup({ status: "Running" }).fake, rules: [{ match: "tail -n 200", stdout: LOG }] });
+  const c = fakeContext({ incus: setup({ status: "Running" }).fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }] });
   assert.equal(await cmdEgress(c, "log"), 0);
   assert.match(c.out_lines[1], /\sagent-o-r\s+allowed\s/);
   assert.match(c.out_lines[2], /\s10\.77\.0\.99\s+denied\s/);
   assert.equal(c.out_lines.length, 3);
 
-  const f = fakeContext({ incus: setup({ status: "Running" }).fake, rules: [{ match: "tail -n 200", stdout: LOG }] });
+  const f = fakeContext({ incus: setup({ status: "Running" }).fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }] });
   await cmdEgress(f, "log", "o/r");
   assert.equal(f.out_lines.length, 2);
   assert.ok(f.out_lines[1].includes("agent-o-r"));
@@ -261,11 +156,11 @@ test("log maps addresses to container names and filters by repo", async () => {
 // lui-même l'adresse d'un container au démarrage (user.forge.ipv4).
 test("log names a stopped container through the address forge recorded at its start", async () => {
   const { fake } = setup({ status: "Stopped" });
-  const c = fakeContext({ incus: fake, rules: [{ match: "tail -n 200", stdout: LOG }] });
+  const c = fakeContext({ incus: fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }] });
   await cmdEgress(c, "log", "o/r");
   assert.equal(c.out_lines.length, 1, "no lease and nothing recorded: the line is not this container's");
   fake.instances.get(PROJECT)!.get(NAME)!.config["user.forge.ipv4"] = "10.77.0.57";
-  const named = fakeContext({ incus: fake, rules: [{ match: "tail -n 200", stdout: LOG }] });
+  const named = fakeContext({ incus: fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }] });
   await cmdEgress(named, "log", "o/r");
   assert.equal(named.out_lines.length, 2);
   assert.match(named.out_lines[1], /\sagent-o-r\s+allowed\s/);
@@ -274,7 +169,7 @@ test("log names a stopped container through the address forge recorded at its st
 test("log: an instance's current address wins over a lease naming another host", async () => {
   const { fake } = setup({ status: "Running" });
   const leases = JSON.stringify([{ hostname: "someone-else", address: "10.77.0.57" }, { hostname: "gone", address: "10.77.0.99" }]);
-  const c = fakeContext({ incus: fake, rules: [{ match: "tail -n 200", stdout: LOG }, { match: "list-leases", stdout: leases }] });
+  const c = fakeContext({ incus: fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }, { match: "list-leases", stdout: leases }] });
   await cmdEgress(c, "log");
   assert.match(c.out_lines[1], /\sagent-o-r\s/);
   assert.match(c.out_lines[2], /\sgone\s+denied\s/);
@@ -283,7 +178,7 @@ test("log: an instance's current address wins over a lease naming another host",
 test("log: a lease without a real hostname (dnsmasq's \"*\") leaves the address as is", async () => {
   const leases = JSON.stringify([{ hostname: "*", address: "10.77.0.99" }, { hostname: "", address: "10.77.0.57" }]);
   const c = fakeContext({ incus: setup({ status: "Stopped" }).fake,
-    rules: [{ match: "tail -n 200", stdout: LOG }, { match: "list-leases", stdout: leases }] });
+    rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }, { match: "list-leases", stdout: leases }] });
   await cmdEgress(c, "log");
   assert.match(c.out_lines[1], /\s10\.77\.0\.57\s+allowed\s/);
   assert.match(c.out_lines[2], /\s10\.77\.0\.99\s+denied\s/);
@@ -291,21 +186,21 @@ test("log: a lease without a real hostname (dnsmasq's \"*\") leaves the address 
 
 test("log: a failed lease listing is not fatal", async () => {
   const c = fakeContext({ incus: setup({ status: "Running" }).fake,
-    rules: [{ match: "tail -n 200", stdout: LOG }, { match: "list-leases", code: 1, stderr: "boom" }] });
+    rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }, { match: "list-leases", code: 1, stderr: "boom" }] });
   assert.equal(await cmdEgress(c, "log"), 0);
   assert.match(c.out_lines[1], /\sagent-o-r\s/);
 });
 
 test("log strips control characters (C0, DEL, C1) from every field it prints", async () => {
-  const evil = "1760745600.1 0 10.77.0.57 TCP_DENIED/403 10 CONNECT ev\x1b[2J\x1b]0;pwned\x07il\x7f\u009b31m.example:443 - HIER_NONE/- -";
-  const c = fakeContext({ incus: setup().fake, rules: [{ match: "tail -n 200", stdout: evil }] });
+  const evil = "1760745600.1 10.77.0.57 ev\x1b[2J\x1b]0;pwned\x07il\x7f\u009b31m.example 443 TCP_DENIED/403 10";
+  const c = fakeContext({ incus: setup().fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: evil }] });
   await cmdEgress(c, "log");
   assert.equal(c.out_lines.length, 2);
   assert.ok(!/[\x00-\x1f\x7f-\x9f]/.test(c.out_lines.join("")), JSON.stringify(c.out_lines));
-  assert.match(c.out_lines[1], /\sev\[2J\]0;pwnedil31m\.example:443$/);
+  assert.match(c.out_lines[1], /\sev\[2J\]0;pwnedil31m\.example\s+443\s+10$/);
 });
 
 test("log without a proxy names forge setup", async () => {
-  const c = fakeContext({ incus: setup().fake, rules: [{ match: "tail -n 200", code: 1, stderr: "Instance not found" }] });
+  const c = fakeContext({ incus: setup().fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", code: 1, stderr: "Instance not found" }] });
   await assert.rejects(() => cmdEgress(c, "log"), /is not reachable/);
 });

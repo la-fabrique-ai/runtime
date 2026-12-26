@@ -2,7 +2,6 @@
 // commande de l'hôte, et une seule place où les erreurs deviennent un message et un code de sortie.
 // Sur l'hôte, /usr/local/bin/forge mène aussi ici. Les vérifications d'options sont celles de
 // workstation/src/forge.ts, mot pour mot : une option donnée à la mauvaise commande dit la même chose des deux côtés.
-import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { Context } from "../../shared/src/system/context.ts";
 import { createContext, ForgeError } from "../../shared/src/system/context.ts";
@@ -30,7 +29,7 @@ import { exitWhenWritten } from "../../shared/src/system/exit.ts";
 const ON_THE_LAPTOP = (sub: string) => `on your computer the Pilot is an entry of forge (the loop); on the host, forge rpc takes pilot.${sub} (forge help internal)`;
 
 // The commands of the human's machine (workstation/src/forge.ts): typed here, each gets a line that says where it runs.
-const LAPTOP_COMMANDS = ["init", "start", "connect", "add", "agents", "install", "update", "project", "remove", "destroy", "fetch", "preview", "ship", "comments", "briefs", "tickets", "ticket", "sync", "cloud", "hc-via", "hosts", "call"] as const;
+const LAPTOP_COMMANDS = ["init", "start", "connect", "add", "agents", "install", "update", "project", "remove", "destroy", "fetch", "preview", "ship", "comments", "briefs", "tickets", "ticket", "sync", "hc-via", "hosts", "call"] as const;
 
 // L'aide de l'hôte (décision 71) : host/src/services/help.ts.
 const usage = (): string => help("host");
@@ -44,33 +43,24 @@ type LaptopOptions = {
   paramsFile?: string;
   // forge image build|commit --vm.
   vm?: boolean;
+  // forge setup --relay.
+  withRelay?: boolean;
 };
-type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; ports?: string };
+type CommandArgs = { json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; ports?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
 
-// The relay's client lives in contributor/, which only the dev VM's release holds (plan des sous-projets,
-// étape 5, décision 13): loaded when forge relay is typed, and named where it runs when it is absent.
-async function relayCommand(ctx: Context, sub: string | undefined, rest: string[], relay: RelayArgs): Promise<number> {
-  if (!existsSync(new URL("../../contributor/src/commands/relay.ts", import.meta.url))) {
-    throw new ForgeError("forge relay runs on the contributor's dev VM");
-  }
-  const { cmdRelay } = await import("../../contributor/src/commands/relay.ts");
-  return cmdRelay(ctx, sub, rest, relay);
-}
-
 function dispatch(
-  ctx: Context, positionals: string[], force: boolean, laptop: LaptopOptions, relay: RelayArgs, notice: NoticeArgs,
+  ctx: Context, positionals: string[], force: boolean, laptop: LaptopOptions, args: CommandArgs, notice: NoticeArgs,
 ): Promise<number> {
   const [cmd, a, b] = positionals;
   switch (cmd) {
-    case "setup": return cmdSetup(ctx);
+    case "setup": return cmdSetup(ctx, { withRelay: laptop.withRelay });
     case "stop": return cmdStop(ctx, a, force);
     case "delete": return cmdDelete(ctx, a, force);
     case "list": return cmdList(ctx);
     case "egress": return cmdEgress(ctx, a, b);
     case "upload-pack": return cmdUploadPack(ctx, a, undefined, b);
-    case "relay": return relayCommand(ctx, a, positionals.slice(2), relay);
-    case "team": return cmdTeam(ctx, positionals.slice(1), { json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base, force, ports: relay.ports });
+    case "team": return cmdTeam(ctx, positionals.slice(1), { json: args.json, quick: args.quick, repository: args.repository, base: args.base, force, ports: args.ports });
     case "api": return cmdApi(ctx, a);
     case "rpc":
       if (a !== undefined) throw new UsageError("usage: forge rpc [--session] < request.json (one request of the protocol on stdin, one answer line)");
@@ -173,7 +163,6 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     options: {
       force: { type: "boolean" },
       remote: { type: "string" }, host: { type: "string" }, "ssh-persist": { type: "string" },
-      title: { type: "string" }, "body-file": { type: "string" },
       json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
       pid: { type: "string" }, "rss-kib": { type: "string" }, count: { type: "string" }, "limit-kib": { type: "string" }, "peak-kib": { type: "string" }, fresh: { type: "boolean" }, "bypass-permissions": { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
@@ -182,7 +171,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       by: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
-      vm: { type: "boolean" }, session: { type: "boolean" },
+      vm: { type: "boolean" }, session: { type: "boolean" }, relay: { type: "boolean" },
       ports: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -203,9 +192,9 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if ((values.model !== undefined || values.effort !== undefined) && cmd !== "agents") {
     throw new ForgeError("--model and --effort only go with agents set: forge agents set dev codex --model <name> --effort high");
   }
-  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "add", "agents", "project", "fetch", "ship", "comments", "briefs", "tickets", "ticket", "sync", "cloud", "team", "pilot", "preview", "call"].includes(cmd)) {
-    throw new ForgeError("--host only goes with forge alone (the loop), install, update, remove, init, project, fetch, preview, ship, comments, briefs, tickets, ticket, sync, cloud, team and pilot: forge install --host <name>, " +
-      "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
+  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "add", "agents", "project", "fetch", "ship", "comments", "briefs", "tickets", "ticket", "sync", "team", "pilot", "preview", "call"].includes(cmd)) {
+    throw new ForgeError("--host only goes with forge alone (the loop), install, update, remove, init, project, fetch, preview, ship, comments, briefs, tickets, ticket, sync, team and pilot: forge install --host <name>, " +
+      "forge fetch --host <name>, forge ship <ticket> --host <name>");
   }
   if (values["bounded-pilot"] && (cmd !== "pilot" || !process.env.FORGE_PILOT_DEADLINE_MS)) {
     throw new UsageError("--bounded-pilot requires a Pilot action and a deadline from the console");
@@ -216,11 +205,9 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   }
   if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
   if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
-  if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {
-    throw new ForgeError("--title and --body-file only go with relay: forge relay pr <task> --title <text> --body-file <file>");
-  }
   if (values.by !== undefined && cmd !== "call") throw new ForgeError("--by only goes with call: forge call <verb> --by <name>");
   if (values["params-file"] !== undefined && cmd !== "call") throw new ForgeError("--params-file only goes with call: forge call ticket.read --params-file <file|->");
+  if (values.relay && cmd !== "setup") throw new ForgeError("--relay only goes with setup: forge-host setup --relay");
   if (values.quick && cmd !== "team") throw new ForgeError("--quick only goes with team status: forge team status --quick");
   if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team") {
     throw new ForgeError("--repository and --base only go with team assign: forge team assign <executor> <sub-task> --repository <name>");
@@ -248,10 +235,10 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   const laptop = {
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
-    by: values.by, paramsFile: values["params-file"], vm: values.vm === true, session: values.session === true,
+    by: values.by, paramsFile: values["params-file"], vm: values.vm === true, session: values.session === true, withRelay: values.relay === true,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
-    { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, ports: values.ports },
+    { json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, ports: values.ports },
     { pid: values.pid, rssKib: values["rss-kib"], count: values.count, limitKib: values["limit-kib"], peakKib: values["peak-kib"] });
 }
 

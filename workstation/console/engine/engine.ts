@@ -5,19 +5,39 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
+import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
+import { CommandError, type Action, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
+import { OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
+import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
+import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
+import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
-import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
-import { protocolCode, UNKNOWN } from "./rpc.ts";
+import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
+import { call, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
+import { liftHumanWait } from "../../src/services/host/human-wait.ts";
+import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
+import { consoleTicketText } from "./ticket-text.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
-import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
+import { issueOf, missionOf, offersSplitApproval, planChangeOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
 import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
 interface Kept { opened?: true; seen?: Seen }
 
+const effectiveOf = (e: EffectivePriority | undefined) => (e === undefined || e.for === null ? {} : { effectivePriority: { priority: e.priority, for: e.for } });
 /** The team as the screen reads it (`team.list`, and `crew` of a mission read: the same `status`, read once). */
-const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart }) => ({ name, kind, present, session,
+// What the host says of an executor's preparation (T-169), checked field by field and cleaned: its tail is a text of the machine.
+const FINGERPRINT = /^[0-9a-f]{64}$/;
+export function prepareOf(raw: unknown): TeamMember["prepare"] | undefined {
+  const p = raw as { state?: unknown; fingerprint?: unknown; at?: unknown; seconds?: unknown; tail?: unknown } | null | undefined;
+  if (typeof p !== "object" || p === null) return undefined;
+  if (p.state !== "prepared" && p.state !== "failed" && p.state !== "redo") return undefined;
+  if (typeof p.at !== "string" || typeof p.seconds !== "number" || !Number.isFinite(p.seconds)) return undefined;
+  const fingerprint = typeof p.fingerprint === "string" && FINGERPRINT.test(p.fingerprint) ? p.fingerprint : null;
+  return { state: p.state, fingerprint, at: printable(p.at).slice(0, 40), seconds: p.seconds, ...(p.state === "failed" && typeof p.tail === "string" ? { tail: printableText(p.tail).slice(0, 16_384) } : {}) };
+}
+const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart, prepare }) => ({ name, kind, present, session,
+  ...(prepareOf(prepare) ? { prepare: prepareOf(prepare) } : {}),
   mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null,
   ...(orchestrator ? { orchestrator } : {}), ...(vm ? { vm } : {}), ...(restart ? { restart } : {}) }));
 
@@ -43,6 +63,17 @@ async function launchListed(forge: Forge, repository: string | null): Promise<bo
   const has = await hasLaunchList(forge, repository).catch(() => false);
   launchSeen.set(key, { at: Date.now(), has });
   return has;
+}
+
+// Une capacité de `hello`, lue une fois par minute et par hôte (et par dossier de réglages) : une erreur de lecture vaut non (l'écran reste comme avant).
+const announced = new Map<string, { at: number; capabilities: readonly string[] }>();
+async function hostAnnounces(forge: Forge, home: string, capability: string): Promise<boolean> {
+  const key = `${home}\0${forge.host}`;
+  const seen = announced.get(key);
+  if (seen !== undefined && Date.now() - seen.at < 60_000) return seen.capabilities.includes(capability);
+  const capabilities = await call(forge.host, "hello", {}).then((reply) => reply.data.capabilities ?? [], () => [] as readonly string[]);
+  announced.set(key, { at: Date.now(), capabilities });
+  return capabilities.includes(capability);
 }
 
 function saveSnapshot(path: string, value: unknown): void {
@@ -122,6 +153,13 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       if (typeof key !== "string" || !/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/.test(key)) throw new CommandError("Ticket inconnu.");
       return key;
     };
+    const briefSet = (set: unknown): string => {
+      if (typeof set !== "string" || !isSetName(set)) throw new CommandError("Indiquez un nom de jeu de briefs comme « notes-v2 ».", "invalid_brief_set_name");
+      return set;
+    };
+    // La réponse de l'hôte telle quelle (plus l'hôte pour les briefs), avec ses avertissements.
+    const verb = <D extends object>(called: { data: D; warnings: Warning[] }, more: object = {}) =>
+      ({ data: { ...called.data, ...more }, ...(called.warnings.length > 0 ? { warnings: called.warnings } : {}) }) as { data: any; warnings?: Warning[] };
     const TICKET = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
     // A key names a file here: one that is not a ticket id, from the screen or from the host, reads and writes nothing.
     const kept = (key: string): Kept => {
@@ -142,6 +180,12 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       const seen = observe(was.seen ?? {}, whole.subtasks, new Date().toISOString());
       if (JSON.stringify(seen) !== JSON.stringify(was.seen ?? {})) keep(key, { ...was, seen });
       const mission = missionOf(whole, stage, seen, team ?? [], forge.host);
+      if (mission.preparing !== undefined && await hostAnnounces(forge, home, "ticket.launch")) mission.launchable = true;
+      // T-164.2: a launched ticket whose plan changes shows the fate of each sub-task before its approval; a host without the capability (or a read that fails) shows the page as before.
+      if (offersSplitApproval(whole)) {
+        const fates = planChangeOf(whole, await hostAnnounces(forge, home, "ticket.plan-fates"));
+        if (fates !== undefined) mission.planChange = fates;
+      }
       if (team === undefined) mission.team = "unavailable";
       else mission.crew = crewOf(team);
       if (whole.ticket.status === "pr-review" && notes?.length) {
@@ -165,6 +209,24 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       // The ticket and the team do not wait for each other; a team that fails is said by the mission, not thrown.
       const [read, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
       return missionOf_(key, read, team);
+    };
+    // Un geste de l'humain sur un ticket ouvert, puis le ticket tel que l'hôte l'a. `done` dit, d'après la lecture, que le geste a eu lieu.
+    const ticketGesture = async (issueKey: unknown, verb: "ticket.pause" | "ticket.resume" | "ticket.comment", more: { text?: string; gesture?: string },
+      done: (raw: Awaited<ReturnType<typeof ticket>>) => boolean): Promise<{ data: MissionDetail; warnings?: Warning[] }> => {
+      const ticketKey = id(issueKey);
+      let warnings: Warning[] = [];
+      try {
+        warnings = (verb === "ticket.comment" ? await gesture(forge, verb, { id: ticketKey, text: more.text!, gesture: more.gesture! }) : await gesture(forge, verb, { id: ticketKey })).warnings;
+      } catch (error) {
+        const code = protocolCode(error), said = hostMessage(error);
+        if ((code === "refused" || code === "usage") && said) throw new CommandError(said);
+        if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
+        const raw = await ticket(forge, ticketKey).catch(() => undefined);
+        if (raw === undefined || !done(raw)) throw new CommandError(UNKNOWN, "outcome_unknown");
+      }
+      const after = await show(ticketKey).catch(() => undefined);
+      if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
+      return { data: after, ...(warnings.length > 0 ? { warnings } : {}) };
     };
     // Only what the protocol says decides: a refusal throws at once (a question no longer at the screen's revision:
     // `stale`); an unknown outcome reads the ticket back once.
@@ -232,25 +294,32 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const warnings = await sendPilot(forge, text, conversation);
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      "briefs.push": async ({ folder, name }) => ({ data: await pushBriefs(forge, folder, name) }),
+      // A gesture of the human aimed at this host (T-130): the wait for the human is lifted, the command makes one request.
+      "briefs.push": async ({ folder, name }) => { liftHumanWait({ name: forge.host }); return { data: await pushBriefs(forge, folder, name) }; },
       "briefs.list": async ({ set }) => ({ data: await listBriefs(forge, set) }),
       "briefs.sets": async () => ({ data: await briefSets(forge) }),
       "briefs.file": async ({ path }) => ({ data: await briefFile(forge, path) }),
       "briefs.tickets": async () => ({ data: await briefTickets(forge) }),
       "briefs.entries": async ({ set, files, tickets: cited, unread }) => ({ data: await briefEntriesRead(forge, set, files && cited ? { files, tickets: cited, unread: unread ?? 0 } : undefined) }),
+      "notebook.read": async () => ({ data: await readNotebookEntries(forge) }),
+      "notebook.consolidate": async () => ({ data: await consolidateNotebook(forge) }),
       "issues.list": async () => {
         const list = await tickets(forge);
         const notes = readSyncNotes(host);
-        return { data: list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host })), problems: list.problems };
+        // The effective priority (T-79), by the hand-out's own calculation, ; the list keeps the host's order (the screen orders it by sprint and rank).
+        const effective = shownEffective(list.tickets);
+        return { data: list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host, ...effectiveOf(effective.get(line.id)) })), problems: list.problems };
       },
       "issues.show": async ({ key }) => {
         // One `ticket.read` and one `status`, started together: the issue and, when the ticket has a mission, the mission too.
         const [whole, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
         const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
-        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, stage: whole.stage, state: whole.state, stateReason: whole.stateReason, stateSince: whole.stateSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         const mission = await missionOf_(key, whole, team).catch(() => undefined);
-        return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "", ...(mission ? { mission } : {}) } };
+        // Who waits for it is in the list, not in the ticket: a list that fails leaves the own priority.
+        const waited = await tickets(forge).then((l) => shownEffective(l.tickets).get(key), () => undefined);
+        return { data: { ...issueOf(line, kept(key).opened), host, ...effectiveOf(waited), description: consoleTicketText(t.description, whole.dossier), url: "", ...(mission ? { mission } : {}) } };
       },
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
       "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
@@ -278,7 +347,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data: await writePreviewEnv(forge, repositoryOf(repository), env) };
       },
       "sync.mirrors": async () => ({ data: { manual: readManualMirrors(host) } }),
+      // Not a lift: its pass forwards the agent in a connection of its own, which would be a second request after the first.
       "sync.run": async () => ({ data: await syncNow(forge) }),
+      "host.reconnect": async () => ({ data: { connection: await reconnect(forge.host) } }),
       "tickets.retry": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.retry", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
@@ -288,6 +359,46 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const { warnings } = await gesture(forge, "ticket.cancel", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
+      // Le geste de l'humain (T-56) : un ticket relu repasse par le replacement, puis la QA.
+      "tickets.replace": async ({ issueKey }) => {
+        const { warnings } = await gesture(forge, "ticket.replace", { id: id(issueKey) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // La pause, la reprise et le commentaire (T-151), les gestes de l'humain, offerts par l'hôte à tout ticket ouvert. Un refus garde la
+      // phrase de l'hôte ; une issue inconnue relit le ticket une fois : la marque de pause, ou le commentaire de ce geste, y est ou non.
+      // Jamais `ticket.note` ni `ticket.tell` ; la pause ne rend pas l'avertissement « Pilote pas prévenu », le Pilote n'est donc jamais relancé pour elle.
+      "tickets.pause": ({ issueKey }) => ticketGesture(issueKey, "ticket.pause", {}, (raw) => raw.parked != null),
+      "tickets.resume": ({ issueKey }) => ticketGesture(issueKey, "ticket.resume", {}, (raw) => raw.parked == null),
+      "tickets.comment": ({ issueKey, text, gesture: said }) => {
+        if (typeof text !== "string" || text.trim() === "" || new TextEncoder().encode(text).length > 65_536) throw new CommandError("Commentaire vide ou trop long.");
+        if (typeof said !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(said)) throw new CommandError("Geste invalide.");
+        return ticketGesture(issueKey, "ticket.comment", { text, gesture: said }, (raw) => raw.comments.some((c) => c.gesture === said));
+      },
+      // Enchaîner, faire passer, fermer un ticket fusionné (T-160) : deux temps, la lecture sans `confirm`, puis le geste avec. Le moteur ne lance jamais
+      // la commande forge pour eux, ne relance pas le Pilote (pas de `gesture`) et ne relit rien : la réponse de l'hôte (`ticket`, `confirmed`) est la donnée.
+      "tickets.chain": async ({ issueKey, on, confirm }) => {
+        if (typeof on !== "boolean") throw new CommandError("Option invalide.");
+        return verb(await plainVerb(forge, "ticket.chain", { id: id(issueKey), on, ...(confirm === true ? { confirm: true as const } : {}) }));
+      },
+      "tickets.pass": async ({ issueKey, on, confirm }) => {
+        if (typeof on !== "boolean") throw new CommandError("Option invalide.");
+        return verb(await plainVerb(forge, "ticket.pass", { id: id(issueKey), on, ...(confirm === true ? { confirm: true as const } : {}) }));
+      },
+      "tickets.merged": async ({ issueKey, confirm }) => verb(await plainVerb(forge, "ticket.merged", { id: id(issueKey), ...(confirm === true ? { confirm: true as const } : {}) })),
+      // Les briefs (T-160) : retirer, accuser réception, lire les versions. Un nom n'est jamais un chemin sans être vérifié (l'hôte le revérifie).
+      // L'envoi d'un jeu (briefs.push) reste la commande forge : une requête du protocole tient 2 Mio, une archive jusqu'à environ 200 Mio.
+      "briefs.remove": async ({ set, brief }) => {
+        const name = briefSet(set);
+        if (brief !== undefined && (typeof brief !== "string" || !isBriefPath(brief) || brief.includes("/"))) throw new CommandError("Nom de brief invalide.");
+        return verb(await plainVerb(forge, "briefs.remove", { set: name, ...(brief === undefined ? {} : { brief }) }), { host });
+      },
+      "briefs.sent": async ({ set, files }) => {
+        const name = briefSet(set);
+        if (!Array.isArray(files) || files.length > BRIEF_BOUNDS.files
+          || !files.every((f) => f && typeof f.path === "string" && isBriefPath(f.path) && typeof f.hash === "string" && /^[0-9a-f]{64}$/.test(f.hash))) throw new CommandError("Fichiers invalides.");
+        return verb(await plainVerb(forge, "briefs.sent", { set: name, files: files.map(({ path, hash }) => ({ path, hash })) }), { host });
+      },
+      "briefs.versions": async ({ set }) => verb(await plainVerb(forge, "briefs.versions", { set: briefSet(set) }), { host }),
       // Le geste de l'humain, confirmé sur l'écran : la raison est écrite dans le ticket, l'exécuteur libéré.
       "tickets.cancelSubtask": async ({ issueKey, subtask, reason, confirm }) => {
         const { warnings } = await gesture(forge, "ticket.cancel-subtask", { id: id(issueKey), subtask, reason, ...(confirm === true ? { confirm: true } : {}) });
@@ -308,13 +419,6 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const { warnings } = await gesture(forge, "ticket.priority", { id: id(issueKey), priority });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      // Le geste de l'humain sur la proposition de suite de la QA (T-52) : sur la proposition qu'il a vue ; l'hôte refuse une autre.
-      "tickets.followUp": async ({ issueKey, proposal, accept, title, priority, text }) => {
-        const { warnings } = accept
-          ? await gesture(forge, "ticket.follow-up-accept", { id: id(issueKey), proposal, ...(title === undefined ? {} : { title }), ...(priority === undefined ? {} : { priority }), ...(text === undefined ? {} : { text }) })
-          : await gesture(forge, "ticket.follow-up-refuse", { id: id(issueKey), proposal });
-        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
-      },
       "missions.list": async () => {
         const list = await tickets(forge);
         const data = list.tickets.flatMap((line) => {
@@ -325,7 +429,22 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data, problems: list.problems };
       },
       "missions.show": async ({ issueKey }) => ({ data: await show(issueKey) }),
-      "team.list": async () => ({ data: crewOf(await members(forge)) }),
+      "team.list": async () => {
+        const { members: team, pilotStale, pilotRestart } = await teamStatus(forge);
+        const crew = crewOf(team);
+        // T-167: the restart owed and the last fresh start, as the host says them (a host of before says none); "do not restart" is offered only when announced.
+        const restart = pilotRestart ? { ...(pilotRestart.pending ? { pending: { reason: pilotRestart.pending.reason, at: pilotRestart.pending.at, ...(pilotRestart.pending.since ? { since: pilotRestart.pending.since } : {}) } } : {}), ...(pilotRestart.last ? { last: pilotRestart.last } : {}), ...(await hostAnnounces(forge, home, "pilot.restart-note") ? { canDrop: true as const } : {}) } : undefined;
+        return { data: pilotStale || restart ? crew.map((one) => one.kind === "control" ? { ...one, ...(pilotStale ? { pilotStale: true as const } : {}), ...(restart ? { pilotRestart: restart } : {}) } : one) : crew };
+      },
+      // T-167: "do not restart" (the human's verb): the note goes, the session keeps its instructions.
+      "agents.dropRestart": async () => ({ data: await dropPilotRestart(forge) }),
+      // The project's preparation script (T-169): what the host keeps, one executor's whole output, and the removal the screen asked for.
+      "prepare.read": async () => ({ data: await readPrepare(forge) }),
+      "prepare.output": async ({ executor }) => {
+        if (typeof executor !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(executor)) throw new CommandError("Nom d’exécuteur invalide.");
+        return { data: await readPrepareOutput(forge, executor) };
+      },
+      "prepare.remove": async () => { liftHumanWait({ name: forge.host }); return { data: await removePrepare(forge) }; },
       "host.size": async () => ({ data: await readSize(forge) }),
       "missions.create": async ({ issueKey, details = [], fresh = false }) => {
         // The runtime has no command that adds a detail to a ticket: saying it beats losing it silently.
@@ -344,6 +463,37 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "spec.validate": ({ issueKey, revision }) => prepared(issueKey, "spec", revision),
       "spec.change": ({ issueKey, revision, text }) => prepared(issueKey, "spec", revision, text ?? ""),
       "plan.launch": ({ issueKey, revision }) => prepared(issueKey, "split", revision),
+      // Lancer (T-133), le troisième geste : la pile est créée et le ticket part. Une issue inconnue se relit une fois :
+      // la phase `launched` est un succès.
+      "plan.start": async ({ issueKey }) => {
+        const ticketKey = id(issueKey);
+        try {
+          await gesture(forge, "ticket.launch", { id: ticketKey });
+        } catch (error) {
+          if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
+          const raw = await ticket(forge, ticketKey).catch(() => undefined);
+          if (raw?.preparation?.phase !== "launched") throw new CommandError(UNKNOWN, "outcome_unknown");
+        }
+        const after = await show(ticketKey).catch(() => undefined);
+        if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
+        return { data: after };
+      },
+      // Cocher ou décocher une option (T-133), au canal de l'humain : le ticket relu dit où elle en est.
+      "plan.option": async ({ issueKey, option, on }) => {
+        if (!(OPTION_NAMES as readonly string[]).includes(option)) throw new CommandError("Option inconnue.");
+        if (typeof on !== "boolean") throw new CommandError("Option invalide.");
+        const ticketKey = id(issueKey);
+        try {
+          await gesture(forge, "ticket.option", { id: ticketKey, option, on });
+        } catch (error) {
+          if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
+          const raw = await ticket(forge, ticketKey).catch(() => undefined);
+          if (raw === undefined || (raw.ticket.options ?? []).some((o) => o.option === option) !== on) throw new CommandError(UNKNOWN, "outcome_unknown");
+        }
+        const after = await show(ticketKey).catch(() => undefined);
+        if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
+        return { data: after };
+      },
       "plan.change": ({ issueKey, revision, text }) => prepared(issueKey, "split", revision, text ?? ""),
     };
     if (!Object.hasOwn(handlers, action)) throw new CommandError("Action inconnue.");

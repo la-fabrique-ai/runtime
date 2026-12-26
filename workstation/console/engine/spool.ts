@@ -9,18 +9,18 @@
 //   engine.pid        { pid, token, at }: the engine that holds the folder (created whole, never replaced)
 //   engine.alive      { token, at, code?, now? }: the engine's own heartbeat, rewritten every ALIVE_MS (`code`, `now`: code-stamp.ts)
 //
-// The screen cannot import this file (a mod is one copy of screen/main.ts): it writes the same names and shapes,
-// and tests/console-engine-link.test.ts runs both sides over one folder. Change one, change the other.
+// The old screen cannot import this file (a mod is one copy of screen/main.ts): it writes the same names and shapes,
+// and tests/console-engine-link.test.ts runs both sides over one folder. Change one, change the other. The new console's screen is
+// assembled: it reads the version, the names of a request and its answer, and two delays from shared/src/console-engine/files.ts, as this file does.
 
-export const V = 1;
-export const FILES = { pid: "engine.pid", alive: "engine.alive", log: "engine.log" } as const;
+import { ALIVE_FILE, ALIVE_STALE_MS, BEAT_MS, V, reqFile, resFile } from "../../../shared/src/console-engine/files.ts";
+
+export { ALIVE_STALE_MS, BEAT_MS, V, reqFile, resFile };
+export const FILES = { pid: "engine.pid", alive: ALIVE_FILE, log: "engine.log" } as const;
 /** The engine's mark in `ps`: what tells our engine from another program that took its pid. */
 export const COMMAND_MARK = "cli.ts serve";
 
-export const BEAT_MS = 2_000;
 export const ALIVE_MS = 2_000;
-/** An engine whose heartbeat is older than this is dead for the screen. */
-export const ALIVE_STALE_MS = 7_000;
 /** No beat for this long: nobody is talking to the engine any more, it stops. */
 export const IDLE_MS = 20_000;
 /** A pid file younger than this belongs to an engine that is still starting. */
@@ -34,9 +34,7 @@ export const RETIRE_AFTER_MS = 6_000;
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const isId = (id: unknown): id is string => typeof id === "string" && ID.test(id);
-export const reqFile = (id: string) => `req-${id}.json`;
 export const runFile = (id: string) => `run-${id}.json`;
-export const resFile = (id: string) => `res-${id}.json`;
 export const REQ_NAME = /^req-([A-Za-z0-9_-]{1,64})\.json$/;
 
 export type Request = { v: 1; id: string; engine: string; action: string; payload: unknown };

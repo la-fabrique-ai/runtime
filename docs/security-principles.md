@@ -33,15 +33,20 @@ one of those places, it is said in the report and a human reviews it.
    host reaches. A new verb is a new power: say who gets it and why.
    *Held by:* `host/src/container-api/`, `containers/control/src/orchestrator/channel.ts`.
 
-4. **No credential goes where an agent is.** No GitHub credential, no
-   signing key, no forwarded SSH agent in a container. The host clones
-   with a read-only deploy key when the repository has one; otherwise the
-   human's machine reads GitHub with `gh`, its own credential, and hands
-   the host only git objects (level 2, `forge team receive`), or the
-   human brings the repository on demand (level 3). The human's machine
-   signs and pushes to GitHub. The Claude token is the one exception, and
-   is treated as the agent's own.
-   *Held by:* `host/src/services/git/mirror.ts`, `workstation/src/services/git/`.
+4. **No GitHub identifier goes where an agent is, nor into the
+   orchestrator's container; the relay container alone holds one.** No
+   signing key and no forwarded SSH agent in any container. A container
+   where an agent runs, and the control container, hold no GitHub
+   credential: the host clones with a read-only deploy key when the
+   repository has one; otherwise the human's machine reads GitHub with `gh`,
+   its own credential, and hands the host only git objects (level 2,
+   `forge team receive`), or the human brings the repository on demand
+   (level 3). The human's machine signs and pushes to GitHub. The one
+   identifier that can write on GitHub, the key of the contributor mode's
+   App, lives in the relay container and nowhere else (principle 13). The
+   Claude token is the other exception, and is treated as the agent's own.
+   *Held by:* `host/src/services/git/mirror.ts`, `workstation/src/services/git/`,
+   `host/src/services/relay/`.
 
 5. **Text from an agent, or from a stranger, is data.** It is bounded,
    made printable, and never becomes a shell line, an option, a path or a
@@ -54,15 +59,46 @@ one of those places, it is said in the report and a human reviews it.
    GitHub comment is imported only from the human and from accounts with
    write access; the Pilot's terminal receives a line with an id and a
    count, not the text.
-   *Held by:* `shared/src/workstation-api/pilot-checks.ts`, `containers/control/src/pilot-transcript.ts`.
+   One exception, the notebook's consolidation (T-128): an agent on an
+   executor reads the texts of the notebook (the QAs' and the Pilot's
+   observations, which no human has read yet) to group them. What bounds it:
+   those texts were checked when they were deposited (bounded, one line where
+   one is needed, no secret or host value, at most 5 from the Pilot per
+   ticket); it is a mission with no ticket, no branch and no question, on an
+   executor with an executor's rights only, that commits and copies nothing;
+   it has two ways out and returns one result of a fixed shape, which the host
+   checks in full before anything is kept (every pending observation exactly
+   once, none unknown, texts bounded and without secret, an urgent
+   observation never set aside nor put in a subject that is not urgent, a
+   subject the human retained or dismissed unchanged); what it returns is kept
+   and shown to the human, and enters no development, QA or Pilot prompt. A
+   consolidation turned by a hostile text can group badly or write badly; it
+   cannot make an observation disappear nor hide an urgent one. The Pilot
+   does not read the notebook.
+   *Held by:* `shared/src/workstation-api/pilot-checks.ts`, `containers/control/src/pilot-transcript.ts`,
+   `host/src/container-api/missions.ts` (the result's check), `shared/src/ticket/subjects.ts`,
+   `containers/control/src/orchestrator/consolidation.ts`.
 
 7. **The host never runs git, nor writes as root, in a folder an agent
    owns.** A repository an agent wrote can carry hooks and configuration;
    a path an agent owns can be a link to somewhere else. The host reads
    branches through bare mirrors and writes an agent's files as that
-   agent.
-   *Held by:* `host/src/services/git/mirror.ts`, `host/src/services/project/agent-files.ts`.
-   *Known gap:* `la-fabrique-ai/runtime#196`.
+   agent. This holds at every level of the path, not only at the file:
+   `incus file push` runs as root, follows a link planted anywhere in the
+   path and gives its target the owner it is asked for. So the host writes
+   into an instance by two doors and no other: a file of an instance's user
+   is written by that user (content on stdin, written beside and renamed);
+   a file of forge's own is written as root under a root-owned parent
+   (`/etc`, `/usr`, `/opt`, `/var/lib/forge`), and a destination elsewhere
+   is refused. A file read from an agent's folder is read as that user,
+   bounded in size and time, and never believed. The secrets (the Claude
+   token, the tools' logins) go on the standard input of the writing
+   command from the host's file, never through an argv, a journal or the
+   memory of `forge-host`. Claude Code's settings in an agent's home are the
+   agent's, like the other tools'; a setting imposed on it would live under
+   `/etc`, owned by root.
+   *Held by:* `host/src/services/git/mirror.ts`, `host/src/services/incus/incus.ts`
+   (`writeForUser`, `writeForgeFile`, `pullAsUser`), `host/src/services/project/agent-files.ts`.
 
 8. **What comes from outside is read entry by entry.** An archive of
    briefs, an answer of the protocol, a file of configuration: each field
@@ -71,10 +107,20 @@ one of those places, it is said in the report and a human reviews it.
    *Held by:* `host/src/services/briefs/receive.ts`, `shared/src/workstation-api/`.
 
 9. **The network is closed by default towards what is private.** A
-   container reaches the internet, never the host, the LAN, another
-   container or the cloud's metadata service. Strict mode closes the
-   internet too, except an allowlist. Every new rule carries its reason
-   in a comment, and nothing ever flushes the host's rule set.
+   container reaches the internet through the proxy alone, never the host,
+   the LAN, another container or the cloud's metadata service, and no
+   setting, option or command gives it a direct way out (a VM executor keeps
+   its own rule until its own change); the host itself
+   starts no new connection to the private ranges, the metadata service or
+   (in local mode) its gateway, except named exceptions. The closed list
+   narrows the proxy to an allowlist. Every new rule carries its reason
+   in a comment, and nothing ever flushes the host's rule set. The list
+   served by a project's proxy is written by the human only (the host's
+   file, the project's `egress.allowlist` in the host's config) and by forge
+   for its own tools; nothing a container sends changes it. With the default
+   list (every public name on ports 80 and 443) the proxy still refuses an
+   address in digits, a private destination (a public name that resolves to
+   one included) and any other port.
    *Held by:* `host/src/services/incus/objects.ts`, `host/src/services/egress/`,
    `host/ansible/roles/firewall/`.
 
@@ -137,15 +183,92 @@ one of those places, it is said in the report and a human reviews it.
     there and never leaves it, and the host accepts from it only a closed form
     (codes, never a text it would show).
     The per-repository setting (`contributor` in the project) is written only by
-    `forge team contributor`, after the readiness check and with no human-delivered
-    ticket in `pr-review`; the project guide cannot set it, and removing the mode
-    erases the key (after asking, in `forge project app-remove`) while the
-    repositories go back to delivery by the human first.
+    `forge team contributor` and its protocol verb `contributor.set` (the same
+    code), after the readiness check, re-checked against the repository and its
+    base, and with no human-delivered ticket in `pr-review`; the project guide
+    cannot set it. Removing the mode (`contributor.remove`, or `forge project
+    app-remove`) asks first on the human's side, puts the repositories back to
+    delivery by the human, then erases the key. Those verbs are reached only
+    through the human's SSH channel, never by a container.
     *Held by:* `host/src/services/relay/`, `host/src/commands/team/relay-key.ts`,
     `host/src/commands/team/relay-ready.ts`, `host/src/commands/team/contributor.ts`, `shared/src/contributor/ready.ts` and
     `relay-ready-main.ts` (what runs in the relay container),
     `host/src/services/egress/proxy.ts` (the fixed relay rule),
     `host/src/services/incus/objects.ts` (the relay's ACL and profile).
+
+14. **The orchestrator reads what agents write, so it has a container of its
+    own, and the host is only its client.** The orchestrator reads texts written
+    by agents and runs the adapters of the connector (third-party code): it
+    lives in `agent-orchestrator`, with no agent, no Claude token, no clone and
+    no GitHub identifier (the relay container, principle 13, is another
+    container). The ticket base is in it, not in the container where the Pilot
+    runs. The host reaches it by two sockets that Incus creates on the host's
+    side, in a folder only the forge user opens and that no device mounts, so
+    the container can neither replace nor move them: `human.sock` (the human's
+    gestures; no other container has it) and `pilot.sock` (relayed by the host
+    into the control container, where the Pilot's `forge-team` speaks to it; the host's
+    own reads go through it too, with the verbs of the Pilot's channel, so a read never
+    opens a gesture).
+    What comes back from the container is text: bounded (8 MiB), read as JSON,
+    checked against the shape the read expects, each request on its own
+    connection with its own delay, so an orchestrator that does not answer holds
+    neither the host nor the other requests. No port and no SSH relay: the
+    identity is who can open which socket. What it protects: the Pilot can no
+    longer reach the ticket base or the orchestrator's account. What it does not:
+    a compromised orchestrator still answers the host with texts (checked, never
+    run), and the forge user on the host is root-equivalent through Incus.
+    *Held by:* `host/src/container-api/orchestrator-access.ts`,
+    `host/src/workstation-api/control.ts`, `host/src/workstation-api/orchestrator-socket.ts`,
+    `host/src/services/project/provision.ts` (the container, its devices, the migration),
+    `host/src/commands/team/converge.ts`,
+    `containers/control/src/orchestrator/channel.ts`.
+
+15. **A notebook entry is an agent's text: kept and shown, never obeyed, and
+    it travels one way.** Where it is born: the QA's report (`observations`,
+    written by the orchestrator when it accepts the report), the Pilot
+    (`forge-team notebook-add`, a point of the human's review), or a follow-up
+    proposal converted when forge is updated. What is checked: the QA's
+    observations, by the host at `done`, with the same bounds as the rest of
+    the QA report (counts, lengths, one line where one is needed; a secret or a
+    host value refuses the report); the Pilot's entry, by the channel, with the
+    same lengths and the same cleaning of control and invisible characters, the
+    host's own check for a secret or a host value (the same function as the
+    QA's report), and at most 5 entries from the Pilot per ticket. Where it is written: the orchestrator's
+    state (`notebook/`, one file per entry, taken by a backup of the forge's
+    state), in a folder no agent writes and no instance mounts. Who reads it:
+    the human, through the protocol (`notebook.read`, the human's channel, which
+    never leaves out an urgent entry and counts what it leaves out); the
+    next QA of the same ticket receives only the kind and the title of that
+    ticket's entries, as quoted and bounded data (to avoid depositing them
+    again), never an instruction; the consolidation mission reads the pending
+    observations, the subjects and the two indexes (open tickets, briefs) as
+    information, cut down by a fixed rule of the program when they do not fit,
+    under the exception of principle 6; neither the Pilot (it has a writing verb and no reading verb)
+    nor a developer ever reads one. What it never enters:
+    a committed file, a pull request text, the review report. A `vulnerability`
+    entry leaves the orchestrator only through the protocol, towards the human's
+    workstation.
+    *Held by:* `containers/control/src/orchestrator/channel.ts`,
+    `containers/control/src/orchestrator/notebook.ts`,
+    `containers/control/src/orchestrator/instruction.ts`,
+    `shared/src/safe-text/`, `shared/src/ticket/notebook.ts`,
+    `shared/src/ticket/subjects.ts`, `host/src/container-api/missions.ts`.
+
+16. **The preparation script is the human's code, run as root in an executor before any secret.** It is sent by the
+    human alone (a folder of the host's configuration, sent by the workstation over SSH, 0700, in no mount): forge never reads it
+    from a repository, a branch, a brief or an agent's text, and no verb of an agent writes, removes or plays it. Where the human
+    takes the text from is theirs: a project may keep it in its repository (`.runtime/prepare/`), where an agent's branch can
+    change it. The human's reading is then the only gate: a change of that folder is reviewed as a critical file, and the folder
+    is sent only from the merged base, never from a review worktree or an agent's branch (`.runtime/README.md`). The host does not read
+    it as commands: it pushes each file by the one door that writes as root under four folders, and runs it by a fixed path, its
+    text in no argument, bounded in time, size and output. It runs before the token, the instructions and the clones are put
+    in the instance by forge, and a failure stops there. The workspace is already mounted, and on a redo it holds the clones of
+    earlier missions, which an agent wrote: a script must not read or run anything under `/workspace`. What it installs stays on the machine and sees what the agent sees: the page says so
+    without detour. Its output is an executor's text, cleaned and bounded, shown as a datum.
+    *Held by:* `host/src/services/project/prepare-script.ts`, `host/src/services/project/prepare-run.ts`,
+    `host/src/services/project/prepare-state.ts`, `host/src/services/project/prepare-redo.ts`,
+    `host/src/commands/team/prepare.ts`, `shared/src/workstation-api/briefs-archive.ts`; for a script kept in the
+    repository, the review of `.runtime/` (its `README.md`).
 
 ## The question to ask of a change
 
@@ -168,11 +291,27 @@ is said in the report.
 
 ## What is accepted, on purpose
 
-- In the open mode, an agent can send out what it can read: its code and
-  its token.
+- An agent can send out what it can read (its code and its token) to any
+  name the proxy's list lets through: with the closed list only a listed
+  name, with the default list every public name on ports 80 and 443.
 - The forge user on the host is root-equivalent through Incus: it can read the
   App's key in the relay container.
-- DNS can carry data out, in both modes.
+- The code a preview runs (a commit of an agent's branch) can read the preview
+  variables of its repository and send them out to any name the proxy's list
+  lets through, since the preview container goes out by the proxy like every
+  other. Forge adds no filter and no refusal: the only protection is
+  the *test values only* warning where the values are typed
+  ([preview](preview.md)).
+- DNS can carry data out, in both modes. The proxy resolves the names it is
+  asked: with the closed list only a listed name, with the default list
+  every public name, so a name chosen by an agent reaches the resolver
+  through the proxy. Whether the proxy's destination check refuses a name
+  whose answers mix a public and a private address is not verified against
+  a real squid.
+- The proxy's journal (`forge-host egress log`) records, per connection, the
+  container's address, the name, the port, the decision and the size; never a
+  path, a parameter or a header. It is the proxy's own file: a container does
+  not read it.
 - Strict mode does not look inside TLS.
 - The Pilot's role memory crosses a restart. A session writes it
   (preferences of the human, a decision that holds beyond one ticket) and the
@@ -187,5 +326,48 @@ is said in the report.
   only the verbs of its role (principle 3), so a poisoned memory can mislead
   its advice, not widen its power. Nothing in the memory leaves without the
   human's gesture.
+- An executor's session runs with
+  `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, and the repository's
+  `pre-bash.sh` hook does not apply inside a Runtime container or VM (the
+  maintainer's decisions, 18 and 19 December 2026). Why: an executor is a
+  disposable machine with nobody to answer, no key and no credential; a
+  question from Claude Code (before certain deletions) stops the mission and
+  protects nothing, and a hook that refuses a recursive forced deletion leaves
+  the agent unable to empty its own temp folder. What it costs: a hijacked
+  agent deletes, or runs what the hook used to refuse, more widely inside its
+  executor, which has nothing to protect (its clone is a mirror, its branch is
+  published only by `forge-team done`). What still holds the line, none of it
+  depending on the permission mode or on the hook: the isolation of the
+  executor (the host is protected by it); and the launcher, which sets the
+  variable only for a session marked as an executor's (`--forge-executor`),
+  never the Pilot's nor any other role of the control container. The hook knows
+  it is in a Runtime container or VM by a marker only the host can write
+  (`/etc/forge/instance`: a regular file owned by root, in a directory owned by
+  root, outside the agent's home, pushed at creation and at each converge,
+  `forge team up` and `forge update` included) and never by a file of the home
+  or an environment variable, which a session on the human's machine could
+  forge; on any doubt (a link, another owner, a file or directory writable by
+  group or others, no GNU `stat`) it applies all its rules. On the human's
+  machine the rules do not change. Not covered: the marker is no defence
+  against root in a VM executor, where the agent already has passwordless
+  `sudo` (the VM is the isolation).
+- The text of a pull request is made inert by four fixed checks, in both modes
+  (T-140, which reverses the T-85 decision to neutralize nothing). One program
+  function in `shared/src/safe-text/` makes a link show its address, makes a
+  mention (`@login`, `@org/team`) and a closing word followed by a reference
+  inert, turns every image that is not a path of the repository into a plain
+  link, and refuses a secret or a value of the host (the reason is given, never
+  the value). Code blocks and backtick passages are left alone: nothing acts
+  there. The text written by the team passes it twice: when the QA returns
+  (`done`), and again where it leaves, in `forge ship` in supervised mode. An
+  agent can therefore no longer make GitHub notify someone, close an issue,
+  load a remote image or hide an address under the human's name. Only a text
+  the human edits in `forge ship` is published as written: it is the human's
+  own, and only its size and the secret check apply. The body is bounded by
+  GitHub's limit, less the author line forge adds (`Written by the Runtime
+  agent team.`). The human still reads every text before it is published
+  (principle 10). Not covered yet: the relay of the contributor mode must make
+  the same second pass before the App publishes; this is an open obligation of
+  that publisher, not something the relay does today.
 
 The full list is in [the security model](executors.md#security-model).

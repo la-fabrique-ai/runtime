@@ -2,12 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
-import { hcArgv, typeNotice, INSTRUCTION_PATH, sessionState, startSession } from "../src/services/sessions/hc-session.ts";
+import { hcArgv, typeNotice, INSTRUCTION_PATH, sessionInfo, sessionState, startSession } from "../src/services/sessions/hc-session.ts";
 import { AGENT_WRITE_SCRIPT } from "../src/services/incus/incus.ts";
 import { cloneStates, forgetCloneStates } from "../src/container-api/missions.ts";
 import { parseConfig } from "../src/services/config/config.ts";
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -39,7 +39,7 @@ test("startSession: old session removed, instruction written as aiuser from stdi
   const rm = calls.findIndex((c) => c.endsWith("-- hc rm agent"));
   // Écrite par aiuser (jamais par root dans son home), le texte sur stdin.
   const push = calls.findIndex((c) => c.includes(`exec ${DEV} --user 1001 --group 1001`) && c.includes("node -e") &&
-    c.endsWith("/home/aiuser/.forge/instruction.md"));
+    c.endsWith(`/home/aiuser/.forge/instruction.md 600 ${Buffer.byteLength(text)}`));
   const run = calls.findIndex((c) => c.includes("-- hc run --bg --name agent "));
   assert.ok(kill >= 0 && rm > kill && push > rm && run > push, calls.join("\n"));
   assert.ok(calls[run].includes(`forge-agent --forge-task ${DEV}-fix-login `), calls[run]);
@@ -115,6 +115,19 @@ test("sessionState maps hc get to a state", async () => {
   // Un terminal dont le programme est sorti : hc le garde, sans statut.
   assert.equal(await get({ match: "hc get agent", stdout: '{"state":"finished","reason":"exited","exit_code":1,"status":null}' }), "exited");
   assert.equal(await get({ match: "hc get agent", stdout: "not json" }), "unknown");
+});
+
+// T-78 : l'état `error` de hc est lu dans le statut structuré ; sur le fil du Pilote il reste `unknown`.
+test("sessionInfo reads the structured error status of a live agent, and sessionState keeps it unknown", async () => {
+  const rule: ExecRule = { match: "hc get agent", stdout: '{"state":"live","argv":["forge-agent"],"status":{"state":"error"}}' };
+  const info = await sessionInfo(setup([rule]).ctx, DEV);
+  assert.deepEqual([info.state, info.errored], ["unknown", true]);
+  assert.equal(await sessionState(setup([rule]).ctx, DEV), "unknown");
+  // Un autre statut inconnu n'est pas une erreur ; un terminal qui n'est pas forge-agent non plus.
+  const other = await sessionInfo(setup([{ match: "hc get agent", stdout: '{"state":"live","argv":["forge-agent"],"status":{"state":"weird"}}' }]).ctx, DEV);
+  assert.equal(other.errored, undefined);
+  const shell = await sessionInfo(setup([{ match: "hc get agent", stdout: '{"state":"live","argv":["/bin/bash"],"status":{"state":"error"}}' }]).ctx, DEV);
+  assert.deepEqual([shell.state, shell.errored], ["lost", undefined]);
 });
 
 // typeNotice : un faux hc dont les réponses se suivent dans l'ordre.
@@ -201,6 +214,24 @@ test("the script that writes as aiuser replaces a planted symbolic link instead 
   }
 });
 
+test("the script that writes as aiuser keeps the destination when the input is shorter than announced or empty", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-write-"));
+  try {
+    const path = join(dir, "token");
+    writeFileSync(path, "SECRET\n");
+    for (const input of ["", "SEC"]) {
+      const r = spawnSync("node", ["-e", AGENT_WRITE_SCRIPT, path, "600", "7"], { input, encoding: "utf8" });
+      assert.notEqual(r.status, 0);
+      assert.equal(readFileSync(path, "utf8"), "SECRET\n");
+    }
+    assert.deepEqual(readdirSync(dir), ["token"], "no temporary file left");
+    assert.equal(spawnSync("node", ["-e", AGENT_WRITE_SCRIPT, path, "600", "7"], { input: "NEW-TOK", encoding: "utf8" }).status, 0);
+    assert.equal(readFileSync(path, "utf8"), "NEW-TOK");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a timeout after handing a notice to hc ignores partial output and never retries", async () => {
   const ctx = fakeContext({ rules: [{ match: "hc send", timedOut: true, code: 124, stderr: "is still starting" }] });
   await assert.rejects(typeNotice(ctx, LEAD, "Bonjour"), /timed out/);
@@ -263,4 +294,60 @@ test("a clean clone state is served again with its age; fresh reads, forgetting 
   forgetCloneStates(X);
   await Promise.all([cloneStates(ctx, X, p), cloneStates(ctx, X, p), cloneStates(ctx, X, p)]);
   assert.equal(reads, 6);
+});
+
+// T-77, règle 1 (frontière) : le dossier temporaire de la mission va à une session d'exécuteur (une tâche) et jamais au Pilote.
+test("startSession gives an executor's session its mission temp folder and the Pilot's none", async () => {
+  const { ctx } = setup();
+  await startSession(ctx, { name: DEV }, "T-77.2", "Fais");
+  await startSession(ctx, { name: DEV }, null, "Relis");
+  const runs = ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes("-- hc run "));
+  assert.ok(runs[0]!.includes("--forge-tmpdir /tmp/forge-mission/T-77.2 "), runs[0]);
+  assert.ok(!runs[1]!.includes("--forge-tmpdir"), runs[1]);
+});
+
+// T-77.4, règle 1 (frontière) : le marqueur qui fait poser la variable sans question va à l'exécuteur (une tâche), jamais au Pilote.
+test("startSession marks an executor's session for the launcher and the Pilot's not", async () => {
+  const { ctx } = setup();
+  await startSession(ctx, { name: DEV }, "T-77.4", "Fais", { permissionMode: "bypassPermissions" });
+  await startSession(ctx, { name: DEV }, null, "Relis", { permissionMode: "bypassPermissions" });
+  const runs = ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes("-- hc run "));
+  assert.ok(runs[0]!.includes(" --forge-executor "), runs[0]);
+  assert.ok(!runs[1]!.includes("--forge-executor"), runs[1]);
+});
+
+// Le lien entre les deux côtés : le vrai lanceur exporte le dossier à claude, et refuse une forme hors de /tmp/forge-mission.
+test("the launcher exports the mission temp folder to the agent, and refuses one outside /tmp/forge-mission", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-agent-"));
+  const root = "/tmp/forge-mission";
+  const created = `${root}/test-${process.pid}`;
+  let madeRoot = false;
+  let madeFolder = false;
+  try {
+    // A folder of the right shape: one we create, else (the parent belongs to root, as in an executor) the mission's own TMPDIR, which we never remove.
+    let mission: string | null = null;
+    try {
+      madeRoot = !existsSync(root);
+      mkdirSync(created, { recursive: true });
+      madeFolder = true;
+      mission = created;
+    } catch {
+      const own = process.env.TMPDIR ?? "";
+      if (/^\/tmp\/forge-mission\/[^/]+$/.test(own) && !own.includes("..") && existsSync(own)) mission = own;
+    }
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "bin", "claude"), '#!/bin/bash\necho "$TMPDIR $CLAUDE_CODE_TMPDIR"\n', { mode: 0o755 });
+    writeFileSync(join(dir, "token"), "tok\n");
+    // In a mission session these variables already name the mission folder: leave them out, so the folder claude prints can only come from the launcher's export.
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, FORGE_TOKEN_FILE: join(dir, "token") };
+    for (const name of ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"]) delete env[name];
+    const launch = (folder: string) => spawnSync("bash", [join(import.meta.dirname, "..", "..", "containers", "common", "forge-agent"), "--forge-tmpdir", folder], { encoding: "utf8", env });
+    for (const bad of ["/etc", "/tmp/forge-mission/../x", "/tmp/forge-mission/a/b", "/tmp"]) assert.equal(launch(bad).status, 1, bad);
+    if (mission === null) t.diagnostic("export half skipped: /tmp/forge-mission is not writable here and TMPDIR is not a mission folder");
+    else assert.equal(launch(mission).stdout.trim(), `${mission} ${mission}`);
+  } finally {
+    rmSync(dir, { recursive: true });
+    if (madeFolder) rmSync(created, { recursive: true, force: true });
+    if (madeRoot) { try { rmdirSync(root); } catch { /* not empty: someone else's */ } }
+  }
 });

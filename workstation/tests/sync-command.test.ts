@@ -2,7 +2,7 @@
 // tâche 5), avec un faux hôte (ssh scripté) et un faux gh.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdSync } from "../src/commands/git/sync.ts";
@@ -263,12 +263,11 @@ const withClone = () => saveHost({ ...host, clones: { web: "/clones/web" } });
 
 // Règle 7 : le choix du niveau par dépôt.
 test("the level of a repository: a deploy key wins, then gh and a known clone, else on demand", () => {
-  const ok = { ghReady: true, clone: true, cloud: false };
+  const ok = { ghReady: true, clone: true };
   assert.equal(chooseLevel({ deployKey: true }, ok), 1);
   assert.equal(chooseLevel({ deployKey: false }, ok), 2);
   assert.equal(chooseLevel({ deployKey: false }, { ...ok, ghReady: false }), 3);
   assert.equal(chooseLevel({ deployKey: false }, { ...ok, clone: false }), 3);
-  assert.equal(chooseLevel({ deployKey: false }, { ...ok, cloud: true }), 3);
   assert.equal(chooseLevel({ deployKey: false, lfs: true }, ok), 3);
 });
 
@@ -349,4 +348,59 @@ test("a shallow clone: the cause, git fetch --unshallow, and the fallback", asyn
     { match: "push", code: 1, stderr: "! [remote rejected] (shallow update not allowed)" },
     { match: "--is-shallow-repository", stdout: "true\n" }]);
   assert.ok(error.includes("--unshallow") && error.includes("forge team sync web"), error);
+});
+
+// T-72, règle 3 : T-31 et T-53 étaient en `qa` avec toutes leurs pull requests fusionnées, et le passage ne lisait que `pr-review`.
+for (const status of ["qa", "human-review", "dev"]) {
+  test(`a ticket in ${status} with merged pull requests is read, and its merges are sent as each is read`, async () => {
+    const inState = hostSays("tickets-read", line({
+      tickets: [{ id: "T-4", title: "Merge", status, priority: 1, waiting: 0, held: false, lastQa: null,
+        prs: ["https://github.com/o/web/pull/1", "https://github.com/o/web/pull/2"], subtasks: counts,
+        base: "current", baseBranch: "main", repository: "o/web" }],
+      problems: [],
+    }));
+    const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), inState, WHOLE, ...GH_OK,
+      ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "MERGED" }), hostSays("pr-states", '{"done":true}\n')] });
+    assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
+    const sent = ctx.calls.map((c, n) => [c.join(" "), ctx.execOptions[n]?.input] as const).filter(([c]) => c.includes("'pr-states' 'T-4'"));
+    assert.deepEqual(sent.map(([, input]) => JSON.parse(input!)), [["T-4.1"], ["T-4.2"]]);
+    assert.deepEqual(JSON.parse(ctx.out_lines[0]!).tickets, [{ id: "T-4", merged: 2, total: 2, done: true }]);
+  });
+}
+
+test("a ticket outside pr-review without a pull request is not read", async () => {
+  const none = hostSays("tickets-read", line({
+    tickets: [{ id: "T-4", title: "Merge", status: "dev", priority: 1, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
+      base: "current", baseBranch: "main", repository: "o/web" }],
+    problems: [],
+  }));
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), none, WHOLE, ...GH_OK, PR_STATES] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+  assert.ok(!joined(ctx).some((c) => c.includes("ticket-read") || c.includes("'pr-states'")), joined(ctx).join("\n"));
+});
+
+// T-126, règle 2 : une branche que GitHub dit fusionnée et que l'hôte ne prouve pas est nommée, jamais comptée fusionnée.
+test("a merged pull request the host does not prove is named, counted apart, and never said done", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK,
+    ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "OPEN" }), hostSays("pr-states", '{"done":false,"unproven":["T-4.1"]}\n')] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
+  const pass = JSON.parse(ctx.out_lines[0]!);
+  assert.deepEqual(pass.tickets, [{ id: "T-4", merged: 0, total: 2, done: false, unproven: ["T-4.1"] }]);
+  const said = ctx.err_lines.join("\n");
+  assert.match(said, /T-4\.1: GitHub says agent\/T-4\.1 is merged, but the host does not find it/);
+  assert.match(said, /forge ticket T-4 merged/);
+  assert.ok(!said.includes("1 of 2 merged"), said);
+});
+
+// T-130: a watch of a host that waits for the human says it once and runs no pass (it has no terminal to ask on).
+test("--watch of a host that waits for the human says so once and makes no ssh", { skip: process.stdin.isTTY }, async () => {
+  const dir = join(tmp, ".ssh", "forge-cm");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "forge-local.waiting"), JSON.stringify({ since: 1, why: "refused" }));
+  const ctx = fakeContext({ rules: [REPOSITORIES, IN_PR_REVIEW, WHOLE, ...GH_OK, PR_STATES] });
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 50);
+  await cmdSync(ctx, ["10s"], { host: "forge-local", watch: true, stop: stop.signal });
+  assert.equal(joined(ctx).filter((c) => /\bssh\b/.test(c)).length, 0);
+  assert.equal(ctx.err_lines.filter((l) => /waits for you/.test(l)).length, 1);
 });

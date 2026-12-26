@@ -12,15 +12,23 @@
 // et ses tickets non bloquants (voir CONTROL_USAGE). Ailleurs,
 // celles d'un exécuteur, vers l'API de l'hôte :
 //
-//   forge-team done [--report-file <fichier>] [--qa-report-file <fichier> [--pr-texts-file <fichier>]]
-//                                       ta mission est faite et commitée ; le compte rendu est gardé ;
+//   forge-team done [--report-file <fichier>] [--no-commit] [--questions-file <fichier>] [--qa-report-file <fichier> [--pr-texts-file <fichier>]] [--notebook-file <fichier>]
+//                                       ta mission est faite et commitée ; le compte rendu est gardé, et
+//                                       requis pour un développement, un correctif et un replacement ;
 //                                       une QA rend son compte rendu structuré (JSON) par le second
-//   forge-team ask [--recommended-file <fichier>]
+//                                       --questions-file : les questions d'une recherche (JSON), qui retiennent la suite du ticket
+//                                       --no-commit : un développement sans commit (une recherche), la raison sous
+//                                       « ## No commit » dans le compte rendu ; la sous-tâche est finie, sans branche
+//   forge-team ask [--recommended-file <fichier>] [--type <functional|technical|security>]
 //                                       une question pour l'humain (sur stdin) : ton travail en cours,
 //                                       commité, est rendu, et ce container va être libéré
 //   forge-team no-object                la sous-tâche que tu tiens n'a rien à changer (sur stdin, la raison) :
 //                                       elle est close comme sans objet, la raison est écrite dans le ticket,
 //                                       ce container va être libéré
+//   forge-team interim --report-file <fichier>
+//                                       la mission est arrêtée par forge (la ligne « [forge] This mission is
+//                                       being stopped » dans ta session) : ton compte rendu d'étape, avant
+//                                       la fin du délai ; passé le délai, il est refusé
 //   forge-team status                   la mission que tu tiens, ou aucune
 //
 // Sorties : 0 accepté ; 1 refusé (la raison sur stderr) ; 2 socket injoignable ;
@@ -30,7 +38,12 @@ const fs = require("node:fs");
 const net = require("node:net");
 
 const API_SOCKET = process.env.FORGE_API_SOCKET || "/var/lib/forge/api.sock";
-const CHANNEL_SOCKET = process.env.FORGE_CHANNEL_SOCKET || "/run/forge-orch/channel.sock";
+// Le canal du Pilote : la socket que l'hôte relaie dans le contrôle depuis le conteneur de l'orchestrateur
+// (un dossier de root, persistant : le device y écoute dès le démarrage du contrôle, que l'orchestrateur
+// tourne ou non). Un contrôle d'avant, qui tient encore l'orchestrateur, a la sienne sous /run.
+const CHANNEL_SOCKETS = process.env.FORGE_CHANNEL_SOCKET ? [process.env.FORGE_CHANNEL_SOCKET]
+  : ["/var/lib/forge/orch.sock", "/run/forge-orch/channel.sock"];
+const CHANNEL_SOCKET = CHANNEL_SOCKETS.find((p) => fs.existsSync(p)) || CHANNEL_SOCKETS[0];
 // Le dossier des fichiers de mission, que l'hôte recrée à chaque assign : sa
 // date est le début de la mission en cours.
 const MISSION_DIR = process.env.FORGE_MISSION_DIR || "/etc/forge/mission";
@@ -52,31 +65,32 @@ function readApiConfig() {
   process.stderr.write(`forge-team: cannot read ${API_CONFIG}: run forge team converge on the host\n`);
   process.exit(2);
 }
-const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--qa-report-file <file> [--pr-texts-file <file>]]
-       forge-team ask [--recommended-file <file>]   (the question for the human on stdin)
+const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--no-commit] [--questions-file <file>] [--qa-report-file <file> [--pr-texts-file <file>]] [--notebook-file <file>]
+       (--report-file is required for a development, a fix and a rebase mission)
+       (--no-commit: a development mission that ends with no commit, its report giving the reason under "## No commit")
+       (--questions-file: a JSON list of at most 5 questions for the human, each {type, question, decides, choices?, recommended?}; they hold back the rest of the ticket until answered)
+       forge-team ask [--recommended-file <file>] [--type <functional|technical|security>]   (the question for the human on stdin)
        forge-team no-object   (the reason, why the sub-task has nothing to change, on stdin)
+       forge-team interim --report-file <file>   (only when forge stops your mission: your interim report, within the time it gives)
        forge-team status`;
 const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team ticket <id> [--json]
        forge-team mission <id> <spec|answers|split> | --json
        forge-team problems [--json]
        forge-team open <id>
-       forge-team write-mission <id> <spec|answers|split>   (the text on stdin)
-       forge-team create-stack <id>                         (a JSON array of {repository, title, text} on stdin)
-       forge-team answer-request <id> <n>                   (the answer on stdin)
        forge-team comment <id>                              (the text on stdin)
        forge-team create-fixes <id>                         (a JSON array of {fixes, title, text} on stdin)
-       forge-team discard-fixes <id> <review>               (discard a review that forge refused: it leaves the human's readings)
+       forge-team discard-fixes <id> <review>               (discard a review that forge refused, the reason on stdin: the human reads it with what was removed)
+       forge-team notebook-add <id>                         (a JSON object {kind, title, text, files?} on stdin: a point of the human's review that does not block; kind: old-defect, vulnerability, improvement, idea; the answer is "ok" and nothing else)
        forge-team create-ticket <from>                      (a JSON object {title, text, priority?, on?} on stdin; on: tickets it waits for)
        forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs, priority?, on?} on stdin)
        forge-team priority <id> <0-4>                       (1 the most urgent, 4 the least, 0 none)
        forge-team set-depends-on <id> [<ticket>…]           (the tickets <id> waits for, all of them; none clears it; before <id> is launched)
        forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)
        forge-team write-brief <set> <path>                  (the Markdown text on stdin)
-       forge-team cancel-subtasks <id> <sub-task>…          (only on a ticket stopped by a changed brief)
-  on a ticket prepared on a screen (Prepare the ticket, in forge):
+  the preparation of every ticket (opened by open; the human approves and launches by their own gestures):
        forge-team inbox <id>                                (read it before you act; JSON)
-       forge-team ask <id>                                  (a JSON array of {text, context, recommended} on stdin; [] for none)
+       forge-team ask <id>                                  (a JSON array of {text, context, recommended, type?} on stdin; [] for none)
        forge-team end-interview <id>
        forge-team propose-spec <id> --note-file <file>      (the spec on stdin)
        forge-team ack <id>
@@ -122,24 +136,6 @@ function controlRequest(command, args) {
     case "open":
       exactly(1, "a ticket id");
       return { op: "open", id: args[0] };
-    case "write-mission":
-      exactly(2, "a ticket id and spec, answers or split");
-      if (!FILES.includes(args[1])) usage("the file is spec, answers or split");
-      return { op: "write-mission", id: args[0], file: args[1], text: readStdin("text") };
-    case "create-stack": {
-      exactly(1, "a ticket id");
-      let subtasks;
-      try {
-        subtasks = JSON.parse(readStdin("list of sub-tasks"));
-      } catch {
-        usage("create-stack reads a JSON array of {repository, title, text} on stdin");
-      }
-      if (!Array.isArray(subtasks)) usage("create-stack reads a JSON array of {repository, title, text} on stdin");
-      return { op: "create-stack", id: args[0], subtasks };
-    }
-    case "answer-request":
-      exactly(2, "a ticket id and a request number");
-      return { op: "answer-request", id: args[0], request: args[1], text: readStdin("answer") };
     case "comment":
       exactly(1, "a ticket id");
       return { op: "comment", id: args[0], text: readStdin("text") };
@@ -157,7 +153,20 @@ function controlRequest(command, args) {
     }
     case "discard-fixes":
       exactly(2, "a ticket id and a review id");
-      return { op: "discard-fixes", id: args[0], review: args[1] };
+      // La raison (une ligne) est sur stdin : l'humain la lit avec ce qui est retiré.
+      return { op: "discard-fixes", id: args[0], review: args[1], reason: readStdin("reason (one line)").trim() };
+    case "notebook-add": {
+      exactly(1, "a ticket id");
+      const shape = "notebook-add reads a JSON object {kind, title, text, files?} on stdin";
+      let n;
+      try {
+        n = JSON.parse(readStdin("notebook entry"));
+      } catch {
+        usage(shape);
+      }
+      if (typeof n !== "object" || n === null || Array.isArray(n)) usage(shape);
+      return { op: "notebook-add", id: args[0], kind: n.kind, title: n.title, text: n.text, ...(n.files === undefined ? {} : { files: n.files }) };
+    }
     case "create-ticket": {
       exactly(1, "the id of the ticket it comes from");
       const shape = "create-ticket reads a JSON object {title, text, priority?} on stdin";
@@ -177,7 +186,7 @@ function controlRequest(command, args) {
       return { op: command, id: args[0] };
     case "ask": {
       exactly(1, "a ticket id");
-      const shape = "ask reads a JSON array of {text, context, recommended} on stdin ([] when nothing changes)";
+      const shape = "ask reads a JSON array of {text, context, recommended, type?} on stdin ([] when nothing changes)";
       let questions;
       try {
         questions = JSON.parse(readStdin("list of questions"));
@@ -210,9 +219,6 @@ function controlRequest(command, args) {
       if (!/^[0-4]$/.test(args[1])) usage("priority takes a ticket id and a priority from 0 to 4");
       return { op: "priority", id: args[0], priority: Number(args[1]) };
     }
-    case "cancel-subtasks":
-      if (args.length < 2) usage("cancel-subtasks takes a ticket id and the sub-tasks to cancel");
-      return { op: "cancel-subtasks", id: args[0], subtasks: args.slice(1) };
     case "write-brief":
       exactly(2, "a brief set and a path ending in .md");
       return { op: "write-brief", set: args[0], path: args[1], text: readStdin("brief", true) };
@@ -291,22 +297,49 @@ function request() {
       return { op: "status" };
     case "ask": {
       let recommended = null;
-      if (args.length === 2 && args[0] === "--recommended-file") {
-        recommended = readFile(args[1], "recommended answer file").replace(/[\r\n]+$/, "");
-      } else if (args.length > 0) {
-        usage("ask takes only --recommended-file <file>: the question is read from stdin");
+      let type = null;
+      // `--recommended-file <fichier>` et `--type <functional|technical|security>`, chacun une fois, dans l'ordre qu'on veut.
+      for (let i = 0; i < args.length; i += 2) {
+        if (args[i] === "--recommended-file" && i + 1 < args.length && recommended === null) {
+          recommended = readFile(args[i + 1], "recommended answer file").replace(/[\r\n]+$/, "");
+        } else if (args[i] === "--type" && i + 1 < args.length && type === null) {
+          type = args[i + 1];
+        } else {
+          usage("ask takes only --recommended-file <file> and --type <functional|technical|security>: the question is read from stdin");
+        }
       }
-      return { op: "ask", text: readStdin("question"), recommended };
+      return { op: "ask", text: readStdin("question"), recommended, ...(type === null ? {} : { type }) };
     }
     case "no-object":
       if (args.length > 0) usage("no-object takes no argument: the reason is read from stdin");
       return { op: "no-object", text: readStdin("reason") };
+    case "interim": {
+      // Le compte rendu d'étape d'une mission que forge arrête : seulement dans le délai que la ligne de forge donne.
+      if (args.length !== 2 || args[0] !== "--report-file") usage("interim takes only --report-file <file>");
+      freshForMission(args[1]);
+      return { op: "interim", report: readFile(args[1], "report file") };
+    }
     case "done": {
       let report = null;
       let qa;
       let prs;
+      let notebook;
+      let noCommit = false;
+      let questions;
       for (let i = 0; i < args.length; i++) {
-        if (args[i] === "--report-file" && report === null && args[i + 1] !== undefined) {
+        if (args[i] === "--no-commit" && !noCommit) {
+          noCommit = true;
+        } else if (args[i] === "--questions-file" && questions === undefined && args[i + 1] !== undefined) {
+          // Les questions d'une recherche (T-144) : un tableau JSON que l'hôte vérifie champ par champ.
+          const file = args[++i];
+          freshForMission(file);
+          try {
+            questions = JSON.parse(readFile(file, "questions file"));
+          } catch (e) {
+            if (e instanceof SyntaxError) usage(`done: the --questions-file ${file} is not JSON`);
+            throw e;
+          }
+        } else if (args[i] === "--report-file" && report === null && args[i + 1] !== undefined) {
           freshForMission(args[i + 1]);
           report = readFile(args[++i], "report file");
         } else if (args[i] === "--qa-report-file" && qa === undefined && args[i + 1] !== undefined) {
@@ -317,6 +350,16 @@ function request() {
             qa = JSON.parse(text);
           } catch {
             usage(`done: the --qa-report-file ${file} is not JSON`);
+          }
+        } else if (args[i] === "--notebook-file" && notebook === undefined && args[i + 1] !== undefined) {
+          // Le résultat d'une consolidation du carnet (T-128) : un objet JSON {subjects, setAside} que l'hôte vérifie en entier.
+          const file = args[++i];
+          freshForMission(file);
+          try {
+            notebook = JSON.parse(readFile(file, "notebook result file"));
+          } catch (e) {
+            if (e instanceof SyntaxError) usage(`done: the --notebook-file ${file} is not JSON`);
+            throw e;
           }
         } else if (args[i] === "--pr-texts-file" && prs === undefined && args[i + 1] !== undefined) {
           // Les textes des pull requests de la pile (T-49) : un tableau JSON de
@@ -338,8 +381,14 @@ function request() {
         if (typeof qa !== "object" || qa === null || "prs" in qa) usage("done: the pull request texts come from --pr-texts-file only");
         qa = { ...qa, prs };
       }
+      if (notebook !== undefined && qa !== undefined) usage("done: --notebook-file and --qa-report-file are for different missions");
+      if (noCommit && (qa !== undefined || notebook !== undefined)) usage("done: --no-commit is for a development mission: it goes with --report-file only");
+      if (questions !== undefined && (qa !== undefined || notebook !== undefined)) usage("done: --questions-file is for a development mission: it goes with --report-file only");
       // Sans compte rendu de QA, la requête de la partie 2, telle quelle.
-      return qa === undefined ? { op: "done", report } : { op: "done", report, qa };
+      if (notebook !== undefined) return { op: "done", report, notebook };
+      const asked = questions === undefined ? {} : { questions };
+      if (noCommit) return { op: "done", report, noCommit: true, ...asked };
+      return qa === undefined ? { op: "done", report, ...asked } : { op: "done", report, qa };
     }
     default:
       usage(command === undefined ? "a command is required" : `unknown command ${command}`);
@@ -382,6 +431,12 @@ function waitNote(t) {
   return `\t(${t.retained ? "held back: " : ""}waits for tickets ${list})`;
 }
 
+// T-161.1 : un ticket qui attend un dépôt du Pilote, avec sa place dans la file (1 : le prochain) ; rien sinon.
+function pilotNote(t) {
+  const p = t.pilot;
+  return p && p.queued === true && Number.isSafeInteger(p.rank) ? `\t(waits for the Pilot, rank ${p.rank})` : "";
+}
+
 function printControl(req, reply) {
   const w = (s) => process.stdout.write(`${s}\n`);
   switch (req.op) {
@@ -392,8 +447,8 @@ function printControl(req, reply) {
       }
       if (process.argv.includes("--json")) return w(JSON.stringify(reply.tickets));
       for (const t of reply.tickets) {
-        const note = t.held ? "\t(held after two failed QAs)" : t.waiting > 0 ? `\t(waits for ${t.waiting})` : "";
-        w(`${t.id}\t${t.status}\tP${t.priority}\t${t.title}${note}${waitNote(t)}`);
+        const note = t.held ? "\t(held after three failed QAs)" : t.waiting > 0 ? `\t(waits for ${t.waiting})` : "";
+        w(`${t.id}\t${t.status}\tP${t.priority}\t${t.title}${note}${waitNote(t)}${pilotNote(t)}`);
       }
       for (const p of reply.problems) w(`problem: ${p}`);
       return;
@@ -402,6 +457,8 @@ function printControl(req, reply) {
       if (process.argv.includes("--json")) {
         return w(JSON.stringify({
           ticket: reply.ticket, subtasks: reply.subtasks, requests: reply.requests, comments: reply.comments, briefs: reply.briefs ?? [],
+          // Les passages (missions) du ticket : l'hôte les range par sous-tâche (T-129.2).
+          runs: reply.runs ?? [],
           // Un ticket préparé sur un écran (forge pilot le refuse avant son lancement), ou null.
           preparation: reply.preparation ?? null,
           // Ses questions (les demandes sans sous-tâche) et ses versions (lot 4).
@@ -412,13 +469,34 @@ function printControl(req, reply) {
           dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
           // La branche du ticket attendu d'où il part (T-23), ou null.
           startsFrom: reply.startsFrom ?? null,
+          // Sa place dans la file du Pilote (T-161.1), ou null.
+          queueRank: reply.queueRank ?? null,
+          // Ce que reproche le dernier tour de QA d'un ticket retenu (T-173), nettoyé par le contrôle, ou null.
+          lastRound: reply.lastRound ?? null,
         }));
       }
       const t = reply.ticket;
       w(`${t.id} [${t.status}] P${t.priority} ${t.title}`);
       w(`repositories: ${t.repositories.map((r) => `${r.name} (base ${r.base})`).join(", ")}`);
+      // Ce que le Studio dit de la tâche d'où vient le ticket (les lignes studio- de ticket.md) : sa clé, son sprint et
+      // son rang, puis son titre, sa priorité et son statut là-bas. La copie du runtime ne les suit pas après l'import :
+      // le Pilote voit ainsi l'écart. Rien pour un ticket qui ne vient pas du Studio.
+      // Ces textes viennent du Studio : ses caractères cachés (bidi, largeur nulle, étiquettes Unicode) n'arrivent pas
+      // jusqu'au Pilote. La classe est celle de shared/src/safe-text/title.ts (HIDDEN), recopiée : ce script n'importe rien.
+      if (t.studio) {
+        const shown = (s) => String(s).replace(/\p{Cc}|[\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0]/gu, "");
+        const sprint = t.sprint ? `sprint ${shown(t.sprint.name)} (${shown(t.sprint.state)})` : t.sprint === null ? "no sprint" : null;
+        w(`studio: ${[shown(t.studio.key), sprint, t.rank ? `rank ${shown(t.rank)}` : null].filter((x) => x !== null).join(", ")}`);
+        const there = [
+          t.studio.status ? `[${shown(t.studio.status.name)} (${shown(t.studio.status.category)})]` : null,
+          t.studio.priority === null ? null : `P${Number(t.studio.priority)}`, t.studio.title === null ? null : shown(t.studio.title),
+        ].filter((x) => x !== null);
+        if (there.length > 0) w(`in the Studio: ${there.join(" ")}`);
+      }
       if ((reply.dependsOn ?? []).length > 0) w(`waits for tickets: ${reply.dependsOn.map((x) => `${x.id} [${x.status}${x.satisfied ? ", satisfied" : ""}]`).join(", ")}${reply.retained ? " (held back: not launched yet)" : ""}`);
       if (reply.startsFrom && !(reply.dependsOn ?? []).some((x) => x.status === "cancelled")) w(`starts from ${reply.startsFrom.ticket}'s branch (${reply.startsFrom.branch}): it does not wait for the merge`);
+      // T-173 : un ticket retenu dit d'abord ce que reproche le dernier tour de QA (texte nettoyé par le contrôle).
+      if ((reply.lastRoundLines ?? []).length > 0) { w(""); for (const l of reply.lastRoundLines) w(l); }
       w("");
       w(t.description);
       w("");
@@ -437,6 +515,7 @@ function printControl(req, reply) {
       w("## Requests");
       for (const r of reply.requests) {
         w(`request ${r.id} on ${r.subtask}: ${r.answer === null ? "WAITING" : "answered"}`);
+        if (r.type != null) w(`type: ${r.type}`);
         w(r.text);
         if (r.recommended !== null) w(`recommended: ${r.recommended}`);
         if (r.answer !== null) w(`answer: ${r.answer}`);
@@ -464,11 +543,11 @@ function printControl(req, reply) {
       if (process.argv.includes("--json")) w(JSON.stringify(reply.problems));
       else for (const p of reply.problems) w(p);
       return;
-    case "create-stack":
     case "create-fixes":
       w(reply.pending ? "ok pending (forge creates the fixes at the first safe moment)" : `ok ${reply.subtasks.join(" ")}`);
       return;
     case "discard-fixes":
+    case "notebook-add":
       w("ok");
       return;
     case "create-ticket":
@@ -479,9 +558,6 @@ function printControl(req, reply) {
       return;
     case "priority":
       w(reply.already ? "ok (already)" : "ok");
-      return;
-    case "cancel-subtasks":
-      w(`ok ${reply.cancelled.join(" ")}`);
       return;
     case "inbox": {
       const { ok: _ok, ...read } = reply;
@@ -511,8 +587,12 @@ function printControl(req, reply) {
   // Une connexion fermée sans réponse ne dit pas que la demande a échoué : elle a
   // pu aboutir. La refaire à l'aveugle donnerait un doublon.
   if (out === "") {
-    process.stderr.write("forge-team: no answer from the forge API: the request may have been carried out; " +
-      "check forge-team status before trying again\n");
+    // Dans le contrôle, la socket existe tant que le contrôle tourne : une connexion fermée d'emblée est
+    // un orchestrateur arrêté ou qui redémarre : ce n'est pas la preuve que la demande n'a rien fait.
+    process.stderr.write(CONTROL
+      ? "forge-team: the orchestrator does not answer (stopped or restarting?): check what the request changed before trying again\n"
+      : "forge-team: no answer from the forge API: the request may have been carried out; " +
+        "check forge-team status before trying again\n");
     process.exit(2);
   }
   let reply;
@@ -533,6 +613,7 @@ function printControl(req, reply) {
     const m = reply.mission;
     // Une mission dev se lit comme avant ; une autre dit son genre.
     process.stdout.write(m === null ? "ok\nmission: none\n"
+      : m.kind === "consolidate" ? "ok\nmission: consolidate the notebook (no ticket)\n"
       : m.kind === "dev" ? `ok\nmission: ${m.subtask} ticket=${m.ticket} repository=${m.repository} branch=${m.branch} base=${m.base}\n`
         : `ok\nmission: ${m.kind} ${m.kind === "qa" ? m.ticket : m.subtask} (${m.repository}) branch=${m.branch} base=${m.base}\n`);
   } else if (req.op === "status" && Array.isArray(reply.executors)) {

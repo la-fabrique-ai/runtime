@@ -221,8 +221,9 @@ In between it does, in order:
    (`~/.config/agent-forge/claude-token`, `codex-auth.json` or
    `opencode-auth.json`, mode 600); every new container gets
    its own copy, as a file only the agent can read;
-7. runs `forge setup` there: forge's Incus objects, the egress proxy and its
-   allowlist when Incus is recent enough (see
+7. runs `forge setup` there: forge's Incus objects and the egress proxy
+   with its allowlist, in every project; it refuses an Incus that is too old
+   before creating anything (see
    [Strict egress mode](executors.md#strict-egress-mode));
 8. builds `agent-base` (about 10 minutes) when it is missing or older than the
    checkout's image inputs;
@@ -241,8 +242,7 @@ What step 3 writes and replays, under `~/.config/agent-forge/hosts/<name>/`
 
 | What forge install changes | Written | Your edits | Replayed |
 |---|---|---|---|
-| `inventory.yml`, the host's inventory | Once, at the first install | Kept | The playbook runs again on every `forge install` of a finished host, and on a resume after a failure when either inventory changed since the last deployment (for a cloud host, the playbooks of the host and of its relay) |
-| `relay-inventory.yml`, the relay's inventory (a cloud host has a relay) | Once, at the first install | Kept | Same as the host's inventory: the playbooks (the relay's too) run again, whichever of the two files you edited, including after a run that failed at the relay step |
+| `inventory.yml`, the host's inventory | Once, at the first install | Kept | The playbook runs again on every `forge install` of a finished host, and on a resume after a failure when the inventory changed since the last deployment |
 
 After editing an inventory, run `forge install` again (`forge install --host
 <name>` for a remote host).
@@ -256,7 +256,7 @@ in front of a message that says so. When the key you choose comes from a card
 (its comment says `cardno:`), forge says so before it starts. The admin
 account's connection is opened once, before the playbook (the touch), and the
 playbook and every call of forge to the admin account reuse it until the
-install ends, where it is closed (for a cloud host, the relay's has its own).
+install ends, where it is closed.
 The setting goes through Ansible's environment (`ANSIBLE_SSH_ARGS`), not the
 inventory, and the agent is never forwarded to the admin account. A Lima VM
 keeps its own connections: its key is a file, with no touch to save. If a
@@ -277,11 +277,11 @@ that reaches it, or with `forge connection open`; no reinstall.
 | Path | What | Mode | Asked |
 |---|---|---|---|
 | `~/.config/agent-forge/hosts.json` | The hosts this machine installed | 0600 | No |
-| `~/.config/agent-forge/hosts/<name>/` | Per host: `inventory.yml`, the generated inventory, and for a cloud host `relay-inventory.yml`, its relay's, both written once (your edits are kept; they apply when you run `forge install` again, `forge install --host <name>` for a remote host, which replays the playbook), and `forge-key.pub`, the public half of your GitHub key | 0700; 0600 and 0644 | No |
+| `~/.config/agent-forge/hosts/<name>/` | Per host: `inventory.yml`, the generated inventory, written once (your edits are kept; they apply when you run `forge install` again, `forge install --host <name>` for a remote host, which replays the playbook), and `forge-key.pub`, the public half of your GitHub key | 0700; 0600 and 0644 | No |
 | `~/.config/agent-forge/known_hosts` | forge's own `known_hosts`: the hosts' keys, for the alias and for Ansible | Written by ssh | No |
 | `~/.local/share/agent-forge/collections` | The Ansible collections the playbook needs | Written by `ansible-galaxy` | No |
 | `~/.ssh/config.d/agent-forge.config` | forge's own SSH file: one block per host, rewritten on every run | 0600; 0700 for a directory forge creates | No |
-| `~/.ssh/forge-cm/` | The sockets of the shared SSH connections (see `ControlMaster` below) | 0700 | No |
+| `~/.ssh/forge-cm/` | The sockets of the shared SSH connections (see `ControlMaster` below), each host's open lock, and its retry ladder (`<host>.ladder`, 0600) shared by forge's processes | 0700 | No |
 | `~/.ssh/config` | One line at the top, `Include config.d/agent-forge.config`, and a blank line before your own first line, only when no `Include` there reads forge's file for every host with forge's values in effect. Nothing else changes | Kept; 0600 if forge creates it | Yes |
 | `~/.config/herdr-app/settings.json` | `"telemetry": false`, the file's other settings kept; a file that is not a JSON object is left alone | 0644 if forge creates it | Yes |
 | `~/.local/bin/forge` | A link to the checkout's `cli/forge` | A link | Yes |
@@ -464,8 +464,7 @@ The same install, on a VM that you create:
      and it needs `/dev/kvm` on the machine (nested virtualisation on a cloud
      VM). The install then also builds the VMs' image, which needs about
      5.1 GiB of the host's memory at its peak; what a VM costs is in
-     [VM executors](executors.md#vm-executors). A cloud host
-     (`forge cloud create`) is asked the same;
+     [VM executors](executors.md#vm-executors);
    - the key the admin account accepts: your GitHub key, or a private key
      file.
 
@@ -500,6 +499,30 @@ installed, a command without `--host` asks which one. `forge install`
 with no option goes to `forge-local` when it is listed, and asks which host
 only when just remote hosts are listed.
 
+### A host that `forge cloud` created
+
+forge no longer creates a VM at a provider: `forge cloud` is gone, and a host
+is created by `forge install` on a machine that already exists. A host an
+earlier forge created with it stays in your list as an ordinary remote host.
+`forge install --host <name>` updates it (and runs the steps a remote host has
+and the old dev VM did not: your git identity, `forge setup`, the images), like
+any remote host. What forge cannot do any more is start, stop, rebuild or
+destroy its VM: do it at your provider, in its console or with its tools.
+
+If that VM was a contributor's dev VM, treat it as retired rather than as a
+host to keep: it still holds the old agent's clone and the bot's credentials
+(the relay's client key, the Claude token), which no playbook of this release
+removes, and, as a remote host, it receives your SSH agent for the commands
+that need it (`forge team up`, `forge team sync`, `forge pilot`). Destroy it
+at your provider, and revoke those credentials, rather than updating it.
+
+Its folder under `~/.config/agent-forge/hosts/<name>/` still holds what
+`forge cloud` wrote there (`cloud.json`, the OpenTofu state `terraform.tfstate`
+and its variables, `relay-inventory.yml`, `relay-link.json`, `relay-client.pub`).
+Nothing reads those files. The state is the only record of the AWS resources
+`forge cloud` created: destroy those resources first, then run `forge remove`
+or `forge detach`, which delete the folder.
+
 ## Updating
 
 `git pull`, then `forge update`: see [Updating](updating.md). `forge update` refuses a checkout that is behind the host, wherever it was installed from.
@@ -507,9 +530,10 @@ only when just remote hosts are listed.
 ## Contributor mode (optional)
 
 A repository can publish its own pull requests with a GitHub App of your
-organisation. The App's key lives in a *relay container* that `forge setup`
-creates on a host whose Incus can run `forge-proxy` (7.0.2 or later); an
-installed host gets it at its next `forge update`. See
+organisation. The App's key lives in a *relay container*, made only on a host
+that has a repository in contributor mode (or when `forge project` starts the
+guided path), and only where Incus can run `forge-proxy` (7.0.2 or later); once
+made, `forge setup` and `forge update` keep it converged. See
 [Contributor mode](contributor.md).
 
 ## Uninstalling
@@ -543,9 +567,6 @@ Neither runs anything without a terminal to ask at. Neither undoes:
   listed: the forge user and its home, forge under `/opt/agent-forge`, Incus
   with its containers, the firewall table `inet forge_host`, fail2ban, the SSH
   hardening;
-- a cloud host's AWS resources: `forge remove` refuses a cloud host while its
-  OpenTofu state holds any. `forge cloud destroy --host <name>` destroys them
-  (see the [contributor model](contributor-model.md)), then `forge remove`
-  forgets the host;
+- a VM at a provider: it is destroyed there, by you (see "A host that `forge cloud` created");
 - the tools (Lima, Ansible, `gh`, Herdr App), your clones, and this checkout;
 - Herdr App's telemetry setting, and a layout copied for the forge bar.

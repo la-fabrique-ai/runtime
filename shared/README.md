@@ -8,7 +8,7 @@
 - **What it may import:** `node:*` and itself; `zod` only under `src/workstation-api/`, since the
   rest is copied into the control (`tests/import-rule.test.ts`).
 - **Critical files to review:**
-  - `launcher.sh` — it chooses the binary that runs `forge`, `forge-host` and `forge-relay` (the embedded `node/bin/node` before the PATH's).
+  - `launcher.sh` — it chooses the binary that runs `forge` and `forge-host` (the embedded `node/bin/node` before the PATH's).
   - `src/contributor/app-link.ts` — the closed list of the App's permissions and the creation link.
   - `src/contributor/ready.ts`, `src/contributor/relay-ready-main.ts` — what runs inside the relay container: the App's token, the reading of GitHub, the closed answer.
   - `src/safe-text/` — the whole folder: the text boundaries.
@@ -21,11 +21,11 @@ A change to a critical file is said in the report and needs a human review.
 
 ## What is here
 
-- `launcher.sh`: `forge`, `forge-host` and `forge-relay` are links to it. It runs the Node embedded
+- `launcher.sh`: `forge` and `forge-host` are links to it. It runs the Node embedded
   at the root (`node/bin/node`, posed by `forge init` in a checkout) before the PATH's node — an
   embedded node that does not run is refused, with no fallback to the PATH's — then checks Node
   24, then that the dependencies of the projects the program runs resolve (`zod`, which `shared`
-  declares; none for `forge-relay`), and runs `src/<its own name>.ts` beside the last link.
+  declares; `forge` also runs `workstation`), and runs `src/<its own name>.ts` beside the last link.
 - The technical side:
   - `src/workstation-api/`: the contract between the human's machine and the host (the verbs, the
     envelope, the results, the Pilot's checks).

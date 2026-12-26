@@ -14,6 +14,7 @@ import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, inControl, PROJECT, project, useHome } from "../../tests/lib/control-fixture.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { configPath } from "../src/services/config/paths.ts";
+import { queuedNotices } from "../src/services/sessions/pilot-queue.ts";
 import { repoOriginMirror } from "../src/services/project/project.ts";
 import { markPushed, markPushReceived } from "../src/services/project/pushed.ts";
 
@@ -21,13 +22,15 @@ import { markPushed, markPushReceived } from "../src/services/project/pushed.ts"
 
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
-    "agents.read", "agents.write", "brief.read", "briefs.list", "executor.abandon", "executor.branch", "hello", "launch.read", "launch.write", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "preview-env.read", "preview-env.write", "project.read", "request.answer", "status",
-    "ticket.approve", "ticket.cancel", "ticket.cancel-subtask", "ticket.depends-add", "ticket.depends-remove", "ticket.follow-up-accept", "ticket.follow-up-refuse", "ticket.new", "ticket.note", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.request-change",
-    "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
+    "agents.read", "agents.write", "brief.read", "briefs.list", "briefs.remove", "briefs.sent", "briefs.versions", "contributor.check", "contributor.key", "contributor.link", "contributor.remove", "contributor.set", "contributor.state", "executor.abandon", "executor.branch", "executor.prepare-output", "hello", "launch.read", "launch.write", "notebook.consolidate", "notebook.read", "pilot.messages", "pilot.open", "pilot.restart-drop", "pilot.send", "pilot.start", "preview-env.forget", "preview-env.orphans", "preview-env.read", "preview-env.write", "project.read", "request.answer", "status",
+    "ticket.approve", "ticket.cancel", "ticket.cancel-subtask", "ticket.chain", "ticket.comment", "ticket.decide-brief", "ticket.depends-add", "ticket.depends-remove", "ticket.launch", "ticket.merged", "ticket.new", "ticket.note", "ticket.option", "ticket.pass", "ticket.pause", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.replace", "ticket.request-change",
+    "ticket.resume", "ticket.resume-cancelled", "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "ticket.withdraw-change", "tickets.list",
   ]);
 });
 test("no verb of the reserved channel that belongs to ship, comments, sync or the brief deposit", () => {
-  for (const v of Object.keys(VERBS)) assert.doesNotMatch(v, /shipped|merged|peer|pr-states|brief-changed/);
+  // `ticket.merged` (T-160) is the human's "this ticket is merged" (`merge-ticket`, every branch read by the host), not `merged`
+  // after a delivery, which stays out of the protocol.
+  for (const v of Object.keys(VERBS).filter((n) => n !== "ticket.merged")) assert.doesNotMatch(v, /shipped|merged|peer|pr-states|brief-changed/);
 });
 test("ticket.priority takes an integer from 0 to 4 and nothing else", () => {
   const ok = (priority: unknown) => VERBS["ticket.priority"].params.safeParse({ id: "T-1", priority }).success;
@@ -89,6 +92,13 @@ test("without a project, agents.read answers and a ticket's verb is refused", as
   assert.equal((await line({ v: 1, verb: "agents.read" }, { project: () => null, handlers })).ok, true);
   assert.equal((await line({ v: 1, verb: "tickets.list" }, { project: () => null })).error.code, "refused");
 });
+// T-113: a console that still sends the verbs of the follow-up proposals gets an unknown verb, rendered as a refusal, never a crash.
+test("the retired follow-up verbs are unknown verbs", async () => {
+  for (const verb of ["ticket.follow-up-accept", "ticket.follow-up-refuse"]) {
+    const a = await line({ v: 1, verb, params: { id: "T-1", proposal: "000001" } });
+    assert.deepEqual([a.ok, a.error.code], [false, "unknown-verb"]);
+  }
+});
 test("a malformed request is usage, another version is version, an unknown verb is unknown-verb", async () => {
   for (const bad of ["", "not json", "[]", '{"v":1}', JSON.stringify({ v: 1, verb: "hello", extra: 1 }), JSON.stringify({ v: 1, verb: "hello", params: "x" })]) {
     assert.equal((await line(bad)).error.code, "usage", bad);
@@ -138,8 +148,13 @@ const readsOf = (ticket: object = TICKET) => [
 test("tickets.list: the tickets and the problems; a stopped control is control-unreachable", async () => {
   const ok = await rpc(project(inControl(), [{ match: "forge-team tickets", stdout: '{"tickets":[],"problems":[]}' }]), { v: 1, verb: "tickets.list" });
   assert.equal(ok.ok, true);
-  assert.deepEqual(Object.keys(ok.data).sort(), ["problems", "tickets"]);
+  assert.deepEqual(Object.keys(ok.data).sort(), ["awaitingReview", "problems", "tickets"]);
   assert.equal((await rpc(project(stoppedControl()), { v: 1, verb: "tickets.list" })).error.code, "control-unreachable");
+});
+test("tickets.list: the count of tickets that await the human's review (T-134), the held ones included", async () => {
+  const lines = [{ id: "T-1", awaits: "review" }, { id: "T-2", awaits: "merge" }, { id: "T-3", awaits: "review" }, { id: "T-4", awaits: null }, { id: "T-5" }];
+  const ok = await rpc(project(inControl(), [{ match: "forge-team tickets", stdout: JSON.stringify({ tickets: lines, problems: [] }) }]), { v: 1, verb: "tickets.list" });
+  assert.equal(ok.data.awaitingReview, 2);
 });
 test("ticket.read: today's fields and the actions; an unknown ticket is not-found; a stopped control is control-unreachable", async () => {
   const ok = await rpc(project(inControl(), readsOf()), { v: 1, verb: "ticket.read", params: { id: "T-1" } });
@@ -263,18 +278,18 @@ test("pilot.start: running when a session is there, started otherwise", async ()
   assert.deepEqual((await rpc(pilotUp(), { v: 1, verb: "pilot.start" })).data, { running: true });
   assert.deepEqual((await rpc(pilotDown(), { v: 1, verb: "pilot.start" })).data, { running: false });
 });
-test("pilot.open: the ticket is told to the Pilot; an unknown ticket is not-found", async () => {
+test("pilot.open: the ticket is queued for the Pilot; an unknown ticket is not-found", async () => {
   const f = pilotUp();
   assert.deepEqual((await rpc(f, { v: 1, verb: "pilot.open", params: { id: "T-1" } })).data, {});
-  assert.equal(typed(f).at(-1)!.at(-1), "[forge] ticket T-1: the human opens it with you");
+  // T-161.3 : la ligne d'ouverture entre dans la file des lignes, rien n'est tapé par le geste.
+  assert.deepEqual(typed(f), []);
+  assert.deepEqual(queuedNotices(), ["[forge] ticket T-1: the human opens it with you"]);
   const g = pilotUp();
   assert.equal((await rpc(g, { v: 1, verb: "pilot.open", params: { id: "T-404" } })).error.code, "not-found");
   assert.deepEqual(typed(g), [], "nothing typed");
 });
-test("an outcome in doubt names the gesture: pilot-send-unconfirmed, pilot-start-unconfirmed", async () => {
+test("an outcome in doubt names the gesture: pilot-send-unconfirmed", async () => {
   assert.equal((await rpc(pilotUp(UNCONFIRMED), { v: 1, verb: "pilot.send", params: { text: "Bonjour" } })).error.code, "pilot-send-unconfirmed");
-  const brief = await rpc(pilotDown(UNCONFIRMED), { v: 1, verb: "pilot.start", params: { brief: "shop/story.md" } });
-  assert.equal(brief.error.code, "pilot-start-unconfirmed");
 });
 test("a Pilot clone left behind is a warning in the data, for pilot.open and ticket.prepare, never on stderr", async () => {
   const open = pilotUp(undefined, [CLONE_FAILS]);
@@ -317,7 +332,7 @@ test("pilot.open: a repository the host cannot refresh is a warning with its las
     assert.equal(a.ok, true, JSON.stringify(a));
     const w = a.data.warnings.find((x: { code: string }) => x.code === "pilot-mirror-stale");
     assert.match(w.message, /^(web|api) is not up to date.*last refreshed \d{4}-\d\d-\d\dT/, JSON.stringify(a));
-    assert.equal(typed(f).at(-1)!.at(-1), "[forge] ticket T-1: the human opens it with you");
+    assert.deepEqual(queuedNotices(), ["[forge] ticket T-1: the human opens it with you"]);
   } finally {
     delete process.env.FORGE_MIRRORS;
   }
@@ -504,7 +519,7 @@ test("briefs.list: each set as values; a folder with no set is an empty list", a
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(cfg));
   const a = await rpc(f, { v: 1, verb: "briefs.list" });
   assert.equal(a.data.sets.length, 1, JSON.stringify(a));
-  assert.deepEqual({ ...a.data.sets[0], modified: typeof a.data.sets[0].modified }, { set: "notes", files: 1, bytes: 5, modified: "string", pilot: 0 });
+  assert.deepEqual({ ...a.data.sets[0], modified: typeof a.data.sets[0].modified }, { set: "notes", files: 1, bytes: 5, modified: "string", pilot: 0, actions: [{ verb: "briefs.remove", params: { set: "notes" } }] });
   assert.equal(VERBS["briefs.list"].result.safeParse(a.data).success, true);
   assert.equal((await rpc(f, { v: 1, verb: "briefs.list", params: { x: 1 } })).error.code, "usage");
 });

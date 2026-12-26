@@ -1,0 +1,46 @@
+// The project's menu: its entries, what each counts, and whether its page exists in the new console or opens the old one's.
+import type { OldPage } from "../switch/old-target.ts";
+import type { ShellStore } from "../store/shell-store.ts";
+import { countOf, type CountView } from "./rail-model.ts";
+
+export type PageKey = "you";
+export type MenuIcon = "inbox" | "list" | "activity" | "book" | "document" | "compass" | "sliders";
+
+/** `here`: a page of the new console. `old`: the page does not exist here yet; the entry opens that page of the old console and says so with a sign. */
+export type MenuEntry =
+  | { key: string; icon: MenuIcon; count: CountView | null; opens: { kind: "here"; page: PageKey }; selected: boolean }
+  | { key: string; icon: MenuIcon; count: CountView | null; opens: { kind: "old"; page: OldPage }; selected: false };
+
+const ENTRIES: { key: string; icon: MenuIcon; opens: { kind: "here"; page: PageKey } | { kind: "old"; page: OldPage } }[] = [
+  { key: "you", icon: "inbox", opens: { kind: "here", page: "you" } },
+  { key: "tickets", icon: "list", opens: { kind: "old", page: "issues" } },
+  { key: "team", icon: "activity", opens: { kind: "old", page: "team" } },
+  { key: "notebook", icon: "book", opens: { kind: "old", page: "notebook" } },
+  { key: "briefs", icon: "document", opens: { kind: "old", page: "briefs" } },
+  { key: "pilot", icon: "compass", opens: { kind: "old", page: "pilot" } },
+  { key: "project", icon: "sliders", opens: { kind: "old", page: "project" } },
+];
+
+export type MenuModel = { project: string | null; entries: MenuEntry[] };
+
+/** The notebook's count is the observations waiting for a consolidation (no « à lire »: nothing says it). Not known: no count at all. */
+function notebookCount(store: ShellStore, host: string | null): CountView | null {
+  if (host === null) return null;
+  const read = store.notebook.get(host);
+  if (read?.phase === "ready") return read.value === null || read.value === 0 ? null : { kind: "n", n: read.value };
+  return read?.phase === "failed" ? null : { kind: "loading" };
+}
+
+export function menuModel(store: ShellStore, page: PageKey): MenuModel {
+  const host = store.host;
+  const project = store.projects.phase === "ready" ? store.projects.value.find((p) => p.host === host)?.name ?? null : null;
+  return {
+    project,
+    entries: ENTRIES.map((entry): MenuEntry => {
+      const count = entry.key === "you" ? (host === null ? null : countOf(store, host)) : entry.key === "notebook" ? notebookCount(store, host) : null;
+      return entry.opens.kind === "here"
+        ? { key: entry.key, icon: entry.icon, count, opens: entry.opens, selected: entry.opens.page === page }
+        : { key: entry.key, icon: entry.icon, count, opens: entry.opens, selected: false };
+    }),
+  };
+}

@@ -6,11 +6,15 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { runtime, subtask, whole } from "./console-fixture.ts";
 import { sections } from "../console/engine/from-runtime.ts";
 import { missingDependencies } from "../console/engine/deps.ts";
 
+// Each test of this file runs its own engine process against its own fake host in its own folder (tests/console-fixture.ts),
+// and none shares a file or a variable with another: they run four at a time. The process per gesture is the test (the
+// engine's cold start, about 1.5 s, is paid by each); it is the wait for it, one test after the other, that this removes.
+describe("console engine on the protocol", { concurrency: 4 }, () => {
 const line = (id: string, status: string) => ({ id, title: "Ticket " + id, status, priority: 0, waiting: 0, held: false, lastQa: null, prs: [], problems: [],
   subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 } });
 const refusal = (code: string, message = "m") => ({ v: 1, ok: false, error: { code, message } });
@@ -235,8 +239,8 @@ test("projects are the checkout's hosts, read at once, a silent one listed with 
   const projects = (await r.action("projects.list", {})).data as { forge?: { host: string | null } }[];
   // The commit and date of the two sides come with a host that answered; the fake host does not say its own.
   assert.deepEqual(projects.map(({ forge, ...rest }) => rest), [
-    { host: "forge-dev", name: "forge-dev", reachable: true, error: "L’hôte du runtime ne répond pas." },
-    { host: "forge-local", name: "Atelier", reachable: true },
+    { host: "forge-dev", name: "forge-dev", reachable: true, error: "L’hôte du runtime ne répond pas.", connection: "unreachable" },
+    { host: "forge-local", name: "Atelier", reachable: true, connection: "connected" },
   ]);
   assert.equal(projects[0]!.forge, undefined);
   assert.equal(projects[1]!.forge!.host, null);
@@ -716,8 +720,8 @@ test("what a ticket waits for is forge's own word: held first, then `awaits`; an
   assert.equal(waitsOf({ status: "in-dev", waiting: 0 }), undefined);
   const waiting = issueOf({ id: "T-1", title: "Un", status: "in-dev", waiting: 1, awaits: "answer", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
   assert.deepEqual([waiting.waits, waiting.waitingSince], ["answer", "2026-12-01T09:00:00.000Z"]);
-  assert.equal(issueOf({ id: "T-6", title: "Six", status: "human-review", proofsLeft: 2 } as any).proofsLeft, 2);
-  assert.equal(issueOf({ id: "T-6", title: "Six", status: "human-review", proofsLeft: 0 } as any).proofsLeft, undefined);
+  // A host from before still says `proofsLeft`: it is read without a trace (T-115).
+  assert.equal("proofsLeft" in issueOf({ id: "T-6", title: "Six", status: "human-review", proofsLeft: 2 } as any), false);
   const quiet = issueOf({ id: "T-2", title: "Deux", status: "in-dev", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
   assert.equal("waits" in quiet || "waitingSince" in quiet, false);
   // The sprint and the rank pass to the screen as forge says them; outside a sprint, neither is set.
@@ -845,3 +849,41 @@ test("a ticket replaced on its base: the page's model says what each sub-task wa
   const plain = (await r.action("missions.show")).data;
   assert.equal(plain.replacement, undefined);
 });
+
+test("the engine strips invisible and control characters from a ticket's title before the screen sees it (the screen cleans nothing)", async () => {
+  const { issueOf } = await import("../console/engine/from-runtime.ts");
+  assert.equal(issueOf({ id: "T-1", title: "Un​ ti‮tre\u0007", status: "in-dev", problems: [] } as any).title, "Un titre");
+});
+
+// ---------------------------------------------------------------- the notebook (T-113)
+
+const ENTRY = { id: "qa-1-0", ticket: "T-1", event: "1", at: "2026-12-20T10:00:00.000Z", kind: "idea", files: ["a.ts"], title: "An idea", text: "Detail.", urgent: false, author: "qa" };
+const hello = (capabilities: string[]) => ({ protocol: 1, commit: "a".repeat(40), verbs: [], capabilities });
+
+test("a host without the notebook capability says to update it, and the notebook is not asked", async (t) => {
+  const r = runtime(t);
+  r.put("hello", hello(["ticket.merged"]));
+  r.put("notebook.read", { entries: [ENTRY], truncated: false });
+  const said = (await r.action("notebook.read", {})).error;
+  assert.equal(said.code, "host_outdated");
+  assert.match(said.message, /forge update --host/);
+  assert.equal(r.calls().filter((c) => c.verb === "notebook.read").length, 0);
+});
+
+test("the notebook reaches the screen urgent first then the most recent, its agent texts cleaned and bounded", async (t) => {
+  const r = runtime(t);
+  r.put("hello", hello(["notebook.read"]));
+  const old = { ...ENTRY, id: "qa-0-0", at: "2026-12-19T10:00:00.000Z" };
+  const hole = { ...ENTRY, id: "qa-2-0", at: "2026-12-18T10:00:00.000Z", kind: "vulnerability", urgent: true, title: "Old\u200B hole\u202E\nhere\u001b[2J", text: "line one\r\nline\u0007 two\u200B" + "x".repeat(9000), files: Array.from({ length: 12 }, (_, i) => `f${i}\u001b.ts`) };
+  r.put("notebook.read", { entries: [ENTRY, old, hole], truncated: true });
+  const { data } = await r.action("notebook.read", {});
+  assert.deepEqual(data.entries.map((e: any) => e.id), ["qa-2-0", "qa-1-0", "qa-0-0"]);
+  assert.equal(data.truncated, true);
+  const shown = data.entries[0];
+  assert.equal(shown.title, "Old hole here[2J");
+  assert.ok(!/[\u0000-\u0008\u000b-\u001f\u200B\u202E]/.test(shown.text), "no control or invisible character in the text");
+  assert.ok(shown.text.startsWith("line one\nline two") && shown.text.length <= 8192);
+  assert.equal(shown.files.length, 10);
+  assert.ok(shown.files.every((f: string) => !f.includes("\u001b")));
+});
+}); // describe

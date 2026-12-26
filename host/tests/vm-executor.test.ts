@@ -30,7 +30,7 @@ function vmProject(executors: Record<string, unknown> = {}) {
 
 // Un hôte qui sait lancer des VM, l'image VM construite, et le contrôle déjà là.
 function vmHost(opts: { drivers?: string; image?: boolean } = {}): FakeIncus {
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   fake.drivers = opts.drivers ?? "lxc | qemu";
   fake.addProfile("agent-forge", "agent-forge-vm");
   if (opts.image !== false) fake.addImage("agent-forge", "agent-base-vm", { "user.forge.commit": "aaaa1111" });
@@ -313,33 +313,51 @@ test("converge leaves a container executor to Incus's autostart, and lifts a fal
   assert.equal(inst.get("agent-control")!.config["boot.autostart"], "true");
 });
 
-// Raisons 1 et 3 : le marqueur de lieu ouvre `sudo` à un hook ; seul un exécuteur en VM le reçoit, à la
-// création comme au converge d'une VM d'avant ce marqueur. Ni un container, ni le contrôle.
-const placeWrites = (ctx: ReturnType<typeof fakeContext>) => flat(ctx).filter((c) => c.includes("forge-place"));
-test("only a VM executor gets the place marker, at creation and at the converge of an existing VM", async () => {
+// Raisons 1 et 3 (T-116) : forge ne pose plus de marqueur de mode ni de lieu, et le converge retire ceux
+// d'une instance d'avant : la clé Incus et les deux fichiers, comme aiuser (jamais en root), pour un exécuteur
+// VM, un exécuteur container et le contrôle.
+const markerCalls = (ctx: ReturnType<typeof fakeContext>) => flat(ctx).filter((c) => c.includes("forge-place") || c.includes("forge-mode") || c.includes("user.forge.mode"));
+test("a converge sets no mode marker and removes the old ones, as aiuser, on a VM, a container and the control", async () => {
   vmProject();
   const created = vmHost();
   const c1 = fakeContext({ incus: created, rules: [...NO_CLONE, ...RULES] });
   assert.equal(await cmdTeam(c1, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 }), 0);
-  assert.equal(placeWrites(c1).filter((c) => c.includes(`exec ${EXEC}`)).length, 1, flat(c1).join("\n"));
-  assert.equal(placeWrites(c1).length, 1);
+  assert.deepEqual(markerCalls(c1).filter((c) => c.includes(EXEC)), []);
 
   const existing = vmHost();
   existingVm(existing);
+  existing.instances.get("agent-forge")!.get(EXEC)!.config["user.forge.mode"] = "supervised";
   const c2 = fakeContext({ incus: existing, rules: RULES });
   assert.equal(await cmdTeam(c2, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 }), 0);
-  assert.equal(placeWrites(c2).filter((c) => c.includes(`exec ${EXEC}`)).length, 1, flat(c2).join("\n"));
-  assert.equal(placeWrites(c2).length, 1);
+  assert.equal(existing.instances.get("agent-forge")!.get(EXEC)!.config["user.forge.mode"], undefined);
+  assert.ok(markerCalls(c2).some((c) => c.includes(`exec ${EXEC} --user 1001`) && c.includes("forge-place") && c.includes("forge-mode")), flat(c2).join("\n"));
+  assert.ok(markerCalls(c2).every((c) => c.includes("config unset") || c.includes("rm -f")), markerCalls(c2).join("\n"));
 });
 
-test("a container executor and the control never get the place marker", async () => {
+test("a container executor and the control lose the old mode markers, and set none", async () => {
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
     project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 } },
   }));
-  const fake = FakeIncus.withRuntime();
+  const fake = FakeIncus.withRuntime({ proxy: true });
   const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
   assert.equal(await cmdTeam(ctx, ["converge"]), 0);
-  assert.deepEqual(placeWrites(ctx), []);
+  assert.deepEqual(markerCalls(ctx), []);
+  // Le converge suivant tient des instances déjà là.
+  const again = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
+  assert.equal(await cmdTeam(again, ["converge"]), 0);
+  assert.ok(markerCalls(again).every((c) => c.includes("config unset") || c.includes("rm -f")), markerCalls(again).join("\n"));
+  for (const n of ["agent-control", EXEC]) {
+    assert.ok(markerCalls(again).some((c) => c.includes(`exec ${n} --user 1001`) && c.includes("rm -f")), `${n}\n${flat(again).join("\n")}`);
+  }
+});
+
+test("a removal that fails warns and does not fail the converge", async () => {
+  vmProject();
+  const existing = vmHost();
+  existingVm(existing);
+  const ctx = fakeContext({ incus: existing, rules: [{ match: "forge-mode", code: 1 }, ...RULES] });
+  assert.equal(await cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 }), 0);
+  assert.ok(ctx.err_lines.some((l) => l.includes("old mode markers")), ctx.err_lines.join("\n"));
 });
 
 // T-37, point 6 (règle 3 et 4) : forge project / apply restart sur une VM qui tient une mission et qui est

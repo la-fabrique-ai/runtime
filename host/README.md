@@ -4,12 +4,12 @@
   container API and the workstation API.
 - **Where it runs:** on the host, the VM that holds Incus, as the forge user (never root:
   `forge-host` refuses to run as root). The playbooks run from the human's machine.
-- **What it may import:** `shared/` and `node:*`, with one exception (design §7.4):
-  `src/forge-host.ts` loads `contributor/src/commands/relay.ts` when `forge relay` is typed
-  (`tests/import-rule.test.ts`).
+- **What it may import:** `shared/` and `node:*`, no exception (`tests/import-rule.test.ts`).
 - **Critical files to review:**
   - `src/services/relay/`, `src/commands/team/relay-key.ts`, `src/commands/team/relay-ready.ts`, `src/services/relay/contributor.ts`, `src/commands/team/contributor.ts` — the relay container, the GitHub App's key and the readiness service pushed into it, the per-repository setting and the removal of the key (contributor mode).
   - `src/container-api/` — the whole folder.
+  - `src/services/git/replay.ts`, `src/services/git/replay-check.ts` — the replay of a branch by the host and the check of a replacement mission.
+  - `src/workstation-api/control.ts`, `src/workstation-api/orchestrator-socket.ts`, `src/commands/team/converge.ts` — reaching the orchestrator by its sockets (and when the `incus exec` fallback is closed), and converging it.
   - `src/services/egress/` — the whole folder (strict mode).
   - `src/services/incus/objects.ts` — the objects setup owns: project, bridge, ACLs, profile, idmap.
   - `src/services/project/provision.ts` — creating the control and the executors: mounts, ACLs,
@@ -17,10 +17,17 @@
   - `ansible/roles/forge_users/tasks/host_certificate.yml` and `ansible/roles/hardening/` — the host's
     `HostCertificate` in sshd.
   - `src/services/project/agent-files.ts` — what forge puts into a container.
+  - `src/services/incus/incus.ts` — the two doors by which the host writes into an instance (`writeForUser`, as the instance's user; `writeForgeFile`, as root, only under a root-owned parent), and the bounded reads.
+  - `src/services/project/provision-parts.ts` — the Claude token and the tools' logins, written by `aiuser` from the host's file on stdin.
+  - `src/services/project/prepare-script.ts`, `prepare-run.ts`, `prepare-state.ts`, `prepare-redo.ts`, `src/commands/team/prepare.ts` — the project's preparation script (T-169): its folder on the host (0700, written by the human's command only), how it is pushed and played as root before any secret, its closed state per executor, and « redo ».
   - `src/services/project/preview-env.ts` — the preview's environment values on the host (mode 600): only the human's protocol and the preview container read them.
+  - `src/services/git/shipped-tips.ts`, `src/commands/team/shipped.ts`, `src/commands/team/shipped-tips.ts` — the last signed tip of each delivered branch (T-182): written only by the human's delivery, read only by the human's command; a second machine's `forge ship` replaces what GitHub holds when it is exactly that tip.
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.
   - `src/services/git/mirror.ts` — the bare mirrors: never git in a folder an agent writes; what a push from the human's machine may write (`receivePackArgv`).
   - `src/services/git/replay.ts` — replays a branch on its base by a program, on the team mirror only (plumbing, no working tree): never a conflict resolved, never a signature.
+  - `src/services/git/split-branch.ts` — the control-only verb `split` (T-154): moves the last N commits of a replayed branch to the branch of the sub-task of resolution the orchestrator created, only on the top of the stack, never over an existing branch.
+  - `src/services/git/replay-check.ts` — at the end of a replacement mission, replays each commit of the earlier branch itself and compares trees with the agent's: only the files in conflict may differ, nothing but commits on top of the top of the stack enters (read only, no work tree). Says what it could not compare.
+  - `src/services/git/stack-comparison.ts` — after a replacement, compares the stack before and after, commit by commit, on the team mirror (read only): the changed commits with their files, and the files the stack shares with what arrived on the base. Anything it cannot prove identical is changed; anything it cannot read is `unknown`.
   - `src/commands/team/receive.ts` — receives the human's machine's push into a level-2 origin mirror.
   - `src/services/briefs/receive.ts` — receiving an archive from outside, entry by entry.
   - `src/services/sessions/hc-session.ts` — driving a session through `incus exec`: an argv, never
@@ -34,8 +41,7 @@ A change to a critical file is said in the report and needs a human review.
 
 ## What is here
 
-- `ansible/`: the playbooks (`site.yml` for a host, `contributor.yml` for the contributor's dev VM,
-  `relay.yml` for the relay, `image.yml` for the image's build instance), their roles, the Lima
+- `ansible/`: the playbooks (`site.yml` for a host, `image.yml` for the image's build instance), their roles, the Lima
   template (`ansible/lima/`) and their tests. See [its README](ansible/README.md).
 - `src/forge-host.ts`: the program, run through `forge-host` → `../shared/launcher.sh`; on the host,
   `/usr/local/bin/forge` leads there too.

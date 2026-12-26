@@ -159,7 +159,8 @@ async function availableBytes(ctx: Context): Promise<number> {
 
 /** A process the preview streams: its lines, its end, and a way to stop it. Replaced in the tests. */
 export type Streamed = { lines: AsyncIterable<string>; done: Promise<number>; kill(): void };
-export type Streamer = (argv: string[]) => Streamed;
+// `input` : ce qui part sur l'entrée standard du processus, puis elle se ferme (les valeurs des variables : jamais un argument).
+export type Streamer = (argv: string[], input?: string) => Streamed;
 
 // Les lignes d'un flux, chacune coupée à LINE_MAX (une ligne sans fin ne grossit pas la mémoire de l'hôte), et
 // au plus QUEUE_MAX lignes en attente : au-delà, le flux est mis en pause jusqu'à ce que le terminal les lise.
@@ -204,8 +205,10 @@ function boundedLines(streams: NodeJS.ReadableStream[]): AsyncIterable<string> {
 
 // Le vrai : stdin fermé, stdout et stderr lus ligne à ligne ensemble.
 export { boundedLines };
-export const spawnStreamed: Streamer = (argv) => {
-  const child = spawn(argv[0]!, argv.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
+export const spawnStreamed: Streamer = (argv, input) => {
+  const child = spawn(argv[0]!, argv.slice(1), { stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+  // Une erreur d'écriture (le processus est mort avant de lire) n'arrête pas l'hôte : `done` dit déjà l'issue.
+  if (input !== undefined) { child.stdin!.on("error", () => {}); child.stdin!.end(input); }
   const done = new Promise<number>((resolve) => {
     child.on("error", () => resolve(127));
     child.on("close", (code, signal) => resolve(code ?? (signal ? 128 : 1)));
@@ -213,14 +216,19 @@ export const spawnStreamed: Streamer = (argv) => {
   return { lines: boundedLines([child.stdout!, child.stderr!]), done, kill: () => { child.kill("SIGTERM"); } };
 };
 
-// Une étape ou un service dans le container : aiuser, son dossier, les adresses du Mac, le lanceur.
+// Une étape ou un service dans le container : aiuser, son dossier, le lanceur. `argv` ne porte aucune valeur.
 // `exported` : les variables du dépôt sans fichier (les valeurs de test des réglages), pour toutes les étapes et services.
-export function serviceArgv(folder: string | undefined, run: string, urls: Record<string, string>, exported: Record<string, string> = {}): string[] {
+// Elles et les adresses de l'aperçu (qui viennent après : une variable des réglages ne les redéfinit jamais, FORGE_* y
+// est refusé) partent sur l'entrée standard, `NOM base64(valeur)` par ligne : une valeur dans un argument se lirait
+// dans la liste des processus de l'hôte.
+export function serviceCall(folder: string | undefined, run: string, urls: Record<string, string>, exported: Record<string, string> = {}): { argv: string[]; input: string } {
   const cwd = folder === undefined || folder === "." ? PREVIEW_DIR : `${PREVIEW_DIR}/${folder}`;
-  // Les adresses de l'aperçu viennent après : une variable des réglages ne les redéfinit jamais (FORGE_* y est refusé).
-  const env = Object.entries({ ...exported, ...urls }).flatMap(([k, v]) => ["--env", `${k}=${v}`]);
-  return incus("exec", PREVIEW, "--user", "1001", "--group", "1001", "--cwd", cwd, "--env", "HOME=/home/aiuser", ...env,
-    "--", PREVIEW_RUNNER, run);
+  const input = Object.entries({ ...exported, ...urls }).map(([k, v]) => `${k} ${Buffer.from(v, "utf8").toString("base64")}\n`).join("");
+  return {
+    argv: incus("exec", PREVIEW, "--mode", "non-interactive", "--user", "1001", "--group", "1001", "--cwd", cwd, "--env", "HOME=/home/aiuser",
+      "--", PREVIEW_RUNNER, "--env-stdin", run),
+    input,
+  };
 }
 
 // Chaque ligne du programme, préfixée de son nom, imprimable et bornée : le code des agents n'écrit jamais
@@ -362,7 +370,8 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
     for (const step of launch.setup) {
       if (stopped) return 130;
       ctx.out(`${printableText(step.name)}: ${printableText(step.run)}`);
-      const s = stream(serviceArgv(step.dir, step.run, urls, exported));
+      const call = serviceCall(step.dir, step.run, urls, exported);
+      const s = stream(call.argv, call.input);
       children.push(s);
       let late = false;
       const limit = setTimeout(() => { late = true; s.kill(); }, deps.stepMs ?? STEP_MS);
@@ -380,7 +389,8 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
     if (stopped) return 130;
     let left = launch.services.length;
     const running = launch.services.map((svc) => {
-      const s = stream(serviceArgv(svc.dir, svc.run, urls, exported));
+      const call = serviceCall(svc.dir, svc.run, urls, exported);
+      const s = stream(call.argv, call.input);
       children.push(s);
       return relay(ctx, svc.name, s.lines).then(() => s.done).then((code) => {
         left--;

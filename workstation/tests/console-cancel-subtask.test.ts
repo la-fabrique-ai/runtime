@@ -49,7 +49,7 @@ function screen(tickets: object[], runs: object[] = []) {
   const one: any = Object.create(Console.prototype);
   let typed = "";
   Object.assign(one, {
-    detail: { issueKey: "T-9", plan: plan(tickets), development: { tickets: runs, requests: [] } }, requested: "T-9", requestedHost: undefined, page: "request",
+    detail: { issueKey: "T-9", plan: plan(tickets), ticketOffers: { cancelSubtasks: tickets.map((t: any) => t.id) }, development: { tickets: runs, requests: [] } }, requested: "T-9", requestedHost: undefined, page: "request",
     cancelSub: null, cancelSubError: "", cancelSubReason: { value: () => typed, set_value: (v: string) => { typed = v; } },
     ticketProject: () => undefined,
   });
@@ -133,7 +133,7 @@ test("a ready sub-task that keeps its pull request, as the engine builds it, is 
   const row = (id: string, position: number, over: object = {}) => ({ id, ticket: "T-9", kind: "implementation", status: "ready", position, rank: "a", repository: "runtime", text: id, title: id, pr: null, branch: null, fixes: null, ...over });
   const whole: any = {
     ticket: { id: "T-9", title: "Neuf", status: "dev" }, mission: { spec: "x", split: null }, subtasks: [row("T-9.1", 1, { pr: url }), row("T-9.2", 2)],
-    requests: [], comments: [], problems: [], actions: [],
+    requests: [], comments: [], problems: [], actions: [{ verb: "ticket.cancel-subtask", params: { subtask: "T-9.1" } }, { verb: "ticket.cancel-subtask", params: { subtask: "T-9.2" } }],
   };
   const detail = missionOf(whole, "develop" as any, {}, []);
   assert.equal(detail.development?.tickets.length ?? 0, 0); // no run: the old reading could not have found the pull request

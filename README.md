@@ -28,7 +28,7 @@ le résultat. Les agents écrivent les specs, le code et la QA.
   specs et sous-tâches avec vous, et un orchestrateur confie chacune à un
   exécuteur libre.
 - 🧪 **Testé avant que vous regardiez.** Chaque ticket terminé passe en QA de
-  lui-même. Les défauts deviennent des correctifs, et après deux QA en échec
+  lui-même. Les défauts deviennent des correctifs, et après trois QA en échec
   de suite le ticket revient vers vous.
 - 📚 **Empilé et relisible.** Une pull request par sous-tâche, empilées sur
   GitHub, re-signées avec votre clé.
@@ -96,9 +96,10 @@ La documentation détaillée est en anglais.
 | [The project and its configuration](docs/project.md) | `forge project`, un autre gestionnaire de tickets, chaque clé de configuration |
 | [Working with briefs](docs/briefs.md) | Déposer des documents, ce qu'écrit le Pilote, un brief qui change |
 | [A ticket's life](docs/tickets.md) | Le Pilote, les questions, la QA, la relecture, la livraison, plusieurs tickets à la fois |
+| [The order of the queue](docs/queue-order.md) | Quel travail passe en premier : les rangs, la priorité, le numéro |
 | [Commands and daily use](docs/commands.md) | Toutes les commandes, Herdr App, reprendre la main |
 | [Contributor mode](docs/contributor.md) | L'App GitHub, sa clé, le conteneur relais (en anglais) |
-| [Executors, egress and security](docs/executors.md) | Sortie réseau stricte, Docker et le navigateur, l'image, les exécuteurs en VM, le modèle de sécurité |
+| [Executors, egress and security](docs/executors.md) | Sortie réseau par le proxy, Docker et le navigateur, l'image, les exécuteurs en VM, le modèle de sécurité |
 | [Updating and release notes](docs/updating.md) | `forge update` (il ne recule pas), ce qui a changé |
 | [When something goes wrong](docs/troubleshooting.md) | Dépannage |
 | [Reading tickets from your machine](docs/reading.md) | Le protocole (`forge rpc`) et la sortie `--json` de `forge tickets`, `ticket`, `init` et des autres |
@@ -125,8 +126,7 @@ FORGE_INTEGRATION=1 pnpm run test:integration   # contre un vrai Incus jetable
 ```
 
 `host/ansible/tests/vm-test.sh` provisionne une machine neuve et la vérifie (voir
-[host/ansible/README.md](host/ansible/README.md)). Un agent peut aussi développer Runtime
-sur sa propre VM, comme [contributeur](docs/contributor-model.md). Les
+[host/ansible/README.md](host/ansible/README.md)). Les
 conceptions et les plans sont dans `docs/superpowers/`.
 
 ## Licence

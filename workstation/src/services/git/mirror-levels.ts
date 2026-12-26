@@ -22,6 +22,7 @@ export async function ghReady(ctx: Context): Promise<string | null> {
   if (version.timedOut === true) return `gh --version timed out after ${COMMAND_TIMEOUT_MS / 1000} s`;
   if (version.code !== 0) return "gh is not installed (https://cli.github.com)";
   const token = await ctx.exec(["gh", "auth", "token", "--hostname", "github.com"], { cwd: homedir(), timeoutMs: COMMAND_TIMEOUT_MS });
+  if (token.timedOut === true) return `gh auth token timed out after ${COMMAND_TIMEOUT_MS / 1000} s`;
   if (token.code !== 0) return "gh is not logged in to github.com (run gh auth login)";
   const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir(), timeoutMs: COMMAND_TIMEOUT_MS });
   if (auth.code !== 0) return `${TRANSIENT}${auth.timedOut === true ? "timed out" : said(auth.stderr, auth.code)}`;
@@ -69,7 +70,7 @@ export async function planLevels(
     // A transient gh failure does not move a repository the host already notes as pushed by this machine.
     const usable = gh === null || (r.pushed === true && ghUnreachable(gh));
     const clone = r.deployKey || !usable ? null : await knownClone(ctx, host, r);
-    levels.set(r.name, chooseLevel(r, { ghReady: usable, clone: clone !== null, cloud: host.kind === "cloud" }));
+    levels.set(r.name, chooseLevel(r, { ghReady: usable, clone: clone !== null }));
     clones.set(r.name, clone);
   }
   return { levels, clones };

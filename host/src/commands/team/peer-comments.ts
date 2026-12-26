@@ -3,7 +3,8 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { noticeReceipt } from "../../services/sessions/pilot-notice.ts";
 import { PEER_COMMENT_BATCH } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
-import { tellPilot } from "../../services/sessions/pilot.ts";
+import { lineCount, lineTicket } from "../../services/sessions/pilot-lines.ts";
+import { queueLiveLine } from "../../services/sessions/pilot-notice.ts";
 import { humanClient, requireTicketId } from "../../workstation-api/control.ts";
 
 // `forge team peer-comments <ticket>` : les commentaires des pairs, lus sur
@@ -14,7 +15,7 @@ import { humanClient, requireTicketId } from "../../workstation-api/control.ts";
 // La ligne que le Pilote reçoit (#328) : le prompt du Pilote (containers/control/pilot-prompt.md) la cite telle quelle,
 // `<id>` et `<n>` à la place du ticket et du nombre ; un test lie les deux.
 export const peerCommentsNotice = (id: string, added: number): string =>
-  `[forge] ticket ${id}: ${added} new peer comment${added === 1 ? "" : "s"}. Read all peer comments on this ticket (forge-team ticket ${id})`;
+  `[forge] ticket ${lineTicket(id)}: ${lineCount(added)} new peer comment${added === 1 ? "" : "s"}. Read all peer comments on this ticket (forge-team ticket ${id})`;
 
 export async function peerCommentsCommand(ctx: Context, raw: string | undefined, stdin: () => Promise<string>): Promise<number> {
   const id = requireTicketId(raw);
@@ -40,7 +41,7 @@ export async function peerCommentsCommand(ctx: Context, raw: string | undefined,
     ctx.out(JSON.stringify({ added, pilot: "nothing new" }));
     return 0;
   }
-  const delivery = await tellPilot(ctx, peerCommentsNotice(id, added));
+  const delivery = await queueLiveLine(ctx, peerCommentsNotice(id, added));
   // Only a short batch is known to be the last one on a 509182f workstation.
   // Its notice covers every stored comment, including earlier batches.
   ctx.out(JSON.stringify({ added, ...noticeReceipt(delivery, comments.length < PEER_COMMENT_BATCH) }));

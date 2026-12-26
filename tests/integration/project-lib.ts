@@ -13,7 +13,7 @@ import { Journal } from "../../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../../host/src/container-api/server.ts";
 import { parseConfig, type ForgeConfig } from "../../host/src/services/config/config.ts";
 import { createContext } from "../../shared/src/system/context.ts";
-import { CONTROL, executorName } from "../../host/src/services/project/project.ts";
+import { CONTROL, executorName, ORCHESTRATOR } from "../../host/src/services/project/project.ts";
 import { ORCH_HOME, ORCH_USER } from "../../host/src/services/project/provision.ts";
 import { FORGE, SENTINEL, copyImage, incus, must, raw, run, teardownProject, type Run } from "./lib.ts";
 
@@ -49,7 +49,7 @@ export type ProjectHarness = ReturnType<typeof projectHarness>;
 export function projectHarness(project: string, slot: string, executors: number) {
   assert.ok(project.startsWith("forge-selftest"), `refusing to use ${project}`);
   const root = mkdtempSync(join(tmpdir(), `${project}-`));
-  const names = [CONTROL, ...Array.from({ length: executors }, (_, i) => executorName(i + 1))];
+  const names = [ORCHESTRATOR, CONTROL, ...Array.from({ length: executors }, (_, i) => executorName(i + 1))];
   const saved: Record<string, string | undefined> = {};
   for (const k of VARS) saved[k] = process.env[k];
   Object.assign(process.env, {
@@ -80,8 +80,10 @@ export function projectHarness(project: string, slot: string, executors: number)
   const execAs = (name: string, user: string, home: string, argv: string[], input = "") =>
     runAsync("incus", ["--project", project, "exec", name, "--env", `HOME=${home}`, "--", "runuser", "-u", user, "--", ...argv], input);
   const asAiuser = (name: string, argv: string[], input = "") => execAs(name, "aiuser", "/home/aiuser", argv, input);
-  const asOrch = (argv: string[], input = "") => execAs(CONTROL, ORCH_USER, ORCH_HOME, argv, input);
+  // L'orchestrateur a son conteneur (T-75) : le contrôle ne garde que le Pilote.
+  const asOrch = (argv: string[], input = "") => execAs(ORCHESTRATOR, ORCH_USER, ORCH_HOME, argv, input);
   const inControl = (argv: string[]) => incus(project, ["exec", CONTROL, "--", ...argv]);
+  const inOrchestrator = (argv: string[]) => incus(project, ["exec", ORCHESTRATOR, "--", ...argv]);
 
   // Dans ce projet Incus jetable, tout est à nous ; la garde est le nom du projet.
   const removeOurs = () => {
@@ -89,7 +91,7 @@ export function projectHarness(project: string, slot: string, executors: number)
   };
 
   return {
-    root, names, forge, execAs, asAiuser, asOrch, inControl,
+    root, names, forge, execAs, asAiuser, asOrch, inControl, inOrchestrator,
     origin: join(root, "mirrors", `repo-${REPO}.git`),
     teamMirror: join(root, "mirrors", `repo-${REPO}.agents.git`),
     ticketBase: join(root, "tickets"),
@@ -160,10 +162,10 @@ export function projectHarness(project: string, slot: string, executors: number)
     async waitOrchestratorActive() {
       let state = "";
       for (let i = 0; i < 50 && state !== "active"; i++) {
-        state = inControl(["systemctl", "is-active", "forge-orchestrator"]).stdout.trim();
+        state = inOrchestrator(["systemctl", "is-active", "forge-orchestrator"]).stdout.trim();
         if (state !== "active") await pause(200);
       }
-      assert.equal(state, "active", raw("the orchestrator's journal", inControl(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-n", "30"])));
+      assert.equal(state, "active", raw("the orchestrator's journal", inOrchestrator(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-n", "30"])));
     },
 
     // Une session sans modèle : le forge-agent de l'exécuteur devient `script`.

@@ -59,12 +59,20 @@ and it counts against the executor: wait for it to end, or stop it
 is refused as `probably a read by forge`: nothing is touched, the mission goes to the next free
 executor in the same turn, no delay is put on the sub-task, and this does not count against the
 executor; the next turn tries again, so do not stop any git for it. If the same executor is cut
-this way 3 times in a row, one `executor-failing` line says so (still nothing is set aside, and it
-goes away at its next successful preparation): look at what runs there
+this way 3 times in a row, it is skipped for 5 turns (it gets no mission meanwhile, so the host
+does not look at its clone every turn), then tried once more, and one `executor-failing` line says
+so, with the turns left; nothing else is set aside. If that extra try is cut again, it is skipped
+for 5 more turns, and so on. The count starts again at a turn where the executor is not cut this
+way, at a preparation that succeeds, or at a real failure of its preparation: the line goes away
+with it. Look at what runs there
 (`incus exec <executor> -- ps -u 1001 -o etimes,args`). A git that times out, or a lock the host cannot clear, counts as before. An executor that fails three missions in
 a row is set aside for 15 minutes and signalled by one line under its own name; fix
 its clone by hand (as `aiuser`, remove the `*.lock` files under `/workspace/<repository>/.git`)
 and it takes a trial mission when the delay passes (the delay is the only thing that ends the set-aside; restarting the orchestrator also does).
+
+A session stopped on an error (`agent-silent`, the text says "stopped on an error since …" and how many of 3 relaunches were made): forge relaunches the same mission on the same executor after 2, 5 and 10 minutes of error, then releases it like the case below. Nothing to do unless the problem stays: read the screen (`hc read <machine>/agent`) and **Retry what is stuck**. A paused executor is never relaunched.
+
+A session `working` that consumes nothing (`session-idle`): after 30 minutes without any token moving, forge types one line to the agent (stop the background commands that wait, then finish); 15 minutes later, if nothing moved, it releases the executor (the committed work is published) and the sub-task is given again once. Typical cause: a command that reads input nobody gives (`cat > file` without a heredoc). A second time the sub-task is set aside as `mission-lost-twice`: read the screen, then **Retry what is stuck**.
 
 A sub-task whose agent finished its turn without handing in the mission
 (`agent-silent`): after 2 minutes forge types one reminder line in the
@@ -134,6 +142,26 @@ entered, or its touch was missed. forge says so instead of "does not answer".
 Run the command again, enter the PIN if one is asked and touch the key when it
 blinks (`ssh-add -L` shows whether the agent still holds the key).
 
+### A signature was asked and never answered (requests waiting in your agent when you come back)
+
+Your SSH agent asks for a confirmation at each signature (a password manager, a hardware key that wants a touch).
+When forge opens the shared connection to a host in the background and the signature is refused, or no one answers it,
+forge does not ask again: the host is **waiting for you**. No background process (the console, `forge sync --watch`,
+the terminals of Herdr App's machines through `forge hc-via`) runs `ssh` for it any more, whatever the time, a wake of
+your machine or the return of the network; each says at once, `... waits for you ... run forge connection open`. It is
+kept in a file next to the sockets (`~/.ssh/forge-cm/<host>.waiting`), so it survives a restart of any process.
+
+Run `forge connection open` in a terminal and answer the agent's prompt: it makes one request and lifts the wait. If it
+fails the same way (the prompt is refused again, or the host does not accept the key), the wait starts again. Any
+other command typed in a terminal does the same, once. A host that does not answer (network, machine) is another
+case: nothing was signed, forge probes it without authenticating, on the ladder of 2 s, 5 s, 15 s, 60 s, and opens the
+connection, once, when it answers. If the file `<host>.waiting` is unreadable it still counts as a wait; delete it, or
+run `forge connection open`.
+
+A refusal of the key is not told as "does not answer": `Permission denied (publickey)` means the host is there and the
+authentication failed, because the signature did not come or the host does not accept the key (`ssh-add -L` shows the
+keys the agent holds).
+
 ### An agent ended its turn without handing in
 
 `forge tickets` or `forge team status` shows the problem `agent-silent`: the agent's
@@ -145,7 +173,7 @@ commits was refused or too slow), forge no longer tries: the sub-task is set asi
 and, in the second case, the mission stays on its executor. Read what the agent said (`hc read <machine>/agent`).
 If the sub-task has nothing to change, **Cancel sub-task** in the ticket's menu
 closes it with your reason (if it is the ticket's last live sub-task, cancel the ticket instead); otherwise **Retry what is stuck** gives it out again.
-A session that quit is `agent-crashing`, not this ([reading](reading.md#the-codes-of-a-problem)).
+A session that quit is a lost mission (`mission-lost-twice` the second time), not this ([reading](reading.md#the-codes-of-a-problem)).
 
 ### A sub-task with fixes or a pull request keeps coming back without object
 
@@ -210,6 +238,19 @@ fail2ban-client unban <address>
 `status sshd` lists the banned addresses; `unban` takes this machine's. Both
 need root on the host (the admin account's `sudo`).
 
+### The host does not answer the connection
+
+`ssh` says `Connection timed out` (or `Operation timed out`), not `Connection refused`, and forge adds a line
+to its message. On a host exposed publicly (`public`), the host's firewall drops, without answering, the new
+connections of an address beyond 10 a minute, and keeps dropping them until a minute after the last try:
+a client that retries keeps itself out. Stop retrying (close the console, so that its engine and the bar stop
+trying; Herdr App's machines of this host too) and wait a minute: the block lifts by itself. On any other
+host the line only says the connection expired: the host is down, or the network does not reach it.
+
+forge itself spaces its tries after a failure: one connection reopens the shared one, the others wait and
+reuse it, and the next tries follow 2 s, 5 s, 15 s, then 60 s, shared by every forge process of the machine
+(`~/.ssh/forge-cm/<host>.ladder`). A command typed at the keyboard is not held back by it.
+
 ### `Host key verification failed` after the host's certificate expired
 
 A host's SSH certificate lasts 52 weeks, and `forge update` signs a new one when fewer than 90
@@ -222,6 +263,24 @@ host. Run `forge update --host <name>` from a workstation that still has the hos
 The host runs a commit this checkout does not contain, most often because another workstation
 updated it. Nothing was deployed. Run `git pull` in the checkout, then `forge update --host <name>`.
 `--force` deploys this checkout anyway, after a question that says it goes back or diverges.
+
+### A repository renamed or moved on GitHub
+
+Your clone's `origin` still has the old address. GitHub redirects it, so `git fetch` and `git push`
+work and nothing shows it is old, but forge compares the repository `origin` names with the one the
+project declares, and refuses the clone when they differ (`forge ship` pushes to `origin`, so a
+clone of another repository would send a ticket's work to the wrong place). The refusal reads
+`origin of <clone> names acme/old, but the project declares acme/new: the two names differ`, and
+gives the line that repairs it, in the form (SSH or HTTPS) your clone already uses:
+
+```
+git remote set-url origin git@github.com:acme/new.git
+```
+
+Run it only if it is the same repository, renamed or moved. forge never changes `origin` itself.
+When `origin` names a repository the project does not declare at all and the project has several, the
+message gives both ways out: declare that repository (`project.repositories` on the host, then
+`forge team up`), or repoint `origin` if it was renamed.
 
 ### Other cases
 

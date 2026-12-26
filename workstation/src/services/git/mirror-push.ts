@@ -10,9 +10,10 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { REPO_NAME } from "../../../../shared/src/ticket/model.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { openClone } from "./clone.ts";
+import { openClone, originRefusal } from "./clone.ts";
 import { remoteCommand, remoteExec } from "../host/remote.ts";
 import type { LaptopHost } from "../host/state.ts";
+import { attended, type Interrupts } from "./mirror-wait.ts";
 
 export type Level = 1 | 2 | 3;
 
@@ -21,13 +22,13 @@ export type Level = 1 | 2 | 3;
 export type DeclaredRepository = { name: string; repo: string; deployKey: boolean; lfs?: boolean; pushed?: boolean; pushedAt?: string | null };
 
 // Le choix, par dépôt : une clé de déploiement, niveau 1 ; sinon `gh` connecté et un clone de travail connu
-// (jamais pour un hôte cloud, ni pour un dépôt avec LFS, que la poussée de git ne porte pas), niveau 2 ;
+// (jamais pour un dépôt avec LFS, que la poussée de git ne porte pas), niveau 2 ;
 // sinon niveau 3, à la demande.
 export function chooseLevel(
-  r: Pick<DeclaredRepository, "deployKey" | "lfs">, env: { ghReady: boolean; clone: boolean; cloud: boolean },
+  r: Pick<DeclaredRepository, "deployKey" | "lfs">, env: { ghReady: boolean; clone: boolean },
 ): Level {
   if (r.deployKey) return 1;
-  return env.ghReady && env.clone && !env.cloud && r.lfs !== true ? 2 : 3;
+  return env.ghReady && env.clone && r.lfs !== true ? 2 : 3;
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -42,7 +43,11 @@ export async function knownClone(ctx: Context, host: LaptopHost, r: DeclaredRepo
   if (typeof path !== "string") return null;
   try {
     const at = await openClone(ctx, path);
-    return at.root === path && same(at.ownerRepo, r.repo) ? path : null;
+    if (at.root !== path) return null;
+    if (same(at.ownerRepo, r.repo)) return path;
+    // Said, not taken: the mirror is pushed some other way (level 3), and origin stays as it is.
+    ctx.err(`${r.name}: ${originRefusal(at, r.repo)}`);
+    return null;
   } catch (e) {
     if (e instanceof ForgeError) return null;
     throw e;
@@ -136,7 +141,21 @@ async function defaultBranch(ctx: Context, clone: string, url: string): Promise<
 }
 
 // Rafraîchit le miroir de l'hôte d'un dépôt de niveau 2 ; null quand c'est fait, sinon pourquoi pas.
-export async function pushRepository(outer: Context, host: LaptopHost, r: DeclaredRepository, clone: string): Promise<string | null> {
+// A wait is told (what, since when) and one Ctrl-C skips the repository (mirror-wait.ts): it is then said late.
+export async function pushRepository(
+  outer: Context, host: LaptopHost, r: DeclaredRepository, clone: string, wait: { interrupts?: Interrupts; afterMs?: number } = {},
+): Promise<string | null> {
+  const watched = attended(outer, r.name, wait.interrupts, wait.afterMs);
+  try {
+    const result = await pushOne(watched.ctx, host, r, clone);
+    const waited = watched.waited();
+    return watched.skipped() ? `skipped by you while waiting for ${waited ?? "a command"}; the next pass starts it again` : result;
+  } finally {
+    watched.stop();
+  }
+}
+
+async function pushOne(outer: Context, host: LaptopHost, r: DeclaredRepository, clone: string): Promise<string | null> {
   const ctx = eachWithin(outer, COMMAND_TIMEOUT_MS);
   const pushCtx = eachWithin(outer, PUSH_TIMEOUT_MS);
   const url = urlOf(r.repo);
@@ -168,10 +187,11 @@ export async function pushRepository(outer: Context, host: LaptopHost, r: Declar
   const resolved = await ctx.exec(safe("ls-remote", "--get-url", target), { cwd: clone });
   if (resolved.code !== 0) return why(resolved);
   // `ls-remote --get-url` applies `insteadOf` only; `git push <url>` applies `pushInsteadOf` as well.
-  const pushRules = await ctx.exec(safe("config", "--get-regexp", "^url\\..*\\.pushinsteadof$"), { cwd: clone });
-  const pushRewritten = pushRules.code === 0 && pushRules.stdout.split("\n").some((l) => {
-    const prefix = l.slice(l.indexOf(" ") + 1);
-    return l.includes(" ") && target.startsWith(prefix);
+  // `-z` gives `<key>\n<value>\0`: a space in the key (the base address of the rule) or in the value cannot shift the split.
+  const pushRules = await ctx.exec(safe("config", "-z", "--get-regexp", "^url\\..*\\.pushinsteadof$"), { cwd: clone });
+  const pushRewritten = pushRules.code === 0 && pushRules.stdout.split("\0").some((record) => {
+    const newline = record.indexOf("\n");
+    return newline !== -1 && target.startsWith(record.slice(newline + 1));
   });
   if (resolved.stdout.trim() !== target || pushRewritten) {
     return `pushing to ${host.name} failed: the git configuration of ${printableText(clone)} rewrites ${printableText(target)} (an insteadOf rule); ` +

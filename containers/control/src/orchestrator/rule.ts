@@ -1,6 +1,9 @@
 // La règle de l'orchestrateur : quelle sous-tâche lancer, sur quelle base.
 // Fonctions pures, sans entrée-sortie.
+import { urgency, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
+import type { Passed } from "../../../../shared/src/ticket/pass.ts";
 import { live, stackOf, type Request, type Subtask, type Ticket } from "../../../../shared/src/ticket/model.ts";
+import { isResolution } from "../../../../shared/src/ticket/resolution.ts";
 import { isBriefChange } from "./brief-change.ts";
 import type { StackBranch } from "../../../../shared/src/container-api/missions.ts";
 
@@ -56,6 +59,11 @@ export function activeSubtask(subtasks: Subtask[]): Subtask | null {
   let best: Subtask | null = null;
   for (const s of live(subtasks)) {
     if (s.status === "done") continue;
+    // T-154 : la sous-tâche de résolution n'est jamais donnée à un développeur (l'orchestrateur la range en la créant) : une
+    // qu'un arrêt a laissée `ready` attend que son évènement soit rejoué, sans passer devant le travail des autres.
+    // Une résolution renvoyée à un agent par un replacement (raison `rebase`, posée par `sendBack`) est réglée, en haut de la pile :
+    // elle se replace comme toute sous-tâche, sinon le ticket ne finit jamais.
+    if (isResolution(s) && s.reason !== "rebase") continue;
     if (best === null || s.rank < best.rank) best = s;
   }
   return best;
@@ -168,12 +176,55 @@ export function stacksToWatch(
   return qaCandidates(tickets);
 }
 
-// L'ordre de distribution : la priorité 1 à 4, puis 0 (aucune) ; à priorité
-// égale, un ticket renvoyé de la revue (`reviewed`) avant un jamais revu ; puis
-// l'ordre d'entrée, celui du numéro. Le tri est stable. La règle « finir avant
-// de commencer » n'est pas ici : la QA est distribuée avant les sous-tâches.
-export function byPriority<T extends { ticket: Ticket }>(items: T[], reviewed: Set<string>): T[] {
-  const key = (t: Ticket): number => (t.priority === 0 ? 5 : t.priority);
-  return [...items].sort((a, b) =>
-    key(a.ticket) - key(b.ticket) || Number(reviewed.has(b.ticket.id)) - Number(reviewed.has(a.ticket.id)));
+// Le rang d'un travail dans la file (T-134.1) : les replacements confiés à un agent d'abord (tout y est
+// validé, l'opération est courte), puis les QA (le ticket est fini, il ne doit pas dériver), les tickets
+// déjà commencés (un correctif, une reprise après une réponse, la sous-tâche suivante), les développements
+// neufs, et en dernier la consolidation du carnet (aucun travail ne la distribue encore : rang écrit, vide).
+// Les examens d'un ticket relu (`exams.ts`) sont au rang des QA : le ticket est fini, ils ne le laissent pas dériver.
+export const RANK = { rebase: 1, qa: 2, begun: 3, fresh: 4, notebook: 5 } as const;
+export type Rank = (typeof RANK)[keyof typeof RANK];
+
+// Ce que l'ordre lit d'un tour : la priorité effective de chaque ticket (shared/src/ticket/effective-priority.ts,
+// celle qu'un ticket attendu tient de ceux qui l'attendent ; sans elle, la priorité propre) et le nombre de
+// sous-tâches qu'il lui reste à finir.
+// `passed` (T-134) : les tickets que « faire passer maintenant » met devant tous les rangs (`shared/src/ticket/pass.ts`).
+export type QueueContext = { effective?: Map<string, EffectivePriority>; remaining?: Map<string, number>; passed?: Map<string, Passed> };
+
+// Entre deux tickets qui passent : la marque la plus ancienne d'abord ; à marque égale, le ticket attendu avant celui qui
+// l'attend (celui qui ne porte pas lui-même la marque), puis le plus ancien. Zéro quand aucun des deux ne passe.
+function passOrder(a: Ticket, b: Ticket, passed: Map<string, Passed> | undefined): number {
+  const pa = passed?.get(a.id);
+  const pb = passed?.get(b.id);
+  if (pa === undefined || pb === undefined) return pa === undefined ? (pb === undefined ? 0 : 1) : -1;
+  return Date.parse(pa.at) - Date.parse(pb.at) || Number(pa.marked) - Number(pb.marked);
+}
+
+// Le numéro d'un ticket (`T-134` : 134 ; une sous-tâche `T-134.2` : 134) : le plus petit est le plus ancien.
+export function ticketNumber(id: string): number {
+  const m = /(\d+)(?:\.\d+)*$/.exec(id);
+  return m ? Number(m[1]) : Number.POSITIVE_INFINITY;
+}
+
+// Les tickets qui passent maintenant, dans l'ordre où la file les sert : la marque la plus ancienne d'abord, le ticket
+// attendu avant celui qui le marque, puis le plus ancien.
+export function passedOrder(passed: Map<string, Passed>): string[] {
+  return [...passed.entries()]
+    .sort(([ia, a], [ib, b]) => Date.parse(a.at) - Date.parse(b.at) || Number(a.marked) - Number(b.marked) || ticketNumber(ia) - ticketNumber(ib))
+    .map(([id]) => id);
+}
+
+// L'ordre de distribution, un seul pour toutes les listes : le rang ; dans un rang, la priorité effective
+// (1 à 4, puis 0 : aucune) ; pour les tickets commencés, le moins de sous-tâches restantes ; puis le ticket le
+// plus ancien (le numéro). Un ticket qui passe maintenant (T-134) précède tous les rangs, le premier marqué d'abord.
+// Le tri est stable ; l'ordre d'entrée tranche ce qui reste égal (même ticket).
+// Le critère « renvoyé de la revue » de l'ancien `byPriority` n'y est plus : un correctif est un ticket commencé (rang 3).
+export function queueOrder<T extends { ticket: Ticket }>(items: T[], rankOf: (item: T) => Rank, ctx: QueueContext = {}): T[] {
+  const prio = (t: Ticket): number => urgency(ctx.effective?.get(t.id)?.priority ?? t.priority);
+  const left = (t: Ticket): number => ctx.remaining?.get(t.id) ?? 0;
+  return [...items].sort((a, b) => {
+    const ra = rankOf(a);
+    return passOrder(a.ticket, b.ticket, ctx.passed) || ra - rankOf(b) || prio(a.ticket) - prio(b.ticket)
+      || (ra === RANK.begun ? left(a.ticket) - left(b.ticket) : 0)
+      || ticketNumber(a.ticket.id) - ticketNumber(b.ticket.id);
+  });
 }

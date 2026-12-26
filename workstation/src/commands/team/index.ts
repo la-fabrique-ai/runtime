@@ -22,6 +22,7 @@ export async function cmdTeamLaptop(ctx: Context, args: string[], opts: TeamLapt
   if (opts.json && !["status", "summary"].includes(sub ?? "")) {
     throw new ForgeError(`--json only goes with status and summary: forge team status --json\n${TEAM_USAGE}`);
   }
+  if (opts.watch && sub !== "status") throw new ForgeError(`--watch only goes with status: forge team status --watch\n${TEAM_USAGE}`);
   if (opts.quick && sub !== "status") throw new ForgeError(`--quick only goes with status: forge team status --quick\n${TEAM_USAGE}`);
   if (opts.base !== undefined && sub !== "assign") throw new ForgeError(`--base only goes with assign\n${TEAM_USAGE}`);
   if (opts.repository !== undefined && sub !== "assign" && sub !== "abandon") {

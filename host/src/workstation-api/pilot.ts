@@ -5,8 +5,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { ForgeError, type Context } from "../../../shared/src/system/context.ts";
 import { SessionStartUnconfirmed, sessionInfo } from "../services/sessions/hc-session.ts";
 import { execAsAgentArgv, instanceStatus } from "../services/incus/incus.ts";
+import { lineBrief, lineTicket } from "../services/sessions/pilot-lines.ts";
+import { queuePilotLine } from "../services/sessions/pilot-notice.ts";
 import { ensurePilot, PilotAgentCredential, PilotAgentSettings, PilotDeadlineExpired, pilotRunning, PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
 import { acceptsPilotInput, pilotSessionAbsent, type SessionState } from "../../../shared/src/workstation-api/pilot-conversation.ts";
+import { dropPilotRestartNote } from "../services/sessions/pilot-stale.ts";
 import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { checkPilotMessage } from "../../../shared/src/workstation-api/pilot-checks.ts";
 import { isBriefName } from "../../../shared/src/workstation-api/briefs-archive.ts";
@@ -21,7 +24,7 @@ import { pushedNote } from "../services/project/pushed.ts";
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
 import { RpcError, type ErrorCode, type Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import type { Params, Result } from "../../../shared/src/workstation-api/verbs.ts";
-import { refusalCode } from "./control.ts";
+import { humanCall, refusalCode } from "./control.ts";
 
 // Le code d'un refus du Pilote : son nom, `_` écrit `-`.
 const refusal = (code: PilotSendRefusal): ErrorCode => code.replaceAll("_", "-") as ErrorCode;
@@ -68,18 +71,8 @@ async function refreshForTicket(ctx: Context, id: string, project: ProjectConfig
     }
     throw new RpcError(code, `ticket ${id}: ${printableText(why)}`);
   }
-  // Décision 84 : un ticket préparé sur un écran, jusqu'à son lancement, ne s'ouvre
-  // pas dans le terminal. Un contrôle d'avant le lot 4 ne dit aucune préparation.
-  let phase: unknown = null;
-  try {
-    phase = (JSON.parse(r.stdout) as { preparation?: { phase?: unknown } | null }).preparation?.phase ?? null;
-  } catch {
-    throw new RpcError("control-unreachable", `ticket ${id}: the control container answered something that is not JSON`);
-  }
-  if (phase !== null && phase !== "launched") {
-    throw new RpcError("refused", `${id} is prepared on a screen (phase ${typeof phase === "string" ? phase : "unknown"}): the ticket goes on there; ` +
-      "the Pilot's terminal stays open in Herdr App to talk it over");
-  }
+  // Tout ticket a une préparation (T-133) : un ticket préparé s'ouvre dans le terminal comme un autre ; le Pilote y parle avec
+  // l'humain, et ce qui compte passe par ses verbes (`ask`, `propose-spec`, `propose-split`), les gestes restant à l'humain.
   for (const repo of Object.keys(project.repositories)) {
     const mirror = repoOriginMirror(repo);
     // Niveau 2 : la machine de l'humain pousse ce miroir avant l'ouverture ; l'hôte n'en lit rien. Sans
@@ -122,6 +115,10 @@ async function probe<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+// Les deux lignes d'ouverture du Pilote : un identifiant de ticket, ou le nom d'un brief (`<jeu>/<chemin>`), vérifiés.
+export const openTicketNotice = (id: string): string => `[forge] ticket ${lineTicket(id)}: the human opens it with you`;
+export const openBriefNotice = (brief: string): string => `[forge] brief ${lineBrief(brief)}: the human wrote what they want to build; read it and start with them`;
+
 export type PilotOpening = { id?: string; brief?: string; fresh?: boolean; cut?: boolean; bypassPermissions?: boolean };
 
 // Le cœur de forge pilot : la session du Pilote sur un ticket, sur un brief, ou sur
@@ -148,25 +145,15 @@ export async function openPilot(
     throw new RpcError(unconfirmed, `The Pilot session may have been replaced. Check its terminal before ${retry}. ${error.message}`);
   }
   if (session === "working") return { running: true, working: true };
+  // Un Pilote relancé repart de zéro : le compte des lignes sans dépôt de chaque ticket aussi (T-161.2). Au mieux : la file le dit seule.
+  if (session === "started") await humanCall(ctx, { op: "pilot-relaunched" }).catch(() => undefined);
   if (onlyStart && session === "running") return { running: true };
-  const notice = o.id ? `[forge] ticket ${o.id}: the human opens it with you`
-    : o.brief ? `[forge] brief ${o.brief}: the human wrote what they want to build; read it and start with them` : undefined;
-  if (notice !== undefined) {
-    let delivery;
-    try {
-      delivery = await tellPilot(ctx, notice, undefined, expiresAt);
-    } catch (error) {
-      if (!(error instanceof PilotRefusal)) throw error;
-      delivery = "not told" as const;
-    }
-    if (delivery !== "told") {
-      if (session === "running" && delivery !== "unconfirmed") {
-        const code: ErrorCode = delivery === "not running" ? "pilot-session-absent" : delivery === "blocked" ? "pilot-session-blocked" : "pilot-session-unavailable";
-        throw new RpcError(code, `could not confirm the Pilot session to receive the ${o.id ? "ticket" : "brief"}`);
-      }
-      throw new RpcError(unconfirmed, o.id ? "Ticket opening unconfirmed. Check the Pilot terminal before opening the ticket again."
-        : "Brief delivery unconfirmed. Check the Pilot terminal before sending it again.");
-    }
+  // La ligne d'ouverture n'est plus tapée ici (T-161.3) : elle entre dans la file des lignes, tapée quand la session est au repos.
+  // Un Pilote qui vient de démarrer la reçoit à la fin de son premier tour.
+  const notice = o.id ? openTicketNotice(o.id) : o.brief ? openBriefNotice(o.brief) : undefined;
+  if (notice !== undefined && queuePilotLine(notice) !== "told") {
+    throw new RpcError(unconfirmed, o.id ? "Ticket opening unconfirmed. Check the Pilot terminal before opening the ticket again."
+      : "Brief delivery unconfirmed. Check the Pilot terminal before sending it again.");
   }
   return { running: false, session };
 }
@@ -175,6 +162,11 @@ export async function pilotStart(ctx: Context, p: ProjectConfig, params: Params<
   const warnings: Warning[] = [];
   const r = await openPilot(ctx, p, { brief: params.brief, fresh: params.fresh, cut: params.cut }, expiresAt, (w) => warnings.push(w));
   return { running: r.running, ...(r.running && r.working ? { working: true } : {}), ...(warnings.length > 0 ? { warnings } : {}) };
+}
+
+// « Ne pas relancer » : l'humain retire la note ; la session n'est pas touchée.
+export async function pilotRestartDrop(): Promise<Result<"pilot.restart-drop">> {
+  return { dropped: dropPilotRestartNote() };
 }
 
 export async function pilotOpen(ctx: Context, p: ProjectConfig, params: Params<"pilot.open">, expiresAt: number): Promise<Result<"pilot.open">> {

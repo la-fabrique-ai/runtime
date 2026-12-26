@@ -5,6 +5,34 @@
 # Regex en ERE POSIX (grep -E) uniquement — jamais grep -P/\s : portable
 # entre BSD grep (tests sur macOS) et GNU grep (containers Ubuntu).
 
+# Dans un conteneur ou une VM forge, ce hook ne juge rien : il sort 0 tout de suite, sans
+# journaliser (T-77.4). L'exécuteur est jetable et l'hôte est protégé par l'isolation, pas
+# par ce hook. Le hook n'y arrive que par le .claude/settings.json de ce dépôt, que l'hôte
+# ne pose pas lui-même.
+# Il reconnaît un tel endroit à une marque que l'agent ne peut pas poser : un fichier
+# ordinaire (ni lien, ni répertoire) posé par l'hôte, à root, dans un dossier à root,
+# hors du HOME de l'agent (/etc/forge, où l'hôte pose déjà les fichiers de mission), que
+# ni le fichier ni son dossier ne laissent écrire au groupe ou aux autres. Jamais un fichier du
+# HOME ni une variable d'environnement : une session sur la machine de l'humain pourrait
+# les fabriquer. Sans cette marque, ou au moindre doute (stat GNU absent, propriétaire
+# autre, droits d'écriture ouverts), toutes les règles s'appliquent comme avant.
+# Ces deux lignes sont des constantes : la suite de tests en tient une copie réécrite.
+FORGE_INSTANCE_MARK=/etc/forge/instance
+FORGE_INSTANCE_MARK_UID=0
+forge_instance_marked() {
+  local dir="${FORGE_INSTANCE_MARK%/*}" f d
+  [ -f "$FORGE_INSTANCE_MARK" ] && [ ! -L "$FORGE_INSTANCE_MARK" ] || return 1
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+  f=$(stat -c '%u %a' -- "$FORGE_INSTANCE_MARK" 2> /dev/null) || return 1
+  d=$(stat -c '%u %a' -- "$dir" 2> /dev/null) || return 1
+  [ "${f%% *}" = "$FORGE_INSTANCE_MARK_UID" ] && [ "${d%% *}" = "$FORGE_INSTANCE_MARK_UID" ] || return 1
+  # Droits : les deux derniers chiffres (groupe, autres) sans le bit d'écriture (2).
+  local fm="${f#* }" dm="${d#* }"
+  [[ "$fm" =~ ^[0-7]*[0145][0145]$ && "$dm" =~ ^[0-7]*[0145][0145]$ ]] || return 1
+  return 0
+}
+if forge_instance_marked; then exit 0; fi
+
 # Fail-closed : un hook qui ne peut pas lire sa commande la refuse. Sans jq,
 # COMMAND restait vide, aucune règle ne correspondait et tout passait (image v2
 # sans jq, constaté le 2026-10-17). FORGE_JQ est overridable pour les tests.
@@ -20,7 +48,7 @@ if ! COMMAND=$(printf '%s' "$INPUT" | "$JQ" -r '.tool_input.command // empty' 2>
 fi
 
 # Journal d'audit. Container : persistant dans /workspace (survit à la
-# suppression du container côté host). Hôte sans /workspace (VM de dev) :
+# suppression du container côté host). Hôte sans /workspace (machine du mainteneur) :
 # ~/.claude. FORGE_AUDIT_LOG est overridable (tests).
 if [ -n "$FORGE_AUDIT_LOG" ]; then
   AUDIT_LOG="$FORGE_AUDIT_LOG"
@@ -38,41 +66,11 @@ block() {
   exit 2
 }
 
-# Mode : "autonomous" (défaut), "supervised" (container forge) ou
-# "contributor" (VM de dev : le relais est le seul chemin vers GitHub). Le
-# fichier marqueur est écrit une fois (forge start, ou le rôle Ansible de la
-# VM de dev) ; FORGE_MODE_FILE est overridable pour les tests. Sans override :
-# le chemin container s'il existe, sinon ~/.claude/forge-mode.
-if [ -z "$FORGE_MODE_FILE" ]; then
-  if [ -f /home/aiuser/.claude/forge-mode ]; then
-    FORGE_MODE_FILE="/home/aiuser/.claude/forge-mode"
-  else
-    FORGE_MODE_FILE="$HOME/.claude/forge-mode"
-  fi
-fi
-FORGE_MODE=$(cat "$FORGE_MODE_FILE" 2>/dev/null || echo autonomous)
 
-# Lieu : "vm" dans une VM d'exécuteur, écrit par forge à sa création, à côté du
-# marqueur de mode (FORGE_PLACE_FILE overridable pour les tests). La VM est
-# l'isolation (noyau à part) : le passage root y est accordé par l'humain
-# (T-25.3). Le test porte sur "vm" ET "supervised" exactement : un marqueur
-# absent, vide ou inconnu garde la règle, comme dans un container.
-FORGE_PLACE_FILE="${FORGE_PLACE_FILE:-$(dirname "$FORGE_MODE_FILE")/forge-place}"
-FORGE_PLACE=$(cat "$FORGE_PLACE_FILE" 2>/dev/null || echo container)
-
-# Règles git et gh (push, gh, checkout main, merge, rebase) : appliquées dans
-# tous les modes sauf supervised. Dans un container supervisé, aucune
-# credential n'existe et origin est un miroir en lecture seule : ces règles ne
-# protègent rien, le contrôle est aux sorties (seules les branches agent/*
-# sortent, forge ship les rejoue et les signe ; spec DX 5, décision 9). Le test
-# porte sur "supervised" exactement : un marqueur absent, vide ou inconnu garde
-# toutes les règles.
-POLICE_GIT=1
-if [ "$FORGE_MODE" = "supervised" ]; then
-  POLICE_GIT=0
-fi
-if [ "$POLICE_GIT" = 1 ]; then
-
+# Règles git et gh (push, gh, checkout main, merge, rebase) : toujours appliquées ici,
+# c'est-à-dire hors d'une instance de forge. Le hook ne se demande qu'une chose (suis-je
+# dans une instance ?), et la marque d'instance, en tête du fichier, y répond. Aucun
+# fichier du dossier de l'utilisateur ni aucune variable d'environnement ne lève une règle.
 # Politique git push : default-deny.
 # Seule forme autorisée : git push [-u] origin agent/<branche>
 # (éventuellement comme segment d'une chaîne && ou ;).
@@ -84,10 +82,6 @@ if [ "$POLICE_GIT" = 1 ]; then
 # (variables, scripts intermédiaires, appels API via curl) et ne prétend pas le faire.
 GIT_PUSH_RE='git[[:space:]]+(-[^[:space:]]+([[:space:]]+[^-][^[:space:]]*)?[[:space:]]+)*push([[:space:];&|]|$)'
 if echo "$COMMAND" | grep -qE "$GIT_PUSH_RE"; then
-  # VM de dev : aucune credential non plus, le relais publie à la place.
-  if [ "$FORGE_MODE" = "contributor" ]; then
-    block "git push non autorisé : sur la VM de dev, le relais est le seul chemin vers GitHub."
-  fi
   # Force push interdit (préserve l'historique de la branche agent)
   if echo "$COMMAND" | grep -qE 'git[[:space:]]+push[^;&|]*[[:space:]](-[A-Za-z]*f[A-Za-z]*|--force(-with-lease)?(=[^[:space:]]+)?)([[:space:]]|$)'; then
     block "git push --force non autorisé."
@@ -111,12 +105,7 @@ if echo "$COMMAND" | grep -qE "$GIT_PUSH_RE"; then
   done <<< "$(printf '%s\n' "$COMMAND" | tr ';&|' '\n\n\n')"
 fi
 
-# VM de dev : même règle, le relais est le seul chemin vers GitHub.
-if [ "$FORGE_MODE" = "contributor" ] && echo "$COMMAND" | grep -qE '(^|[[:space:];&|])gh([[:space:]]|$)'; then
-  block "gh non autorisé : sur la VM de dev, le relais est le seul chemin vers GitHub."
-fi
-
-# gh (mode autonomous) : l'agent crée et met à jour des PRs, ne merge jamais,
+# gh : l'agent crée et met à jour des PRs, ne merge jamais,
 # ne parle jamais à l'API brute, ne touche ni aux repos, ni aux alias, ni aux
 # extensions, et ne lit jamais le token.
 if echo "$COMMAND" | grep -qE '(^|[[:space:];&|])gh[[:space:]]+pr[[:space:]]+(-[^[:space:]]+([[:space:]]+[^-][^[:space:]]*)?[[:space:]]+)*merge([[:space:];&|]|$)'; then
@@ -166,8 +155,6 @@ if echo "$COMMAND" | grep -qE 'git[[:space:]]+rebase([[:space:]]|$)'; then
   block "git rebase non autorisé."
 fi
 
-fi # POLICE_GIT
-
 # Bloquer le détournement des git hooks via git config
 # Empêche: git config --global core.hooksPath /tmp
 if echo "$COMMAND" | grep -qE 'git[[:space:]]+config.*core\.(hooksPath|fsmonitor|sshCommand)'; then
@@ -179,12 +166,10 @@ if echo "$COMMAND" | grep -qE 'rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*
   block "rm -rf non autorisé."
 fi
 
-# Bloquer sudo, sauf dans une VM d'exécuteur (voir "Lieu" plus haut). Le reste
-# des règles (suppression récursive, docker, curl, git) s'y applique comme ailleurs.
-if [ "$FORGE_PLACE" != "vm" ] || [ "$FORGE_MODE" != "supervised" ]; then
-  if echo "$COMMAND" | grep -qE '(^|[[:space:]])sudo([[:space:]]|$)'; then
-    block "sudo non autorisé."
-  fi
+# Bloquer sudo, sans exception : ni le dossier de l'utilisateur ni l'environnement ne
+# l'accordent (dans une VM d'exécuteur, la marque d'instance a déjà fait sortir le hook).
+if echo "$COMMAND" | grep -qE '(^|[[:space:]])sudo([[:space:]]|$)'; then
+  block "sudo non autorisé."
 fi
 
 # Bloquer l'upload de données via curl/wget vers des hosts non autorisés

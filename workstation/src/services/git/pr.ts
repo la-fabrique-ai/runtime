@@ -4,7 +4,14 @@
 // the wrong one.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { prTextProblems, type PrText } from "./pr-text.ts";
+import { publishedText, withAuthorLine, type PrText, type TextBy } from "./pr-text.ts";
+import { ownBody } from "../../../../shared/src/safe-text/pr-check.ts";
+import { tourBlock, tourBlockRoom, withTourBlock, type TourBlockInput, type TourLinks } from "../../../../shared/src/safe-text/pr-tour-block.ts";
+
+// The summary of the walkthrough a pull request ends with (T-156): the data it is composed from (never a text), the block as the
+// human was shown it, and what the links may point at. The block is composed here, after the checks of the text, by the one function
+// of the shared folder, and compared with the one that was shown (a value).
+export type TourPublication = { input: TourBlockInput; shown: string; links: TourLinks | null };
 
 // What a pull request says of its ticket: the sub-task's place in the stack,
 // and its text (from the ticket base) as a title when the branch has several
@@ -107,20 +114,37 @@ export function mergedElsewhere(pr: PrState, base: string): string {
   return `merged into ${into}, not into ${base}: its work is not in ${base}; open a pull request of that branch into ${base}`;
 }
 
+// The text that leaves, or the first reason it may not (a string: a secret is never in it). It is the text
+// that was shown: a text that the checks change here was not the one the human saw, and is refused.
+// The block of the walkthrough, when there is one, is added after the checks, to the checked text, the author line staying last.
+function leaving(shown: PrText, by: TextBy, tour?: TourPublication): PrText | string {
+  const r = publishedText(shown, by);
+  if (!r.ok) return r.problems[0]!;
+  const was = withAuthorLine(shown), now = withAuthorLine(r.text);
+  if (!(was.title === now.title && was.body === now.body)) return "it is not the text that was shown";
+  if (tour === undefined) return r.text;
+  const own = ownBody(r.text.body);
+  const block = tourBlock(tour.input, tour.shown, tour.links, tourBlockRoom([...own].length));
+  if (!block.ok) return block.problem;
+  return { title: r.text.title, body: withTourBlock(own, block.text) };
+}
+
 // `proposed`: the title and body the human saw and accepted (shown and checked
 // by forge ship, ship-texts.ts). A pull request is never created with a text
 // that was not shown: without it, or with one that fails the checks, nothing is
 // created.
 export async function ensurePr(
-  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, proposed?: PrText,
+  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, proposed?: PrText, by: TextBy = "agent", tour?: TourPublication,
 ): Promise<{ url: string; created: boolean }> {
   const { open } = await prState(ctx, root, ownerRepo, branch);
   if (open) return { url: open, created: false };
 
   if (proposed === undefined) throw new ForgeError(`no text was shown for ${branch}'s pull request: no PR opened`);
-  const problems = prTextProblems(proposed, ownerRepo);
-  if (problems.length > 0) throw new ForgeError(`the text of ${branch}'s pull request is refused (${problems[0]}): no PR opened`);
-  const { title, body } = proposed;
+  // The checks run again on what leaves (T-140): the text kept or edited since it was shown does not go unchecked.
+  const text = leaving(proposed, by, tour);
+  if (typeof text === "string") throw new ForgeError(`the text of ${branch}'s pull request is refused (${text}): no PR opened`);
+  // The author line closes every text forge publishes (once: a text that carries it is not doubled).
+  const { title, body } = withAuthorLine(text);
   // No --fill: gh would derive its defaults from a LOCAL branch, which
   // the developer's clone does not have (only origin/<branch>).
   const r = await ctx.exec([
@@ -146,10 +170,11 @@ export async function openPrText(ctx: Context, root: string, ownerRepo: string, 
 }
 
 // Replaces the title and body of an open pull request, once the human said yes.
-export async function replacePrText(ctx: Context, root: string, ownerRepo: string, url: string, text: PrText): Promise<void> {
-  const problems = prTextProblems(text, ownerRepo);
-  if (problems.length > 0) throw new ForgeError(`the text of ${url} is refused (${problems[0]}): the pull request keeps its text`);
-  const r = await ctx.exec(["gh", "pr", "edit", url, "--repo", ownerRepo, "--title", text.title, "--body", text.body], { cwd: root });
+export async function replacePrText(ctx: Context, root: string, ownerRepo: string, url: string, shown: PrText, by: TextBy = "agent", tour?: TourPublication): Promise<void> {
+  const text = leaving(shown, by, tour);
+  if (typeof text === "string") throw new ForgeError(`the text of ${url} is refused (${text}): the pull request keeps its text`);
+  const { title, body } = withAuthorLine(text);
+  const r = await ctx.exec(["gh", "pr", "edit", url, "--repo", ownerRepo, "--title", title, "--body", body], { cwd: root });
   if (r.code !== 0) throw new ForgeError(`gh pr edit failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
 }
 

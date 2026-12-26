@@ -2,6 +2,7 @@
 // une requête en JSON sur l'entrée de `forge rpc`, une ligne de réponse. Ce dossier
 // n'importe que `node:*` et zod : il pourra devenir un paquet à lui seul.
 import { z } from "zod";
+import { AUTO_APPROVER } from "../ticket/approval.ts";
 import { ForgeError } from "../system/context.ts";
 
 export const PROTOCOL = 1;
@@ -61,7 +62,8 @@ export const requestSchema = z.strictObject({
   id: z.string().max(64).optional(),
   verb: z.string(),
   params: z.record(z.string(), z.unknown()).default({}),
-  by: z.string().min(1).max(64).optional(),
+  // Le nom d'une approbation automatique (T-133) n'est jamais donné par un poste : un geste ne s'y enregistre pas.
+  by: z.string().min(1).max(64).refine((v) => v !== AUTO_APPROVER, "a name that is reserved to forge").optional(),
 });
 
 export function okLine(data: unknown, id?: string): string {

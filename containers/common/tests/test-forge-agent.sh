@@ -8,6 +8,8 @@ LAUNCHER="$PWD/forge-agent"
 
 TMP=$(mktemp -d)
 trap 'rm -r "$TMP"' EXIT
+# Le lanceur écrit le petit modèle dans les sous-agents de ce dossier, jamais ceux du vrai home.
+export FORGE_HOME_DIR="$TMP/home"
 mkdir "$TMP/bin"
 # Un faux claude : montre ce qu'il a reçu, sort en 7.
 cat > "$TMP/bin/claude" <<'FAKE'
@@ -47,6 +49,20 @@ if [ "$rc" -eq 0 ] || ! printf '%s' "$out" | grep -q 'forge add claude' || print
   echo "FAIL: sans token, le lanceur doit refuser en nommant forge add claude (rc=$rc)"
   FAIL=1
 fi
+
+# T-77.4, règle 1 (frontière) : la variable qui coupe les questions de Claude Code n'est posée
+# que pour une session marquée --forge-executor ; sans le marqueur, même une valeur héritée
+# de l'environnement (le Pilote) n'arrive pas à claude.
+mkdir "$TMP/bin6"
+cat > "$TMP/bin6/claude" <<'FAKE'
+#!/bin/bash
+echo "[${CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS-unset}]"
+FAKE
+chmod +x "$TMP/bin6/claude"
+out=$(PATH="$TMP/bin6:$PATH" FORGE_TOKEN_FILE="$TMP/token" bash "$LAUNCHER" --forge-task agent-x-a --forge-executor --permission-mode bypassPermissions) || true
+if [ "$out" != "[1]" ]; then echo "FAIL: une session d'exécuteur reçoit la variable (sortie='$out')"; FAIL=1; fi
+out=$(PATH="$TMP/bin6:$PATH" FORGE_TOKEN_FILE="$TMP/token" CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 bash "$LAUNCHER" --forge-task agent-x-session --permission-mode bypassPermissions) || true
+if [ "$out" != "[unset]" ]; then echo "FAIL: le Pilote ne reçoit jamais la variable (sortie='$out')"; FAIL=1; fi
 
 # Codex, choisi par l'hôte : le modèle, l'effort et le mode de permission
 # traduits en options de codex, l'instruction en dernier, aucun token Claude

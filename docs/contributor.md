@@ -10,8 +10,7 @@ Nothing is published on GitHub yet: no branch, no commit, no pull request
 (publishing comes in the next parts of the design).
 
 The word *relay* here is the **relay container**, a container of the host. It
-is not `forge-relay`, the second VM of the former contributor model, which goes
-away with that model.
+is not the second VM of the former contributor model, which no longer exists.
 
 ## What it is, and where the key lives
 
@@ -19,7 +18,9 @@ away with that model.
   only on the repositories you set to contributor mode. Its name carries the
   host's name, so a pull request tells which forge published it.
 - Its private key lives in one place: the **relay container** (`forge-relay`),
-  a Incus container that `forge setup` and `forge update` create and keep. It
+  an Incus container that `forge setup` makes only where it serves (a host with
+  a repository in contributor mode, or the first step of the guided path) and
+  that `forge setup` and `forge update` then keep. It
   has no agent, no Claude token, no agent tool, no connector adapter, no clone
   to write in. It is not the control container, and the orchestrator does not
   use it.
@@ -53,9 +54,12 @@ The relay container needs `forge-proxy`, which needs Incus 7.0.2 or later (or
 creates no relay container, and refuses to give a repository contributor mode,
 saying to update Incus (re-run the host playbook, then `forge setup`).
 
-An installed host gets its relay container at its next `forge setup` (which
-`forge update` runs). A new recipe replaces the container and carries the key
-across, in memory, without a file.
+A host with no repository in contributor mode has no relay container: it is made
+when `forge project` starts the guided path (`forge-host setup --relay`) and kept
+converged afterwards; leaving contributor mode does not remove it. A new recipe
+starts the new container and prepares it before the old one goes, and carries the
+key and the App's id across, in memory, without a file; a creation that fails
+leaves the old container and its key as they were.
 
 ## Step by step
 
@@ -169,7 +173,9 @@ forge project app-remove [--yes]
 
 forge **asks first**; without an answer (no terminal) or on a no, nothing
 changes. On a yes the host puts every repository back to delivery by you, then
-erases the App's key and id from the relay container. **Revoking is still yours,
+erases the App's key and id from the relay container. When the relay container
+is stopped, the repositories go back first, then forge starts it and erases the
+key; if that fails the key stays and the removal is run again. **Revoking is still yours,
 on GitHub:** uninstall the App from the repositories (and delete its key on the
 App's page); forge says so, and cannot do it. A host without the capability
 `contributor.setting` says `forge update`.
@@ -183,6 +189,37 @@ repository). Break one condition at a time and run the check again, to see each
 refusal: uninstall the App, add a permission on it, remove the ruleset, add the
 App to its bypass list. `forge project app-remove` ends with the key gone:
 `forge team relay-key check` says `installed: false`.
+
+## The guided path
+
+`forge project`, under "contributor mode (the GitHub App)", walks steps 1 to 8 and
+the removal in one place, resuming at the first step not done; each step is a
+protocol verb (`contributor.state`, `.link`, `.key`, `.check`, `.set`, `.remove`,
+see [reading](reading.md)) so the console can walk the same path. The commands
+above are the non-interactive form.
+
+## What is published
+
+Nothing yet (see the top of this page): the relay container holds the key and
+publishes no pull request. When it does, the text of a pull request is the
+agent team's, published under the App's name before you read it, so the rule
+is fixed now. The four checks of the pull request text (T-140: links in clear,
+mentions and closing words made inert, only the repository's own images kept, a
+secret refuses the text; [executors](executors.md)) are one function of the
+shared folder, `checkPrText` (`shared/src/safe-text/pr-check.ts`), and the
+publisher must run it on the text that leaves, not trust the text kept on the
+ticket (it passed once, at `done` of the QA; a text changed since must not leave
+unchecked). A refusal publishes nothing and says why, without the value of a
+secret. `forge ship` does the same in supervised mode ([commands](commands.md)).
+The body is bound by GitHub's 65 536 characters, less the author line. The
+images that `gh --attach` uploads are out of this rule: the program that
+publishes adds them after the checks.
+
+T-156 adds one block after the checks: the summary of the ticket's walkthrough, the only place of a pull request text where a
+link stays clickable. This ticket adds nothing to the relay, which still publishes nothing. The day the publisher publishes, it
+runs the same checks and composes the block only with the same function of the program (`tourBlock`,
+`shared/src/safe-text/pr-tour-block.ts`), from the walkthrough kept on the ticket and the published commit, never from a
+string it received. A step title enters it as a literal text, in a code span (`shared/src/safe-text/inert-title.ts`).
 
 ## What comes next
 

@@ -7,6 +7,9 @@ import type { ProjectConfig } from "../../../shared/src/config/project-config.ts
 import type { Params, Result } from "../../../shared/src/workstation-api/verbs.ts";
 import { Journal, journalPath } from "../container-api/journal.ts";
 import { AbandonError, humanAbandon, inspectBranch } from "../container-api/missions.ts";
+import { listInstances } from "../services/incus/incus.ts";
+import { projectMembers } from "../services/project/project.ts";
+import { prepareMark, readPrepareOutput } from "../services/project/prepare-state.ts";
 
 // Un refus de l'hôte garde son code ; une autre erreur (git, incus) est `internal`, issue inconnue.
 function coded(e: unknown): never {
@@ -30,4 +33,15 @@ export async function abandonExecutorBranch(ctx: Context, p: ProjectConfig, para
   } catch (e) {
     return coded(e);
   }
+}
+
+// La sortie entière du script de préparation d'un exécuteur (T-169) : le fichier de l'hôte, nettoyé et borné, avec l'état que l'instance porte.
+// Un texte qui n'est pas de confiance : la console le montre comme une donnée. Aucun contenu ne vient d'un paramètre : le nom est celui d'un exécuteur du projet.
+export async function readExecutorPrepareOutput(ctx: Context, p: ProjectConfig, params: Params<"executor.prepare-output">): Promise<Result<"executor.prepare-output">> {
+  if (!projectMembers(p).some((m) => m.kind === "executor" && m.name === params.executor)) throw new RpcError("not-found", `${params.executor} is not an executor of the project`);
+  const out = readPrepareOutput(params.executor);
+  if (out === null) throw new RpcError("not-found", `${params.executor} has no preparation output`);
+  const mark = prepareMark((await listInstances(ctx)).find((i) => i.name === params.executor)?.config);
+  const known = mark === null || mark === "unreadable" ? null : mark;
+  return { executor: params.executor, state: known?.state ?? null, fingerprint: known?.fingerprint ?? null, at: known?.at ?? null, seconds: known?.seconds ?? null, text: out.text, bytes: Buffer.byteLength(out.text) };
 }

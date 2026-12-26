@@ -15,10 +15,16 @@
 // - `[forge follow-up] dropped <évènement>` : des points d'une QA écartés parce que leur fichier est dans
 //   une proposition déjà acceptée ou refusée ; un JSON dessous, la relecture de l'humain les liste.
 //
+// - `[forge follow-up] dropped <commentaire>` + `{"entries": [...]}` : une proposition encore en attente à la mise à jour
+//   (T-113) est devenue des entrées du carnet, dont les identifiants sont dessous ; elle ne se décide plus.
+//
 // Seule la dernière proposition se décide : une QA refaite remplace celle d'avant.
 import { stripHidden } from "../safe-text/title.ts";
 import { isCommentId, isTicketId, type Comment } from "./model.ts";
-import type { QaFollowUp } from "../container-api/missions.ts";
+
+// Une proposition telle que les notes `proposed` la gardent. La QA n'en écrit plus (T-113 : elle dépose au carnet) ;
+// celles déjà écrites restent lisibles, et une en attente devient des entrées du carnet.
+export type QaFollowUp = { title: string; priority: number | null; why: string; points: { file: string; text: string }[]; addTo: string | null };
 
 export const FOLLOW_UP_AUTHOR = "orchestrator";
 // L'auteur de la note que l'acceptation écrit dans un ticket cible (`addTo`) : ni l'humain (il n'a pas écrit ce
@@ -35,6 +41,17 @@ export const proposedText = (event: string, f: QaFollowUp): string => `[forge fo
 export const acceptedText = (comment: string, ticket: string): string => `[forge follow-up] accepted ${comment} ${ticket}`;
 export const refusedText = (comment: string): string => `[forge follow-up] refused ${comment}`;
 export const withdrawnText = (comment: string): string => `[forge follow-up] withdrawn ${comment}`;
+// La note qui ferme une proposition convertie en entrées du carnet : même première ligne que les points écartés, mais
+// un objet dessous (les points écartés sont une liste), donc jamais confondue avec eux.
+export const convertedText = (comment: string, entries: string[]): string => `[forge follow-up] dropped ${comment}\n${JSON.stringify({ entries })}`;
+const convertedBy = (body: string): boolean => {
+  try {
+    const v: unknown = JSON.parse(body);
+    return typeof v === "object" && v !== null && !Array.isArray(v) && Array.isArray((v as { entries?: unknown }).entries);
+  } catch {
+    return false;
+  }
+};
 // Un point écarté garde la proposition qui l'a écarté (son commentaire).
 export type DroppedPoint = { file: string; text: string; proposal: string };
 export const droppedText = (event: string, points: DroppedPoint[]): string => `[forge follow-up] dropped ${event}\n${JSON.stringify(points, null, 2)}`;
@@ -91,22 +108,16 @@ export function allFollowUps(comments: Comment[]): StoredFollowUp[] {
     const w = WITHDRAWN.exec(head);
     const tw = w === null ? undefined : all.find((f) => f.comment === w[1]);
     if (tw !== undefined && tw.state === "pending") tw.state = "withdrawn";
+    // Convertie en entrées du carnet : elle ne se montre plus en attente et ne s'accepte plus (l'état « retirée »).
+    const d = DROPPED.exec(head);
+    const td = d === null ? undefined : all.find((f) => f.comment === d[1]);
+    if (td !== undefined && td.state === "pending" && convertedBy(lines.slice(1).join("\n"))) td.state = "withdrawn";
   }
   return all;
 }
 
 // La dernière proposition du ticket et ce que l'humain en a fait, ou null.
 export const followUpOf = (comments: Comment[]): StoredFollowUp | null => allFollowUps(comments).at(-1) ?? null;
-
-// Les fichiers déjà portés par une proposition que l'humain a décidée (acceptée ou refusée), chacun avec
-// cette proposition : une QA suivante qui reformule ces points ne les propose pas une seconde fois (un
-// accord créerait un second ticket, un refus ne revient pas). Le fichier est la clé : une reformulation
-// change le texte. Une proposition retirée n'a rien décidé : ses fichiers peuvent revenir.
-export function decidedFiles(comments: Comment[]): Map<string, StoredFollowUp> {
-  const m = new Map<string, StoredFollowUp>();
-  for (const f of allFollowUps(comments)) if (f.state === "accepted" || f.state === "refused") for (const p of f.points) m.set(p.file, f);
-  return m;
-}
 
 // Les points écartés des QA du ticket, avec la proposition décidée qui les a écartés (ou null si elle
 // n'est plus lisible) : la relecture de l'humain les liste, aucun n'arrive à personne autrement.
@@ -138,13 +149,6 @@ export function droppedLines(groups: DroppedGroup[]): string[] {
   return [...all.slice(0, LINES_MAX), ...more(all.length - LINES_MAX)];
 }
 
-// Le corps de la proposition tel que la dernière note le porte : une QA rejouée ou refaite
-// qui rend la même proposition n'en écrit pas une seconde (un « non » ne revient pas).
-export function lastProposedBody(comments: Comment[]): string | null {
-  const c = comments.filter((x) => x.author === FOLLOW_UP_AUTHOR && x.kind === "note" && PROPOSED.test(x.text.split("\n")[0] ?? "")).at(-1);
-  return c === undefined ? null : c.text.split("\n").slice(1).join("\n");
-}
-
 export const isProposalId = isCommentId;
 
 // Un texte d'agent sur une seule ligne : un saut de ligne laisserait une ligne du texte au début de la
@@ -166,7 +170,7 @@ const pointLine = (p: { file: string; text: string }): string => clip(`- ${oneLi
 export function followUpLines(f: QaFollowUp & Pick<StoredFollowUp, "state" | "ticket" | "addToTitle">, withState = true): string[] {
   const target = f.addTo === null ? "" : f.addToTitle == null ? f.addTo : `${f.addTo} "${titleLine(f.addToTitle)}"`;
   const where = f.addTo === null ? "a new ticket that starts from this one" : `add the points to ${target} (a ticket not yet started; no ticket is created)`;
-  const state = f.state === "pending" ? "waiting for the human" : f.state === "refused" ? "refused: nothing was created" : f.state === "withdrawn" ? "withdrawn by the QA: nothing was created" : `accepted: ${f.ticket}`;
+  const state = f.state === "pending" ? "waiting for the human" : f.state === "refused" ? "refused: nothing was created" : f.state === "withdrawn" ? "closed, not decided: nothing was created" : `accepted: ${f.ticket}`;
   return [
     withState ? `${titleLine(f.title)} (${state})` : titleLine(f.title),
     `${where}; priority ${f.priority === null ? "not advised" : f.priority}; ${oneLine(f.why)}`,

@@ -8,7 +8,7 @@ import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/sy
 import {
   RequestError, describeRefusal, parseAnswer, parseRequest, type ReadyAnswer, type ReadyRequest, type Refusal,
 } from "../../../../shared/src/contributor/ready.ts";
-import { configGet, configSet, execArgv, instanceCall, pushText, INSTANCE_LONG_MS } from "../incus/incus.ts";
+import { configGet, configSet, execArgv, instanceCall, writeForgeFile, INSTANCE_LONG_MS } from "../incus/incus.ts";
 import { keyPresent, requireRelay } from "./relay.ts";
 
 export const SERVICE_DIR = "/opt/forge-relay";
@@ -31,10 +31,9 @@ export async function ensureService(ctx: Context, name: string, opts: ServiceOpt
   const stamp = createHash("sha256").update(process.version).update(files.map((f) => `${f.name}\0${f.content}`).join("\0")).digest("hex");
   if ((await configGet(ctx, name, SERVICE_STAMP)) === stamp) return;
   await mustSucceed("create the relay's service folder", execArgv(ctx, name, ["install", "-d", "-m", "755", "-o", "root", "-g", "root", SERVICE_DIR]));
-  await mustSucceed("push Node into the relay container", instanceCall(ctx, name,
-    ["file", "push", node, `${name}${SERVICE_DIR}/node`, "--uid", "0", "--gid", "0", "--mode", "755"], { timeoutMs: INSTANCE_LONG_MS }));
+  await mustSucceed("push Node into the relay container", writeForgeFile(ctx, name, `${SERVICE_DIR}/node`, { file: node }, { mode: "755", timeoutMs: INSTANCE_LONG_MS }));
   for (const f of files) {
-    await mustSucceed(`push ${f.name} into the relay container`, pushText(ctx, name, `${SERVICE_DIR}/${f.name}`, f.content, { uid: 0, gid: 0, mode: "644" }));
+    await mustSucceed(`push ${f.name} into the relay container`, writeForgeFile(ctx, name, `${SERVICE_DIR}/${f.name}`, f.content, { mode: "644" }));
   }
   await mustSucceed("stamp the relay's service", configSet(ctx, name, SERVICE_STAMP, stamp));
 }

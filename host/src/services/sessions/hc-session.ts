@@ -4,6 +4,7 @@
 import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { configSet, execAsAgentArgv, incus, INSTANCE_CALL_MS, INSTANCE_OUTPUT_MAX, writeAsAgent } from "../incus/incus.ts";
+import { missionTmpDir } from "./mission-tmp.ts";
 import { profileArgs } from "../project/agents.ts";
 import { CONTROL } from "../project/project.ts";
 import type { AgentProfile } from "../../../../shared/src/config/agent.ts";
@@ -78,7 +79,7 @@ const execMaybeTimed = async (ctx: Context, argv: string[], timeoutMs: number | 
 
 export async function sessionInfo(
   ctx: Context, container: string, timeoutMs?: number,
-): Promise<{ state: SessionState; exitCode: unknown; liveAgent?: boolean; pid?: number; address?: string; timedOut?: boolean }> {
+): Promise<{ state: SessionState; exitCode: unknown; liveAgent?: boolean; pid?: number; address?: string; timedOut?: boolean; errored?: boolean; bypass?: boolean }> {
   const r = await execMaybeTimed(ctx, hcArgv(container, ["get", SESSION]), timeoutMs);
   if (r.timedOut) return { state: "unknown", exitCode: null, timedOut: true };
   if (r.code !== 0) {
@@ -100,7 +101,11 @@ export async function sessionInfo(
     const known = acceptsPilotInput(state) || state === "blocked";
     const pid = typeof t.pid === "number" && Number.isSafeInteger(t.pid) && t.pid > 0 ? t.pid : undefined;
     const address = typeof t.address === "string" && /^t[0-9a-z]{1,16}$/.test(t.address) ? t.address : undefined;
-    return { state: known ? state : "unknown", exitCode: null, liveAgent: true, pid, address };
+    // `error` : hc donne l'état de l'agent (statut structuré, jamais un texte de l'écran). Sur le fil du
+    // Pilote il reste `unknown` (SESSION_STATES ne change pas) ; seul le statut des exécuteurs le dit (T-78).
+    return { state: known ? state : "unknown", exitCode: null, liveAgent: true, pid, address, ...(state === "error" && { errored: true }),
+      // Le mode de la session, lu dans ses arguments : jamais pour décider, seulement pour dire ce qu'une reprise change.
+      ...(Array.isArray(t.argv) && (t.argv as unknown[]).some((a, i, all) => a === "--permission-mode" && all[i + 1] === "bypassPermissions") && { bypass: true }) };
   } catch {
     return { state: "unknown", exitCode: null };
   }
@@ -178,6 +183,9 @@ export async function startSession(
       // L'ordre que forge-agent lit : --forge-task, puis --instruction-file, puis
       // l'outil choisi (--forge-agent…), puis les arguments de claude.
       "forge-agent", "--forge-task", marker, "--instruction-file", INSTRUCTION_PATH,
+      // Un exécuteur (une tâche) a son dossier temporaire (T-77) ; le Pilote garde le /tmp.
+      // Le marqueur d'exécuteur : forge-agent lui seul pose la variable qui coupe les questions de Claude Code (T-77.4).
+      ...(task !== null ? ["--forge-executor", "--forge-tmpdir", missionTmpDir(task)] : []),
       ...(opts.profile ? profileArgs(opts.profile, { mission: task !== null }) : []), "--permission-mode", opts.permissionMode ?? "auto",
       // Claude Code seulement : la conversation a l'id que l'hôte a choisi, d'où sa transcription connue (agent-usage.ts).
       ...(opts.sessionId ? ["--session-id", opts.sessionId] : []),
@@ -218,6 +226,27 @@ export const NO_SESSION = "has no live session: an executor has one from the mom
 export async function stopSession(ctx: Context, container: string, opts: { timeoutMs?: number } = {}): Promise<boolean> {
   const r = await inTime(`hc kill in ${container}`, opts.timeoutMs ?? INSTANCE_CALL_MS, execMaybeTimed(ctx, hcArgv(container, ["kill", SESSION]), opts.timeoutMs));
   return r.code === 0;
+}
+
+// Interrompt le tour en cours de la session (`hc interrupt` : la touche d'arrêt, esc pour un programme qui
+// dit son statut, sinon ctrl+c ; il n'escalade jamais et ne tue rien). `hc` regarde `watchSeconds` s ce qui
+// change, puis dit : `stopped` (le programme a cessé de travailler), `exited`, `still_working` (rien n'a
+// changé à temps) ou `unknown` (il ne dit pas son statut). Null : hc n'a rien pu dire (pas de terminal vivant,
+// réponse illisible, délai dépassé) ; l'appelant ne tape alors rien et passe à l'étape suivante.
+export type InterruptOutcome = "stopped" | "exited" | "still_working" | "unknown";
+const INTERRUPT_OUTCOMES: readonly string[] = ["stopped", "exited", "still_working", "unknown"];
+export const INTERRUPT_WATCH_S = 5;
+
+export async function interruptSession(ctx: Context, container: string, opts: { timeoutMs?: number } = {}): Promise<InterruptOutcome | null> {
+  const timeoutMs = opts.timeoutMs ?? (INTERRUPT_WATCH_S + 10) * 1000;
+  const r = await execMaybeTimed(ctx, hcArgv(container, ["interrupt", "--json", "--timeout", String(INTERRUPT_WATCH_S), SESSION], timeoutMs), timeoutMs);
+  if (r.timedOut || r.code !== 0) return null;
+  try {
+    const outcome = (JSON.parse(r.stdout) as { outcome?: unknown }).outcome;
+    return typeof outcome === "string" && INTERRUPT_OUTCOMES.includes(outcome) ? (outcome as InterruptOutcome) : null;
+  } catch {
+    return null;
+  }
 }
 
 // Tape une ligne que forge a écrite dans la session `agent` du container : un

@@ -7,8 +7,8 @@ import { FakeIncus } from "./lib/fake-incus.ts";
 import { randomUUID } from "node:crypto";
 import { createContext } from "../shared/src/system/context.ts";
 import { apiDataDir } from "../host/src/services/config/paths.ts";
-import { ensurePilot, markPilotInstructionsStale, pilotInstructionsStale, PILOT_INSTRUCTION, restartPilotForUpdate, tellPilot } from "../host/src/services/sessions/pilot.ts";
-import { queueNotice, setRestarting } from "../host/src/services/sessions/pilot-queue.ts";
+import { ensurePilot, markPilotInstructionsStale, pilotInstructionsStale, PILOT_INSTRUCTION, restartPilotForUpdate, tellPilot, EXCHANGE_IDLE_MS } from "../host/src/services/sessions/pilot.ts";
+import { peekNotice, queueNotice, queuedNotices, setRestarting } from "../host/src/services/sessions/pilot-queue.ts";
 import { NoticeRefused } from "../host/src/services/sessions/hc-session.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
@@ -67,12 +67,15 @@ const state = (s: string): ExecRule => s === "none"
     : { match: "-- hc get agent", stdout: `{"argv":["/usr/local/bin/forge-agent"],"state":"live","address":"t7","pid":21,"status":{"state":"${s}"}}` };
 
 // `hc get agent` rend `initial`, puis `idle` une fois `hc run` passé.
-function setup(rules: ExecRule[]) {
+function setup(rules: ExecRule[], tweak: (fake: FakeIncus) => void = () => {}) {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", CONTROL, { status: "Running" });
+  tweak(fake);
   const ctx = fakeContext({ incus: fake, rules: [
     ...rules,
     { match: "forge-team ticket ", stdout: '{"preparation":null}' },
+    // The exchange look (T-62): by default no human spoke in the session.
+    { match: "human: t.messages", stdout: JSON.stringify({ current: true, human: null }) },
     { match: "--input-type=module-typescript", stdout: JSON.stringify("00000000-0000-4000-8000-000000000001") },
   ] });
   const inner = ctx.exec;
@@ -97,7 +100,7 @@ test("no agent terminal in the control: ensurePilot starts forge-agent in /works
   assert.ok(run.includes(`exec ${CONTROL} `) && run.includes("--name agent --cwd /workspace ") && run.includes("forge-agent"), run);
   // Le Pilote parle à l'humain : il garde le mode auto.
   assert.ok(run.endsWith("--permission-mode auto"), run);
-  const write = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("node -e") && c.endsWith("/home/aiuser/.forge/instruction.md"))!;
+  const write = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("node -e") && c.includes(" /home/aiuser/.forge/instruction.md "))!;
   assert.ok(write.includes(`exec ${CONTROL} --user 1001`), write);
   assert.ok(PILOT_INSTRUCTION.startsWith("[forge] You are the Pilot of this project."));
 });
@@ -172,39 +175,30 @@ function withProject(fn: () => Promise<void>): () => Promise<void> {
 const SENT: ExecRule = { match: " hc send --json --if idle t7", stdout: '{"turn":1}' };
 const lines = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" "));
 
-test("forge pilot T-3: the ticket asked to the channel, each mirror refreshed, then exactly one line in the Pilot's session", withProject(async () => {
+test("forge pilot T-3: the ticket asked to the channel, each mirror refreshed, then one line in the queue of lines, nothing typed", withProject(async () => {
   const ctx = setup([state("idle"), SENT]);
   assert.equal(await cmdPilot(ctx, ["T-3"], {}), 0);
   const l = lines(ctx);
   const ticket = l.findIndex((c) => c.includes(`exec ${CONTROL} --user 1001`) && c.endsWith("forge-team ticket T-3 --json"));
   const web = l.findIndex((c) => c.startsWith("git ") && c.includes("repo-web.git"));
   const api = l.findIndex((c) => c.startsWith("git ") && c.includes("repo-api.git"));
-  const send = l.findIndex((c) => c.includes(" hc send --json --if idle t7"));
-  assert.ok(ticket >= 0 && web > ticket && api > ticket && send > Math.max(web, api), l.join("\n"));
-  assert.equal(ctx.calls[send].at(-1), "[forge] ticket T-3: the human opens it with you");
+  assert.ok(ticket >= 0 && web > ticket && api > ticket, l.join("\n"));
+  // T-161.3 : la ligne d'ouverture n'est pas tapée ici, elle entre dans la file des lignes (tapée au repos, une à la fois).
+  assert.ok(!l.some((c) => c.includes(" hc send ")), l.join("\n"));
+  assert.equal(peekNotice(), "[forge] ticket T-3: the human opens it with you");
   assert.deepEqual(runs(ctx), []);
 }));
 
-test("a resting Pilot receives on its verified terminal, and a dialog never receives a notice", withProject(async () => {
-  const ok = setup([state("done"), { match: " hc send --json t7", stdout: '{"turn":2}' }]);
-  assert.equal(await cmdPilot(ok, ["T-3"], {}), 0);
-  assert.deepEqual(ok.calls.filter(c => c.includes("send")).map(c => c.slice(c.indexOf("hc"))),
-    [["hc", "send", "--json", "t7", "[forge] ticket T-3: the human opens it with you"]]);
-  assert.ok(ok.calls.some(c => c.includes("--input-type=module-typescript") && c.at(-1) === "21"));
-  assert.equal(runs(ok).length, 0);
-  const blocked = setup([state("blocked"), SENT]);
-  await assert.rejects(cmdPilot(blocked, ["T-3"], {}), /Pilot session/);
-  assert.ok(!blocked.calls.some(c => c.includes("send") || c.includes("kill")));
-  const noChild = setup([state("done"), { match: "--input-type=module-typescript", stdout: "null" }]);
-  await assert.rejects(cmdPilot(noChild, ["T-3"], {}), /Pilot session/);
-  assert.ok(!noChild.calls.some(c => c.includes("send")));
+test("opening a ticket types nothing whatever the session, and queues its line once", withProject(async () => {
+  for (const status of ["done", "working", "blocked"]) {
+    const ctx = setup([state(status), SENT]);
+    assert.equal(await cmdPilot(ctx, ["T-3"], {}), 0, status);
+    assert.ok(!ctx.calls.some((c) => c.includes("send") || c.includes("kill")), status);
+    assert.equal(runs(ctx).length, 0);
+  }
+  assert.equal(queuedNotices().length, 1, "the same line does not wait twice");
 }));
 
-test("an existing Pilot whose send lost its acknowledgement reports an unknown opening", withProject(async () => {
-  const ctx = setup([state("working"), { match: " hc send", code: 255 }]);
-  assert.equal(await cmdPilot(ctx, ["T-3"], {}), 2);
-  assert.equal(ctx.calls.filter(c => c.includes("send")).length, 1);
-}));
 
 test("pilot send rejects an invisible prompt and types chat input", withProject(async () => {
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
@@ -262,21 +256,16 @@ test("pilot send keeps a refusal at delivery distinct from a missing acknowledge
   }
 }));
 
-test("a starting retry never sends to a replacement Claude session", withProject(async () => {
-  const ctx = setup([state("done"), { match: " hc send", code: 1, stderr: "is still starting" }]);
-  const exec = ctx.exec;
-  let reads = 0;
-  ctx.exec = (argv, opts) => argv.includes("--input-type=module-typescript")
-    ? Promise.resolve({ code: 0, stdout: JSON.stringify("00000000-0000-4000-8000-" + String(++reads).padStart(12, "0")), stderr: "" })
-    : exec(argv, opts);
-  await assert.rejects(cmdPilot(ctx, ["T-3"], {}), /Pilot session/);
-  assert.equal(ctx.calls.filter(c => c.includes("send")).length, 1);
-}));
-
 test("a network precondition refusal precedes any attempt to replace the Pilot", withProject(async () => {
   for (const fresh of [false, true]) {
-    const ctx = setup([state("none"), { match: "config get agent-control user.forge.egress", stdout: "strict" }, { match: "list -f json", code: 1 }]);
-    await assert.rejects(cmdPilot(ctx, ["T-3"], { fresh }), /refusing to start agent-control/);
+    // A control behind the proxy on an Incus below the gate: refused before the session is touched.
+    const ctx = setup([state("none")], (fake) => {
+      fake.serverVersion = "7.0.1";
+      fake.instances.get("agent-forge")!.get(CONTROL)!.devices = { eth0: {
+        type: "nic", network: "forgebr0", "security.acls": "forge-egress-strict", "security.acls.default.egress.action": "reject",
+      } };
+    });
+    await assert.rejects(cmdPilot(ctx, ["T-3"], { fresh }), /7\.0\.2/);
     assert.ok(!ctx.calls.some(c => c.includes("kill") || c.includes("run")));
   }
 }));
@@ -287,17 +276,9 @@ test("a failed implicit startup after hc run is unconfirmed", withProject(async 
   assert.equal(runs(ctx).length, 1);
 }));
 
-test("a fresh Pilot with an unconfirmed notice does not report a refused restart", withProject(async () => {
-  const ctx = setup([state("working"), { match: " hc send", code: 10, stderr: "status mismatch" }]);
-  assert.equal(await cmdPilot(ctx, ["T-3"], { fresh: true, yes: true }), 2);
-  assert.equal(runs(ctx).length, 1);
-  assert.equal(ctx.calls.filter(argv => argv.includes("send")).length, 1);
-  assert.deepEqual(ctx.out_lines, []);
-}));
-
 test("a failed terminal lookup cannot send a ticket notice or replace the session", withProject(async () => {
   const ctx = setup([{ match: "-- hc get agent", code: 1, stderr: "service unavailable" }, SENT]);
-  await assert.rejects(cmdPilot(ctx, ["T-3"], {}), /Pilot session/);
+  await cmdPilot(ctx, ["T-3"], {}).catch(() => 0);
   assert.ok(!ctx.calls.some(argv => argv.includes("send") || argv.includes("kill")));
 }));
 
@@ -308,24 +289,20 @@ test("Review Focus 1: a ticket the channel does not know is refused before any g
   await assert.rejects(cmdPilot(setup([]), ["nope"], {}), /usage: forge pilot \[<ticket>\]/);
 }));
 
-test("decision 84: forge pilot on a ticket prepared on a screen is refused before any mirror, and types nothing", withProject(async () => {
-  for (const fresh of [false, true]) {
-    const ctx = setup([{ match: "forge-team ticket T-3", stdout: '{"preparation":{"phase":"spec-review"}}' }, state("idle"), SENT]);
-    await assert.rejects(cmdPilot(ctx, ["T-3"], { fresh }), /T-3 is prepared on a screen \(phase spec-review\)/);
-    assert.ok(!ctx.calls.some(argv => argv.includes("git") || argv.includes("hc")), lines(ctx).join("\n"));
+test("T-133: forge pilot opens a ticket in preparation as it opens any other", withProject(async () => {
+  for (const phase of ["interview", "spec-review", "launched"]) {
+    const ctx = setup([{ match: "forge-team ticket T-3", stdout: `{"preparation":{"phase":"${phase}"}}` }, state("idle"), SENT]);
+    assert.equal(await cmdPilot(ctx, ["T-3"], {}), 0, phase);
   }
-  // Lancé, c'est un ticket comme un autre.
-  const launched = setup([{ match: "forge-team ticket T-3", stdout: '{"preparation":{"phase":"launched"}}' }, state("idle"), SENT]);
-  assert.equal(await cmdPilot(launched, ["T-3"], {}), 0);
 }));
 
-test("Review Focus 2: with a dead Pilot session, hc run comes before hc send", withProject(async () => {
+test("Review Focus 2: with a dead Pilot session, hc run starts it and no line is typed by the opening", withProject(async () => {
   const ctx = setup([state("exited"), SENT]);
   await cmdPilot(ctx, ["T-3"], {});
   const l = lines(ctx);
   const run = l.findIndex((c) => c.includes("-- hc run "));
   const send = l.findIndex((c) => c.includes(" hc send "));
-  assert.ok(run >= 0 && send > run, l.join("\n"));
+  assert.ok(run >= 0 && send < 0, l.join("\n"));
 }));
 
 test("from the laptop, the command sent over SSH is forge pilot T-3 --fresh", withProject(async () => {
@@ -348,7 +325,7 @@ test("forge pilot brings the control's clones up to date as aiuser, after the mi
   const failing = setup([state("idle"), SENT, { match: "git -C /workspace/web fetch origin", code: 1, stderr: "fatal: nope" }]);
   assert.equal(await cmdPilot(failing, ["T-3"], {}), 0);
   assert.ok(failing.err_lines.some((x) => x.startsWith("WARNING:") && x.includes("/workspace/web")), failing.err_lines.join("\n"));
-  assert.ok(lines(failing).some((c) => c.includes(" hc send ")));
+  assert.ok(!lines(failing).some((c) => c.includes(" hc send ")));
 }));
 
 const conversation = "00000000-0000-4000-8000-000000000001";
@@ -520,13 +497,13 @@ test("the startup precondition under the Pilot lock has a deadline before any te
   const exec = fresh.exec;
   let budget: number | undefined;
   fresh.exec = (argv, opts) => {
-    if (argv.includes("user.forge.egress")) {
+    if (argv.join(" ").endsWith("list -f json") && budget === undefined) {
       budget = opts?.timeoutMs;
       return Promise.resolve({ code: 124, timedOut: true, stderr: "", stdout: "" });
     }
     return exec(argv, opts);
   };
-  await assert.rejects(ensurePilot(fresh, { fresh: true }), /timed out/);
+  await assert.rejects(ensurePilot(fresh, { fresh: true }), /refusing to start agent-control/);
   assert.ok(budget && budget <= 120_000, "the precondition is bounded on the host");
   assert.ok(!fresh.calls.some(c => c.includes("kill") || c.includes("run")));
   assert.equal(existsSync(join(apiDataDir(), "pilot.lock")), false);
@@ -656,7 +633,7 @@ test("a host waking after refreshing the clones cannot start an expired fresh Pi
   }
 }));
 
-test("a ticket opened manually waits for the absent Pilot and sends the notice without a time budget", withProject(async () => {
+test("a ticket opened manually waits for the absent Pilot, starts it and queues the notice", withProject(async () => {
   const ctx = setup([state("none"), SENT]), exec = ctx.exec;
   ctx.exec = (argv, opts) => {
     // A lookup with a caller's own, shorter bound; every call into an instance now has at least the default one.
@@ -667,8 +644,8 @@ test("a ticket opened manually waits for the absent Pilot and sends the notice w
   };
   assert.equal(await cmdPilot(ctx, ["T-3"], {}), 0);
   assert.equal(runs(ctx).length, 1);
-  const send = ctx.calls.find(argv => argv.includes("send"))!;
-  assert.ok(!send.includes("timeout"));
+  assert.ok(!ctx.calls.some(argv => argv.includes("send")));
+  assert.deepEqual(queuedNotices(), ["[forge] ticket T-3: the human opens it with you"]);
 }));
 
 test("a legacy Pilot lock with a live PID gives the operator a path and a process check", async () => {
@@ -689,7 +666,7 @@ test("a legacy Pilot lock with a live PID gives the operator a path and a proces
 test("a failed clock probe exits 2 before a second SSH command on fresh", withProject(async () => {
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const calls = join(dataHome, "calls");
-  writeFileSync(join(dataHome, "ssh"), '#!/bin/sh\necho "$*" >> "$CALLS"\nexit "$PROBE_EXIT"\n', { mode: 0o700 });
+  writeFileSync(join(dataHome, "ssh"), '#!/bin/sh\n# The door\'s `ssh -O check <host>` (gate.ts) answers alive and is not a call the test counts.\n[ "$1" = "-O" ] && [ "$2" = "check" ] && [ "$#" -eq 3 ] && exit 0\necho "$*" >> "$CALLS"\nexit "$PROBE_EXIT"\n', { mode: 0o700 });
   for (const [args, probeExit] of [[["T-3", "--fresh"], "1"]] as const) {
     writeFileSync(calls, "");
     const result = spawnSync(process.execPath, [join(import.meta.dirname, "../workstation/src/forge.ts"), "pilot", ...args, "--bounded-pilot", "--host", "forge-local"], {
@@ -743,6 +720,8 @@ test("a silent clock probe killed by the real deadline reports an unreachable ho
       const ctx = setup([]), real = createContext();
       let probes = 0;
       ctx.exec = (argv, opts) => {
+        // The door's bare `ssh -O check <host>` (gate.ts) answers alive; only the probe is counted.
+        if (argv.length === 4 && argv[0] === "ssh" && argv[1] === "-O" && argv[2] === "check") return Promise.resolve({ code: 0, stdout: "", stderr: "" });
         assert.match(argv.at(-1)!, /'cat'.*'\/proc\/uptime'/);
         probes++;
         return real.exec([process.execPath, "-e", "setInterval(() => {}, 60000)"], opts);
@@ -771,14 +750,14 @@ test("forge pilot without a ticket starts the Pilot's session on none, and types
   assert.ok(!lines(ctx).some((c) => c.startsWith("git ") && c.includes("repo-")), lines(ctx).join("\n"));
 }));
 
-test("forge pilot without a ticket while a session runs: exit 3, nothing started; with a brief, one line naming it", withProject(async () => {
+test("forge pilot without a ticket while a session runs: exit 3, nothing started; with a brief, one line naming it, queued", withProject(async () => {
   const running = setup([state("working"), SENT]);
   assert.equal(await cmdPilot(running, [], {}), 3);
   assert.deepEqual(runs(running), []);
   const told = setup([state("working"), { match: " hc send --json --if working t7", stdout: '{"turn":1}' }]);
   assert.equal(await cmdPilot(told, [], { brief: "product/first-brief.md" }), 0);
-  const send = told.calls.find((c) => c.join(" ").includes("-- hc send "))!;
-  assert.match(send.at(-1)!, /^\[forge\] brief product\/first-brief\.md: /);
+  assert.ok(!told.calls.some((c) => c.join(" ").includes("-- hc send ")), "nothing typed in a turn that is running");
+  assert.match(peekNotice()!, /^\[forge\] brief product\/first-brief\.md: /);
   await assert.rejects(cmdPilot(setup([]), [], { brief: "../x" }), /not a brief/);
 }));
 
@@ -807,15 +786,14 @@ test("from the laptop, forge pilot --fresh on a working Pilot asks; a no does no
   assert.equal(lines(given).filter((c) => c.includes("'forge-host' 'pilot'")).length, 1, "--yes asks nothing");
 }));
 
-test("the first brief only goes to a verified Pilot and an uncertain receipt is never retried", withProject(async () => {
+test("the first brief is queued, not typed, whatever the session says", withProject(async () => {
   const opts = { brief: "product/first.md" };
-  const blocked = setup([state("blocked"), SENT]);
-  await assert.rejects(cmdPilot(blocked, [], opts), /Pilot session/);
-  assert.ok(!blocked.calls.some(c => c.includes("send") || c.includes("kill")));
-  const lost = setup([state("working"), { match: " hc send", code: 255 }]);
-  assert.equal(await cmdPilot(lost, [], opts), 2);
-  assert.equal(lost.calls.filter(c => c.includes("send")).length, 1);
-  assert.deepEqual(lost.out_lines, []);
+  for (const status of ["blocked", "working"]) {
+    const ctx = setup([state(status), SENT]);
+    assert.equal(await cmdPilot(ctx, [], opts), 0, status);
+    assert.ok(!ctx.calls.some(c => c.includes("send") || c.includes("kill")));
+  }
+  assert.equal(queuedNotices().length, 1);
 }));
 
 test("a ticketless startup that loses hc run confirmation returns 2 without sending the first brief", withProject(async () => {
@@ -984,4 +962,113 @@ test("a line forge just typed delays the restart: the tool's idle state lags beh
   await tellPilot(ctx, "[forge] hello");
   assert.equal(await restartPilotForUpdate(ctx, fast), "kept", "the line was typed less than a minute ago");
   assert.deepEqual(runs(ctx), []);
+}));
+
+// T-62 — a Pilot at rest in the middle of an exchange is not restarted; the rule is the human's last message.
+const spoke = (agoMs: number): ExecRule => ({ match: "human: t.messages", stdout: JSON.stringify({ current: true, human: new Date(Date.now() - agoMs).toISOString() }) });
+
+test("update: a Pilot at rest that the human spoke to a moment ago keeps its session, says so, and stays stale", withProject(async () => {
+  markPilotInstructionsStale();
+  const talking = setup([state("idle"), spoke(60_000)]);
+  assert.equal(await restartPilotForUpdate(talking, fast), "talking");
+  assert.deepEqual(runs(talking), []);
+  assert.ok(!lines(talking).some((l) => l.includes("-- hc kill ")), "no kill");
+  assert.ok(pilotInstructionsStale(), "the wait stays readable");
+
+  // A conversation the human left long ago does not hold the update.
+  const old = setup([state("idle"), spoke(EXCHANGE_IDLE_MS + 60_000)]);
+  assert.equal(await restartPilotForUpdate(old, fast), "restarted");
+
+  // A transcript that cannot be read is a doubt, and a doubt keeps the session.
+  markPilotInstructionsStale();
+  const unreadable = setup([state("idle"), { match: "human: t.messages", code: 1 }]);
+  assert.equal(await restartPilotForUpdate(unreadable, fast), "talking");
+  assert.deepEqual(runs(unreadable), []);
+
+  // A reader that runs but cannot tie the session to the launcher (current:false) is the same doubt.
+  markPilotInstructionsStale();
+  const untied = setup([state("idle"), { match: "human: t.messages", stdout: JSON.stringify({ current: false, human: null }) }]);
+  assert.equal(await restartPilotForUpdate(untied, fast), "talking");
+  assert.deepEqual(runs(untied), []);
+}));
+
+test("update: a convergence that changed nothing looks once, does not wait, and announces nothing it does not do", withProject(async () => {
+  markPilotInstructionsStale();
+  const working = setup([state("working")]);
+  const slept: number[] = [];
+  working.sleep = async (ms) => { slept.push(ms); };
+  assert.equal(await restartPilotForUpdate(working, { waitMs: 100, pollMs: 1, changed: false }), "kept");
+  assert.deepEqual(slept, [], "one look, no wait");
+  assert.deepEqual(working.out_lines, [], "no restart announced");
+  assert.ok(pilotInstructionsStale());
+
+  const talking = setup([state("idle"), spoke(1000)]);
+  assert.equal(await restartPilotForUpdate(talking, { ...fast, changed: false }), "talking");
+  assert.deepEqual(talking.out_lines, []);
+
+  // At rest, the retry brings the Pilot up to date, and says so as it does.
+  const rest = setup([state("idle")]);
+  assert.equal(await restartPilotForUpdate(rest, { ...fast, changed: false }), "restarted");
+  assert.ok(rest.out_lines.some((l) => l.includes("will restart")), rest.out_lines.join("\n"));
+}));
+
+test("update: a restart out of bypass-permissions says that the new session is in automatic mode", withProject(async () => {
+  markPilotInstructionsStale();
+  const bypass = setup([{ match: "-- hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent","--permission-mode","bypassPermissions"],"state":"live","address":"t7","pid":21,"status":{"state":"idle"}}' }]);
+  assert.equal(await restartPilotForUpdate(bypass, fast), "restarted");
+  assert.ok(runs(bypass)[0].includes("--permission-mode auto"), runs(bypass)[0]);
+  markPilotInstructionsStale();
+  const plain = setup([state("idle")]);
+  await restartPilotForUpdate(plain, fast);
+  assert.equal(bypass.out_lines.length, plain.out_lines.length + 1, "one more line, said only when the mode changes");
+}));
+
+// T-62 — what is guaranteed of a line sent around a restart: from the moment it starts until the new session took
+// what was waiting, a line is accepted, kept and typed once; it does not matter that the new session is not yet
+// ready to receive (rule 3).
+test("a line that arrives while the new session is not yet receiving is kept and typed once, after the one that was waiting", withProject(async () => {
+  markPilotInstructionsStale();
+  const sends = (c: ReturnType<typeof fakeContext>) => lines(c).filter((l) => l.includes(" hc send "));
+  const ctx = setup([state("idle"), { match: " hc send --json", stdout: '{"turn":1}' }]);
+  ctx.sleep = async () => {};
+  const inner = ctx.exec;
+  let ran = false;
+  let notReady = 0;
+  let late: unknown;
+  ctx.exec = async (argv, opts) => {
+    const line = argv.join(" ");
+    if (line.includes("-- hc kill ")) assert.equal(await tellPilot(ctx, "[forge] first"), "told");
+    if (line.includes("-- hc run ")) ran = true;
+    // The first line is being typed (the transcript probe of the delivery, never made again after the start): the new
+    // session does not receive yet, and a second line comes now.
+    if (ran && line.includes("--input-type=module-typescript") && late === undefined) {
+      notReady = 1;
+      late = "pending";
+      late = await tellPilot(ctx, "[forge] late");
+    }
+    if (ran && line.includes("-- hc get agent") && notReady > 0) {
+      notReady--;
+      ctx.calls.push(argv);
+      return { code: 0, stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"live","address":"t7","pid":21,"status":{"state":"unknown"}}', stderr: "" };
+    }
+    return inner(argv, opts);
+  };
+  assert.equal(await restartPilotForUpdate(ctx, fast), "restarted");
+  assert.equal(late, "told", "accepted inside the window: the caller does not send it again");
+  assert.equal(sends(ctx).length, 2, "each once");
+  assert.ok(sends(ctx)[0].endsWith("[forge] first") && sends(ctx)[1].endsWith("[forge] late"), sends(ctx).join("\n"));
+  // The window is closed: a line now goes straight to the session.
+  assert.equal(await tellPilot(ctx, "[forge] after"), "told");
+  assert.equal(sends(ctx).length, 3);
+}));
+
+// T-62 — the contract with the console: `status` says `pilotStale` while the marker stands, and only then.
+test("status carries pilotStale while the Pilot's instructions are stale, and not otherwise", withProject(async () => {
+  const { parseConfig } = await import("../host/src/services/config/config.ts");
+  const { readStatus } = await import("../host/src/workstation-api/reads.ts");
+  const project = parseConfig("/c.json", { project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/tickets" } } }).project!;
+  const ctx = setup([state("idle")]);
+  assert.equal("pilotStale" in await readStatus(ctx, project), false);
+  markPilotInstructionsStale();
+  assert.equal((await readStatus(ctx, project)).pilotStale, true);
 }));

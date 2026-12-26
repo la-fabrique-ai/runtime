@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Subtask } from "../src/ticket/model.ts";
-import { assembleReview, missingTexts, noObjectText, withAttention, proposalsOf, qaTextsToWrite, reviewOf, toShip, sectionsOf } from "../src/ticket/review.ts";
+import { assembleReview, missingTexts, noObjectText, withAttention, withCurrentFollowUp, proposalsOf, qaTextsToWrite, reviewOf, toShip, sectionsOf } from "../src/ticket/review.ts";
 
 const c = (id: string, author: string, text: string): Comment => ({ id, ticket: "T-1", author, kind: "note", subtask: null, at: "2026-01-01T00:00:00Z", text, gesture: null, by: null });
 const sub = (id: string, kind: "implementation" | "fix", fixes: string | null): Subtask => ({
@@ -80,8 +80,8 @@ test("a no-object marker written by the Pilot, a peer or the human, or naming no
 
 // Un texte d'agent (« What was done ») qui reprend la ligne de forge ne la fait pas sauter ; deux appels ne l'écrivent qu'une fois.
 test("withAttention compares to forge's section, not to the whole report", () => {
-  const note = "[forge checks] spec changed:\n- V1 removed (was [QA] a)\n";
-  const item = "- [forge checks] spec changed:\n  - V1 removed (was [QA] a)";
+  const note = "[forge discard] a review was dropped:\n- x was dropped\n";
+  const item = "- [forge discard] a review was dropped:\n  - x was dropped";
   const review = `[forge review] T-1\n\n## Needs your attention\n\nNothing was reported.\n\n## What was done\n\n### T-1.1\n\nquote:\n${item}\n\n## What was verified\n\nNothing was reported.\n`;
   const once = withAttention(review, note);
   assert.notEqual(once, review);
@@ -101,9 +101,22 @@ test("the review names the fixes that went with a sub-task the human cancelled, 
   assert.ok(!other.includes("T-1.2"), other);
 });
 
-// T-52 : une proposition retirée reste dans le compte rendu avec ses points (elle n'en disparaît pas).
-test("the review report keeps a withdrawn follow-up proposal and its points", () => {
+// T-113 (règle 5) : la QA ne propose plus de suite ; le compte rendu d'un ticket n'a plus de section de proposition.
+test("the review report has no follow-up proposal section", () => {
+  const r = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [] });
+  assert.ok(!r.includes("Follow-up proposal"), r);
+});
+
+// T-67 (règle 3) : un compte rendu déjà écrit avec sa section de proposition, relu, en montre l'état courant.
+test("a stored review that holds a proposal section shows the proposal's current state when read later", () => {
   const f = { title: "Tidy", priority: 3, addTo: null, why: "w", points: [{ file: "a.ts", text: "p1" }], comment: "C-1", at: "x", event: "1", ticket: null };
-  const r = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [], followUp: { ...f, state: "withdrawn" } });
-  assert.ok(r.includes("## Follow-up proposal") && r.includes("a.ts: p1"), r);
+  const bare = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [] });
+  const stored = `${bare}\n## Follow-up proposal\n\nWritten by the QA, waiting for you.\n\nTidy (waiting for the human)\n`;
+  for (const [state, ticket, said] of [["accepted", "T-9", "accepted: T-9"], ["refused", null, "refused:"], ["withdrawn", null, "closed, not decided"]] as const) {
+    const now = withCurrentFollowUp(stored, { ...f, state, ticket });
+    assert.ok(now.includes(said) && !now.includes("waiting for the human"), state);
+    assert.equal(now.slice(0, now.lastIndexOf("## Follow-up proposal")), stored.slice(0, stored.lastIndexOf("## Follow-up proposal")));
+  }
+  assert.equal(withCurrentFollowUp(bare, { ...f, state: "refused", ticket: null }), bare);
+  assert.equal(withCurrentFollowUp(stored, null), stored);
 });

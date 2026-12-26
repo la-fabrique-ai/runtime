@@ -1,0 +1,9 @@
+# The tests allowed to take the duration budget (90 s, tests/lib/run-node-tests.sh) or more.
+# One line per test, three fields separated by TAB:
+#   <test file from the repository root> <TAB> <test name; "*" stands for any text> <TAB> <reason>
+# The reason says why the test cannot be shorter without proving less (a real wait that
+# is the thing under test, a program that has to start for the case), not that it is slow
+# on a loaded machine. A line without its reason is refused by the launcher. Adding a line
+# is a change that is read: say in the report which test, how long it takes alone, and why.
+# Empty today: the slowest test of the corrected suite takes under 10 s alone (48 s under the
+# load of the whole suite on a 7-CPU executor).

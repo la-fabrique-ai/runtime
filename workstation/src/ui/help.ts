@@ -63,6 +63,10 @@ Start
   project contributor <repository> on|off [--app-id <number>]
                                     Contributor mode: set it for a repository of the project (on only when it is ready)
   project app-remove [--yes]        Contributor mode: erase the App's key from the host and put every repository back to delivery by you
+  project prepare send <folder>     Send the script that prepares each executor (prepare.sh and its files), played in root before any secret; says its effect first
+  project prepare show [<file>]     Read the script and the state of each executor, or one file of it
+  project prepare output <executor> The whole output of the script on one executor, shown as data
+  project prepare remove [--yes]    Remove the script (asks first); the executors that played it are redone
   connect studio [--host <name>]    Import a Studio epic's tasks as tickets: its URL and an API token, then
                                     pick the epic; run again to change the token, or to disconnect
   add codex [--host <name>]         Store this machine's Codex login (codex login) on the host, then converge
@@ -73,7 +77,7 @@ Start
   agents [models] [--json] [--host <name>]
                                     The tool (claude, codex or opencode), model and effort of the Pilot, development, QA
                                     and of tickets; what each container runs; the models on offer
-  agents set <target> <claude|codex|opencode> [--model <name>] [--effort <level>] | agents unset <target>
+  agents set <target> <claude|codex|opencode> [--model <name>] [--effort <level>] [--small-model <name>] | agents unset <target>
                                     Target: pilot, dev, qa, T-3 (its development and QA), T-3/dev, T-3/qa;
                                     an OpenCode model is provider/model (anthropic/claude-sonnet-5-5)
   team up [--host <name>]           Converge the project on the host, then add each container as a Herdr App machine
@@ -84,7 +88,7 @@ Work
                                     A set's files, or one text file
   briefs entries <set> [--host <name>]
                                     The entries of a set (a file, or a folder) and where each stands
-  briefs push [<folder>] [--name <set>] [--brief <brief>] [--force] [--host <name>]
+  briefs push [<folder>] [--name <set>] [--brief <brief>] [--force] [--chain] [--host <name>]
                                     Send the briefs that changed here (or the one named) to the host, each replacing
                                     its own copy; the host refuses a brief it changed since you last saw it, and a
                                     push never removes a brief. --force replaces what the host holds of a brief
@@ -100,19 +104,42 @@ Work
                                     (--fresh: in a new session, asked first when it works); without a ticket, start the Pilot on none
                                     when its session is not running; --bypass-permissions: the new session
                                     runs without auto mode's checker, until its next restart
-  tickets [<status>…] [--json] [--host <name>]
+  tickets [<status>…] [--json | --watch] [--host <name>]
                                     The tickets under way, and what waits for you
   ticket <id> [--json] [--spec|--answers|--split] [--host <name>]
                                     One ticket whole: briefs, sub-tasks, requests, comments
   ticket <id> depend|undepend <ticket> [--json] [--host <name>]
                                     Make <id> wait for another ticket, or stop (until <id> is launched)
-  ticket <id> priority <0-4> [--json] [--host <name>]
-                                    Change a ticket's priority (1 the most urgent, 4 the least, 0 none): it
-                                    counts at the next hand-out
+  ticket <id> priority <urgent|high|normal|low|none | 0-4> [--json] [--host <name>]
+                                    Change a ticket's priority, by word or by number (1 urgent, 4 low, 0 none):
+                                    it counts at the next hand-out
+  ticket <id> chain on|off [--host <name>]
+                                    Let a ticket start from the work of the one it waits for as soon as that
+                                    one passes its QA, not once it is delivered; says its price, asks first
+  ticket <id> pass on|off [--host <name>]
+                                    Pass a ticket now: it goes before every rank of the queue until it ends; if
+                                    no executor is free it stops the worst placed mission of an unmarked ticket
+                                    (commits kept); says which first, asks first
+  ticket <id> pause | resume [--host <name>]
+                                    Pause a ticket ("not now"): nothing is handed out for it and its running
+                                    missions are stopped (nothing lost); resume it, or launch it, to go on
+  ticket <id> accept [--host <name>]
+                                    A ticket held for you after a refusal of the QA: accept it despite the refusal
+                                    (names the defects, asks first; the defects go to the notebook)
+  ticket <id> relaunch [--host <name>]
+                                    A ticket held after three refusals of the QA: send its remaining defects back
+                                    to work with your instruction (read on stdin); the refusals count restarts
+  ticket <id> merged [--host <name>]
+                                    Say a ticket is merged, in any state: the host checks each branch is in its
+                                    base, says what it undoes, and asks before it does
+  ticket <id> replace [--json] [--host <name>]
+                                    Put a ticket in review back on the QA path: its stack is replaced on its
+                                    base, then the QA runs again (forge leaves a ticket where it is when what
+                                    arrived on the base does not touch it)
   ticket <id> prs [--json] [--host <name>]
                                     Each pull request of a ticket: its state, its checks, its review and its
                                     merge, read with gh on this machine
-  team status [--json] [--host <name>]
+  team status [--json | --watch] [--host <name>]
                                     Each container: its mission, its session, the orchestrator's state
   team assign <executor> <sub-task> [--repository <name>] [--base <ref>] [--host <name>]
                                     Your hand on an executor, without the orchestrator: give it a sub-task
@@ -168,16 +195,6 @@ Machines
                                     not fetched): a local VM is deleted, a remote one is left as it is
   destroy [--force]                 Uninstall forge from this computer: each machine as remove does, then what
                                     forge put here (asks first); the tools and this checkout stay
-  cloud create [--host <name>]      Create the dev VM and its relay on AWS and install them (or resume
-                                    that install)
-  cloud start|stop|rebuild [--host <name>]
-                                    Start the VMs and open herdr, stop them (disks kept), or replace
-                                    the dev VM with a new one (its disk is lost)
-  cloud rebuild-relay [--host <name>]
-                                    Replace the relay with a new one: a new bot token, push key and
-                                    signing key
-  cloud destroy [--host <name>]     Destroy the dev VM, its relay and every AWS resource they use (asks
-                                    first); then forge remove forgets the host
 
 A bracketed argument is asked for when you leave it out, as a numbered menu.
 With no terminal on stdin (scripts, CI) nothing is asked and the command

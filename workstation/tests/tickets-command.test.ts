@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdTickets } from "../src/commands/ticket/list.ts";
 import { cmdTicket } from "../src/commands/ticket/show.ts";
-import { cmdTicketFollowUp } from "../src/commands/ticket/follow-up.ts";
 import { cmdTicketPriority } from "../src/commands/ticket/priority.ts";
 import { runWithDiagnostic } from "../src/ui/diagnostic.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
@@ -56,7 +55,7 @@ test("forge tickets says what each ticket waits for, held first, then a count; -
   assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
   // The reason shown: held over the answers awaited; a ticket waiting for nothing says nothing.
   const [held, asks, review, merge, busy, count] = ctx.out_lines;
-  assert.match(held!, /^T-1 .*two failed QAs/);
+  assert.match(held!, /^T-1 .*three failed QAs/);
   assert.match(asks!, /^T-2 .*2 answers/);
   assert.match(review!, /^T-3 .*review/);
   assert.match(merge!, /^T-4 .*merge/);
@@ -345,60 +344,3 @@ test("forge tickets lists in the order of passage: priority 1 to 4, then 0, then
   assert.deepEqual(ctx.out_lines.map((l) => l.slice(0, 3)), ["T-3", "T-2", "T-1", "T-4"]);
 });
 
-// Règle 4 : accepter une proposition crée un ticket, sans retour. La ligne de commande lie le geste à ce que
-// l'humain a lu : il le lit et dit oui ; un non ne crée rien ; sans terminal il donne l'identifiant lu, et une
-// proposition remplacée depuis est refusée.
-const PROPOSAL = { comment: "c-2", state: "pending", ticket: null, title: "Tidy", why: "minor", priority: 3, addTo: null, points: [{ file: "a.ts", text: "rename" }] };
-const readsFollowUp = () => rpcAnswers("ticket.read", { ...JSON.parse(WHOLE), followUp: PROPOSAL });
-const accepted = rpcAnswers("ticket.follow-up-accept", { ticket: "T-3", already: false, phase: "dev", pilot: null, warnings: [], created: "T-9" });
-const sentAccept = (c: ReturnType<typeof fakeContext>) => requests(c).filter((r) => r.verb === "ticket.follow-up-accept");
-
-test("follow-up accept: a no creates nothing; a yes sends the proposal that was shown", async () => {
-  const no = fakeContext({ rules: [readsFollowUp(), accepted], tty: true, answers: [false] });
-  assert.equal(await cmdTicketFollowUp(no, "T-3", "accept", { host: "forge-local" }), 1);
-  assert.equal(sentAccept(no).length, 0);
-  const yes = fakeContext({ rules: [readsFollowUp(), accepted], tty: true, answers: [true] });
-  assert.equal(await cmdTicketFollowUp(yes, "T-3", "accept", { host: "forge-local" }), 0);
-  assert.deepEqual(sentAccept(yes).map((r) => r.params), [{ id: "T-3", proposal: "c-2" }]);
-});
-
-test("follow-up accept without a terminal needs the proposal read; a stale identifier is refused", async () => {
-  const bare = fakeContext({ rules: [readsFollowUp(), accepted], tty: false });
-  await assert.rejects(cmdTicketFollowUp(bare, "T-3", "accept", { host: "forge-local" }), /--proposal/);
-  const json = fakeContext({ rules: [readsFollowUp(), accepted], tty: true, answers: [true] });
-  await assert.rejects(cmdTicketFollowUp(json, "T-3", "accept", { host: "forge-local", json: true }), /--proposal/);
-  const stale = fakeContext({ rules: [readsFollowUp(), accepted], tty: false });
-  await assert.rejects(cmdTicketFollowUp(stale, "T-3", "accept", { host: "forge-local", proposal: "c-1" }), /stale/);
-  for (const c of [bare, json, stale]) assert.equal(sentAccept(c).length, 0);
-  const ok = fakeContext({ rules: [readsFollowUp(), accepted], tty: false });
-  assert.equal(await cmdTicketFollowUp(ok, "T-3", "accept", { host: "forge-local", proposal: "c-2", json: true }), 0);
-  assert.equal(sentAccept(ok).length, 1);
-});
-
-// Règle 4 : un refus est définitif. Il se lit, se confirme et se lie à ce qui a été lu : un non ne refuse rien, et une
-// proposition remplacée entre la lecture et la commande est refusée par la commande comme par le canal.
-const refusedOk = rpcAnswers("ticket.follow-up-refuse", { ticket: "T-3", already: false, phase: "dev", pilot: null, warnings: [], created: null });
-const sentRefuse = (c: ReturnType<typeof fakeContext>) => requests(c).filter((r) => r.verb === "ticket.follow-up-refuse");
-
-test("follow-up refuse: a no refuses nothing; a yes sends the proposal that was shown", async () => {
-  const no = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: true, answers: [false] });
-  assert.equal(await cmdTicketFollowUp(no, "T-3", "refuse", { host: "forge-local" }), 1);
-  assert.equal(sentRefuse(no).length, 0);
-  assert.ok(no.out_lines.some((l) => l.includes("Tidy")), "the proposal is shown");
-  const yes = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: true, answers: [true] });
-  assert.equal(await cmdTicketFollowUp(yes, "T-3", "refuse", { host: "forge-local" }), 0);
-  assert.deepEqual(sentRefuse(yes).map((r) => r.params), [{ id: "T-3", proposal: "c-2" }]);
-});
-
-test("follow-up refuse without a terminal needs the proposal read; a proposal replaced since is refused", async () => {
-  const bare = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: false });
-  await assert.rejects(cmdTicketFollowUp(bare, "T-3", "refuse", { host: "forge-local" }), /terminal/);
-  const json = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: true, answers: [true] });
-  await assert.rejects(cmdTicketFollowUp(json, "T-3", "refuse", { host: "forge-local", json: true }), /--proposal/);
-  const stale = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: false });
-  await assert.rejects(cmdTicketFollowUp(stale, "T-3", "refuse", { host: "forge-local", proposal: "c-1" }), /stale/);
-  for (const c of [bare, json, stale]) assert.equal(sentRefuse(c).length, 0);
-  const ok = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: false });
-  assert.equal(await cmdTicketFollowUp(ok, "T-3", "refuse", { host: "forge-local", proposal: "c-2", json: true }), 0);
-  assert.equal(sentRefuse(ok).length, 1);
-});

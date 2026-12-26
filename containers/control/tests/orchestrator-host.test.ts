@@ -160,6 +160,21 @@ test("events lit le done d'une QA avec son compte rendu ; un défaut mal typé o
   await withServer(JSON.stringify({ ok: true, events: [ran], last: 5 }), async (path) => {
     assert.deepEqual(await socketHost(path).events(0), { events: [ran], last: 5 });
   });
+  // T-113 (règle 2) : `observations` fait l'aller-retour ; un done journalisé avec `followUp` (d'avant) se lit encore, la proposition laissée de côté.
+  const obs = { kind: "vulnerability", title: "Old check", files: ["a.ts"], text: "It predates the ticket.", urgent: true };
+  const withObs = { ...ran, qa: { ...ran.qa, observations: [obs] } };
+  await withServer(JSON.stringify({ ok: true, events: [withObs], last: 5 }), async (path) => {
+    assert.deepEqual(await socketHost(path).events(0), { events: [withObs], last: 5 });
+  });
+  const old = { ...ran, qa: { ...ran.qa, followUp: { title: "t", priority: null, why: "w", points: [], addTo: null } } };
+  await withServer(JSON.stringify({ ok: true, events: [old], last: 5 }), async (path) => {
+    assert.deepEqual(await socketHost(path).events(0), { events: [ran], last: 5 });
+  });
+  for (const bad of [{ ...obs, kind: "minor" }, { ...obs, urgent: "yes" }, { ...obs, extra: 1 }]) {
+    await withServer(JSON.stringify({ ok: true, events: [{ ...ran, qa: { ...ran.qa, observations: [bad] } }], last: 5 }), async (path) => {
+      await assert.rejects(socketHost(path).events(0), HostError);
+    });
+  }
   const badDefect = { ...qa, qa: { verdict: "ko", defects: [{ subtask: 3, text: "x" }] } };
   const { mission: _m, ...noMission } = qa;
   for (const bad of [badDefect, { ...noMission, qa: null }]) {
@@ -200,5 +215,21 @@ test("stack envoie la ligne du contrat et rend un état par branche ; un état d
   });
   await withServer(JSON.stringify({ ok: true, branches: [states[0]] }), async (path) => {
     await assert.rejects(socketHost(path).stack(branches), (e) => e instanceof HostError && /stack/.test(e.message));
+  });
+});
+
+test("un examen (mission recheck) tenu par un exécuteur se lit dans status, et son done dans events ; un qa non nul sur un examen est refusé", async () => {
+  const held = { kind: "recheck", ticket: "T-1", subtask: "T-1.1", repository: "r", branch: "agent/T-1.1", base: "main" };
+  await withServer(JSON.stringify({ ok: true, executors: [{ name: "e", mission: held, session: "working" }] }), async (path) => {
+    const r = await socketHost(path).status();
+    assert.equal(r[0].mission?.kind, "recheck");
+  });
+  const done = { id: 6, kind: "done", executor: "e", ticket: "T-1", subtask: "T-1.1", branch: "agent/T-1.1", report: "verdict: current", mission: "recheck", qa: null };
+  await withServer(JSON.stringify({ ok: true, events: [done], last: 6 }), async (path) => {
+    assert.deepEqual(await socketHost(path).events(0), { events: [done], last: 6 });
+  });
+  const withQa = { ...done, qa: { verdict: "ok", defects: [], ran: [], prs: [] } };
+  await withServer(JSON.stringify({ ok: true, events: [withQa], last: 6 }), async (path) => {
+    await assert.rejects(socketHost(path).events(0), HostError);
   });
 });

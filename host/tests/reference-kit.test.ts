@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
+import { parseAgentSource, renderAgent } from "../src/services/project/kit-agents.ts";
 import { installReferenceKit, KIT_MANIFEST, referenceDir, referenceKit } from "../src/services/project/reference-kit.ts";
 
 const realRoot = process.env.FORGE_REPO_DIR;
@@ -17,7 +18,7 @@ afterEach(() => {
 const FILES: Record<string, string> = {
   "skills/tdd/SKILL.md": "tdd text",
   "skills/diagnose/SKILL.md": "diagnose text",
-  "agents/scout.md": "scout text",
+  "agents/scout.md": '---\nname: scout\ndescription: "Explores."\nsize: small\nshell: true\nwrite: false\nrequired: none\n---\nscout text\n',
 };
 
 function kitRoot(): string {
@@ -50,14 +51,14 @@ test("a container with a reference kit gets its skills and sub-agents, after the
     // Les dossiers sont créés en aiuser, après le retrait et avant le premier push.
     const mk = l.findIndex((x) => x.includes("--user 1001") && x.includes("mkdir -p /home/aiuser/.claude/skills ") &&
       x.includes("/home/aiuser/.claude/skills/tdd") && x.includes("/home/aiuser/.claude/agents"));
-    assert.ok(mk > rm && mk < l.findIndex((x) => x.includes("file push")), l.join("\n"));
+    assert.ok(mk > rm && mk < l.findIndex((x) => x.includes("node -e")), l.join("\n"));
     const dests = ["/home/aiuser/.claude/skills/tdd/SKILL.md", "/home/aiuser/.claude/skills/diagnose/SKILL.md",
       "/home/aiuser/.claude/agents/scout.md", KIT_MANIFEST];
     let last = rm;
     for (const d of dests) {
-      const i = l.findIndex((x) => x.includes("file push") && x.includes(`agent-x${d}`));
+      // Écrit PAR aiuser (jamais un file push en root dans son dossier), mode en dernier argument.
+      const i = l.findIndex((x) => x.includes("--user 1001 --group 1001") && x.includes("node -e") && new RegExp(` ${d.replace(/[.]/g, "\\.")} 644 \\d+$`).test(x));
       assert.ok(i > last, `${d}\n${l.join("\n")}`);
-      assert.ok(l[i]!.includes("--uid 1001 --gid 1001 --mode 644"), l[i]);
       last = i;
     }
   } finally {
@@ -69,11 +70,14 @@ test("an unchanged kit is left alone", async () => {
   const root = kitRoot();
   try {
     const hash = createHash("sha256");
-    for (const rel of Object.keys(FILES).sort()) hash.update(`${rel}\0${FILES[rel]}\0`);
-    const rules: ExecRule[] = [{ match: `file pull agent-x${KIT_MANIFEST}`, stdout: `${hash.digest("hex")}\n` }];
+    for (const rel of Object.keys(FILES).sort()) {
+      const text = rel.startsWith("agents/") ? renderAgent("claude", parseAgentSource(rel, FILES[rel]))! : FILES[rel];
+      hash.update(`${rel}\0${text}\0`);
+    }
+    const rules: ExecRule[] = [{ match: `head -c 1048577 -- ${KIT_MANIFEST}`, stdout: `${hash.digest("hex")}\n` }];
     const c = fakeContext({ rules });
     assert.equal(await installReferenceKit(c, DEV), false);
-    assert.ok(!lines(c).some((x) => removal(x) || x.includes("file push")), lines(c).join("\n"));
+    assert.ok(!lines(c).some((x) => removal(x) || x.includes("file push") || x.includes("node -e")), lines(c).join("\n"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -113,6 +117,9 @@ test("the repository's kits: the control and the executor, every skill and sub-a
   assert.ok(referenceKit("executor").agents.includes("stack-reviewer"));
   assert.ok(existsSync(join(referenceDir(), "agents", "stack-reviewer.md")));
   assert.ok(readFileSync(join(referenceDir(), "skills", "qa", "SKILL.md"), "utf8").startsWith("---\nname: qa\n"));
+  // T-128 : la mission de consolidation du carnet a sa consigne dans le kit de l'exécuteur.
+  assert.ok(referenceKit("executor").skills.includes("notebook"));
+  assert.ok(readFileSync(join(referenceDir(), "skills", "notebook", "SKILL.md"), "utf8").startsWith("---\nname: notebook\n"));
   assert.throws(() => referenceKit("pilot"), /no reference kit for role pilot/);
   for (const kit of Object.values(roles)) {
     for (const s of kit.skills) assert.ok(existsSync(join(referenceDir(), "skills", s, "SKILL.md")), s);

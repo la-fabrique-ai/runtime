@@ -15,7 +15,7 @@ const access = lines.filter((l) => l.startsWith("http_access"));
 
 test("squid listens on the proxy address only, with ICP, HTCP and the cache off", () => {
   for (const line of ["http_port 10.77.0.2:3128", "icp_port 0", "htcp_port 0", "cache deny all", "via off", "forwarded_for delete",
-    "acl agents src 10.77.0.0/24", "access_log daemon:/var/log/squid/access.log squid"]) assert.ok(lines.includes(line), line);
+    "acl agents src 10.77.0.0/24", "access_log daemon:/var/log/squid/access.log forge"]) assert.ok(lines.includes(line), line);
   assert.equal(SQUID_ACCESS_LOG, "/var/log/squid/access.log");
 });
 
@@ -174,7 +174,8 @@ test("a changed allowlist pushes both files, parses, then reconfigures", async (
   const r = await convergeProxy(ctx, { plan, entries: [".github.com"], nic }, opts);
   assert.deepEqual(r, { outcome: "updated", previousAddress: null });
   const calls = line(ctx);
-  assert.equal(calls.filter((c) => c.includes(" file push ")).length, 2);
+  // squid.conf, the list, and the journal's two rotation files.
+  assert.equal(calls.filter((c) => c.includes(" file push ")).length, 4);
   assert.ok(idx(calls, "squid -k parse") > idx(calls, " file push "));
   assert.ok(idx(calls, "squid -k reconfigure") > idx(calls, "squid -k parse"));
   assert.equal(fake.files.get(`agent-forge/forge-proxy${SQUID_ALLOWLIST}`)?.content, ".github.com\n");

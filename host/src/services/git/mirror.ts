@@ -284,10 +284,10 @@ export const isReceivableBranch = (name: string): boolean => isGitRef(name) && !
 // `agent` : la poussée de la machine ne les voit pas (cachées) et ne les retire donc jamais. Elles sont retirées
 // ici, à chaque `receive init` (sans effet quand il n'y en a plus).
 export async function dropAgentRefs(ctx: Context, mirror: string): Promise<void> {
-  const list = await ctx.exec(["git", `--git-dir=${mirror}`, "for-each-ref", "--format=%(refname)", "refs/heads/agent"], GIT_OPTS);
+  const list = await ctx.exec(["git", "-c", "core.hooksPath=/dev/null", `--git-dir=${mirror}`, "for-each-ref", "--format=%(refname)", "refs/heads/agent"], GIT_OPTS);
   if (list.code !== 0) throw new ForgeError(`list the agent references of the mirror failed: ${list.stderr.trim() || `exit code ${list.code}`}`);
   for (const ref of list.stdout.split("\n").filter(isAgentRef)) {
-    const r = await ctx.exec(["git", `--git-dir=${mirror}`, "update-ref", "-d", ref], GIT_OPTS);
+    const r = await ctx.exec(["git", "-c", "core.hooksPath=/dev/null", `--git-dir=${mirror}`, "update-ref", "-d", ref], GIT_OPTS);
     if (r.code !== 0) throw new ForgeError(`drop ${ref} from the mirror failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
   }
 }

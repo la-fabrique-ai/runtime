@@ -91,14 +91,14 @@ test("ensurePr: the shown text is the pull request's title and body", async () =
   const create = ctx.calls.find((c) => c.includes("create"))!;
   assert.deepEqual(create, [
     "gh", "pr", "create", "--repo", OR, "--base", "main", "--head", "agent/t",
-    "--title", "feat: add widget", "--body", "Longer explanation.",
+    "--title", "feat: add widget", "--body", "Longer explanation.\n\nWritten by the Runtime agent team.",
   ]);
 });
 
 test("ensurePr: without a shown text, or with a refused one, nothing is created", async () => {
   const ctx = fakeContext({ rules: [{ match: LIST, stdout: "[]" }, { match: "gh pr create", stdout: url }] });
   await assert.rejects(ensurePr(ctx, "/r", OR, "agent/t", "main"), /no text was shown/);
-  await assert.rejects(ensurePr(ctx, "/r", OR, "agent/t", "main", { title: "feat: api", body: "thanks @octocat" }), /refused/);
+  await assert.rejects(ensurePr(ctx, "/r", OR, "agent/t", "main", { title: "feat: api", body: `token ghp_${"a".repeat(36)}` }), /refused/);
   assert.ok(!ctx.calls.some((c) => c.includes("create")));
 });
 

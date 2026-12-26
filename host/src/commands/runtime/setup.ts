@@ -10,19 +10,21 @@ import { converge, ensureProject, type Outcome } from "../../services/incus/conv
 import { loadAllowlist } from "../../services/egress/allowlist.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import {
-  checkHost, checkIpForward, checkStoragePool, detectVirt, exposedHostAddresses, gateOverrideWarning,
-  runsOnBareMetalOutsideAnsible, strictGateOverridden, strictModeSupported, type ProcPaths,
+  checkHost, checkIpForward, checkStoragePool, detectVirt, exposedHostAddresses,
+  requireStrictIncus, runsOnBareMetalOutsideAnsible, type ProcPaths,
 } from "../../services/incus/host-contract.ts";
-import { forgeProject, listInstances, serverInfo, vmSupport } from "../../services/incus/incus.ts";
+import { forgeProject, listInstances, vmSupport } from "../../services/incus/incus.ts";
 import { parseCidr, formatAddress, proxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import {
-  ACL, BRIDGE, PROFILE, PROXY_PROFILE, desiredAcl, desiredBridge, desiredProfile, desiredProject,
+  ACL, BRIDGE, PROFILE, PROXY_PROFILE, desiredAcl, desiredBridge, desiredProject,
   desiredProxyAcl, desiredProxyProfile, desiredStrictAcl, desiredRelayAcl, desiredRelayProfile, relayInstance, RELAY_PROFILE, effectiveEgress, egressNames, proxyInstance, lowLevelAllowed,
   VM_ACL, VM_PROFILE, desiredVmAcl, desiredVmProfile,
 } from "../../services/incus/objects.ts";
 import { allowlistPath, configPath, herdrConfigPath, repoRoot } from "../../services/config/paths.ts";
+import { convergeAgentProfile } from "../../services/egress/agent-profile.ts";
+import { closedListFor } from "../../services/egress/effective-list.ts";
 import { convergeProxy } from "../../services/egress/proxy.ts";
-import { convergeRelay } from "../../services/relay/relay.ts";
+import { asideName, convergeRelay } from "../../services/relay/relay.ts";
 
 export type SetupOptions = {
   proc?: ProcPaths;
@@ -37,6 +39,9 @@ export type SetupOptions = {
   releaseRoot?: string;
   // The device vmSupport looks for (tests point it at a file of their own).
   kvm?: string;
+  // `forge-host setup --relay`: make the relay container although no repository is in contributor mode yet
+  // (the first step of the contributor journey needs it, and the mode is only set at its end).
+  withRelay?: boolean;
 };
 
 export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<number> {
@@ -58,6 +63,10 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
   const file = configPath();
   const config = loadConfig(file);
   await checkStoragePool(ctx, config.storagePool, file);
+
+  // 2b. forge-proxy is made in every project and a container's only way out is through it: an Incus too old
+  // for it is refused here, before the project, the bridge, the ACLs or the profile exist or change.
+  await requireStrictIncus(ctx);
 
   // 3. The objects, in order: the profile uses the bridge and the ACL.
   const projectState = await ensureProject(ctx, project, desiredProject());
@@ -82,7 +91,7 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
       "agent's user holds no capabilities), and without limits.memory.swap=false: a container may swap at its " +
       "memory limit, which prolongs the slowdown before the memory watchdog acts.");
   }
-  report("profile", PROFILE, (await converge(ctx, "profile", PROFILE, desiredProfile(config, ids, { lowLevel }))).outcome);
+  // The agent profile follows the proxy's rule (step 4b), once the ACL exists and no container keeps the old card.
 
   // 3b. VM executors (#347): their ACL and profile, only on a host that can
   // start a VM. Elsewhere they are neither created nor touched.
@@ -95,33 +104,35 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
   // 4. IPv4 forwarding, now that the bridge exists.
   checkIpForward(opts.proc);
 
-  // 4b. Strict mode: the two ACLs, the proxy profile, the allowlist and the
-  // proxy itself. Older Incus releases can leave a NIC unfiltered when a filter
-  // update fails, so they get the open mode only.
-  const server = await serverInfo(ctx);
-  const version = server.ok ? server.info.environment?.server_version ?? "unknown" : "unknown";
-  const lifted = !strictModeSupported(version) && strictGateOverridden();
-  if (lifted) ctx.err(gateOverrideWarning(version));
-  if (!strictModeSupported(version) && !lifted) {
-    // Said with its effect and the way out: a host provisioned before Zabbly
-    // published 7.0.2 in lts-7.0 (October 2026) and not updated since.
-    ctx.err(`NOTICE: Incus ${version} is too old for strict mode, which needs 7.0.2 or later on the 7.0 LTS line ` +
-      "(or 7.5.0 or later). Nothing to fix now: containers get the default open egress (private ranges stay " +
-      "blocked), forge-proxy is not created and a strict role (or `forge egress … strict`) is refused. To update Incus, re-run " +
-      "the host playbook (host/ansible/site.yml) from your machine, then `forge setup`.");
-  } else {
+  // 4b. The proxy: the two ACLs, the proxy profile, the allowlist and the proxy itself, in every project
+  // (the Incus version was checked before anything was created).
+  {
     const names = egressNames(project);
     const plan = proxyPlan(config.network.ipv4Address, names.slot);
     report("network acl", names.proxyAcl, (await converge(ctx, "network acl", names.proxyAcl, desiredProxyAcl(plan))).outcome);
     report("network acl", names.strictAcl, (await converge(ctx, "network acl", names.strictAcl, desiredStrictAcl(plan))).outcome);
+    // The profile's card changes last: while a container still has the old direct rule it inherits it, and a
+    // change would switch it at once, mission included. The passage (forge update) moves them one by one.
+    const agentProfile = await convergeAgentProfile(ctx, config, ids, { lowLevel });
+    report("profile", PROFILE, agentProfile.outcome);
+    if (agentProfile.waiting === null) {
+      ctx.err(`WARNING: the containers could not be listed: ${PROFILE} keeps its old card (forge update moves the containers, then changes it).`);
+    } else if (agentProfile.waiting.length > 0) {
+      ctx.err(`NOTICE: ${agentProfile.waiting.join(", ")} still ${agentProfile.waiting.length === 1 ? "has" : "have"} the old direct rule, so ${PROFILE} keeps it for now: ` +
+        "forge update moves them behind the proxy one by one, and changes the profile last.");
+    }
     const proxyProfile = desiredProxyProfile(config, names, { lowLevel });
     report("profile", PROXY_PROFILE, (await converge(ctx, "profile", PROXY_PROFILE, proxyProfile)).outcome);
 
     // The allowlist is validated before anything touches the proxy.
-    const { entries, created } = loadAllowlist(allowlistPath());
-    if (created) ctx.out(`allowlist: created (default list, ${entries.length} entries)`);
-    else if (entries.length === 0) ctx.out("allowlist: empty (strict containers reach nothing)");
-    else ctx.out(`allowlist: ${entries.length} entries`);
+    const base = loadAllowlist(allowlistPath());
+    // One list per proxy, and the proxy is the project's: `executors.strict` chooses which. True: the closed
+    // list (the host's file, what forge needs, the project's own domains). False, the default: every public name.
+    const anyPublicName = config.project?.executors.strict !== true;
+    const closed = anyPublicName ? { entries: [], why: {} } : closedListFor(base.entries, config.project);
+    if (anyPublicName) ctx.out("allowlist: every public name on ports 80 and 443 (executors.strict is false)");
+    else if (base.created) ctx.out(`allowlist: created (default list, ${base.entries.length} entries), ${closed.entries.length} in all`);
+    else ctx.out(`allowlist: ${closed.entries.length} entries (${base.entries.length} from the host's file)`);
 
     // Another container sitting on the proxy's fixed address would shadow it.
     const instances = await listInstances(ctx);
@@ -132,23 +143,29 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
     }
 
     const nic = { ...proxyProfile.devices.eth0, "ipv4.address": plan.proxyAddress };
-    const proxy = await convergeProxy(ctx, { plan, entries, nic },
+    const proxy = await convergeProxy(ctx, { plan, entries: closed.entries, why: closed.why, anyPublicName, nic },
       { aptAttempts: opts.aptAttempts, aptDelayMs: opts.aptDelayMs, waitDelayMs: opts.waitDelayMs });
     report("instance", proxyInstance(), proxy.outcome);
 
     // The relay container (contributor mode): its ACL and profile, then the instance, after the proxy
-    // whose relay port it needs. A host too old for the proxy gets none (see the notice above).
+    // whose relay port it needs.
     report("network acl", names.relayAcl, (await converge(ctx, "network acl", names.relayAcl, desiredRelayAcl(plan))).outcome);
     const relayProfile = desiredRelayProfile(config, names, { lowLevel });
     report("profile", RELAY_PROFILE, (await converge(ctx, "profile", RELAY_PROFILE, relayProfile)).outcome);
-    // A relay that cannot be made must not stop a host that never uses contributor mode: said, and
-    // contributor mode refuses until it exists (requireRelay).
-    try {
-      const relay = await convergeRelay(ctx, { plan, nic: relayProfile.devices.eth0 });
-      report("instance", relayInstance(), relay.outcome);
-    } catch (e) {
-      if (!(e instanceof ForgeError)) throw e;
-      ctx.err(`WARNING: the relay container ${relayInstance()} is not ready, so contributor mode is unavailable: ${e.message}`);
+    // The instance only where it serves: a repository in contributor mode, a relay already there (it keeps
+    // converging: it holds a key), or the human asking for it. Never removed here: the key is not lost
+    // without being asked (the removal is the erase of the key). A relay that cannot be made must not stop a
+    // host that never uses contributor mode: said, and contributor mode refuses until it exists (requireRelay).
+    const wanted = opts.withRelay === true || Object.values(config.project?.repositories ?? {}).some((r) => r.contributor === true) ||
+      instances.some((i) => i.name === relayInstance() || i.name === asideName(relayInstance()));
+    if (wanted) {
+      try {
+        const relay = await convergeRelay(ctx, { plan, nic: { ...relayProfile.devices.eth0, "ipv4.address": plan.relayAddress } });
+        report("instance", relayInstance(), relay.outcome);
+      } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+        ctx.err(`WARNING: the relay container ${relayInstance()} is not ready, so contributor mode is unavailable: ${e.message}`);
+      }
     }
 
     if (proxy.previousAddress !== null) {

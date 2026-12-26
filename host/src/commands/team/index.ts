@@ -45,14 +45,16 @@ import { contributorCommand } from "./contributor.ts";
 import { relayReadyCommand } from "./relay-ready.ts";
 import { repoCheckCommand } from "./repo-check.ts";
 import { shippedCommand } from "./shipped.ts";
-import { mergedCommand } from "./merged.ts";
+import { shippedTipsCommand } from "./shipped-tips.ts";
+import { acceptTicketCommand, chainTicketCommand, mergedCommand, mergeTicketCommand, pauseTicketCommand, passTicketCommand, relaunchTicketCommand } from "./merged.ts";
 import { briefsListCommand } from "./briefs-list.ts";
 import { receiveCommand } from "./receive.ts";
+import { prepareReadCommand, prepareRemoveCommand, preparePushCommand } from "./prepare.ts";
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
+  "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "shipped-tips", "merged", "merge-ticket", "chain-ticket", "pass-ticket", "pause-ticket", "resume-ticket", "relaunch-ticket", "accept-ticket", "peer-comments", "pr-states",
   "briefs-receive", "briefs-push", "briefs-versions", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
-  "project-read", "project-write", "project-waits", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key", "relay-ready", "contributor",
+  "project-read", "project-write", "project-waits", "prepare-push", "prepare-read", "prepare-remove", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key", "relay-ready", "contributor",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -89,6 +91,9 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   switch (sub) {
     case "converge": return converge(ctx, p, cfg, a, opts);
     case "apply": return applyCommand(ctx, p, cfg, args.slice(1));
+    case "prepare-push": return preparePushCommand(ctx, cfg, p, opts);
+    case "prepare-read": return prepareReadCommand(ctx, p, a);
+    case "prepare-remove": return prepareRemoveCommand(ctx, cfg, p, opts);
     case "preview": return previewCommand(ctx, cfg, a, b, opts);
     case "status": return status(ctx, p, opts.json === true, opts.quick === true);
     case "sync": return sync(ctx, p, a);
@@ -101,12 +106,20 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "task-base": return taskBase(ctx, p, a);
     case "ticket": return ticketCommand(ctx, p, a);
     case "shipped": return shippedCommand(ctx, a, opts);
+    case "shipped-tips": return shippedTipsCommand(ctx, opts);
     case "merged": return mergedCommand(ctx, a);
+    case "merge-ticket": return mergeTicketCommand(ctx, a, b);
+    case "chain-ticket": return chainTicketCommand(ctx, a, b, args[3]);
+    case "pass-ticket": return passTicketCommand(ctx, a, b, args[3]);
+    case "pause-ticket": return pauseTicketCommand(ctx, a, true);
+    case "resume-ticket": return pauseTicketCommand(ctx, a, false);
+    case "accept-ticket": return acceptTicketCommand(ctx, a, b, args[3]);
+    case "relaunch-ticket": return relaunchTicketCommand(ctx, a, opts.stdin ?? readStdin);
     case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
     case "studio-sync": return studioSyncCommand(ctx, p);
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
     case "briefs-receive": return briefsReceiveRefused();
-    case "briefs-push": return briefsPush(ctx, p, a, b, args[3], opts.stdinBytes ?? stdinBytes);
+    case "briefs-push": return briefsPush(ctx, p, a, b, args.slice(3), opts.stdinBytes ?? stdinBytes);
     case "briefs-versions": return briefsVersions(ctx, p, a);
     case "briefs-send": return briefsSend(p, a, b, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));
     case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Starts the separate Herdr of Console with its own environment, on the console
-# layout and its Pilot page: the screens are installed again first (they follow
-# this checkout), and the console is made the layout the app opens on.
+# layout of the last console chosen (the old one, with its Pilot page, unless the new one was the last): the screens are
+# installed again first (they follow this checkout), and that layout is the one the app opens on.
 set -eu
 install="${CONSOLE_INSTALL:-$HOME/.mc1}"
 # macOS : le bundle Herdr.app copié ; Linux : le binaire herdr-app copié.
@@ -59,13 +59,21 @@ start_watch() {
 }
 # Already open (its socket answers): the app keeps its state in memory and
 # writes shared.json over what the installer wrote, so it is told instead,
-# through that socket: the console layout, then its Pilot page. The screens
+# through that socket: the layout the console opens on (the last one chosen of the old console and the new one,
+# the old one when none was), then, for the old one only, its Pilot page. The screens
 # just installed are reloaded by the app itself.
-if [ -S "$HERDR_APP_HOME/herdr-app.sock" ] && "$app" do layout.switch '{"name":"console"}' >/dev/null 2>&1; then
-  "$app" do console.pilot >/dev/null 2>&1 || true
-  start_watch
-  echo "The console was already open: shown on its Pilot."
-  exit 0
+if [ -S "$HERDR_APP_HOME/herdr-app.sock" ]; then
+  layout="$(NODE_NO_WARNINGS=1 node "$(dirname "$0")/install.ts" --layout 2>/dev/null)" || layout=console
+  if "$app" do layout.switch "{\"name\":\"$layout\"}" >/dev/null 2>&1; then
+    if [ "$layout" = console ]; then
+      "$app" do console.pilot >/dev/null 2>&1 || true
+      echo "The console was already open: shown on its Pilot."
+    else
+      echo "The console was already open: shown on the new console."
+    fi
+    start_watch
+    exit 0
+  fi
 fi
 # Linux: the app needs a desktop session and a Vulkan driver; without one it
 # would not start, so it is not started.

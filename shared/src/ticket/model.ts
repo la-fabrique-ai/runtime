@@ -50,13 +50,60 @@ export type Ticket = {
   // un gestionnaire sans sprint ne les donne pas.
   sprint?: Sprint | null;
   rank?: string | null;
+  // Ce que le gestionnaire dit de la tâche d'où vient le ticket (le pont du Studio) : sa clé, et son titre, sa priorité
+  // et son statut là-bas, que la copie du runtime ne suit pas après l'import. Absent d'un ticket qui n'en vient pas.
+  studio?: StudioView;
   // Les tickets qu'il attend (T-12) : facultatif, un gestionnaire qui ne connaît pas
   // la donnée ne la donne pas, et aucun ticket n'y attend rien. Sans doublon, sans lui-même.
   dependsOn?: string[];
+  // « Enchaîner » (T-134) : l'option posée par l'humain, qui laisse le ticket partir du travail de celui qu'il attend dès
+  // la QA de celui-ci ; absente, il attend que sa revue soit validée. Facultatif : un gestionnaire qui ne la connaît pas ne
+  // la donne pas, et forge fait comme par défaut (le ticket attend la livraison).
+  chain?: ChainStamp;
+  // « Faire passer maintenant » (T-134) : la marque posée par l'humain, avec son auteur et son heure, et la mission que le
+  // geste a interrompue pour lui. Facultatif : un gestionnaire qui ne la connaît pas ne la donne pas, et forge fait sans
+  // (aucun ticket n'y est marqué, et le geste y est refusé).
+  pass?: PassStamp;
+  // La pause du ticket (T-145) : la marque posée par l'humain, avec son auteur et son heure. Facultatif : un gestionnaire qui
+  // ne la connaît pas ne la donne pas, aucun ticket n'y est en pause, et le geste y est refusé (jamais ignoré en silence).
+  // Le champ ne porte pas le nom de la pause d'un exécuteur (`paused`) : ce sont deux gestes.
+  parked?: ChainStamp;
+  // Le changement ouvert du ticket (T-146) : la demande de l'humain de changer la spec ou le plan d'un ticket parti, avec son
+  // auteur, son heure, le fichier et la version qu'il avait sous les yeux. Tant qu'elle est là, les transitions du ticket sont
+  // retenues ; aucune mission n'est arrêtée. Facultatif : un gestionnaire qui ne la connaît pas ne la donne pas, aucun ticket n'y
+  // a de changement ouvert, et la demande y est refusée (jamais ignorée en silence).
+  changing?: ChangeStamp;
+  // Le ticket annulé que celui-ci reprend (T-146) : son lien vers l'ancien, qui reste annulé. Le ticket repris part du sommet de la pile de
+  // l'ancien (`stackedOn`, waits.ts) ; il n'en hérite aucune approbation. Facultatif : un gestionnaire qui ne le connaît pas ne le donne
+  // pas, aucun ticket n'y en reprend un, et le geste y est refusé avant de créer quoi que ce soit (jamais ignoré en silence).
+  resumes?: string;
+  // Les options cochées par l'humain (T-133) : facultatif, un gestionnaire qui ne les connaît pas ne les donne pas,
+  // et aucune option n'y est cochée. Une option absente est décochée.
+  options?: TicketOptions;
 };
+
+// Qui a posé l'option « enchaîner », et quand.
+export type ChainStamp = { by: string; at: string };
+// `file` est la spec ou le plan quand l'humain a demandé une nouvelle version ; `brief` quand un brief a changé (T-146) : `revision` est
+// alors le numéro du changement des briefs (`/workspace/briefs/.forge/changes/<n>/`), et l'humain n'a pas encore décidé.
+export type ChangeFile = RevisionFile | "brief";
+export type ChangeStamp = { by: string; at: string; file: ChangeFile; revision: number };
+
+// Qui a fait passer le ticket maintenant, quand, et la mission que le geste a interrompue pour lui (`interrupted`,
+// facultatif : absent quand un exécuteur était libre, ou que le ticket attend). `subtask` est null pour une QA ou un examen.
+export type InterruptedMission = { ticket: string; subtask: string | null; mission: "dev" | "rebase" | "qa" | "recheck" };
+export type PassStamp = { by: string; at: string; interrupted?: InterruptedMission };
+
+// Les trois options d'un ticket (T-133) : approuver la spec, approuver le plan, lancer, chacune posée par l'humain
+// (`by`, `at`). Une option d'approbation vaut pour une version, puis se décoche.
+export const OPTION_NAMES = ["approve-spec", "approve-plan", "launch"] as const;
+export type OptionName = (typeof OPTION_NAMES)[number];
+export type OptionStamp = { by: string; at: string };
+export type TicketOptions = Partial<Record<OptionName, OptionStamp>>;
 
 // `planned` ou `active` ; un autre état d'un gestionnaire plus récent est gardé tel quel.
 export type Sprint = { name: string; state: string };
+export type StudioView = { key: string; title: string | null; priority: number | null; status: { name: string; category: string } | null };
 
 export type Subtask = {
   id: string;
@@ -75,6 +122,11 @@ export type Subtask = {
   text: string;
 };
 
+// Le type d'une question (T-133) : une valeur d'une liste fermée, jamais un texte libre.
+export const QUESTION_TYPES = ["functional", "technical", "security"] as const;
+export type QuestionType = (typeof QUESTION_TYPES)[number];
+export const isQuestionType = (v: unknown): v is QuestionType => (QUESTION_TYPES as readonly unknown[]).includes(v);
+
 export type Request = {
   id: string;
   ticket: string;
@@ -91,6 +143,8 @@ export type Request = {
   revision: number;
   answeredAt: string | null;
   answeredBy: string | null;
+  // Facultatif (T-133) : le type que celui qui pose la question lui a donné ; absent ou null, la question est sans type.
+  type?: QuestionType | null;
 };
 
 // `subtask` : la sous-tâche dont il parle, ou null (#240, lot 3).
@@ -111,11 +165,19 @@ export type Preparation = {
   interviewEndedAt: string | null; pilotReadAt: string | null; pilotWroteAt: string | null;
 };
 // Une sous-tâche d'un découpage : `covers`, les points de la spec qu'elle couvre.
-export type SplitItem = { repository: string; title: string; text: string; covers: string[] };
+// T-146 : après le départ, une version du plan dit le sort de chaque sous-tâche : `subtask` (l'id de la sous-tâche du ticket) et `fate`
+// vont ensemble ; absents tous deux, l'item est une sous-tâche neuve. `keep` : rien ne bouge ; `redo` : refaite, avec le texte de l'item ;
+// `remove` : retirée (annulée, ses commits restent). Facultatifs : une version d'avant le départ n'en porte pas.
+export const SPLIT_FATES = ["keep", "redo", "remove"] as const;
+export type SplitFate = (typeof SPLIT_FATES)[number];
+export type SplitItem = { repository: string; title: string; text: string; covers: string[]; subtask?: string; fate?: SplitFate };
 // Une version de la spec (`text`) ou du découpage (`items`).
 export type Revision = {
   ticket: string; file: RevisionFile; revision: number; text: string | null; items: SplitItem[] | null;
   note: string; at: string; approvedAt: string | null; approvedBy: string | null;
+  // Facultatif (T-133) : qui avait coché l'option quand la version a été approuvée automatiquement (`approvedBy` est
+  // alors `AUTO_APPROVER`) ; null ou absent pour un geste.
+  optionBy?: string | null;
 };
 export type Mission = { spec: string | null; answers: string | null; split: string | null };
 export type Problem = { id: string; message: string };
@@ -205,13 +267,52 @@ export const isSprint = (v: unknown): v is Sprint => typeof v === "object" && v 
   isTitle((v as Sprint).name) && !/[\u0000-\u001f\u007f-\u009f]/.test((v as Sprint).name) && Buffer.byteLength((v as Sprint).name, "utf8") <= 200 &&
   typeof (v as Sprint).state === "string" && /^[a-z][a-z_-]{0,31}$/.test((v as Sprint).state);
 // Un rang : des caractères ASCII visibles, 255 au plus (comparés octet par octet).
+// Le reflet d'une tâche du Studio : des lignes courtes sans caractère de contrôle, jamais un texte libre.
+const isShortLine = (v: unknown, max: number): v is string => isTitle(v) && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v) && Buffer.byteLength(v, "utf8") <= max;
+export const isStudioView = (v: unknown): v is StudioView => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const { key, title, priority, status } = v as StudioView;
+  return typeof key === "string" && /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,8}$/.test(key) && (title === null || isShortLine(title, 800)) &&
+    (priority === null || (Number.isInteger(priority) && priority >= 0 && priority <= 4)) &&
+    (status === null || (typeof status === "object" && !Array.isArray(status) && isShortLine(status.name, 200) &&
+      typeof status.category === "string" && /^[a-z][a-z_-]{0,31}$/.test(status.category)));
+};
+
 export const isRank = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{1,255}$/.test(v);
+
+// Les options : un objet dont chaque clé est une option connue, posée par `by` à `at`. Une clé d'un gestionnaire plus
+// récent est refusée, jamais gardée : une option qu'on ne sait pas lire n'est pas une option cochée.
+export function parseOptions(raw: unknown): TicketOptions {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ConnectorError("ticket: options must be an object");
+  const out: TicketOptions = {};
+  for (const [name, stamp] of Object.entries(raw)) {
+    if (!(OPTION_NAMES as readonly string[]).includes(name)) throw new ConnectorError(`ticket: unknown option ${JSON.stringify(name).slice(0, 40)}`);
+    out[name as OptionName] = { by: field(stamp, "option", "by", isLabel), at: field(stamp, "option", "at", isIsoDate) };
+  }
+  return out;
+}
 
 const isDependsOn = (v: unknown): v is string[] => Array.isArray(v) && v.every(isTicketId) && new Set(v).size === v.length;
 
+export const isChainStamp = (v: unknown): v is ChainStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
+  Object.keys(v).length === 2 && isLabel((v as ChainStamp).by) && isIsoDate((v as ChainStamp).at);
+
+const MISSIONS: readonly unknown[] = ["dev", "rebase", "qa", "recheck"];
+const isInterrupted = (v: unknown): v is InterruptedMission => typeof v === "object" && v !== null && !Array.isArray(v) &&
+  Object.keys(v).length === 3 && isTicketId((v as InterruptedMission).ticket) &&
+  ((v as InterruptedMission).subtask === null || isSubtaskId((v as InterruptedMission).subtask)) && MISSIONS.includes((v as InterruptedMission).mission);
+const isPassStamp = (v: unknown): v is PassStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
+  Object.keys(v).every((k) => k === "by" || k === "at" || k === "interrupted") && isLabel((v as PassStamp).by) && isIsoDate((v as PassStamp).at) &&
+  ((v as PassStamp).interrupted === undefined || isInterrupted((v as PassStamp).interrupted));
+
+export const isChangeStamp = (v: unknown): v is ChangeStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
+  Object.keys(v).length === 4 && isLabel((v as ChangeStamp).by) && isIsoDate((v as ChangeStamp).at) &&
+  ((v as ChangeStamp).file === "spec" || (v as ChangeStamp).file === "split" || (v as ChangeStamp).file === "brief") &&
+  Number.isSafeInteger((v as ChangeStamp).revision) && (v as ChangeStamp).revision >= 1;
+
 export function parseTicket(raw: unknown): Ticket {
   const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
-  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown };
+  const planning = raw as { sprint?: unknown; rank?: unknown; studio?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown; parked?: unknown; changing?: unknown; resumes?: unknown; options?: unknown };
   return {
     id: field(raw, "ticket", "id", isTicketId),
     title: field(raw, "ticket", "title", isString),
@@ -224,7 +325,14 @@ export function parseTicket(raw: unknown): Ticket {
     createdBy: field(raw, "ticket", "createdBy", nullOr(isLabel)),
     ...(planning.sprint !== undefined && { sprint: field(raw, "ticket", "sprint", nullOr(isSprint)) }),
     ...(planning.rank !== undefined && { rank: field(raw, "ticket", "rank", nullOr(isRank)) }),
+    ...(planning.studio !== undefined && { studio: field(raw, "ticket", "studio", isStudioView) }),
     ...(planning.dependsOn !== undefined && { dependsOn: field(raw, "ticket", "dependsOn", isDependsOn) }),
+    ...(planning.chain !== undefined && { chain: field(raw, "ticket", "chain", isChainStamp) }),
+    ...(planning.pass !== undefined && { pass: field(raw, "ticket", "pass", isPassStamp) }),
+    ...(planning.parked !== undefined && { parked: field(raw, "ticket", "parked", isChainStamp) }),
+    ...(planning.changing !== undefined && { changing: field(raw, "ticket", "changing", isChangeStamp) }),
+    ...(planning.resumes !== undefined && { resumes: field(raw, "ticket", "resumes", isTicketId) }),
+    ...(planning.options !== undefined && { options: parseOptions(planning.options) }),
   };
 }
 
@@ -259,6 +367,8 @@ export function parseRequest(raw: unknown): Request {
     revision: field(raw, "request", "revision", isPosInt),
     answeredAt: field(raw, "request", "answeredAt", nullOr(isIsoDate)),
     answeredBy: field(raw, "request", "answeredBy", nullOr(isLabel)),
+    // Un adaptateur qui ne connaît pas le type ne le donne pas : la question est sans type. Une valeur hors liste est refusée.
+    ...((raw as { type?: unknown }).type != null && { type: field(raw, "request", "type", isQuestionType) }),
   };
 }
 
@@ -292,11 +402,14 @@ export function parsePreparation(raw: unknown): Preparation {
 export const isCoverLine = isTitle;
 
 export function parseSplitItem(raw: unknown): SplitItem {
+  const o = raw as { subtask?: unknown; fate?: unknown };
+  if ((o?.subtask === undefined) !== (o?.fate === undefined)) throw new ConnectorError("split item: subtask and fate go together");
   return {
     repository: field(raw, "split item", "repository", isRepoName),
     title: field(raw, "split item", "title", isTitle),
     text: field(raw, "split item", "text", isString),
     covers: field(raw, "split item", "covers", (v): v is string[] => Array.isArray(v) && v.every(isCoverLine)),
+    ...(o.subtask !== undefined && { subtask: field(raw, "split item", "subtask", isSubtaskId), fate: field(raw, "split item", "fate", oneOf(SPLIT_FATES)) }),
   };
 }
 
@@ -318,6 +431,7 @@ export function parseRevision(raw: unknown): Revision {
     at: field(raw, "revision", "at", isIsoDate),
     approvedAt: field(raw, "revision", "approvedAt", nullOr(isIsoDate)),
     approvedBy: field(raw, "revision", "approvedBy", nullOr(isLabel)),
+    ...((raw as { optionBy?: unknown }).optionBy !== undefined && { optionBy: field(raw, "revision", "optionBy", nullOr(isLabel)) }),
   };
 }
 

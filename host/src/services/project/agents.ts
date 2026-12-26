@@ -38,7 +38,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 export function parseProfile(v: unknown, at: string): AgentProfile {
   const bad = (what: string) => new ForgeError(`${at}: ${what}`);
   if (!isObj(v)) throw bad("a profile is an object such as {\"agent\": \"codex\", \"model\": null, \"effort\": null}");
-  for (const k of Object.keys(v)) if (!["agent", "model", "effort"].includes(k)) throw bad(`unknown key ${k} (known: agent, model, effort)`);
+  for (const k of Object.keys(v)) if (!["agent", "model", "effort", "smallModel"].includes(k)) throw bad(`unknown key ${k} (known: agent, model, effort, smallModel)`);
   if (!isAgentKind(v.agent)) throw bad(`agent must be ${AGENT_KINDS.join(" or ")}`);
   const model = v.model ?? null;
   if (model !== null && (typeof model !== "string" || !modelFits(v.agent, model))) {
@@ -49,7 +49,13 @@ export function parseProfile(v: unknown, at: string): AgentProfile {
   if (effort !== null && !(EFFORTS_OF[v.agent] as readonly unknown[]).includes(effort)) {
     throw bad(`effort must be null or, for ${v.agent}, one of ${EFFORTS_OF[v.agent].join(", ")}`);
   }
-  return { agent: v.agent, model: model as string | null, effort: effort as Effort | null };
+  // Le petit modèle suit les règles du modèle : le même nom, et pour OpenCode fournisseur/modèle.
+  const small = v.smallModel ?? null;
+  if (small !== null && (typeof small !== "string" || !modelFits(v.agent, small))) {
+    throw bad(v.agent === "opencode" ? "smallModel must be null or provider/model, such as anthropic/claude-haiku-5-5"
+      : "smallModel must be null or a model name such as haiku or gpt-6.2-mini");
+  }
+  return { agent: v.agent, model: model as string | null, effort: effort as Effort | null, ...(small === null ? {} : { smallModel: small as string }) };
 }
 
 export function parseSettings(v: unknown, where: string): AgentSettings {
@@ -111,7 +117,8 @@ export function resolveProfile(s: AgentSettings, role: Role, ticket: string | nu
 }
 
 // Un rebase ou un correctif est du développement.
-export const roleOfMission = (kind: "dev" | "rebase" | "qa"): TicketRole => (kind === "qa" ? "qa" : "dev");
+// Une consolidation (T-128) lit comme une QA : le rôle `qa`, sans ticket.
+export const roleOfMission = (kind: "dev" | "rebase" | "qa" | "recheck" | "consolidate"): TicketRole => (kind === "qa" || kind === "recheck" || kind === "consolidate" ? "qa" : "dev");
 
 // `profile` null : retire la surcharge d'un ticket, ou rend un rôle à Claude Code.
 export function applyChange(s: AgentSettings, target: Target, profile: AgentProfile | null): AgentSettings {
@@ -130,7 +137,7 @@ export function applyChange(s: AgentSettings, target: Target, profile: AgentProf
   return next;
 }
 
-export const isDefaultProfile = (p: AgentProfile): boolean => p.agent === "claude" && p.model === null && p.effort === null;
+export const isDefaultProfile = (p: AgentProfile): boolean => p.agent === "claude" && p.model === null && p.effort === null && (p.smallModel ?? null) === null;
 
 // Les arguments de forge-agent qui choisissent l'outil, avant ceux de l'agent.
 // Aucun pour le profil par défaut : forge-agent lance claude sans option.
@@ -140,6 +147,8 @@ export function profileArgs(p: AgentProfile, opts: { mission?: boolean } = {}): 
   if (isDefaultProfile(p)) return [];
   return [
     "--forge-agent", p.agent, ...(p.model ? ["--forge-model", p.model] : []), ...(p.effort ? ["--forge-effort", p.effort] : []),
+    // Le petit modèle des sous-agents du kit : forge-agent le pose dans leurs fichiers au départ de la session.
+    ...(p.smallModel ? ["--forge-small-model", p.smallModel] : []),
     ...(opts.mission && p.agent === "opencode" ? ["--forge-mission"] : []),
   ];
 }

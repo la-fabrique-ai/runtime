@@ -11,13 +11,22 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
 import { SIZE } from "../../../../shared/src/config/config-fields.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { MAX_PACKAGES, PACKAGE_NAME, REPO_NAME } from "../../../../shared/src/config/project-config.ts";
+import {
+  DEFAULT_CI_TIMEOUT_SECONDS,
+  isCiCommand,
+  isCiTimeout,
+  MAX_CI_TIMEOUT_SECONDS,
+  MAX_PACKAGES,
+  PACKAGE_NAME,
+  REPO_NAME,
+  type CiSetting,
+} from "../../../../shared/src/config/project-config.ts";
 import { cloneDir } from "../../../../shared/src/config/project-config.ts";
 import { defaultVmCpus } from "../../../../shared/src/config/vm-cpus.ts";
 import { checkControl, CONTROL, EXECUTOR_MIN, fitFor, GIB, gib, lineFor, PREVIEW_MEMORY, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
 import { isGitRef } from "../../../../shared/src/ticket/model.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
-import { openClone } from "../../services/git/clone.ts";
+import { openClone, originRefusal } from "../../services/git/clone.ts";
 import { setClone } from "../../services/git/clones.ts";
 import { readTickets } from "../../services/host/reading.ts";
 import { HostUnreachable } from "../../services/host/remote.ts";
@@ -25,9 +34,11 @@ import { callHost } from "../../services/host/rpc-client.ts";
 import { Answered, answerLine, exitOf } from "../../services/host/answered.ts";
 import { prepareMirrors } from "../../services/git/mirror-levels.ts";
 import { hostLine } from "../../services/host/host-line.ts";
+import { contributorJourney } from "./contributor-journey.ts";
 import { applyNow, effectsOf, hasEffects, say, upNow } from "./apply.ts";
 import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
 import { loadHosts, saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { hostHas, readCapabilities, requireCapability } from "../../services/host/capability.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
 
 export type ProjectOptions = {
@@ -36,7 +47,8 @@ export type ProjectOptions = {
   size?: SizeLine;
 };
 
-type Repo = { repo: string; deployKey: boolean | "create"; base: string | null };
+// `ci` : la commande de CI du dépôt, seulement quand l'hôte la dit (capacité `project.ci`) ; absente, l'hôte garde la sienne.
+type Repo = { repo: string; deployKey: boolean | "create"; base: string | null; ci?: CiSetting | null };
 // `kind`, `disk`, `packages` (#347) : seulement quand l'hôte les dit, ou quand le guide les a demandés ;
 // absents, l'hôte garde ce qu'il a.
 type Executors = { count: number; memory: string | null; cpu?: number | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
@@ -77,7 +89,12 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
     for (const [name, r] of Object.entries(p.repositories)) {
       if (!REPO_NAME.test(name) || !isObj(r) || typeof r.repo !== "string" || typeof r.deployKey !== "boolean" || !branch(r.base)) throw bad();
       try { validateRepo(r.repo); } catch { throw bad(); }
-      repositories[name] = { repo: r.repo, deployKey: r.deployKey, base: r.base as string | null };
+      const repo: Repo = { repo: r.repo, deployKey: r.deployKey, base: r.base as string | null };
+      if (r.ci !== undefined) {
+        if (!isObj(r.ci) || !isCiCommand(r.ci.command) || !isCiTimeout(r.ci.timeoutSeconds)) throw bad();
+        repo.ci = { command: printable(r.ci.command), timeoutSeconds: r.ci.timeoutSeconds };
+      }
+      repositories[name] = repo;
     }
     const count = p.executors.count;
     if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || !size(p.executors.memory) || !size(p.control.memory)) throw bad();
@@ -117,7 +134,7 @@ type Check = { readable: boolean; base: string | null; error: string | null };
 // clé de déploiement). Seuls les noms demandés sont lus de la réponse.
 async function repoChecks(ctx: Context, host: LaptopHost, names: string[], deployKey: boolean): Promise<Record<string, Check>> {
   if (names.length === 0) return {};
-  const { value: v } = await hostLine(ctx, host, ["repo-check", ...names], undefined, !deployKey && host.kind !== "cloud");
+  const { value: v } = await hostLine(ctx, host, ["repo-check", ...names], undefined, !deployKey);
   const bad = () => new ForgeError(`${host.name} answered something that is not forge team repo-check's line`);
   if (!isObj(v.repositories)) throw bad();
   const out: Record<string, Check> = {};
@@ -169,10 +186,13 @@ function sayMissing(ctx: Context, ownerRepo: string, state: "missing" | "empty")
 }
 
 // The clone a path is in, for this repository; null otherwise.
-async function cloneOf(ctx: Context, path: string, ownerRepo: string): Promise<string | null> {
+// `refused` gets the refusal when the path is a clone whose origin names another repository.
+async function cloneOf(ctx: Context, path: string, ownerRepo: string, refused?: (why: string) => void): Promise<string | null> {
   try {
     const c = await openClone(ctx, path);
-    return c.ownerRepo.toLowerCase() === ownerRepo.toLowerCase() ? c.root : null;
+    if (c.ownerRepo.toLowerCase() === ownerRepo.toLowerCase()) return c.root;
+    refused?.(originRefusal(c, ownerRepo));
+    return null;
   } catch (e) {
     if (e instanceof ForgeError) return null;
     throw e;
@@ -192,8 +212,9 @@ async function askClone(ctx: Context, name: string, ownerRepo: string, cwd: stri
     if (choice === 2) {
       const path = await ctx.prompt.ask(`Path of a clone of ${ownerRepo}`);
       if (path === null) continue;
-      const root = await cloneOf(ctx, resolve(cwd, path), ownerRepo);
-      if (root === null) { ctx.err(`${printable(path)} is not a clone of ${ownerRepo}.`); continue; }
+      let why = `${printable(path)} is not a clone of ${ownerRepo}.`;
+      const root = await cloneOf(ctx, resolve(cwd, path), ownerRepo, (r) => { why = `${printable(path)}: ${r}`; });
+      if (root === null) { ctx.err(why); continue; }
       return root;
     }
     // À côté du clone où l'on est, jamais dedans (recette #236).
@@ -445,7 +466,13 @@ async function askBriefs(ctx: Context, clone: string | null, cwd: string): Promi
 
 // ---------------------------------------------------------------- l'écriture
 
-function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<string, string>, briefs: LaptopHost["briefs"], read: Read): void {
+// T-174: whether the host says what CI command a repository has (capability `project.ci`); an older one, or one that does not
+// answer, does not: the summary then says "the host does not say" and never claims a setting is missing.
+async function hostSaysCi(ctx: Context, host: LaptopHost): Promise<boolean> {
+  return readCapabilities(ctx, host).then((h) => hostHas(h, "project.ci"), () => false);
+}
+
+function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<string, string>, briefs: LaptopHost["briefs"], read: Read, ciSaid: boolean): void {
   ctx.out(`Project on ${host.name}:`);
   for (const [name, r] of Object.entries(p.repositories)) {
     const how = r.deployKey === false ? "refreshed from this machine"
@@ -453,6 +480,11 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
       : "a deploy key";
     const base = r.base ?? read.bases[name] ?? null;
     ctx.out(`  ${name}: ${r.repo}, ${how}${base ? `, base ${base}` : ""}${clones[name] ? `, clone ${clones[name]}` : ", no clone on this machine"}`);
+    // T-174: a line per repository without a CI command, at every pass (nothing remembers it was said): the branches of a stack
+    // are not checked one by one there, and GitHub's CI then meets each pull request first.
+    if (r.ci != null) continue;
+    if (!ciSaid) ctx.out(`    CI command: the host does not say; if there is none, the branches of a stack are not checked one by one before the QA`);
+    else ctx.out(`    CI command: none; the branches of a stack are not checked one by one before the QA (forge project, "the CI command")`);
   }
   const e = p.executors;
   const vm = e.kind === "vm"
@@ -627,7 +659,7 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
     control: { memory: memoryOf(line.controlBytes) },
   };
   const clones = Object.fromEntries(declared.map((d) => [d.name, d.clone]));
-  summary(ctx, host, p, clones, briefs ?? undefined, read);
+  summary(ctx, host, p, clones, briefs ?? undefined, read, await hostSaysCi(ctx, host));
   if (!(await write(ctx, host, p, () => record(host, clones, briefs ?? undefined)))) return 1;
   if ((await checkAll(ctx, host, p)).size > 0) return 1;
   if (await yes(ctx, "Import tasks from Le Studio? (its URL and an API token)")) {
@@ -639,6 +671,36 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
     canWait: true,
   }]);
   return 0;
+}
+
+// The command a repository's CI runs, and the time it is given (T-127): forge runs it on each branch of a
+// stack before the QA. Written by this guide only, an empty answer removes it. A host without `project.ci` refuses.
+async function askCi(ctx: Context, host: LaptopHost, p: Project): Promise<Project | null> {
+  requireCapability(await readCapabilities(ctx, host), "project.ci", "the CI command setting");
+  const names = Object.keys(p.repositories);
+  let name = names[0];
+  if (names.length > 1) {
+    const j = await ctx.prompt.pick("Repository", names);
+    if (j === null) return null;
+    name = names[j - 1];
+  }
+  const was = p.repositories[name].ci ?? null;
+  if (was !== null) ctx.out(`${name}: ${printable(was.command)} (${was.timeoutSeconds} seconds)`);
+  for (;;) {
+    const command = await ctx.prompt.ask(`The command ${name}'s CI runs, such as pnpm test (empty: none)`);
+    if (command === null) return null;
+    let ci: CiSetting | null = null;
+    if (command.trim() !== "") {
+      if (!isCiCommand(command)) { ctx.err("A command is one line of text, 1000 bytes at most."); continue; }
+      const t = await ctx.prompt.ask(`Seconds it is given (1 to ${MAX_CI_TIMEOUT_SECONDS}, empty: ${was?.timeoutSeconds ?? DEFAULT_CI_TIMEOUT_SECONDS})`);
+      if (t === null) return null;
+      const timeoutSeconds = t.trim() === "" ? (was?.timeoutSeconds ?? DEFAULT_CI_TIMEOUT_SECONDS) : Number(t);
+      if (!isCiTimeout(timeoutSeconds)) { ctx.err(`${printable(t)} is not a number of seconds from 1 to ${MAX_CI_TIMEOUT_SECONDS}.`); continue; }
+      ci = { command, timeoutSeconds };
+    }
+    if (JSON.stringify(ci) === JSON.stringify(was)) return null;
+    return { ...p, repositories: { ...p.repositories, [name]: { ...p.repositories[name], ci } } };
+  }
 }
 
 async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string): Promise<number> {
@@ -673,7 +735,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
   };
   for (;;) {
     const fresh = loadHosts().find((h) => h.name === host.name) ?? host;
-    summary(ctx, host, p, fresh.clones ?? {}, fresh.briefs, read);
+    summary(ctx, host, p, fresh.clones ?? {}, fresh.briefs, read, await hostSaysCi(ctx, host));
     for (const n of unread) ctx.out(`  ${n}: ${host.name} cannot read it yet`);
     // The executors' kind (#347): offered on a host that can start a VM, or to go back from VMs.
     const kindItem = read.vm || p.executors.kind === "vm";
@@ -689,10 +751,16 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
         `change the disk of each VM (${e.disk ? `${diskShown(e.disk)}` : profileDisk(read.host.rootDisk)})`,
         `add or remove apt packages (${e.packages?.length ? e.packages.join(" ") : "none"})`,
       ] : []),
-      "nothing",
+      "the CI command", "contributor mode (the GitHub App)", "nothing",
     ];
     const i = await ctx.prompt.pick("What do you want to change?", items);
     if (i === null || i === items.length) break;
+    if (i === items.length - 1) { await contributorJourney(ctx, host); continue; }
+    if (i === items.length - 2) {
+      const next = await askCi(ctx, host, p);
+      if (next !== null && (await save(next))) p = next;
+      continue;
+    }
     if (kindItem && i === 8) {
       const was = p.executors.kind ?? "container";
       const executors = await askKind(ctx, p.executors, read.host.cpus, read.host.rootDisk);

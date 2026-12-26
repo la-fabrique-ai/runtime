@@ -43,9 +43,6 @@
   ansible.builtin.import_tasks: vm.yml
   when: forge_image_vm | bool
 
-- name: Create the orchestrator's user
-  ansible.builtin.import_tasks: orchestrator.yml
-
 - name: Set up rootless Docker for aiuser
   ansible.builtin.import_tasks: rootless_docker.yml
 

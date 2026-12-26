@@ -9,8 +9,7 @@ description: "Use before you report a task as done or a review as finished: no c
 2. Run them one by one, on the final state of the work (the committed branch, or the checkout under review). Judge which ones: the cheap checks you find necessary and sufficient run; an expensive one (a long run, a full install, a test VM) runs only when the work cannot be built without it, a QA running once on the top of the stack after the developers. Name the commit each check ran on (`git rev-parse --short HEAD`) and say what you leave to the QA.
 3. Put each command and its result in your report, in the form `command: result`. A result is what you saw, not what you expect.
 4. Name the checks that cannot run in this container, with the reason (a missing tool, a missing service, no network), and those you chose not to run because they are expensive (a review or a QA does not run them for you unless it says so).
-5. When the spec lists required checks (its section "Vérifications exigées", lines `V<n> [équipe|QA|humain] …`), run each one marked for you (`équipe` for a developer, `QA` for a QA) and report it in a section `## Vérifications exigées`, one line each: `- V<n>: faite | <command> | <result you saw> | <short commit>`. A required check you cannot run is not reported as "not verified": it is a question (`spec-reader`, then `forge-team ask`, saying what is missing). Without that section in the spec, nothing is required and your other checks stay free lines.
-6. If a check fails, the work is not done: fix it, or report the failure as it is.
+5. If a check fails, the work is not done: fix it, or report the failure as it is.
 
 Report: the list of commands with their results, then the checks you could not run.
 

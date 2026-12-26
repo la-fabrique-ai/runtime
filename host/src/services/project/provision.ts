@@ -7,7 +7,7 @@ import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "../../../../shared/src/contai
 import { createHash } from "node:crypto";
 import { cpus } from "node:os";
 import { defaultVmCpus, hostCpuRange } from "../../../../shared/src/config/vm-cpus.ts";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
@@ -16,35 +16,40 @@ import { briefsDir } from "../briefs/store.ts";
 import type { ForgeConfig } from "../config/config.ts";
 import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { withMissionLock } from "../../container-api/mission-lock.ts";
-import { markMemoryStopped, BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PACKAGES_KEY, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../incus/containers.ts";
+import { markMemoryStopped, provisioningMarker, BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PACKAGES_KEY, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../incus/containers.ts";
 import {
-  AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullText, pushText, vmSupport, waitAgent, waitReady,
+  AIUSER, ORCH_ACCOUNT, writeForUser, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullForgeText, writeForgeFile, vmSupport, waitAgent, waitReady,
   type Instance,
 } from "../incus/incus.ts";
 import { lfsMirrorConfig } from "../git/mirror.ts";
 import {
-  hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushOpencodeAuth, pushFile, refreshClaude,
+  hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushOpencodeAuth, refreshClaude,
   requireHostLfs, requireRuntime, requireSomeAgentCredential,
 } from "./provision-parts.ts";
 import { egressNames, PROFILE, VM_PROFILE } from "../incus/objects.ts";
+import type { ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "../config/paths.ts";
-import { ensureRepoMirrors, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
+import { CONTROL, ensureRepoMirrors, ORCHESTRATOR, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
 import { missingMessage, vmFit } from "./team-memory.ts";
 import { readStudioCredential } from "../../../../shared/src/studio-http.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import type { StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
 import type { OrchestratorState } from "../../../../shared/src/workstation-api/results.ts";
 import { cloneDir, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "../egress/strict.ts";
+import { applyStrictSettings, currentPlan, proxyEnv, proxyUrlFor, requireStrictRuntime, strictLaunchArgs } from "../egress/strict.ts";
 import { referenceDir, referenceKit, type ReferenceKit } from "./reference-kit.ts";
-import { AIUSER_SOCKET, CONTAINER_SOCKET, ORCH_SOCKET, type VmAccess } from "../../container-api/access.ts";
+import { AIUSER_SOCKET, API_DEVICE, CONTAINER_SOCKET, ensureApiChannel, ORCH_SOCKET, type VmAccess } from "../../container-api/access.ts";
+import { askSocket, SocketError } from "../../workstation-api/orchestrator-socket.ts";
+import { dropSocketFiles, ensureOrchestratorSockets, ensureSocketDir, humanSocketPath, orchestratorSocketDir, pilotSocketPath, requireSocketDirUnshared } from "../../container-api/orchestrator-access.ts";
 import { ensureSecret, newSecret, readSecret } from "../../container-api/secrets.ts";
 import { vmEndpoint } from "../../container-api/server.ts";
 import { ensureRunning } from "../incus/session.ts";
-import { installAgentFiles, installPlugins, requirePlugins, type AgentFiles } from "./agent-files.ts";
+import { claudeOnboarding, installAgentFiles, installPlugins, requirePlugins, type AgentFiles } from "./agent-files.ts";
 import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
-
-const MODE = "supervised";
+import { handedOutSecrets } from "../../commands/internal/api-serve.ts";
+import { PrepareFailure, runPrepare } from "./prepare-run.ts";
+import { readPrepareScript, type PrepareScript } from "./prepare-script.ts";
+import { prepareMark, writePrepareMark, writePrepareOutput } from "./prepare-state.ts";
 
 // Dans un exécuteur : les miroirs de chaque dépôt, en lecture seule, et son clone.
 export const ORIGINS_MOUNT = "/forge/origins";
@@ -69,7 +74,7 @@ export const TICKETS_DEVICE = "tickets";
 // Le groupe d'aiuser, dont forge-orch est membre ; l'humain sur l'hôte y est vu
 // sous l'uid 1001 (raw.idmap du profil).
 const AIUSER_GROUP = "1001";
-const NO_ORCH = "the image has no forge-orch user: run forge image build";
+const NO_ORCH = "the image has no setfacl or node: run forge image build";
 
 // Le kit d'un exécuteur et son prompt : le rôle `executor` de roles.json et
 // containers/executor/executor-prompt.md. Les instructions du container (la mission,
@@ -103,7 +108,7 @@ export function ticketsBase(p: ProjectConfig): string {
   const guarded: [string, string][] = [
     [forgeHome(), "your home"], [dirname(configPath()), "forge's config folder"], [mirrorsDir(), "forge's mirrors"],
     [workspacesDir(), "forge's workspaces"], [memoriesDir(), "forge's memories"], [apiDataDir(), "forge's API data"],
-    [orchestratorDataDir(), "forge's orchestrator state"],
+    [orchestratorDataDir(), "forge's orchestrator state"], [orchestratorSocketDir(), "the orchestrator's sockets"],
   ];
   for (const [dir, what] of guarded) {
     if (within(realPath(dir), base)) throw refuse(`holds ${what} (${dir})`);
@@ -142,7 +147,7 @@ function requireTickets(p: ProjectConfig): string | null {
   if (!p.tickets.studio) return null;
   const file = hostPath(p.tickets.studio.credential);
   const location = join(realPath(dirname(file)), basename(file));
-  const mounted = [base, hostPath(p.briefs.dir), workspacesDir(), mirrorsDir(), orchestratorDataDir()];
+  const mounted = [base, hostPath(p.briefs.dir), workspacesDir(), mirrorsDir(), orchestratorDataDir(), orchestratorSocketDir()];
   if (mounted.some(dir => within(location, realPath(dir)))) {
     throw new ForgeError("project.tickets.studio.credential must be outside folders mounted in the containers.");
   }
@@ -181,10 +186,10 @@ async function installStudioCredential(ctx: Context, name: string, studio: Studi
     return;
   }
   const path = studioCredentialPath(studio.origin);
-  await mustSucceed("prepare the Studio credential folder", execArgv(ctx, name,
-    ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", STUDIO_DIR]));
-  const result = await instanceCall(ctx, name, ["exec", name, "--user", String(ORCH_SOCKET.uid), "--group", String(ORCH_SOCKET.gid),
-    "--", "node", "-e", AGENT_WRITE_SCRIPT, path], { input: token });
+  // Le dossier est à forge-orch : root n'y crée rien (un `install -d` en root suivrait un lien qu'il y aurait
+  // planté). L'écriture ci-dessous le crée, en lui, 0700.
+  // Écrit par forge-orch, le jeton sur l'entrée (la porte de l'utilisateur de l'instance : incus.ts).
+  const result = await writeForUser(ctx, name, ORCH_ACCOUNT, path, token, { mode: "600" });
   if (result.code !== 0) throw new ForgeError("Could not install the Studio credential in the control container.");
   await mustSucceed("remove previous Studio credentials", execArgv(ctx, name,
     ["find", STUDIO_DIR, "-maxdepth", "1", "-type", "f", "-name", "credential-*", "!", "-name", path.slice(STUDIO_DIR.length + 1), "-delete"]));
@@ -204,14 +209,16 @@ async function ensureAdapter(ctx: Context, p: ProjectConfig, name: string): Prom
     await mustSucceed("unmount the ticket base", ctx.exec(incus("config", "device", "remove", name, TICKETS_DEVICE)));
     ctx.out(`The Markdown ticket base is no longer mounted in ${name}: its folder stays on the host${source ? ` (${source})` : ""}.`);
   }
-  for (const dir of [ORCH_HOME, ADAPTER_DIR]) {
-    await mustSucceed(`prepare ${dir}`, execArgv(ctx, name, ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", dir]));
-  }
-  const push = (src: string, dest: string, mode: string) => mustSucceed(`push ${dest}`, instanceCall(ctx, name, ["file", "push", src, `${name}${dest}`,
-    "--uid", String(ORCH_SOCKET.uid), "--gid", String(ORCH_SOCKET.gid), "--mode", mode]));
+  // Seule la maison est créée en root (son parent, /var/lib, est à root) ; le dossier de l'adaptateur est créé
+  // par l'écriture de forge-orch, 0700 : un `install -d` en root suivrait un lien posé à sa place.
+  await mustSucceed(`prepare ${ORCH_HOME}`, execArgv(ctx, name, ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", ORCH_HOME]));
+  // Le dossier est à forge-orch (le code de l'adaptateur vient d'un tiers et tourne sous lui) : ses fichiers
+  // sont écrits par lui, jamais en root dans son dossier (la porte de l'utilisateur de l'instance : incus.ts).
+  const push = (src: string, dest: string, mode: string) => mustSucceed(`push ${dest}`, writeForUser(ctx, name, ORCH_ACCOUNT, dest, { file: src }, { mode }));
   await push(files.command, ADAPTER_PATH, "700");
   if (files.credential !== null) await push(files.credential, ADAPTER_CREDENTIAL, "600");
-  else await mustSucceed("remove the old adapter credential", execArgv(ctx, name, ["rm", "-f", ADAPTER_CREDENTIAL]));
+  // En forge-orch, qui possède le dossier : un `rm` en root suivrait un lien posé à la place du dossier.
+  else await mustSucceed("remove the old adapter credential", instanceCall(ctx, name, ["exec", name, "--user", String(ORCH_ACCOUNT.uid), "--group", String(ORCH_ACCOUNT.gid), "--", "rm", "-f", ADAPTER_CREDENTIAL]));
 }
 
 // Sans adaptateur dans la config, celui d'un converge d'avant quitte le
@@ -238,7 +245,7 @@ function agentFiles(p: ProjectConfig, m: ProjectMember): AgentFiles {
   const executor = m.kind === "executor";
   const e = p.executors;
   return {
-    name: m.name, strict: executor && e.strict, plugins: executor ? e.plugins : [],
+    name: m.name, strict: e.strict, plugins: executor ? e.plugins : [],
     prompt: executor ? executorPrompt() : controlPrompt(), env: executor && e.env !== null ? hostPath(e.env) : null,
     reference: executor ? executorKit() : controlKit(),
     place: executor ? (e.kind === "vm" ? { role: "executor", kind: "vm", installed: [], pending: e.packages } : { role: "executor", kind: "container" })
@@ -246,19 +253,28 @@ function agentFiles(p: ProjectConfig, m: ProjectMember): AgentFiles {
   };
 }
 
-// Les paquets du projet d'une VM, tels que l'hôte les a installés (PACKAGES_KEY) et ceux qui attendent :
-// lus sur l'instance, à relire après chaque installation, pour que les consignes disent le vrai.
+// Les paquets du projet d'une VM, tels que l'hôte les a installés (PACKAGES_KEY) et ceux qui attendent, et ce que le
+// script du projet a joué (PREPARE_KEY, T-169) : lus sur l'instance, à relire après chaque installation, pour que les
+// consignes disent le vrai.
 async function withPackages(ctx: Context, p: ProjectConfig, m: AgentFiles): Promise<AgentFiles> {
-  if (p.executors.kind !== "vm") return m;
   const found = (await listInstancesOrFail(ctx)).find((i) => i.name === m.name);
+  const mark = prepareMark(found?.config);
+  const prepared = mark !== null && mark !== "unreadable" && mark.state === "prepared" && mark.fingerprint !== null
+    ? { prepared: { fingerprint: mark.fingerprint, at: mark.at } } : {};
+  if (p.executors.kind !== "vm") return m.place?.role === "executor" ? { ...m, place: { ...m.place, ...prepared } } : m;
   const installed = (found?.config[PACKAGES_KEY] ?? "").split(" ").filter((n) => n !== "");
-  return { ...m, place: { role: "executor", kind: "vm", installed, pending: p.executors.packages.filter((n) => !installed.includes(n)) } };
+  return { ...m, place: { role: "executor", kind: "vm", installed, pending: p.executors.packages.filter((n) => !installed.includes(n)), ...prepared } };
 }
 
-async function launch(ctx: Context, name: string, keys: string[], strictArgs: string[]): Promise<void> {
+// Every container of a project is launched with its own access rule, the proxy and DHCP (strictLaunchArgs):
+// the profile's eth0 is never what it keeps, and no caller can ask for another. Its proxy settings follow
+// at once (the profile.d, apt, Docker, Maven files, the tools' files in the agent's own home).
+async function launch(ctx: Context, name: string, keys: string[], plan: ProxyPlan, opts: { agentHome?: boolean; settings?: boolean } = {}): Promise<void> {
   ctx.out(`Creating container ${name}...`);
-  await mustSucceed("incus launch", ctx.exec(incus("launch", BASE_IMAGE, name, "--profile", PROFILE, ...keys, ...strictArgs)));
+  await mustSucceed("incus launch", ctx.exec(incus("launch", BASE_IMAGE, name, "--profile", PROFILE, ...keys,
+    ...strictLaunchArgs(plan, egressNames(forgeProject())))));
   await waitReady(ctx, name);
+  if (opts.settings !== false) await applyStrictSettings(ctx, name, plan, opts);
 }
 
 async function configureGit(ctx: Context, name: string, identity: { name: string; email: string }): Promise<void> {
@@ -283,8 +299,8 @@ async function pushAgentState(ctx: Context, name: string, opts: { converge?: boo
   await pushClaudeToken(ctx, name);
   if (opts.converge && (await execAsAgentArgv(ctx, name, ["test", "-s", CLAUDE_JSON])).code === 0) return;
   ctx.out("Pre-accepting Claude Code onboarding...");
-  await pushFile(ctx, "push onboarding state", join(repoRoot(), "containers", "common", "claude.json"),
-    name, CLAUDE_JSON, 1001, "600");
+  await mustSucceed("push onboarding state",
+    writeForUser(ctx, name, AIUSER, CLAUDE_JSON, claudeOnboarding(await proxyUrlFor(ctx, name)), { mode: "600" }));
 }
 
 // Claude Code demande, pour chaque dossier où il démarre, si on lui fait
@@ -332,22 +348,22 @@ async function trustClones(ctx: Context, p: ProjectConfig, name: string, extra: 
     execAsAgentArgv(ctx, name, ["node", "-e", TRUST_SCRIPT, CLAUDE_JSON, ...extra, ...trustedDirs(p)]));
 }
 
-// Le lieu : le hook accorde `sudo` dans une VM d'exécuteur seulement (pre-bash.sh).
-// Posé à la création et à chaque converge : une VM d'avant ce marqueur le reçoit sans être recréée.
-async function recordPlace(ctx: Context, name: string): Promise<void> {
-  await mustSucceed("record forge place marker",
-    execAsAgent(ctx, name, "echo vm > /home/aiuser/.claude/forge-place"));
+// Un « mode » de container n'existe plus (T-116) : une instance d'avant en garde la clé Incus et deux fichiers
+// du dossier de l'agent, que plus rien ne lit. Retirés à chaque converge, comme aiuser (jamais en root dans
+// son dossier) ; un retrait qui échoue est un avertissement, l'instance sera reprise au converge suivant.
+// Une clé déjà absente est un succès : Incus la refuse (code 1, « it's not currently set »), alors que `rm -f`
+// d'un fichier absent réussit ; ce refus-là seul est reconnu, tout autre échec avertit.
+async function dropModeMarkers(ctx: Context, name: string): Promise<void> {
+  const key = await configUnset(ctx, name, "user.forge.mode");
+  const files = await execAsAgentArgv(ctx, name, ["rm", "-f", "--", "/home/aiuser/.claude/forge-mode", "/home/aiuser/.claude/forge-place"]);
+  const keyGone = key.code === 0 || /not currently set/.test(key.stderr);
+  if (!keyGone || files.code !== 0) ctx.err(`WARNING: could not remove the old mode markers of ${name}; the next converge retries (nothing reads them).`);
 }
 
 // `workspace` : le marqueur du workspace a été posé au lancement (exécuteur).
 async function finish(ctx: Context, m: AgentFiles, workspace: boolean, kind: "container" | "vm" = "container"): Promise<void> {
   await refreshClaude(ctx, m.name, m.strict);
   await installPlugins(ctx, m);
-  ctx.out("Recording forge mode marker...");
-  await mustSucceed("record forge mode marker",
-    execAsAgent(ctx, m.name, `echo '${MODE}' > /home/aiuser/.claude/forge-mode`));
-  if (kind === "vm") await recordPlace(ctx, m.name);
-  await mustSucceed("record forge mode", configSet(ctx, m.name, "user.forge.mode", MODE));
   ctx.out(`Stamping the image build this ${kind === "vm" ? "VM" : "container"} came from...`);
   await mustSucceed("stamp image commit", configSet(ctx, m.name, "user.forge.image_commit", await latestImageCommit(ctx, kind)));
   ctx.out("Recording forge metadata...");
@@ -389,6 +405,26 @@ async function applyBoot(ctx: Context, name: string, autostart: boolean | null):
 
 // ---------------------------------------------------------------- exécuteurs
 
+// Les secrets que forge a distribués, retirés de la sortie du script (un texte non sûr). Lus au besoin : un hôte sans
+// jeton (avant forge install) n'en a aucun.
+function handedOut(ctx: Context, p: ProjectConfig): string[] {
+  return handedOutSecrets(ctx, p);
+}
+
+// La préparation a échoué (le script, son délai, ou les paquets qui le précèdent) : l'instance reste démarrée, sans jeton,
+// sans consignes, sans clone ; elle est dite hors service (PREPARE_KEY `failed`), ses marqueurs de création sont retirés (la
+// convergence ne la dit pas « à moitié créée » : l'état dit pourquoi). N'arrête que cet exécuteur : la convergence continue.
+// `output` : la sortie à garder quand ce n'est pas celle du script (une raison sans sortie) ; null quand runPrepare l'a gardée.
+async function closeUnprepared(ctx: Context, name: string, script: PrepareScript, why: string, secrets: readonly string[] | null): Promise<never> {
+  if (secrets !== null) {
+    writePrepareOutput(name, why, secrets);
+    await writePrepareMark(ctx, name, { state: "failed", fingerprint: script.fingerprint, at: new Date().toISOString(), seconds: 0 });
+  }
+  await mustSucceed("clear provisioning marker", configUnset(ctx, name, PROVISIONING_KEY));
+  await configUnset(ctx, name, PROVISIONING_WORKSPACE_KEY);
+  throw new PrepareFailure(name, why);
+}
+
 export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: ProjectMember, opts: { kvm?: string } = {}): Promise<void> {
   const p = requireProject(cfg);
   const member = agentFiles(p, m);
@@ -400,7 +436,10 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
   await requireRuntime(ctx);
   if (vm) await requireVmRuntime(ctx, opts.kvm);
   if (Object.values(p.repositories).some((r) => r.lfs)) await requireHostLfs(ctx);
-  const plan = member.strict ? await requireStrictRuntime(ctx) : null;
+  // Un conteneur n'a que le proxy ; une VM garde sa règle (autre brief).
+  const plan = vm ? null : await requireStrictRuntime(ctx);
+  // Le script de préparation du projet (T-169), lu avant de rien créer : un dossier abîmé arrête tout.
+  const script = readPrepareScript();
   // Les miroirs (SSH, agent de l'humain) avant le lancement.
   await ensureRepoMirrors(ctx, p);
 
@@ -419,21 +458,28 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
   if (vm) {
     await launchVm(ctx, p, m.name, keys, workspaceDir);
   } else {
-    await launch(ctx, m.name, keys, plan ? strictLaunchArgs(plan, egressNames(forgeProject())) : []);
-    if (plan) await applyStrictSettings(ctx, m.name, plan);
+    await launch(ctx, m.name, keys, plan!);
     ctx.out("Mounting the workspace...");
     await mustSucceed("mount workspace", ctx.exec(incus("config", "device", "add", m.name, "workspace", "disk",
       `source=${workspaceDir}`, "path=/workspace")));
+  }
+  // L'ordre (T-169) : créer, (strict : régler la sortie), monter, paquets (VM), script ; puis seulement clones, identité git,
+  // jeton, confiance, consignes, kits. Ni jeton ni consigne ni clone de forge n'est dans l'instance quand le script tourne.
+  // Les paquets d'abord : le script les trouve, et les consignes donnent ce qui est installé.
+  // Sans script, un échec d'installation n'empêche pas les consignes : elles partent, puis l'échec remonte (comme avant).
+  let failure: unknown = null;
+  if (vm) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
+  if (script !== null) {
+    // Avec un script, rien de forge n'est posé dans une instance mal préparée : un échec des paquets la ferme aussi.
+    if (failure !== null) await closeUnprepared(ctx, m.name, script, failure instanceof Error ? failure.message : "the packages failed", handedOut(ctx, p));
+    const outcome = await runPrepare(ctx, m.name, script, { secrets: handedOut(ctx, p) });
+    if (!outcome.ok) await closeUnprepared(ctx, m.name, script, outcome.why, null);
   }
   await ensureRepos(ctx, p, m.name);
   await configureGit(ctx, m.name, identity);
   await pushAgentState(ctx, m.name);
   await trustClones(ctx, p, m.name);
   // Une instance neuve, un secret neuf (spec 5.6).
-  // Les paquets d'abord : les consignes donnent ce qui est installé.
-  // Un échec d'installation n'empêche pas les consignes : elles partent, puis l'échec remonte.
-  let failure: unknown = null;
-  if (vm) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
   await installAgentFiles(ctx, await withPackages(ctx, p, member), vm ? vmAccess(cfg, newSecret(m.name)) : AIUSER_SOCKET, trustedDirs(p));
   if (failure !== null) throw failure;
   await finish(ctx, member, true, vm ? "vm" : "container");
@@ -448,6 +494,13 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   const p = requireProject(cfg);
   const vm = p.executors.kind === "vm";
   await applyBoot(ctx, m.name, vm ? false : null);
+  // Un exécuteur dont la préparation a échoué (T-169) est hors service : il ne reçoit ni jeton, ni consignes, ni clone, et la
+  // convergence continue avec les autres. Il se refait quand le script change (forge project), ou forge team remove.
+  const closed = prepareMark((await listInstancesOrFail(ctx)).find((i) => i.name === m.name)?.config);
+  if (closed === "unreadable" || (closed !== null && closed.state === "failed")) {
+    ctx.out(`NOTE: ${m.name} is out of service: the project's preparation script failed on it, so it holds no token, no instructions and no clone. Fix the script (forge project), or forge team remove ${m.name}, then converge again.`);
+    return { instructionsChanged: false };
+  }
   // Un container en pause reste arrêté : seule `forge team resume` le démarre (T-30). Ni ses fichiers ni ses clones ne
   // se posent sur une instance arrêtée ; un converge après la reprise les met à jour. (Une VM en pause : convergeVm.)
   if (!vm) {
@@ -485,15 +538,16 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
     }
     if (opts.holdMemory !== true) await applyMemory(ctx, m.name, p.executors.memory);
   }
+  // Les paquets d'abord, comme à la création (T-169) : avant les clones et le jeton ; les consignes donnent ce qui est installé
+  // (une VM qui tient une mission garde ses paquets d'avant). Un échec n'empêche pas le reste, puis remonte.
+  let failure: unknown = null;
+  if (vm && opts.busy !== true) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
   await ensureRepos(ctx, repos, m.name);
   const member = agentFiles(p, m);
   // Une connexion arrivée sur l'hôte depuis la création du container.
   await pushAgentState(ctx, m.name, { converge: true });
-  if (vm) await recordPlace(ctx, m.name);
+  await dropModeMarkers(ctx, m.name);
   await trustClones(ctx, repos, m.name);
-  // Les paquets d'abord : les consignes donnent ce qui est installé (une VM qui tient une mission garde ses paquets d'avant).
-  let failure: unknown = null;
-  if (vm && opts.busy !== true) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
   const r = await installAgentFiles(ctx, await withPackages(ctx, p, member), vm ? vmAccess(cfg, readSecret(m.name) ?? ensureSecret(m.name)) : AIUSER_SOCKET, trustedDirs(repos));
   if (failure !== null) throw failure;
   return r;
@@ -695,7 +749,11 @@ export function createWaitingExecutors(ctx: Context, cfg: ForgeConfig,
       if (instances.some((i) => i.name === m.name)) continue;
       // Seule la mémoire en place compte : une réduction qui n'a pas eu lieu ne libère rien.
       if (!(await vmFit(ctx, cfg, instances, m.name, (e) => e.target, t.ramBytes)).fits) continue;
-      await (t.create ?? provisionExecutor)(ctx, cfg, m);
+      // Une préparation qui échoue (T-169) n'arrête que cet exécuteur : il est hors service, dit, et les autres se créent.
+      await (t.create ?? provisionExecutor)(ctx, cfg, m).catch((e: unknown) => {
+        if (!(e instanceof PrepareFailure)) throw e;
+        ctx.err(`WARNING: ${printableText(e.message).slice(0, 300)}`);
+      });
     }
   });
   creating = run.catch(() => {});
@@ -714,6 +772,12 @@ export async function applyExecutorChange(ctx: Context, cfg: ForgeConfig, m: Pro
   if (p.executors.kind !== "vm" || (!scope.install && !scope.restart)) return true;
   const found = (await listInstancesOrFail(ctx)).find((i) => i.name === m.name);
   if (found === undefined) throw new ForgeError(`${m.name} is gone: run forge team converge again`);
+  // Hors service (T-169) : ni paquets ni consignes ne s'y posent ; le script changé, ou forge team remove, le refait.
+  const closed = prepareMark(found.config);
+  if (closed === "unreadable" || (closed !== null && closed.state === "failed")) {
+    ctx.out(`NOTE: ${m.name} is out of service (the project's preparation script failed on it): nothing is applied to it.`);
+    return true;
+  }
   if (busy) {
     const wait = (scope.install && p.executors.packages.length > 0) || packagesPending(p, found) ? ["packages"] : [];
     if (scope.restart) {
@@ -900,7 +964,8 @@ export const PREVIEW_DIR = "/home/aiuser/preview";
 function previewSpec(p: ProjectConfig, image: string): string {
   const repos = Object.entries(p.repositories).map(([name, r]) => [name, r.lfs]).sort();
   const runner = createHash("sha256").update(readFileSync(previewRunnerSource())).update(readFileSync(previewPipeSource())).update(readFileSync(previewEnvWriterSource())).digest("hex").slice(0, 16);
-  return JSON.stringify({ image, strict: p.executors.strict, memory: previewMemory(p), repos, runner });
+  // `egress` : l'aperçu d'avant avait la sortie ouverte (ou la règle d'un exécuteur strict) ; il est reconstruit.
+  return JSON.stringify({ image, strict: p.executors.strict, egress: "proxy", memory: previewMemory(p), repos, runner });
 }
 
 export async function previewInstance(ctx: Context): Promise<Instance | undefined> {
@@ -945,10 +1010,9 @@ export async function ensurePreview(ctx: Context, cfg: ForgeConfig): Promise<voi
       throw new ForgeError(`the mirrors of ${repo} are not on the host yet: run forge team up first`);
     }
   }
-  const plan = p.executors.strict ? await requireStrictRuntime(ctx) : null;
+  const plan = await requireStrictRuntime(ctx);
   await launch(ctx, PREVIEW, ["-c", `${PROVISIONING_KEY}=${PREVIEW}`, "-c", `user.forge.role=${PREVIEW_ROLE}`,
-    "-c", `limits.memory=${previewMemory(p)}`], plan ? strictLaunchArgs(plan, egressNames(forgeProject())) : []);
-  if (plan) await applyStrictSettings(ctx, PREVIEW, plan);
+    "-c", `limits.memory=${previewMemory(p)}`], plan);
   for (const repo of Object.keys(p.repositories)) {
     for (const [device, source, path] of [
       [originDevice(repo), repoOriginMirror(repo), `${ORIGINS_MOUNT}/${repo}.git`],
@@ -960,9 +1024,9 @@ export async function ensurePreview(ctx: Context, cfg: ForgeConfig): Promise<voi
   }
   // Les filtres LFS du clone que l'aperçu fera depuis le miroir.
   await mustSucceed(`git-lfs filters in ${PREVIEW}`, execAsAgent(ctx, PREVIEW, lfsFilters(p)));
-  await pushFile(ctx, "push forge-preview-run", previewRunnerSource(), PREVIEW, PREVIEW_RUNNER, 0, "755");
-  await pushFile(ctx, "push forge-pipe", previewPipeSource(), PREVIEW, PREVIEW_PIPE, 0, "755");
-  await pushFile(ctx, "push forge-preview-env", previewEnvWriterSource(), PREVIEW, PREVIEW_ENV_WRITER, 0, "755");
+  await mustSucceed("push forge-preview-run", writeForgeFile(ctx, PREVIEW, PREVIEW_RUNNER, { file: previewRunnerSource() }, { mode: "755" }));
+  await mustSucceed("push forge-pipe", writeForgeFile(ctx, PREVIEW, PREVIEW_PIPE, { file: previewPipeSource() }, { mode: "755" }));
+  await mustSucceed("push forge-preview-env", writeForgeFile(ctx, PREVIEW, PREVIEW_ENV_WRITER, { file: previewEnvWriterSource() }, { mode: "755" }));
   await mustSucceed("stamp image commit", configSet(ctx, PREVIEW, "user.forge.image_commit", image));
   await mustSucceed("record the preview's settings", configSet(ctx, PREVIEW, PREVIEW_SPEC_KEY, spec));
   await mustSucceed("clear provisioning marker", configUnset(ctx, PREVIEW, PROVISIONING_KEY));
@@ -986,13 +1050,20 @@ export async function preparePreview(ctx: Context, cfg: ForgeConfig): Promise<vo
 
 /**
  * Un projet dont `project.executors.env` servait l'aperçu : l'aperçu ne le lit plus, la ligne dit quoi recopier où.
- * Aucune valeur n'est lue ni dite ; rien si le projet n'en a pas.
+ * Aucune valeur n'est lue ni dite ; rien si le projet n'en a pas. La ligne se dit une fois, puis quand son texte change :
+ * l'empreinte du texte dit est gardée à côté de la configuration (aucune valeur dedans), et un lancement ou un converge
+ * qui trouve la même empreinte se tait. Une empreinte qu'on ne peut pas écrire se paie d'une ligne de plus, jamais d'un échec.
  */
 export function executorsEnvNotice(ctx: Context, p: ProjectConfig): void {
   if (p.executors.env === null) return;
-  ctx.err("NOTE: the preview no longer reads project.executors.env. Copy the variables it needs into the repository's preview " +
+  const text = "NOTE: the preview no longer reads project.executors.env. Copy the variables it needs into the repository's preview " +
     "settings (the Prévisualisation tab of the console's Settings, or forge call preview-env.write): " +
-    "each file with its place in the repository, the variables without a file for every step and service. The executors keep reading that file.");
+    "each file with its place in the repository, the variables without a file for every step and service. The executors keep reading that file.";
+  const stamp = join(dirname(configPath()), "executors-env-notice");
+  const digest = createHash("sha256").update(text).digest("hex");
+  try { if (readFileSync(stamp, "utf8").trim() === digest) return; } catch { /* jamais dit */ }
+  ctx.err(text);
+  try { writeFileSync(stamp, `${digest}\n`, { mode: 0o600 }); } catch { /* dit encore au prochain lancement */ }
 }
 
 // Le commit de l'aperçu, cloné en aiuser depuis le miroir monté (celui d'équipe pour un ticket, celui
@@ -1025,61 +1096,52 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   const p = requireProject(cfg);
   const member = agentFiles(p, m);
   requireSomeAgentCredential();
-  const studioToken = requireTickets(p);
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
+  const plan = await requireStrictRuntime(ctx);
   briefsDir(p);
 
   const limit = p.control.memory !== null ? ["-c", `limits.memory=${p.control.memory}`] : [];
-  await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control", "-c", `${BOOT_KEY}=true`, ...limit], []);
-  // L'utilisateur de l'orchestrateur et setfacl ne se voient que dans un
-  // container de l'image : sans eux, celui qu'on vient de lancer est retiré, rien
-  // n'y a été monté ni poussé.
-  try {
-    await requireOrchestratorImage(ctx, m.name);
-    await checkStudioMounts(ctx, p, m.name);
-  } catch (e) {
-    await deleteInstance(ctx, m.name);
-    throw e;
-  }
-  if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
-  else await ensureTicketBase(ctx, p, m.name);
-  await installStudioCredential(ctx, m.name, p.tickets.studio, studioToken);
+  await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control", "-c", `${BOOT_KEY}=true`, ...limit], plan);
+  // Le contrôle ne garde que le Pilote (T-75) : ni la base des tickets, ni l'orchestrateur, ni les
+  // identifiants du connecteur ; ils sont dans le conteneur de l'orchestrateur (ensureOrchestrator).
   await ensureControlWorkspace(ctx, p, m.name);
-  await ensureBriefStore(ctx, p, m.name);
+  await ensureBriefStore(ctx, p, m.name, "control");
   await configureGit(ctx, m.name, identity);
   await pushAgentState(ctx, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
-  await installAgentFiles(ctx, member, ORCH_SOCKET, ["/workspace", ...trustedDirs(p)]);
-  await ensureOrchestratorState(ctx, m.name);
-  await installOrchestrator(ctx, cfg, m);
+  await installAgentFiles(ctx, member, "pilot", ["/workspace", ...trustedDirs(p)]);
   await finish(ctx, member, false);
 }
 
-// Le contrôle déjà là : l'image, la base des tickets (droits et ACL reposés à
-// chaque fois), le workspace et les clones du Pilote (un contrôle de la
-// partie 1 n'en a pas : ils s'ajoutent, sans le recréer), ses fichiers et
-// l'orchestrateur.
+// Les devices qui disent qu'un contrôle d'avant T-75 tient encore l'orchestrateur et sa base : tant que la
+// migration (T-75.4) ne l'a pas déplacé, converge n'y touche pas, et le service qui y tourne continue de servir.
+const LEGACY_DEVICES = ["tickets", "orch-state", "briefs-orch", "forge-api"];
+export async function holdsOrchestrator(ctx: Context, name: string): Promise<boolean> {
+  const present = await deviceNames(ctx, name);
+  return LEGACY_DEVICES.some((d) => present.includes(d));
+}
+
+// Le contrôle déjà là : le workspace et les clones du Pilote (un contrôle de la
+// partie 1 n'en a pas : ils s'ajoutent, sans le recréer), ses fichiers et le
+// canal du Pilote. Un contrôle qui tient encore l'orchestrateur (avant la migration) le garde tel quel.
 export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<{ instructionsChanged: boolean }> {
   const p = requireProject(cfg);
-  const studioToken = requireTickets(p);
-  await checkStudioMounts(ctx, p, m.name);
   await ensureRunning(ctx, m.name);
   await applyMemory(ctx, m.name, p.control.memory);
   await applyBoot(ctx, m.name, true);
-  await requireOrchestratorImage(ctx, m.name);
-  if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
-  else await dropAdapter(ctx, m.name).then(() => ensureTicketBase(ctx, p, m.name));
-  await installStudioCredential(ctx, m.name, p.tickets.studio, studioToken);
+  // Migré (le conteneur de l'orchestrateur est scellé) : le Pilote a son canal, même si le nettoyage de l'ancien
+  // orchestrateur (forge-api, etc.) a échoué et reste à finir au converge suivant.
+  const migrated = (await listInstancesOrFail(ctx)).some((i) => i.name === ORCHESTRATOR && i.config[PROVISIONING_KEY] === undefined);
+  const legacy = !migrated && await holdsOrchestrator(ctx, m.name);
+  if (legacy) ctx.out(`NOTE: ${m.name} still runs the orchestrator (an installation of before the orchestrator's own container): it is left as it is.`);
   await ensureControlWorkspace(ctx, p, m.name);
-  await ensureBriefStore(ctx, p, m.name);
+  await ensureBriefStore(ctx, p, m.name, "control");
   const member = agentFiles(p, m);
   await pushAgentState(ctx, m.name, { converge: true });
+  await dropModeMarkers(ctx, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
-  const files = await installAgentFiles(ctx, member, ORCH_SOCKET, ["/workspace", ...trustedDirs(p)]);
-  await ensureOrchestratorState(ctx, m.name);
-  await installOrchestrator(ctx, cfg, m);
-  return files;
+  return installAgentFiles(ctx, member, legacy ? ORCH_SOCKET : "pilot", ["/workspace", ...trustedDirs(p)]);
 }
 
 // Le workspace du Pilote (/workspace, un dossier de l'hôte, ses notes y
@@ -1105,9 +1167,20 @@ async function ensureControlWorkspace(ctx: Context, p: ProjectConfig, name: stri
 }
 
 async function requireOrchestratorImage(ctx: Context, name: string): Promise<void> {
-  for (const probe of [["getent", "passwd", ORCH_USER], ["which", "setfacl"]]) {
+  for (const probe of [["which", "setfacl"], ["test", "-x", "/usr/bin/node"]]) {
     if ((await execArgv(ctx, name, probe)).code !== 0) throw new ForgeError(NO_ORCH);
   }
+}
+
+// Le compte de service de l'orchestrateur, dans SON conteneur : sans login, sans sudo, du groupe d'aiuser (1001,
+// celui sous lequel l'humain voit la base : l'ACL de la base le lui ouvre). L'image ne le porte plus ; une image
+// d'avant le porte déjà. Sa maison, 0700, tient la base, les identifiants du connecteur et du Studio.
+async function ensureOrchUser(ctx: Context, name: string): Promise<void> {
+  if ((await execArgv(ctx, name, ["getent", "passwd", ORCH_USER])).code !== 0) {
+    await mustSucceed("create the orchestrator's user", execArgv(ctx, name, ["useradd", "--system", "--uid", String(ORCH_SOCKET.uid),
+      "--user-group", "--groups", "aiuser", "--no-create-home", "--home-dir", ORCH_HOME, "--shell", "/usr/sbin/nologin", ORCH_USER]));
+  }
+  await mustSucceed(`prepare ${ORCH_HOME}`, execArgv(ctx, name, ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", ORCH_HOME]));
 }
 
 // La base des tickets : un dossier de l'humain sur l'hôte (créé en 0770 s'il
@@ -1139,29 +1212,28 @@ async function ensureTicketBase(ctx: Context, p: ProjectConfig, name: string): P
   }
 }
 
-// Le dossier des briefs (spec des briefs, §6.1), monté deux fois dans le
-// contrôle, en lecture seule les deux fois : sous /workspace, où le Pilote le
-// lit comme des fichiers, et sous la maison de forge-orch, pour l'orchestrateur.
-// L'hôte est le seul à y écrire : l'orchestrateur lui demande d'écrire un brief
-// ou de poser des liens par l'API (brief-write, brief-links). Le dossier est en
-// 0750 sur l'hôte, à son groupe, qui est 1001 dans le contrôle : forge-orch, de
-// ce groupe, le lit. Le device inscriptible d'un contrôle d'avant (briefs-rw)
-// est retiré. Les exécuteurs ne le montent pas.
+// Le dossier des briefs (spec des briefs, §6.1), en lecture seule dans les deux conteneurs qui le lisent :
+// dans le contrôle, sous /workspace, où le Pilote le lit comme des fichiers ; dans le conteneur de
+// l'orchestrateur, sous la maison de forge-orch. L'hôte est le seul à y écrire : l'orchestrateur lui demande
+// d'écrire un brief ou de poser des liens par l'API (brief-write, brief-links). Le dossier est en 0750 sur
+// l'hôte, à son groupe, qui est 1001 dans les deux : forge-orch, de ce groupe, le lit. Le device
+// inscriptible d'un contrôle d'avant (briefs-rw) est retiré. Les exécuteurs ne le montent pas.
 export const BRIEFS_MOUNT = "/workspace/briefs";
 export const BRIEFS_ORCH_MOUNT = `${ORCH_HOME}/briefs`;
 
-async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string): Promise<void> {
+async function ensureBriefStore(ctx: Context, p: ProjectConfig, name: string, holder: "control" | "orchestrator"): Promise<void> {
   const store = briefsDir(p);
   const present = new Set(await deviceNames(ctx, name));
-  await mustSucceed(`prepare ${ORCH_HOME}`, execArgv(ctx, name,
-    ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", ORCH_HOME]));
+  if (holder === "orchestrator") {
+    if (!present.has("briefs-orch")) {
+      ctx.out(`Mounting the brief store ${store} in ${name}, read-only...`);
+      await mustSucceed("mount the brief store read-only for the orchestrator", ctx.exec(incus("config", "device", "add", name, "briefs-orch", "disk",
+        `source=${store}`, `path=${BRIEFS_ORCH_MOUNT}`, "readonly=true")));
+    }
+    return;
+  }
   if (present.has("briefs-rw")) {
     await mustSucceed("unmount the writable brief store", ctx.exec(incus("config", "device", "remove", name, "briefs-rw")));
-  }
-  if (!present.has("briefs-orch")) {
-    ctx.out(`Mounting the brief store ${store} in ${name}, read-only...`);
-    await mustSucceed("mount the brief store read-only for the orchestrator", ctx.exec(incus("config", "device", "add", name, "briefs-orch", "disk",
-      `source=${store}`, `path=${BRIEFS_ORCH_MOUNT}`, "readonly=true")));
   }
   if (!present.has("briefs")) {
     // Le point de montage, dans le workspace de l'hôte : créé ici par
@@ -1204,7 +1276,6 @@ export const CHANNEL_SOCKET = "/run/forge-orch/channel.sock";
 export const HUMAN_SOCKET = HUMAN_SOCKET_PATH;
 const ORCH_MANIFEST = `${ORCH_DIR}/.manifest`;
 const ORCH_STATE = `${ORCH_HOME}/state`;
-const ORCH_STATE_ASIDE = `${ORCH_STATE}.moving`;
 const STATE_DEVICE = "orch-state";
 
 // Le dossier de l'état de l'orchestrateur sur l'hôte : un par projet Incus.
@@ -1214,17 +1285,10 @@ export function orchestratorStateDir(): string {
 
 // L'état de l'orchestrateur (son curseur et ses ids vus, issue 201) : un
 // dossier de l'hôte, à l'utilisateur forge, 0700, monté sur ORCH_STATE. Il
-// survit à la recréation du contrôle. Dans le container, ce dossier appartient
-// à aiuser (raw.idmap) : une ACL nommée l'ouvre à forge-orch, et la maison 0700
-// de forge-orch, qu'aiuser ne traverse pas, le garde d'aiuser, comme la base
-// des tickets. Jamais de chown : le dossier de l'hôte resterait à un uid du
-// container.
-//
-// Un contrôle d'avant a son état dans un dossier local : il est mis de côté
-// (le service arrêté), le dossier de l'hôte monté à sa place, l'état recopié,
-// puis la copie retirée. Chaque étape se reprend : un converge interrompu
-// retrouve l'état mis de côté. Un état des deux côtés est refusé, rien n'est
-// touché : l'humain garde l'un des deux.
+// survit à la recréation du conteneur. Dans le conteneur, ce dossier appartient
+// à aiuser (raw.idmap) : une ACL nommée l'ouvre à forge-orch, la maison 0700
+// de forge-orch le garde de tout autre. Jamais de chown : le dossier de l'hôte
+// resterait à un uid du conteneur.
 async function ensureOrchestratorState(ctx: Context, name: string): Promise<void> {
   const dir = orchestratorStateDir();
   if (!existsSync(dir)) {
@@ -1234,34 +1298,13 @@ async function ensureOrchestratorState(ctx: Context, name: string): Promise<void
   // Avant le device : Incus créerait en root un parent manquant du point de montage.
   await mustSucceed(`prepare ${ORCH_HOME}`, execArgv(ctx, name,
     ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", ORCH_HOME]));
-  // `find` dit ce qui existe par sa sortie (un chemin absent : rien).
-  const found = async (argv: string[]) => (await execArgv(ctx, name, ["find", ...argv, "-print", "-quit"])).stdout.trim() !== "";
   if (!(await deviceNames(ctx, name)).includes(STATE_DEVICE)) {
-    if (await found([ORCH_STATE, "-mindepth", "1", "-maxdepth", "1"])) {
-      if (readdirSync(dir).length > 0) {
-        throw new ForgeError(`${name} keeps an orchestrator state in ${ORCH_STATE}, and ${dir} holds one too: ` +
-          `keep one of them (remove the other), then converge again`);
-      }
-      await stopOrchestrator(ctx, name);
-      await mustSucceed("set the orchestrator's state aside", execArgv(ctx, name, ["mv", "-T", ORCH_STATE, ORCH_STATE_ASIDE]));
-    }
     ctx.out(`Mounting the orchestrator's state ${dir} in ${name}...`);
     await mustSucceed("mount the orchestrator's state", ctx.exec(incus("config", "device", "add", name, STATE_DEVICE, "disk",
       `source=${dir}`, `path=${ORCH_STATE}`)));
   }
   await mustSucceed("open the orchestrator's state to forge-orch", execArgv(ctx, name,
     ["setfacl", "-R", "-m", `u:${ORCH_USER}:rwX`, "-m", `d:u:${ORCH_USER}:rwX`, ORCH_STATE]));
-  if (await found([ORCH_STATE_ASIDE, "-maxdepth", "0"])) {
-    await stopOrchestrator(ctx, name);
-    // En root, les propriétaires gardés : le curseur reste à forge-orch. Les
-    // entrées seulement, jamais le dossier : `cp -a <dir>/.` poserait aussi son
-    // propriétaire et son mode sur le point de montage, et le dossier de l'hôte
-    // passerait à un uid du container.
-    await mustSucceed("move the orchestrator's state to the host", execArgv(ctx, name,
-      ["find", ORCH_STATE_ASIDE, "-mindepth", "1", "-maxdepth", "1", "-exec", "cp", "-a", "-t", ORCH_STATE, "{}", "+"]));
-    await mustSucceed("remove the old orchestrator state", execArgv(ctx, name, ["rm", "-r", "-f", ORCH_STATE_ASIDE]));
-    ctx.out(`The orchestrator's state of ${name} now lives on the host, in ${dir}.`);
-  }
 }
 
 // L'unité : forge-orch, que systemd lance avec ses groupes supplémentaires
@@ -1269,7 +1312,9 @@ async function ensureOrchestratorState(ctx: Context, name: string): Promise<void
 // SupplementaryGroups le redit. Jamais `incus exec --user`, qui les perd.
 // UMask 0007 : ce qu'il écrit dans la base reste inscriptible par le groupe.
 // Node vient de NodeSource (rôle forge_image), en /usr/bin/node.
-export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
+// `env` : les variables de proxy, quand le conteneur est derrière le proxy (les variables d'instance
+// n'atteignent pas une unité systemd) ; null pour un conteneur d'avant, qui n'y joint pas encore le proxy.
+export function orchestratorUnit(tickets: ProjectConfig["tickets"], env: Record<string, string> | null = null): string {
   // La base Markdown, ou l'adaptateur et son fichier d'identifiants.
   const source = tickets.adapter === null
     ? `--base ${TICKETS_MOUNT} --prefix ${tickets.prefix}`
@@ -1283,12 +1328,14 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
     `User=${ORCH_USER}`,
     `Group=${ORCH_USER}`,
     `SupplementaryGroups=${AIUSER_GROUP}`,
-    // RuntimeDirectory : /run/forge-orch, à forge-orch, 0755 (aiuser y traverse
-    // vers la socket, qui seule est ouverte à son groupe).
+    // Le proxy pour Node (le Studio, le connecteur) : fetch lit ces variables avec NODE_USE_ENV_PROXY.
+    ...Object.entries(env ?? {}).map(([k, v]) => `Environment="${k}=${v}"`),
+    // RuntimeDirectory : /run/forge-orch, à forge-orch. Les deux sockets y sont à lui seul (660 et 600) :
+    // l'hôte les atteint par les devices `proxy` de Incus (container-api/orchestrator-access.ts), pas par un groupe.
     "RuntimeDirectory=forge-orch",
-    "RuntimeDirectoryMode=0755",
+    "RuntimeDirectoryMode=0750",
     `ExecStart=/usr/bin/node ${ORCH_DIR}/containers/control/src/orchestrator.ts ${source}${tickets.studio ? ` --studio ${ORCH_DIR}/studio.json` : ""} --socket ${CONTAINER_SOCKET} --state ${ORCH_STATE}` +
-      ` --channel ${CHANNEL_SOCKET} --channel-group ${AIUSER_GROUP} --human ${HUMAN_SOCKET} --briefs ${BRIEFS_ORCH_MOUNT}`,
+      ` --channel ${CHANNEL_SOCKET} --human ${HUMAN_SOCKET} --briefs ${BRIEFS_ORCH_MOUNT}`,
     "Restart=always",
     "RestartSec=5",
     "UMask=0007",
@@ -1301,7 +1348,7 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
 
 type OrchFile = { dest: string; content: string };
 
-function orchestratorFiles(tickets: ProjectConfig["tickets"], briefs?: ProjectConfig["briefs"]): OrchFile[] {
+function orchestratorFiles(tickets: ProjectConfig["tickets"], briefs: ProjectConfig["briefs"] | undefined, env: Record<string, string> | null): OrchFile[] {
   const root = repoRoot();
   const read = (rel: string): OrchFile => {
     try {
@@ -1319,7 +1366,7 @@ function orchestratorFiles(tickets: ProjectConfig["tickets"], briefs?: ProjectCo
     // Le dossier des spécifications tenu au pas d'un jeu (synchro des briefs).
     ...(briefs?.studio && { briefs: briefs.studio }),
   }) }] : [];
-  return [...code, ...studio, { dest: ORCH_UNIT, content: orchestratorUnit(tickets) }];
+  return [...code, ...studio, { dest: ORCH_UNIT, content: orchestratorUnit(tickets, env) }];
 }
 
 // Les dossiers du code copié, chacun une fois : ceux des fichiers sous ORCH_DIR.
@@ -1332,35 +1379,446 @@ function codeFolders(files: OrchFile[]): string[] {
 // restart, et rend vrai. Sinon rien n'est poussé : le service est seulement
 // démarré s'il n'est pas actif. Le code appartient à root (0644, dossiers
 // 0755) : forge-orch le lit sans pouvoir le changer.
-export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, m: ProjectMember): Promise<boolean> {
+export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, name: string): Promise<boolean> {
   const p = requireProject(cfg);
   // Tout est lu avant le moindre appel : un fichier manquant ne casse rien.
-  const files = orchestratorFiles(p.tickets, p.briefs);
+  const files = orchestratorFiles(p.tickets, p.briefs, (await proxyUrlFor(ctx, name)) === null ? null : proxyEnv(currentPlan()));
   const hash = createHash("sha256");
   for (const f of files) hash.update(`${f.dest}\0${f.content}\0`);
   const manifest = `${hash.digest("hex")}\n`;
-  const svc = (...argv: string[]) => mustSucceed(`systemctl ${argv[0]} ${ORCH_SERVICE}`, execArgv(ctx, m.name, ["systemctl", ...argv], {}, { timeoutMs: SERVICE_STOP_MS }));
+  const svc = (...argv: string[]) => mustSucceed(`systemctl ${argv[0]} ${ORCH_SERVICE}`, execArgv(ctx, name, ["systemctl", ...argv], {}, { timeoutMs: SERVICE_STOP_MS }));
 
-  if ((await pullText(ctx, m.name, ORCH_MANIFEST)) === manifest) {
-    if ((await orchestratorState(ctx, m.name)) !== "active") await svc("start", ORCH_SERVICE);
+  if ((await pullForgeText(ctx, name, ORCH_MANIFEST)) === manifest) {
+    if ((await orchestratorState(ctx, name)) !== "active") await svc("start", ORCH_SERVICE);
     return false;
   }
   ctx.out("Installing the orchestrator...");
   // Un fichier retiré du code doit disparaître du container ; les dossiers
   // d'abord, en root 0755 (--create-dirs ne fixe pas leur mode).
-  await mustSucceed(`remove the old ${ORCH_DIR}`, execArgv(ctx, m.name, ["rm", "-rf", ORCH_DIR]));
-  await mustSucceed(`create ${ORCH_DIR}`, execArgv(ctx, m.name,
+  await mustSucceed(`remove the old ${ORCH_DIR}`, execArgv(ctx, name, ["rm", "-rf", ORCH_DIR]));
+  await mustSucceed(`create ${ORCH_DIR}`, execArgv(ctx, name,
     ["install", "-d", "-o", "root", "-g", "root", "-m", "0755", ...codeFolders(files)]));
   for (const f of files) {
-    await mustSucceed(`push ${f.dest}`, pushText(ctx, m.name, f.dest, f.content, { uid: 0, gid: 0, mode: "644" }));
+    await mustSucceed(`push ${f.dest}`, writeForgeFile(ctx, name, f.dest, f.content, { mode: "644" }));
   }
   await svc("daemon-reload");
   await svc("enable", ORCH_SERVICE);
   await svc("restart", ORCH_SERVICE);
   // Le manifeste en dernier, après le redémarrage réussi : une pose ou un
   // redémarrage interrompus se refont au prochain converge (#190, point 6).
-  await mustSucceed("push the orchestrator manifest", pushText(ctx, m.name, ORCH_MANIFEST, manifest, { uid: 0, gid: 0, mode: "644" }));
+  await mustSucceed("push the orchestrator manifest", writeForgeFile(ctx, name, ORCH_MANIFEST, manifest, { mode: "644" }));
   return true;
+}
+
+// ---------------------------------------------------------------- le conteneur de l'orchestrateur (T-75)
+
+// Sa limite de mémoire, explicite : un conteneur sans limite propre se verrait celle du profil (75 % de la RAM)
+// dans le compte de la règle de la mémoire (T-18). Le conteneur nu pèse environ 28 Mo, l'orchestrateur au repos
+// environ 45 Mo de plus (docs/superpowers/spikes/2026-12-19-orchestrator-container-finding.md, §2).
+export const ORCHESTRATOR_MEMORY = "1GiB";
+
+// Le conteneur de l'orchestrateur : le service, la base des tickets, les adaptateurs du connecteur, le pont du
+// Studio, rien d'autre. Ni jeton Claude, ni outil d'agent (aucun fichier d'agent, aucun plugin, aucun clone) :
+// il est lancé de l'image de base, dont les binaires d'agent restent présents et inutilisés, et la clé de
+// l'App GitHub n'y entre jamais (le conteneur relais est un autre conteneur). Créé ou mis à jour, dans cet ordre,
+// chaque étape se reprend :
+//   le dossier des sockets de l'hôte, le conteneur, le compte de service, la base ou l'adaptateur, les identifiants
+//   du Studio, les briefs (lecture seule), l'état, le canal de l'API, le service, puis les deux sockets de l'hôte.
+// Un conteneur à moitié provisionné est laissé tel quel (converge le dit).
+export async function ensureOrchestrator(ctx: Context, cfg: ForgeConfig): Promise<"created" | "updated" | "half-provisioned"> {
+  const p = requireProject(cfg);
+  const studioToken = requireTickets(p);
+  briefsDir(p);
+  const name = ORCHESTRATOR;
+  // Avant tout conteneur : un dossier de sockets qu'un device monte est refusé, rien n'est créé.
+  ensureSocketDir();
+  await requireSocketDirUnshared(ctx);
+  const found = (await listInstancesOrFail(ctx)).find((i) => i.name === name);
+  let created = false;
+  if (found === undefined) {
+    await createOrchestratorContainer(ctx, p, name);
+    created = true;
+  } else {
+    if (found.config[PROVISIONING_KEY] !== undefined && (await provisioningMarker(ctx, name)) !== null) {
+      ctx.err(`WARNING: ${name} is half-provisioned: left as is. Delete it (incus --project ${forgeProject()} delete ${name} --force) and run converge again.`);
+      return "half-provisioned";
+    }
+    await checkStudioMounts(ctx, p, name);
+    await ensureRunning(ctx, name);
+    await applyMemory(ctx, name, ORCHESTRATOR_MEMORY);
+    await applyBoot(ctx, name, true);
+    await requireOrchestratorImage(ctx, name);
+  }
+  await fillOrchestratorData(ctx, p, name, studioToken);
+  await startOrchestrator(ctx, cfg, name);
+  if (created) await sealOrchestrator(ctx, name);
+  return created ? "created" : "updated";
+}
+
+// Les chemins des deux sockets de l'hôte tiennent dans une adresse de socket : sinon la première erreur viendrait
+// après la création du conteneur (ou, en migration, après l'arrêt de l'ancien service). Lève avant tout geste.
+function requireSocketPaths(): void {
+  humanSocketPath();
+  pilotSocketPath();
+}
+
+// Le conteneur, lancé de l'image de base avec sa limite et son marqueur de provisionnement. Ce qu'il ne peut pas
+// tenir, ou un montage qui ne convient pas : il est retiré, rien n'y est monté.
+async function createOrchestratorContainer(ctx: Context, p: ProjectConfig, name: string): Promise<void> {
+  requireSocketPaths();
+  await requireRuntime(ctx);
+  const plan = await requireStrictRuntime(ctx);
+  await launch(ctx, name, ["-c", `${PROVISIONING_KEY}=${name}`, "-c", "user.forge.role=orchestrator", "-c", `${BOOT_KEY}=true`,
+    "-c", `limits.memory=${ORCHESTRATOR_MEMORY}`], plan, { settings: false });
+  try {
+    await requireOrchestratorImage(ctx, name);
+    await checkStudioMounts(ctx, p, name);
+    // After the checks: a container that is refused gets nothing pushed. It has no agent: no file in an agent's home.
+    await applyStrictSettings(ctx, name, plan, { agentHome: false });
+  } catch (e) {
+    await deleteInstance(ctx, name);
+    dropSocketFiles();
+    throw e;
+  }
+}
+
+// Ce que le service lit et écrit, avant qu'il tourne : le compte, la base ou l'adaptateur, les identifiants du
+// Studio, les briefs, l'état, le canal de l'API.
+async function fillOrchestratorData(ctx: Context, p: ProjectConfig, name: string, studioToken: string | null): Promise<void> {
+  await ensureOrchUser(ctx, name);
+  if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, name);
+  else await dropAdapter(ctx, name).then(() => ensureTicketBase(ctx, p, name));
+  await installStudioCredential(ctx, name, p.tickets.studio, studioToken);
+  await ensureBriefStore(ctx, p, name, "orchestrator");
+  await ensureOrchestratorState(ctx, name);
+  await ensureApiChannel(ctx, name, ORCH_SOCKET);
+}
+
+// Le service, puis les deux sockets de l'hôte (elles n'existent qu'une fois le service posé).
+async function startOrchestrator(ctx: Context, cfg: ForgeConfig, name: string): Promise<void> {
+  await installOrchestrator(ctx, cfg, name);
+  await ensureOrchestratorSockets(ctx, name);
+}
+
+// Le conteneur est prêt : le commit d'image, puis le marqueur de provisionnement retiré en dernier.
+async function sealOrchestrator(ctx: Context, name: string): Promise<void> {
+  await mustSucceed("stamp image commit", configSet(ctx, name, "user.forge.image_commit", await latestImageCommit(ctx, "container")));
+  await mustSucceed("clear provisioning marker", configUnset(ctx, name, PROVISIONING_KEY));
+  ctx.out(`Container ${name} provisioned.`);
+}
+
+// ---------------------------------------------------------------- la migration d'un hôte installé (T-75.4)
+
+// Un hôte d'avant T-75 tient l'orchestrateur dans le contrôle : son service, sa base des tickets, son état, ses
+// briefs, son canal d'API et ses identifiants sous la maison de forge-orch. À la mise à jour (forge update, forge
+// setup, forge team up : tous passent par converge), sans geste, il passe dans son conteneur, dans cet ordre :
+//   1. le conteneur est créé (rien n'y est monté, rien n'y tourne) ;
+//   2. l'ancien service est arrêté : plus aucun écrivain sur la base ;
+//   3. les montages (la base, l'état, les briefs) quittent le contrôle et sont posés dans le conteneur ;
+//      la base est lue avant et après (noms, tailles, dates) : un ticket perdu ou réécrit refuse la migration ;
+//   4. le nouveau service démarre, ses deux sockets sont posées, une vraie lecture y passe : le marqueur de provisionnement
+//      est retiré en dernier, c'est le point de non-retour ;
+//   5. le contrôle est nettoyé (l'ancienne unité, le code copié, la maison de forge-orch, le compte, le canal
+//      d'API), et le canal du Pilote lui vient du converge, comme sur une installation neuve.
+// Une étape qui échoue avant le point de non-retour remet l'hôte dans son état d'avant : le conteneur supprimé,
+// les montages rendus au contrôle (les dossiers de l'hôte n'ont jamais bougé), l'ancien service relancé s'il
+// tournait. La migration suivante repart de zéro. Un converge interrompu (le programme tué) laisse le conteneur
+// marqué et ce qu'il faut pour revenir en arrière dans sa config (MIGRATION_KEY) : le converge suivant le fait.
+export type MigrationStep = "check" | "create" | "stop-old" | "move-base" | "start-new";
+export type MigrationResult = { status: "migrated" } | { status: "rolled-back"; step: MigrationStep; reason: string };
+export const MIGRATION_KEY = "user.forge.migration";
+// Les montages que l'orchestrateur d'avant tenait dans le contrôle, et qui passent dans son conteneur.
+const MOVED_DEVICES = [TICKETS_DEVICE, STATE_DEVICE, "briefs-orch"];
+type Snapshot = { devices: Record<string, Record<string, string>>; wasActive: boolean };
+
+// L'état de la base, sans en lire les fichiers : chemins, tailles et dates de modification. Ce que chgrp, chmod
+// et setfacl changent (le groupe, le mode, l'ACL) n'y entre pas ; un ticket ajouté, retiré ou réécrit, si.
+function baseFingerprint(dir: string): string {
+  try {
+    return fingerprintOf(dir);
+  } catch (e) {
+    if (e instanceof ForgeError) throw e;
+    throw new ForgeError(`the ticket base ${dir} could not be read: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+function fingerprintOf(dir: string): string {
+  const hash = createHash("sha256");
+  if (!existsSync(dir)) return hash.digest("hex");
+  const walk = (folder: string, rel: string): void => {
+    for (const e of readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const path = join(folder, e.name);
+      if (e.isDirectory()) {
+        hash.update(`d ${rel}/${e.name}\0`);
+        walk(path, `${rel}/${e.name}`);
+      } else {
+        const st = lstatSync(path);
+        hash.update(`f ${rel}/${e.name} ${st.size} ${st.mtimeMs}\0`);
+      }
+    }
+  };
+  walk(dir, "");
+  return hash.digest("hex");
+}
+
+// L'enregistrement relu dans la config du conteneur peut avoir été écrit par autre chose que forge-host : il n'est
+// rejoué que s'il est exactement ce que la migration écrit (devices de MOVED_DEVICES, type disk, ses sources et
+// points de montage, aucune autre clé). Sinon rien n'est rejoué : le converge le dit.
+function parseMigrationRecord(recorded: string, p: ProjectConfig): Snapshot {
+  const bad = (why: string) => new ForgeError(`${ORCHESTRATOR} holds an invalid migration record (${MIGRATION_KEY}: ${why}): it is not replayed. ` +
+    `Delete ${ORCHESTRATOR} by hand, check that ${CONTROL} still mounts ${MOVED_DEVICES.join(", ")}, then converge again`);
+  let rec: unknown;
+  try {
+    rec = JSON.parse(recorded);
+  } catch {
+    throw new ForgeError(`${ORCHESTRATOR} holds an unreadable migration record (${MIGRATION_KEY}): delete ${ORCHESTRATOR} by hand, check that ${CONTROL} still mounts ${MOVED_DEVICES.join(", ")}, then converge again`);
+  }
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isObject(rec) || typeof rec.wasActive !== "boolean" || !isObject(rec.devices)) throw bad("wrong shape");
+  const expected: Record<string, { source: () => string; path: string; readonly?: string }> = {
+    [TICKETS_DEVICE]: { source: () => ticketsBase(p), path: TICKETS_MOUNT },
+    [STATE_DEVICE]: { source: orchestratorStateDir, path: ORCH_STATE },
+    "briefs-orch": { source: () => briefsDir(p), path: BRIEFS_ORCH_MOUNT, readonly: "true" },
+  };
+  const devices: Snapshot["devices"] = {};
+  for (const [device, props] of Object.entries(rec.devices)) {
+    const want = MOVED_DEVICES.includes(device) ? expected[device] : undefined;
+    if (want === undefined) throw bad(`device ${JSON.stringify(device)} is not one of ${MOVED_DEVICES.join(", ")}`);
+    if (!isObject(props) || Object.values(props).some((v) => typeof v !== "string")) throw bad(`device ${device} is not a set of strings`);
+    const got = props as Record<string, string>;
+    if (got.type !== "disk") throw bad(`device ${device} is not a disk`);
+    const extra = Object.keys(got).filter((k) => !["type", "source", "path", "readonly"].includes(k));
+    if (extra.length > 0) throw bad(`device ${device} has unexpected keys (${extra.join(", ")})`);
+    if (got.path !== want.path || got.readonly !== want.readonly) throw bad(`device ${device} has an unexpected mount point or mode`);
+    let source: string | undefined;
+    try {
+      source = got.source === undefined ? undefined : realPath(got.source);
+      if (source !== realPath(want.source())) throw bad(`device ${device} has an unexpected source`);
+    } catch (e) {
+      throw e instanceof ForgeError && e.message.includes("invalid migration record") ? e : bad(`device ${device} has an unexpected source`);
+    }
+    devices[device] = { ...got };
+  }
+  return { devices, wasActive: rec.wasActive };
+}
+
+// Ce qui remet l'hôte dans son état d'avant, dans cet ordre et sans sauter d'étape : le conteneur de
+// l'orchestrateur supprimé (plus d'écrivain), ses fichiers de socket retirés, les montages rendus au contrôle,
+// l'ancien service relancé s'il tournait. Un geste qui échoue arrête tout : relancer l'ancien service sans sa
+// base, ou rendre la base à deux conteneurs, serait pire que de le dire.
+async function rollbackMigration(ctx: Context, snapshot: Snapshot): Promise<void> {
+  const fail = (what: string, e: unknown) => new ForgeError(
+    `the migration of the orchestrator failed and could not be undone (${what}: ${e instanceof Error ? e.message : String(e)}). ` +
+    `Nothing of the ticket base was touched on the host. Put ${CONTROL} back by hand: remove ${ORCHESTRATOR} ` +
+    `(incus --project ${forgeProject()} delete ${ORCHESTRATOR} --force), mount ${MOVED_DEVICES.join(", ")} again, start ${ORCH_SERVICE}.`);
+  try {
+    if ((await listInstancesOrFail(ctx)).some((i) => i.name === ORCHESTRATOR)) {
+      await mustSucceed(`delete ${ORCHESTRATOR}`, deleteInstance(ctx, ORCHESTRATOR));
+    }
+    dropSocketFiles();
+  } catch (e) {
+    throw fail(`delete ${ORCHESTRATOR}`, e);
+  }
+  try {
+    const present = await deviceNames(ctx, CONTROL);
+    for (const [device, props] of Object.entries(snapshot.devices)) {
+      if (present.includes(device)) continue;
+      const { type, ...rest } = props;
+      await mustSucceed(`mount ${device} in ${CONTROL} again`, ctx.exec(incus("config", "device", "add", CONTROL, device, type ?? "disk",
+        ...Object.entries(rest).map(([k, v]) => `${k}=${v}`))));
+    }
+  } catch (e) {
+    throw fail(`mount the devices in ${CONTROL}`, e);
+  }
+  if (snapshot.wasActive) {
+    try {
+      await mustSucceed(`start ${ORCH_SERVICE} in ${CONTROL}`,
+        execArgv(ctx, CONTROL, ["systemctl", "start", ORCH_SERVICE], {}, { timeoutMs: SERVICE_STOP_MS }));
+    } catch (e) {
+      throw fail(`start the old service in ${CONTROL}`, e);
+    }
+  }
+}
+
+// Réglages de la sonde (le service peut redémarrer : Restart=always, RestartSec=5) ; les tests les raccourcissent.
+export const probeTiming = { attempts: 8, delayMs: 2_000, askMs: 5_000 };
+
+// Une demande sur une socket de l'hôte, réessayée un temps borné ; sans réponse valable, lève (la migration est défaite).
+async function probeSocket(path: string, line: string, valid: (reply: Record<string, unknown>) => boolean, what: string): Promise<void> {
+  let last = "no answer";
+  for (let i = 0; i < probeTiming.attempts; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, probeTiming.delayMs));
+    try {
+      const reply: unknown = JSON.parse(await askSocket(path, line, { timeoutMs: probeTiming.askMs }));
+      if (typeof reply === "object" && reply !== null && valid(reply as Record<string, unknown>)) return;
+      last = "its answer is not the one expected";
+    } catch (e) {
+      last = e instanceof SocketError ? `${e.why}: ${e.message}` : "its answer is not JSON";
+    }
+  }
+  throw new ForgeError(`${ORCH_SERVICE} runs in ${ORCHESTRATOR} but its ${what} does not answer (${last})`);
+}
+
+// Les deux sockets de l'hôte avant le sceau. Le Pilote : une vraie lecture (la liste des tickets), `ok` avec ses
+// tickets. Le canal réservé (human.sock, par où passent les gestes de l'humain) : un verbe qu'il ne connaît pas,
+// que seul ce canal-là refuse sans rien changer (`ok: false`) : une réponse JSON prouve le chemin, le device et le service.
+async function probeOrchestratorSocket(): Promise<void> {
+  await probeSocket(pilotSocketPath(), JSON.stringify({ op: "tickets" }),
+    (r) => r.ok === true && Array.isArray(r.tickets), "Pilot socket (a tickets read)");
+  await probeSocket(humanSocketPath(), JSON.stringify({ op: "probe" }),
+    (r) => r.ok === false, "reserved socket (human.sock)");
+}
+
+// Le travail des étapes, après les vérifications. Lève à la première qui échoue, en disant laquelle.
+async function migrationSteps(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, snapshot: Snapshot, studioToken: string | null,
+  setStep: (s: MigrationStep) => void): Promise<void> {
+  const name = ORCHESTRATOR;
+  const markdown = p.tickets.adapter === null;
+  setStep("create");
+  await createOrchestratorContainer(ctx, p, name);
+  await mustSucceed("record the migration", configSet(ctx, name, MIGRATION_KEY, JSON.stringify(snapshot)));
+  setStep("stop-old");
+  await stopOrchestrator(ctx, CONTROL);
+  // L'empreinte se prend une fois l'ancien service arrêté : jusque-là il écrit encore (un statut, un commentaire,
+  // pendant la création du conteneur), et ces écritures ne sont pas un changement « pendant le déplacement ».
+  const before = markdown ? baseFingerprint(ticketsBase(p)) : null;
+  setStep("move-base");
+  for (const device of Object.keys(snapshot.devices)) {
+    await mustSucceed(`unmount ${device} from ${CONTROL}`, ctx.exec(incus("config", "device", "remove", CONTROL, device)));
+  }
+  await fillOrchestratorData(ctx, p, name, studioToken);
+  if (before !== null && baseFingerprint(ticketsBase(p)) !== before) {
+    throw new ForgeError("the ticket base changed while it moved (a ticket was added, removed or rewritten)");
+  }
+  setStep("start-new");
+  await startOrchestrator(ctx, cfg, name);
+  if ((await orchestratorState(ctx, name)) !== "active") throw new ForgeError(`${ORCH_SERVICE} does not run in ${name}`);
+  // « active » ne prouve pas que le service lit sa base : une vraie lecture passe par la socket avant le sceau.
+  await probeOrchestratorSocket();
+  // Le point de non-retour : le marqueur de provisionnement part en dernier.
+  await sealOrchestrator(ctx, name);
+  // Le point de non-retour est passé : la trace du retour en arrière part après lui, et son échec n'annule rien
+  // (un converge tué avant elle trouverait un conteneur déjà migré, sans marqueur).
+  try {
+    await configUnset(ctx, name, MIGRATION_KEY);
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    ctx.err(`WARNING: the migration record of ${name} could not be removed: ${e.message}. It is ignored: the container is migrated.`);
+  }
+}
+
+// Migre l'orchestrateur d'un contrôle d'avant. Une étape qui échoue : l'hôte est remis dans son état d'avant
+// (rolled-back, avec l'étape et la raison) ; si même cela échoue, la migration lève, avec ce qu'il reste à faire.
+export async function migrateOrchestrator(ctx: Context, cfg: ForgeConfig): Promise<MigrationResult> {
+  const p = requireProject(cfg);
+  let step: MigrationStep = "check";
+  let snapshot: Snapshot | null = null;
+  try {
+    // Avant tout geste : ce qui peut refuser la migration, et ce qu'il faut pour revenir en arrière.
+    const studioToken = requireTickets(p);
+    briefsDir(p);
+    ensureSocketDir();
+    requireSocketPaths();
+    await requireSocketDirUnshared(ctx);
+    await ensureRunning(ctx, CONTROL);
+    const control = (await listInstancesOrFail(ctx)).find((i) => i.name === CONTROL);
+    if (control === undefined) throw new ForgeError(`${CONTROL} is not there`);
+    const devices: Snapshot["devices"] = {};
+    for (const d of MOVED_DEVICES) if (control.devices[d] !== undefined) devices[d] = { ...control.devices[d] };
+    const tickets = devices[TICKETS_DEVICE];
+    if (p.tickets.adapter === null && tickets !== undefined &&
+        (tickets.source === undefined || realPath(tickets.source) !== ticketsBase(p) || tickets.path !== TICKETS_MOUNT)) {
+      throw new ForgeError(`the ticket base mounted in ${CONTROL} (${tickets.source ?? "?"}) is not project.tickets.base (${p.tickets.base}): ` +
+        "reconcile the mount, then converge again");
+    }
+    // Un état gardé dans le contrôle même (sans le dossier de l'hôte monté) serait effacé avec la maison de forge-orch :
+    // la migration le refuse, et le dit. Une sonde qui ne répond pas ne refuse rien.
+    if (devices[STATE_DEVICE] === undefined) {
+      const local = await execArgv(ctx, CONTROL, ["find", ORCH_STATE, "-mindepth", "1", "-print", "-quit"]);
+      if (local.code === 0 && local.stdout.trim() !== "") {
+        throw new ForgeError(`${CONTROL} keeps the orchestrator's state in ${ORCH_STATE}, not in a folder of the host: run converge with the previous release first, or move it to ${orchestratorStateDir()}`);
+      }
+    }
+    snapshot = { devices, wasActive: (await orchestratorState(ctx, CONTROL)) === "active" };
+    await migrationSteps(ctx, cfg, p, snapshot, studioToken, (s) => { step = s; });
+    return { status: "migrated" };
+  } catch (cause) {
+    // Une erreur simple (un appel fs brut) une fois le snapshot pris : l'ancien service est peut-être arrêté, la
+    // migration est défaite comme pour une ForgeError. Avant le snapshot (« check »), rien n'a bougé : elle sort telle quelle.
+    if (!(cause instanceof ForgeError) && snapshot === null) throw cause;
+    const e = cause instanceof ForgeError ? cause : new ForgeError(cause instanceof Error ? cause.message : String(cause));
+    if (snapshot !== null) await rollbackMigration(ctx, snapshot);
+    ctx.err(`WARNING: the orchestrator's migration to ${ORCHESTRATOR} failed at "${step}" and was undone: ${e.message}. ` +
+      `${CONTROL} keeps the orchestrator; the next converge tries again.`);
+    return { status: "rolled-back", step, reason: e.message };
+  }
+}
+
+// Le contrôle une fois l'orchestrateur ailleurs : son ancienne unité, le code copié, la maison de forge-orch
+// (ses identifiants d'adaptateur et de Studio avec elle), le compte, puis le canal d'API, dernier à partir : tant
+// qu'il est là, le prochain converge reprend. Jamais avant que les montages aient quitté le contrôle : retirer
+// la maison de forge-orch sous un montage encore là effacerait la base des tickets.
+export async function dropLegacyOrchestrator(ctx: Context): Promise<void> {
+  const present = await deviceNames(ctx, CONTROL);
+  if (MOVED_DEVICES.some((d) => present.includes(d))) {
+    throw new ForgeError(`${CONTROL} still mounts ${MOVED_DEVICES.filter((d) => present.includes(d)).join(", ")}: nothing of its old orchestrator is removed`);
+  }
+  const run = (what: string, argv: string[]) => mustSucceed(what, execArgv(ctx, CONTROL, argv, {}, { timeoutMs: SERVICE_STOP_MS }));
+  if ((await execArgv(ctx, CONTROL, ["test", "-e", ORCH_UNIT])).code === 0) {
+    await run("stop the old orchestrator service", ["systemctl", "disable", "--now", ORCH_SERVICE]);
+    await run("remove the old unit", ["rm", "-f", ORCH_UNIT]);
+    await run("reload systemd", ["systemctl", "daemon-reload"]);
+  }
+  await run("remove the old orchestrator's files", ["rm", "-rf", "--one-file-system", ORCH_DIR, ORCH_HOME]);
+  if ((await execArgv(ctx, CONTROL, ["getent", "passwd", ORCH_USER])).code === 0) await run(`remove ${ORCH_USER}`, ["userdel", ORCH_USER]);
+  if (present.includes(API_DEVICE)) {
+    await mustSucceed("remove the old API channel", ctx.exec(incus("config", "device", "remove", CONTROL, API_DEVICE)));
+  }
+  ctx.out(`${CONTROL} no longer holds the orchestrator.`);
+}
+
+// L'orchestrateur d'un converge : migré s'il tient encore dans le contrôle, mis à jour sinon. Un converge
+// interrompu en pleine migration (le conteneur porte son marqueur et MIGRATION_KEY) revient d'abord en arrière.
+// Rend "legacy" quand le contrôle tient encore l'orchestrateur (migration défaite, ou impossible).
+export async function convergeOrchestrator(ctx: Context, cfg: ForgeConfig): Promise<"updated" | "migrated" | "legacy"> {
+  const instances = await listInstancesOrFail(ctx);
+  const control = instances.find((i) => i.name === CONTROL);
+  if (control === undefined || !(await holdsOrchestrator(ctx, CONTROL))) {
+    await ensureOrchestrator(ctx, cfg);
+    return "updated";
+  }
+  const orchestrator = instances.find((i) => i.name === ORCHESTRATOR);
+  if (orchestrator !== undefined && orchestrator.config[PROVISIONING_KEY] === undefined) {
+    // Migré, nettoyage resté à moitié : il se reprend, puis l'orchestrateur se met à jour.
+    try {
+      await ensureRunning(ctx, CONTROL);
+      await dropLegacyOrchestrator(ctx);
+    } catch (e) {
+      if (!(e instanceof ForgeError)) throw e;
+      ctx.err(`WARNING: ${CONTROL} still holds the old orchestrator's files: ${e.message}. The next converge tries again.`);
+    }
+    await ensureOrchestrator(ctx, cfg);
+    return "updated";
+  }
+  if (orchestrator !== undefined) {
+    // Une migration interrompue : de quoi revenir en arrière est dans sa config. Sans cette trace, rien n'avait encore bougé.
+    const recorded = orchestrator.config[MIGRATION_KEY];
+    let snapshot: Snapshot = { devices: {}, wasActive: false };
+    if (recorded !== undefined) {
+      snapshot = parseMigrationRecord(recorded, requireProject(cfg));
+    }
+    ctx.out(`An earlier migration of the orchestrator did not finish: undoing it.`);
+    await rollbackMigration(ctx, snapshot);
+  }
+  const result = await migrateOrchestrator(ctx, cfg);
+  if (result.status === "rolled-back") return "legacy";
+  // Le nettoyage du contrôle : un échec n'est pas la migration, il se reprend au converge suivant.
+  try {
+    await dropLegacyOrchestrator(ctx);
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    ctx.err(`WARNING: ${CONTROL} still holds the old orchestrator's files: ${e.message}. The next converge tries again.`);
+  }
+  return "migrated";
 }
 
 const ORCH_STATES: readonly string[] = ["active", "failed", "inactive"];

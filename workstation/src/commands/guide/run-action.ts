@@ -11,6 +11,7 @@ import { UNKNOWN_OUTCOMES } from "../../services/host/answered.ts";
 import { readTicketWhole, type TicketWhole } from "../../services/host/reading.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
 import type { LaptopHost } from "../../services/host/state.ts";
+import { isStarted } from "../../../../shared/src/ticket/plan-summary.ts";
 import { handsOver, resumes, waitForChange } from "./wait.ts";
 
 const RESUMES = "The work resumes with the orchestrator: a free executor takes it up.";
@@ -31,7 +32,17 @@ async function edited(ctx: Context, label: string): Promise<string | null> {
 
 // The answer to one question, or undefined when nothing was answered. A text is asked under the
 // action's label (its key added when the action asks for more than one text).
-async function answer(ctx: Context, q: Question, label: string, texts: number): Promise<unknown> {
+async function answer(ctx: Context, q: Question, label: string, texts: number, verb: string): Promise<unknown> {
+  // The reason of a cancellation is asked by its name (the label is the confirmation's), and an empty one is asked again.
+  if (q.kind === "text" && verb === "ticket.cancel-subtask" && q.key === "reason") {
+    for (let tries = 0; tries < 3; tries++) {
+      const t = await ctx.prompt.ask("Reason for the cancellation");
+      if (t === null) return undefined;
+      if (t.trim() !== "") return t;
+      ctx.out("A reason is needed to cancel: type it, or Ctrl-C to keep the sub-task.");
+    }
+    return undefined;
+  }
   if (q.kind === "text") return (await typed(ctx, texts > 1 ? `${label} (${q.key})` : label)) ?? undefined;
   if (q.kind === "boolean") return (await ctx.prompt.confirm(q.key)) ?? undefined;
   const choices = q.choices ?? [];
@@ -40,7 +51,7 @@ async function answer(ctx: Context, q: Question, label: string, texts: number): 
 }
 
 /** Asks what the action lacks, sends it, and says the answer in one line. */
-export async function runAction(ctx: Context, host: LaptopHost, id: string, a: HostAction, whole: TicketWhole): Promise<void> {
+export async function runAction(ctx: Context, host: LaptopHost, id: string, a: HostAction, whole: TicketWhole, opts: { confirm?: string } = {}): Promise<void> {
   const label = labelOf(a);
   const plan = planAction(a);
   if (plan.kind === "unknown-verb") {
@@ -55,11 +66,12 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
   if (plan.kind === "answer") return answerChain(ctx, host, id, plan.request, plan.revision, whole);
   const texts = plan.questions.filter((q) => q.kind === "text").length;
   for (const q of plan.questions) {
-    const v = await answer(ctx, q, label, texts);
+    const v = await answer(ctx, q, label, texts, a.verb);
     if (v === undefined) return nothing(ctx);
     params[q.key] = v;
   }
-  if (plan.confirm && (await ctx.prompt.confirm(`${label}?`)) !== true) return nothing(ctx);
+  // T-164: a yes that names what the approval does (computed by the loop, never an agent's text) replaces the generic one.
+  if (opts.confirm !== undefined ? (await ctx.prompt.confirm(`${opts.confirm}?`)) !== true : plan.confirm && (await ctx.prompt.confirm(`${label}?`)) !== true) return nothing(ctx);
   const keys = new Set((describeParams(a.verb) ?? []).map((k) => k.key));
   // What the host only tells the label (the sub-tasks stacked on the one to cancel) is not sent. Only for this verb:
   // the other verbs send their action's params as the host gave them.
@@ -68,8 +80,11 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
   if (keys.has("gesture")) params.gesture = randomUUID();
   // A gesture that hands the ticket over, taken or of unknown outcome: the loop waits for what comes back.
   if ((await send(ctx, host, a.verb, params, label)) === "refused") return;
-  if (handsOver(a.verb, params)) await waitForChange(ctx, host, id, a.verb, params);
+  const started = isStarted(whole.ticket.status);
+  if (handsOver(a.verb, params, started)) await waitForChange(ctx, host, id, a.verb, params);
   else if (resumes(a.verb, params)) ctx.out(RESUMES);
+  // T-164: the spec of a ticket that has started is written by forge and the change closes: no step of the Pilot follows.
+  else if (a.verb === "ticket.approve" && params.file === "spec" && started) ctx.out("The spec is approved: forge writes it and closes the change; the Pilot has nothing to write, the ticket goes on.");
 }
 
 function nothing(ctx: Context): void {

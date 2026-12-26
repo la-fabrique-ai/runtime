@@ -4,7 +4,7 @@
 // remplace l'ancien par des renames : le jeu est l'ancien ou le nouveau, jamais
 // un mélange, et tout échec retire le dossier de travail.
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { isSetFolder, isSetName, readPilotMarks, readStoreFile, writePilotMarks } from "./store.ts";
@@ -12,6 +12,17 @@ import { BRIEF_BOUNDS, listSet, unpackArchive, writeArchive, type SentFile, type
 import { createHash } from "node:crypto";
 import { recordChange } from "./changes.ts";
 import { bumpVersions, entryOf, readVersions, withBriefsLock } from "./versions.ts";
+import { briefFile } from "../../../../shared/src/ticket/brief-links.ts";
+import { bodyOf, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
+
+// Le corps d'un fichier de l'hôte qui porte un en-tête du Studio (des lignes `studio-` bornées, sans caractère
+// caché : studioHeaderOf), tel que la synchro du Studio l'écrit ; null pour tout autre fichier. Cet en-tête est un
+// reflet du Studio, que personne n'écrit : un dépôt ne se juge pas sur lui (spec
+// docs/superpowers/specs/2026-12-25-studio-exchange-format-design.md).
+function studioBody(store: string, storePath: string): string | null {
+  const held = briefFile(store, storePath);
+  return held === null ? null : studioHeaderOf(readFileSync(held.file, "utf8"))?.body ?? null;
+}
 
 // `change` : le changement que le dépôt a enregistré dans les briefs d'un
 // ticket (briefs-changes.ts), null sans.
@@ -105,6 +116,17 @@ export function pushEntries(store: string, set: string, archive: string, seen: S
       const hostFiles = exists ? listSet(store, set) : [];
       const versions = readVersions(store, set);
       const inEntries = (f: { path: string }) => names.includes(entryOf(f.path));
+      // Un fichier reçu dont le corps est celui du fichier de l'hôte, quand celui-ci porte un en-tête du Studio, n'a
+      // pas changé : seul l'en-tête diffère (le poste n'a pas encore rapporté celui que la synchro a écrit). Le
+      // fichier de l'hôte prend sa place dans ce qui est reçu : rien n'est enregistré, aucun numéro ne monte.
+      for (const f of after) {
+        const host = hostFiles.find((h) => h.path === f.path);
+        if (host === undefined || host.hash === f.hash) continue;
+        const body = studioBody(store, `${set}/${f.path}`);
+        if (body === null || bodyOf(readFileSync(join(staging, f.path), "utf8")) !== body) continue;
+        copyFileSync(join(current, f.path), join(staging, f.path));
+        Object.assign(f, { hash: host.hash, bytes: host.bytes });
+      }
       const d = diff(hostFiles.filter(inEntries), after);
       const touches = (n: string) => [...d.added, ...d.changed, ...d.removed].some((p) => entryOf(p) === n);
       const changedNames = names.filter(touches);

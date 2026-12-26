@@ -12,15 +12,19 @@ import { validateGitRef } from "../../../../shared/src/safe-text/validate.ts";
 // dernier rendu (null : jamais enregistré).
 // `clean` : la dernière paire (pointe de la base, pointe du haut de la pile)
 // dont la fusion d'essai était propre : la même paire ne se fusionne pas deux fois.
+// `replacing` (T-154) : ce que la branche était AVANT une mission de replacement qui l'a rendue en cours de route (une
+// question, un arrêt avec publication) : sa pointe et sa base d'alors, et la pointe que cette publication a posée dans le
+// miroir d'équipe (`published`). Le contrôle du rejeu de `done` compare le rendu à CETTE pointe, jamais à ce que l'agent a
+// publié lui-même ; elle ne vaut que tant que la branche du miroir est encore `published`.
+export type Replacing = { tip: string | null; builtOn: string | null; published: string };
 export type BranchRecord = {
   branch: string; repository: string; ticket: string; subtask: string; base: string; executor: string | null;
-  builtOn: string | null; clean?: { base: string; top: string } | null;
+  builtOn: string | null; clean?: { base: string; top: string } | null; replacing?: Replacing | null;
 };
 
 const KEYS = ["base", "branch", "executor", "repository", "subtask", "ticket"];
 // Une fiche écrite par la partie 2 n'a pas `builtOn` : elle se lit avec null.
-const KEYS_BUILT = [...KEYS, "builtOn"].sort();
-const KEYS_CLEAN = [...KEYS, "builtOn", "clean"].sort();
+const OPTIONAL = ["builtOn", "clean", "replacing"];
 
 export function branchRecordsPath(): string {
   return join(apiDataDir(), "branches.json");
@@ -36,8 +40,8 @@ function parse(path: string, text: string): BranchRecord[] {
   return o.records.map((r: unknown, i: number) => {
     if (typeof r !== "object" || r === null || Array.isArray(r)) throw bad(`record ${i} is not an object`);
     const rec = r as Record<string, unknown>;
-    const keys = Object.keys(rec).sort().join();
-    if (keys !== KEYS.join() && keys !== KEYS_BUILT.join() && keys !== KEYS_CLEAN.join()) throw bad(`record ${i} has the wrong keys`);
+    const extra = Object.keys(rec).filter((k) => !KEYS.includes(k));
+    if (!KEYS.every((k) => Object.hasOwn(rec, k)) || extra.some((k) => !OPTIONAL.includes(k))) throw bad(`record ${i} has the wrong keys`);
     for (const k of KEYS) {
       if (k === "executor" ? rec[k] !== null && typeof rec[k] !== "string" : typeof rec[k] !== "string") throw bad(`record ${i}: bad ${k}`);
     }
@@ -46,7 +50,12 @@ function parse(path: string, text: string): BranchRecord[] {
     const clean = rec.clean ?? null;
     if (clean !== null && (typeof clean !== "object" || typeof (clean as Record<string, unknown>).base !== "string" ||
       typeof (clean as Record<string, unknown>).top !== "string")) throw bad(`record ${i}: bad clean`);
-    return { ...(rec as Omit<BranchRecord, "builtOn">), builtOn, ...(clean === null ? {} : { clean: clean as { base: string; top: string } }) };
+    const rp = rec.replacing ?? null;
+    const sha = (v: unknown) => v === null || typeof v === "string";
+    if (rp !== null && (typeof rp !== "object" || !sha((rp as Record<string, unknown>).tip) || !sha((rp as Record<string, unknown>).builtOn) ||
+      typeof (rp as Record<string, unknown>).published !== "string")) throw bad(`record ${i}: bad replacing`);
+    return { ...(rec as Omit<BranchRecord, "builtOn">), builtOn, ...(clean === null ? {} : { clean: clean as { base: string; top: string } }),
+      ...(rp === null ? {} : { replacing: rp as Replacing }) };
   });
 }
 
@@ -71,7 +80,7 @@ export function recordBranch(r: Omit<BranchRecord, "builtOn">, path: string = br
   const builtOn = old?.builtOn ?? null;
   const records = all.filter((x) => !(x.repository === r.repository && x.branch === r.branch));
   const { branch, repository, ticket, subtask, base, executor } = r;
-  records.push({ branch, repository, ticket, subtask, base, executor, builtOn, ...(old?.clean ? { clean: old.clean } : {}) });
+  records.push({ branch, repository, ticket, subtask, base, executor, builtOn, ...(old?.clean ? { clean: old.clean } : {}), ...(old?.replacing ? { replacing: old.replacing } : {}) });
   write(records, path);
 }
 
@@ -81,6 +90,24 @@ export function setBuiltOn(repository: string, branch: string, sha: string, path
   const r = records.find((x) => x.repository === repository && x.branch === branch);
   if (!r) return;
   r.builtOn = sha;
+  write(records, path);
+}
+
+// Ne change que `replacing` (null l'efface) ; une branche sans fiche n'en reçoit pas.
+export function setReplacing(repository: string, branch: string, value: Replacing | null, path: string = branchRecordsPath()): void {
+  const records = readBranchRecords(path);
+  const r = records.find((x) => x.repository === repository && x.branch === branch);
+  if (!r) return;
+  if (value === null) delete r.replacing; else r.replacing = value;
+  write(records, path);
+}
+
+// Ne change que la base de la fiche (la pile a posé la branche sur la branche par défaut après la fusion de celle d'en dessous).
+export function setBase(repository: string, branch: string, base: string, path: string = branchRecordsPath()): void {
+  const records = readBranchRecords(path);
+  const r = records.find((x) => x.repository === repository && x.branch === branch);
+  if (!r) return;
+  r.base = base;
   write(records, path);
 }
 

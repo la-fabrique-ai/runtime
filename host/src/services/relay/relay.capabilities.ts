@@ -7,4 +7,9 @@ export const CAPABILITIES: readonly string[] = [
   "contributor.relay-ready",
   // `forge-host team contributor` : le réglage par dépôt (activer après « prêt ? », désactiver, retirer l'App), et `contributor` dans `project-read`.
   "contributor.setting",
+  // Le parcours du mode contributeur dans le protocole (T-81), un verbe chacun : `contributor.state` (où en est le parcours),
+  // `contributor.link` (le lien de création de l'App), `contributor.key` (la clé, dans ses paramètres : jamais un argument ni
+  // une réponse), `contributor.check` (« prêt ? »), `contributor.set` (le réglage d'un dépôt), `contributor.remove` (le retrait,
+  // `confirm: true` exigé).
+  "contributor.state", "contributor.link", "contributor.key", "contributor.check", "contributor.set", "contributor.remove",
 ];

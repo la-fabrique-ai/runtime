@@ -2,7 +2,7 @@
 
 forge runs teams of Claude Code agents that work from tickets. It reads and
 writes those tickets through a **connector**: one interface, twenty-three
-operations and three optional ones. The connector that ships with forge is a folder of Markdown files
+operations and five optional ones. The connector that ships with forge is a folder of Markdown files
 (the *Markdown base*). This page tells you how to write a connector for
 another ticket manager (Linear, Jira, your own) as an **adapter**: a program of
 your own, in any language, that forge runs.
@@ -34,19 +34,19 @@ On the forge host, in `~/.config/agent-forge/config.json`:
 
 - `command`: the absolute path of your executable on the host: one file, run
   with no argument (a script with a shebang, or a binary). What it needs to
-  run (an interpreter) must be in the control container's image.
+  run (an interpreter) must be in the orchestrator's container's image (the base image).
 - `credential`: optional, the path of the file holding your ticket manager's
   token on the host.
 
 Then `forge team converge` (or `forge team up` from your machine). It copies
-both into the control container, under `/var/lib/forge-orch/adapter` (mode
+both into the orchestrator's container, under `/var/lib/forge-orch/adapter` (mode
 `0700`, owned by the orchestrator's user): the executable in mode `0700`, the
 credential file in `0600`. The agents' user cannot read either. The
 orchestrator then reads and writes the tickets through your adapter instead of
 the Markdown base, which is neither created nor mounted. Without `adapter`,
 forge uses the Markdown base, as before. A change of the executable or of the
 token on the host reaches the container at the next converge. Moving a project
-to an adapter unmounts its Markdown base from the control container (the folder
+to an adapter unmounts its Markdown base from the orchestrator's container (the folder
 stays on the host, and converge says so); removing the adapter from the config
 removes its folder from the container, the credential file with it. In both
 cases the orchestrator stops before the old source goes, and restarts on the
@@ -63,7 +63,7 @@ user on the host: converge refuses otherwise, before touching the container.
   allowed, a second line is not). Anything on stderr is ignored.
 - **Exit code 0.** Any other exit code is a failure, whatever stdout holds.
 - **30 seconds.** Past that, forge kills it and the operation fails.
-- **Where it runs**: in the control container, as the orchestrator's user
+- **Where it runs**: in the orchestrator's container, as the orchestrator's user
   (`forge-orch`), with the credential of your ticket manager. The agents'
   user (`aiuser`) neither runs nor reads it. Only the orchestrator calls it:
   what an agent or the Pilot writes reaches it through the orchestrator's
@@ -146,7 +146,13 @@ and `by`, the preparation and the versions (lot 4); a ticket's `gesture` and
 | `createdBy` | string or `null`: the name the screen gave, one line of 64 bytes at most without control characters; `null` when none was given |
 | `sprint` | optional, `{name, state}` or `null`: the sprint your manager put it in (`name` one line of 200 bytes at most, `state` a lower-case word such as `active` or `planned`), `null` outside any sprint. Leave it out when your manager has no sprints |
 | `dependsOn` | optional, a list of ticket ids without duplicates, never the ticket's own: the tickets it waits for. Leave it out when the ticket waits for nothing, and always when your manager does not keep the data (see [what a ticket waits for](#what-a-ticket-waits-for-optional)) |
+| `parked` | optional, `{by, at}`: the pause of the ticket ([pause a ticket](tickets.md#pause-a-ticket)), set by the human; `by` and `at` as for `chain`. Leave it out when the ticket is not paused, and always when your manager does not keep it. It is not the pause of an executor |
+| `resumes` | optional, a ticket id: the cancelled ticket this one resumes ([resume a cancelled ticket](tickets.md#resume-a-cancelled-ticket)). Left out by an adapter that does not know it |
+| `changing` | optional, `{by, at, file, revision}`: the open change of the ticket ([change after the launch](tickets.md#change-the-spec-or-the-plan-after-the-launch)), set by the human: `by` and `at` as for `chain`, `file` `spec` or `split`, or `brief` when a changed brief opened it (then `revision` is the number of the change of the briefs), `revision` the version they saw (an integer from 1). Leave it out when no change is open, and always when your manager does not keep it |
+| `pass` | optional, `{by, at, interrupted?}`: the "pass now" mark of the ticket ([the order of the queue](queue-order.md#pass-now-the-gesture-of-the-human)), set by the human; `by` and `at` as for `chain`, `interrupted` (optional) the mission the gesture stopped for it, `{ticket, subtask, mission}` (`subtask` a sub-task id or `null`, `mission` one of `dev`, `rebase`, `qa`, `recheck`: no mission of the last kind is written any more (T-154), a reading of a state stored before still carries it and must pass). Leave it out when the ticket is not marked, and always when your manager does not keep it |
+| `chain` | optional, `{by, at}`: the "chain" option of the ticket ([tickets](queue-order.md#chaining-an-option-of-the-ticket)), set by the human; `by` one line of 64 bytes at most without control characters, `at` an ISO 8601 date. Leave it out when the option is not set, and always when your manager does not keep it |
 | `rank` | optional, string or `null`: its rank in your manager's backlog order, 1 to 255 visible ASCII characters, compared byte by byte between the tickets of your manager only. Leave it out when your manager has no such order |
+| `studio` | optional, `{key, title, priority, status}`: what the manager the ticket comes from says of it now, beside the ticket's own fields, which are forge's copy: `key` its key there, `^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,8}$` (`PLAN-14`); `title` one line of 800 bytes at most without control characters, or `null`; `priority` an integer 0 to 4, or `null`; `status` `{name, category}`, `name` one line of 200 bytes at most and `category` `^[a-z][a-z_-]{0,31}$` (`in_progress`), or `null`. forge shows it to the Pilot (`forge-team ticket`) and decides nothing from it. The Markdown base fills it from the `studio-` lines of a ticket that comes from Le Studio; leave it out otherwise |
 
 **Sub-task**
 
@@ -176,6 +182,7 @@ the Pilot's, about the whole ticket while it prepares it on a screen
 | `subtask` | the sub-task id it is about, or `null` for a question of the Pilot about the whole ticket |
 | `text` | string: the question |
 | `recommended` | string or `null`: the answer the developer or the Pilot recommends |
+| `type` | optional: `functional`, `technical` or `security`, or `null`; absent, the question has no type |
 | `answer` | string or `null`: the human's answer, `null` while it waits |
 | `at` | string, an ISO 8601 date: when the request was opened |
 | `context` | one line saying why it is asked, or `null` (a developer's request) |
@@ -210,8 +217,9 @@ the Pilot's, about the whole ticket while it prepares it on a screen
 | `endedAt` | string, an ISO 8601 date, or `null` while the run is open |
 | `outcome` | `done` (handed in), `released` (the orchestrator took the mission back), `asked` (handed back with a question for the human), or `null` while the run is open |
 
-**Preparation** (a ticket prepared on a screen; a ticket prepared in the Pilot's
-terminal has none)
+**Preparation** (every ticket that was opened: by the Pilot's `open`, or by the
+human's gesture on a screen; a ticket never opened has none, and a `spec` ticket
+that has none, opened before T-133, gets one at its next `open`)
 
 | Field | Type |
 |---|---|
@@ -230,7 +238,7 @@ terminal has none)
 | `file` | `spec` or `split` |
 | `revision` | integer from 1, per file |
 | `text` | string, the Markdown of a spec; `null` for a split |
-| `items` | for a split, a list of at least one `{repository, title, text, covers}`, in the order of the stack: `repository` one of the ticket's, `title` one line not empty, `text` a string, `covers` a list of lines (the points of the spec it covers, each one line not empty); `null` for a spec |
+| `items` | for a split, a list of at least one `{repository, title, text, covers}`, in the order of the stack: `repository` one of the ticket's, `title` one line not empty, `text` a string, `covers` a list of lines (the points of the spec it covers, each one line not empty); `null` for a spec. **Optional** (T-146): an item of the plan of a ticket that has started may add `subtask` (a sub-task id of the ticket) and `fate` (`keep`, `redo` or `remove`), both or neither: the fate of that sub-task when the version is approved. An adapter that keeps only the four fields loses the fate; a version that depends on it is then refused when it is deposited or approved, never half applied |
 | `note` | one line, not empty: the Pilot's word on this version |
 | `at` | string, an ISO 8601 date: when it was added |
 | `approvedAt` | string, an ISO 8601 date, or `null` while it is not approved |
@@ -250,12 +258,14 @@ string or `null` (not written yet).
 **Problem**: `{id, message}`, two strings: a ticket that could not be read,
 and why.
 
-> Required checks (#380) add nothing to the connector: the orchestrator reads the
-> spec (`readMission`), the reports (comments) and the requests it already keeps,
-> and opens a request with `openRequest`. An adapter that knows nothing of them
-> works as before, and a spec without the section requires nothing.
+> The replacement only when needed (T-56) adds nothing to the connector either: the
+> verified point and the examination are notes (`addComment`) the orchestrator reads
+> back, and the shared files come from the host. An adapter that knows nothing of
+> them works as before.
 
-## The twenty-three operations, and three optional
+> The required checks of #380 are gone (T-115): the orchestrator no longer reads a spec section or `V<n>:` lines, and a request it opened with the context `required checks` holds nothing any more. The connector did not change; an adapter keeps such a request as any other, and forge ignores it.
+
+## The twenty-three operations, and five optional
 
 ### Read
 
@@ -280,7 +290,7 @@ and why.
 | `createSubtask` | `{ticket, repository, position, rank, kind, fixes?, title, text}` | the new Subtask: status `ready`, `reason`, `branch` and `pr` null. `fixes` is given for a `fix`, and only for a `fix`; it names a sub-task of the same ticket. `title` is one line, not empty |
 | `setSubtaskStatus` | `{id, status, reason?: "rebase"}` | the Subtask; `reason` is set when given, cleared (`null`) when not |
 | `setSubtaskLinks` | `{id, branch?, pr?}` | the Subtask; only the fields given change |
-| `openRequest` | `{ticket, subtask?, text, recommended?, context?}` | the new Request, `answer` null, `revision` 0; without `subtask`, a question about the whole ticket |
+| `openRequest` | `{ticket, subtask?, text, recommended?, context?, type?}` | the new Request, `answer` null, `revision` 0; without `subtask`, a question about the whole ticket |
 | `answerRequest` | `{ticket, id, text, by?}` | the Request with its answer, `answeredAt` now, `revision` one more. A developer's request (with a `subtask`) already answered is refused, and keeps its first answer; a request without a `subtask` takes the new answer in place of the old one |
 | `addComment` | `{ticket, author, kind, subtask?, text, gesture?, by?}` | the new Comment, dated now; `subtask` (a sub-task of the ticket) when the comment is about one, `null` when it is not given; `gesture` and `by` `null` when not given |
 | `openRun` | `{ticket, subtask, executor, kind}` | the new Run, `startedAt` now, `endedAt` and `outcome` null |
@@ -298,7 +308,14 @@ There is no deletion. A ticket leaves the work by its status (`done`,
 | `op` | `args` | `result` |
 |---|---|---|
 | `briefWritten` | `{set, path, text}` | anything (ignored) |
+| `setTicketChain` | `{id, chain: {by, at} \| null}` | the Ticket, with its new `chain` (left out when `chain` is `null`) |
 | `setTicketDependsOn` | `{id, dependsOn: [<ticket id>…]}` | the Ticket, whose `dependsOn` is now exactly that list (left out when the list is empty) |
+| `setTicketOptions` | `{id, options: {<option>: {by, at}}}` | the Ticket, whose `options` is now exactly that object (left out when it is empty) |
+| `setTicketParked` | `{id, parked: {by, at} \| null}` | the Ticket, with its new `parked` (left out when `parked` is `null`) |
+| `setSubtaskText` | `{id, title, text}` (optional) | the Subtask, with its new title and text |
+| `setTicketResumes` | `{id, resumes: id \| null}` (optional) | the Ticket, with its `resumes` (left out when `null`) |
+| `setTicketChanging` | `{id, changing: {by, at, file, revision} \| null}` | the Ticket, with its new `changing` (left out when `changing` is `null`) |
+| `setTicketPass` | `{id, pass: {by, at, interrupted?} \| null}` | the Ticket, with its new `pass` (left out when `pass` is `null`) |
 | `setTicketPriority` | `{id, priority: 0-4}` | the Ticket, with its new `priority` |
 
 forge calls `briefWritten` when the Pilot writes a brief (a Markdown file of a
@@ -309,6 +326,12 @@ file. An adapter that does not know the operation answers
 `{"ok": false, "error": "unknown op \"briefWritten\""}`, and forge carries on:
 a brief is never lost because a connector ignores it. Any other failure is
 logged by the orchestrator, and the brief stays in the store.
+
+### Options and how a version was approved (optional, T-133)
+
+Three options may be ticked on a ticket ([preparation](preparation.md)): `approve-spec`, `approve-plan`, `launch`. A Ticket may carry `options`, an object whose keys are the options that are ticked, each `{by, at}` (who, when, an ISO date); an option left out is unticked, and an unknown key is an invalid Ticket. `setTicketOptions` replaces the object as a whole. Approving a version (`approveRevision`) takes an optional `optionBy`: who had ticked the option, given when `by` is the reserved name `forge-auto`; a Revision may then carry `optionBy` (a name or `null`).
+
+All of it is **optional for an adapter**. An adapter that does not know it leaves `options` out of every Ticket and answers `{"ok": false, "error": "unknown op \"setTicketOptions\""}` to the write; it may ignore `optionBy`, and the reading then says that a version was approved by forge without saying who ticked. For such an adapter nothing is ticked, forge behaves as it did before (nothing is approved or launched alone), ticking an option is **refused** with a message that says the ticket base does not keep options, and the options of a brief are not applied to the tickets created from it (the orchestrator's log says it).
 
 ### What a ticket waits for (optional)
 
@@ -337,6 +360,71 @@ made by forge before it calls your adapter, so you do not have to repeat them;
 the Markdown base makes them too. A ticket that is launched (`dev` or later)
 does not change what it waits for.
 
+### The "chain" option (optional)
+
+A ticket that starts from the work of another waits, by default, until the review of
+that other ticket is validated (it is delivered: `pr-review` or `done`). The human can
+set the "chain" option on the ticket, and then it starts as soon as the QA of the other
+passes ([the order of the queue](queue-order.md#chaining-an-option-of-the-ticket)).
+`setTicketChain` writes it: `{by, at}` sets the option (the name the human gave, the time
+of the gesture), `null` removes it; the Ticket returned carries `chain` or leaves it out.
+Only the human's reserved channel carries the gesture, with its author; the Pilot and the
+executors have no verb that sets it.
+
+The operation is **optional for an adapter**. An adapter that does not know it leaves
+`chain` out of every Ticket and answers `unknown op "setTicketChain"` to the write. For such
+an adapter the option is never set and forge does what it does by default: a ticket that
+starts from another waits for its delivery. The human's gesture is **refused**, with a
+message that says the ticket base does not keep the option; it is never ignored in silence.
+
+### The "pass now" mark (optional)
+
+The human can tell forge that a ticket goes first, now ([the order of the queue](queue-order.md#pass-now-the-gesture-of-the-human)).
+`setTicketPass` writes the mark: `{by, at}` sets it (the name the human gave, the time of the gesture), and
+`interrupted` is added in a second write when the gesture stopped a mission to give the ticket an executor;
+`null` removes it. The Ticket returned carries `pass` or leaves it out. The mark holds until the ticket is `done`
+or cancelled; forge ignores the mark of such a ticket and does not remove it. Only the human's reserved channel
+carries the gesture, with its author; the Pilot and the executors have no verb that sets it.
+
+The operation is **optional for an adapter**. An adapter that does not know it leaves `pass` out of every Ticket
+and answers `unknown op "setTicketPass"` to the write. For such an adapter no ticket is marked, the queue keeps its
+order by rank, and the human's gesture is **refused**, with a message that says the ticket base does not keep the
+mark; it is never ignored in silence and nothing is stopped.
+
+### Pausing a ticket (optional, T-145)
+
+`setTicketParked` writes the pause of a ticket: `{by, at}` sets it (the name the human gave, the time of the gesture), `null`
+removes it. The Ticket returned carries `parked` or leaves it out. While it is there forge hands nothing out for the ticket
+(no development, fix, QA, replacement, examination or CI check) and plays nothing automatic for it; the ticket reads `you`
+with the reason `paused`. Only the human's reserved channel carries the gesture, with its author; the Pilot and the
+executors have no verb that sets it.
+
+The operation is **optional for an adapter**. An adapter that does not know it leaves `parked` out of every Ticket and
+answers `unknown op "setTicketParked"` to the write: no ticket is paused, forge behaves as before, and the human's gesture
+is **refused** with a message that says so, never ignored in silence.
+
+### The text of a sub-task (optional, T-146)
+
+`setSubtaskText` `{id, title, text}` replaces the title and the text of an existing sub-task and returns the Subtask. forge calls it when the human approves a version of the plan that **redoes** a sub-task. The operation is **optional**: an adapter that does not know it answers `unknown op "setSubtaskText"`, and forge refuses the approval of a version that redoes a sub-task (before approving it); versions that keep, remove or add sub-tasks do not need it.
+
+### The open change of a ticket (optional, T-146)
+
+`setTicketChanging` writes the open change of a ticket (one that has started, or, for a changed brief, one that has not): `{by, at, file, revision}` sets it, `null` removes it. `file` is `spec`, `split` or `brief`. The
+Ticket returned carries `changing` or leaves it out. While it is there forge holds the ticket's transitions (no sub-task handed out,
+no QA, no passage to review, no shipping) and stops no mission; the ticket reads `you` with the reason `change`. The text of the
+request is a `change-request` comment, which a connector already carries. Only the human's reserved channel carries the gesture, with
+its author; the Pilot and the executors have no verb that sets it.
+
+The operation is **optional for an adapter**. An adapter that does not know it leaves `changing` out of every Ticket and answers
+`unknown op "setTicketChanging"` to the write: no change is open, forge behaves as before, and the human's request for a change after
+the launch is **refused** with a message that says so, never ignored in silence. A changed brief on such an adapter only leaves its note (outcome `noted`): nothing is held.
+
+### The ticket a ticket resumes (optional, T-146)
+
+`setTicketResumes` `{id, resumes}` sets (`resumes` the number of another ticket) or removes (`null`) the link of a ticket that resumes a cancelled one, and returns the Ticket, which carries `resumes` or leaves it out. forge writes it once, when the human resumes a cancelled ticket ([tickets](tickets.md#resume-a-cancelled-ticket)): the ticket is created, linked, and its first sub-task starts from the top of the cancelled ticket's stack. It is not `dependsOn`: nothing waits for the old ticket.
+
+The operation is **optional for an adapter**. An adapter that does not know it leaves `resumes` out of every Ticket and answers `unknown op "setTicketResumes"`: the gesture is **refused** before it creates anything, and every other behaviour is as before.
+
 ### Changing a ticket's priority (optional)
 
 forge calls `setTicketPriority` when the human or the Pilot changes a ticket's
@@ -352,7 +440,7 @@ priority stays whatever `createTicket` was given.
 
 ### The review report and the pull request text (no operation)
 
-forge keeps the review report and the proposed title and body of each pull request (written by the successful QA of the ticket only) as notes the orchestrator writes with `addComment` (kind `note`, author `orchestrator`), recognised by their first line: `[forge review] <ticket>`, `[forge pr] <sub-task>` and, for the follow-up ticket the QA proposes for its minor points, `[forge follow-up] proposed <event>` (the proposal, as JSON under the first line), `[forge follow-up] accepted <comment> <ticket>` and `[forge follow-up] refused <comment>` (what the human decided), `[forge follow-up] added <origin> <proposal>` (the QA's minor points added, on the human's yes, to a `todo` ticket not yet started: a note of the author `qa-proposal`, not the human's, which the Pilot reads as information and not as an instruction), `[forge follow-up] withdrawn <comment>` (a later QA withdrew the proposal) and `[forge follow-up] dropped <event>` (minor points left out of a proposal because their file is in one already decided; a JSON list under the first line). Nothing is added to the connector: an adapter that keeps notes keeps them, one that drops them gives the mechanical text of before. Do not rewrite or reorder them.
+forge keeps the review report and the proposed title and body of each pull request (written by the successful QA of the ticket only) as notes the orchestrator writes with `addComment` (kind `note`, author `orchestrator`), recognised by their first line: `[forge review] <ticket>`, `[forge pr] <sub-task>`, `[forge dossier] <event>` (T-147: the pieces of the QA's dossier as JSON under the first line, written by an ok QA, ignored once a ko follows; its `summary` replaces, in `forge ticket` and the console, the ticket's `description` read from the connector, which is neither changed nor written: a connector that knows nothing of it keeps working, and a ticket with no summary shows its description as before), and the `[forge follow-up]` notes of the follow-up proposals a QA made before the notebook ([tickets](tickets.md#the-notebook)): `proposed <event>` (the proposal, as JSON under the first line), `accepted <comment> <ticket>`, `refused <comment>`, `added <origin> <proposal>` (points added to a `todo` ticket, a note of the author `qa-proposal`), `withdrawn <comment>` and `dropped <event or comment>` (points left out of a proposal, or a proposal that was waiting when the notebook replaced it, then closed with the entries written, a JSON `{"entries": [...]}` under the first line). Forge no longer writes `proposed`, `accepted`, `refused`, `added` or `withdrawn`; it still reads those already in a ticket, and the notebook itself is not in the connector. Nothing is added to the connector: an adapter that keeps notes keeps them, one that drops them gives the mechanical text of before. Do not rewrite or reorder them.
 
 ## The vocabulary of statuses
 
@@ -445,9 +533,9 @@ The conformance suite checks each of them:
 ## Who writes what, and whom to trust
 
 **Who writes** (spec §6.3). The human creates the tickets, in your ticket
-manager. The Pilot (forge's session with the human) writes the mission files
-and, after the human's approval, the sub-tasks; it creates a ticket only for a
-non-blocking point of a review. The orchestrator writes statuses, requests and
+manager. The Pilot (forge's session with the human) deposits the questions, the spec and the split as
+versions, and writes a mission file only after the launch (a spec that a review changes); it creates a ticket only for a
+non-blocking point of a review. The sub-tasks are created by forge, from the split the human approved, at the human's launch. The orchestrator writes statuses, requests and
 comments, and opens and closes runs. For a ticket prepared on a screen, the
 orchestrator also writes, on the Pilot's behalf, its questions and the versions
 of the spec and the split, and, on the human's, the answers, the approvals and
@@ -483,3 +571,15 @@ your adapter at a test space (a test project, a test team), never at your real
 backlog. It does not assume that space is empty: it looks only at the tickets
 it created. It uses repositories named `api` and `web`, and the ticket id `T-999999999`
 as one that does not exist.
+
+## Two notes of forge for the preparation (T-152)
+
+No operation or field changes. The orchestrator writes, with `addComment`, two notes under the author `orchestrator` (kind `note`, no sub-task) that it reads back with `listComments`: one whose first line is `[forge asked]` (when `ask` publishes a question) and one whose first line is `[forge spec-without-question]` (when it receives a spec in an interview ended with no question). An adapter that keeps comments with their author and text keeps them; one that loses them only makes the Pilot's deposit without a request more permissive for that ticket (the list of requests is still read), never less safe for an answered question.
+
+## The sub-task of resolution of a replacement (T-154)
+
+The connector learns nothing: the sub-task that records a replacement is created with `createSubtask`, as an `implementation`,
+and marked by the first line of its `text` (`[forge resolution] replaced <sub-task> event <n>`) and its `title`. An adapter
+that does not know the mark stores and returns it as any other sub-task, and a console older than this change lists it with
+the others. Its report is a `note` comment under its id, and, when it ends without a commit on top, it is `cancelled` with a
+`[forge no-commit] <id>` note. The word `recheck` stays readable in the unions that carry it.

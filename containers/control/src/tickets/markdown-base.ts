@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, linkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, linkSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { checkDependsOn } from "../../../../shared/src/ticket/depends.ts";
@@ -19,11 +19,13 @@ import {
   isRepoName,
   isSeq,
   isSprint,
+  isStudioView,
   isSubtaskId,
   isTicketId,
   isTitle,
   parseComment,
   parseMission,
+  parseOptions,
   parsePreparation,
   parseRequest,
   parseRevision,
@@ -35,7 +37,7 @@ import {
   RUN_KINDS,
   RUN_OUTCOMES,
 } from "../../../../shared/src/ticket/model.ts";
-import type { Comment, MissionFile, Preparation, Problem, Repo, Request, Revision, RevisionFile, Run, SplitItem, Sprint, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
+import type { Comment, MissionFile, Preparation, Problem, Repo, Request, Revision, RevisionFile, Run, SplitItem, Sprint, StudioView, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 
 // Au-delà, un fichier n'est pas chargé : une base qui enfle ne doit pas
 // épuiser la mémoire de la forge.
@@ -60,6 +62,28 @@ function planningOf(fields: Record<string, string>): Pick<Ticket, "sprint" | "ra
   return out;
 }
 export type StudioPlanning = { sprint: Sprint | null; rank: string | null };
+// Une ligne `studio-` de l'en-tête qu'a rendu le Studio, copiée dans ticket.md.
+export type StudioLine = [key: string, value: string];
+const STUDIO_LINE = /^studio-[a-z-]+$/;
+
+// Ce que le Studio dit de la tâche (lignes `studio-key`, `studio-title`, `studio-priority`, `studio-status`), pour que
+// le Pilote voie l'écart avec la copie du runtime. Un reflet : une ligne illisible vaut null, jamais un ticket illisible.
+function studioViewOf(fields: Record<string, string>): Pick<Ticket, "studio"> {
+  const view = { key: fields["studio-key"], title: null, priority: null, status: null, ...studioStateOf(fields) };
+  return isStudioView(view) ? { studio: view } : {};
+}
+function studioStateOf(fields: Record<string, string>): Partial<StudioView> {
+  const out: Partial<StudioView> = {};
+  const title = fields["studio-title"];
+  if (title !== undefined && isStudioView({ key: "AA-1", title, priority: null, status: null })) out.title = title;
+  if (/^[0-4]$/.test(fields["studio-priority"] ?? "")) out.priority = Number(fields["studio-priority"]);
+  try {
+    const { name, category } = JSON.parse(fields["studio-status"] ?? "") as { name?: unknown; category?: unknown };
+    const status = { name, category } as StudioView["status"];
+    if (isStudioView({ key: "AA-1", title: null, priority: null, status })) out.status = status;
+  } catch { /* absente ou illisible : null */ }
+  return out;
+}
 // L'heure de modification d'un fichier, en ISO 8601.
 const mtimeOf = (path: string): string => new Date(statSync(path).mtimeMs).toISOString();
 
@@ -74,7 +98,11 @@ const unescapeItemText = (t: string): string => t.split("\n").map((l) => (/^\\+=
 
 function formatItems(items: SplitItem[]): string {
   return items.map((it, i) => {
-    const head = [`=== item ${i + 1}`, `repository: ${it.repository}`, `title: ${it.title}`, ...it.covers.map((c) => `cover: ${c}`)];
+    const head = [
+      `=== item ${i + 1}`, `repository: ${it.repository}`, `title: ${it.title}`, ...it.covers.map((c) => `cover: ${c}`),
+      // Le sort d'une sous-tâche dans une version du plan d'un ticket parti (T-146) ; absents d'une version d'avant.
+      ...(it.subtask === undefined ? [] : [`subtask: ${it.subtask}`, `fate: ${it.fate}`]),
+    ];
     // Chaque texte est suivi d'un saut de ligne que la lecture retire.
     return `${head.join("\n")}\n\n${escapeItemText(it.text)}\n`;
   }).join("");
@@ -107,7 +135,10 @@ function parseItems(body: string, path: string): unknown[] {
     // la coupure en lignes a mangé ; le dernier va jusqu'à la fin et perd le sien.
     let text = lines.slice(start, i).join("\n");
     if (i >= lines.length) text = text.replace(/\n$/, "");
-    out.push({ repository: fields.repository, title: fields.title, text: unescapeItemText(text), covers });
+    out.push({
+      repository: fields.repository, title: fields.title, text: unescapeItemText(text), covers,
+      ...(fields.subtask === undefined ? {} : { subtask: fields.subtask, fate: fields.fate }),
+    });
   }
   return out;
 }
@@ -209,13 +240,17 @@ export interface MarkdownBase extends Connector {
   studioOutbox(ticket: string, source: StudioSource, token: string): StudioOutbox;
   assertStudioTarget(ticket: string, source: StudioSource): void;
   scanStudioImports(origin: string): { hasTicket(uuid: string): boolean; ticketOf(uuid: string): string | undefined; problems: string[] };
-  // Le sprint et le rang d'une tâche importée, tels que le Studio les dit à chaque
-  // lecture de l'epic : ticket.md ne change que s'ils ont changé.
-  setStudioPlanning(origin: string, ticket: string, uuid: string, planning: StudioPlanning): boolean;
+  // Les lignes `studio-` d'une tâche importée (son sprint, son rang, son état dans le
+  // Studio), telles que le Studio les rend à chaque lecture de l'epic : elles
+  // remplacent celles de ticket.md, `studio-origin` à part, qui reste celle de la
+  // configuration. ticket.md ne change que si elles ont changé, et garde alors sa
+  // date : ce n'est pas un changement du ticket.
+  setStudioHeader(origin: string, ticket: string, uuid: string, lines: readonly StudioLine[]): boolean;
   // L'UUID décide, la clé suit : une tâche déjà importée revue sous une autre clé
   // (backlog renommé) met à jour la clé et le backlog enregistrés, ticket et reçu.
   setStudioKey(origin: string, ticket: string, uuid: string, key: string, backlog: string): boolean;
-  importStudioTicket(source: StudioSource, draft: Draft): string;
+  // `lines` : l'en-tête reçu avec le détail de la tâche ; le ticket et son reçu le portent.
+  importStudioTicket(source: StudioSource, draft: Draft, lines?: readonly StudioLine[]): string;
   resumeStudioTicket(origin: string, uuid: string): string | null;
   recoverStudioImports(origin: string): string[];
   // L'autre sens : un ticket local (le Pilote, un écran, la main) devient une
@@ -256,6 +291,24 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     if (!existsSync(join(ticketDir(id), "ticket.md"))) throw new ConnectorNotFound(`ticket not found: ${id}`);
   }
 
+  // La ligne `chain` d'un en-tête : du JSON d'une ligne ; illisible, une erreur du ticket (jamais l'option posée).
+  function chainOf(value: string, path: string, line = "chain"): unknown {
+    try {
+      return JSON.parse(value);
+    } catch {
+      throw new ConnectorError(`${path}: the ${line} line is not valid JSON`);
+    }
+  }
+
+  // Les options d'un en-tête : du JSON d'une ligne ; illisible, une erreur du ticket (jamais une option cochée par défaut).
+  function optionsOf(value: string, path: string): unknown {
+    try {
+      return JSON.parse(value);
+    } catch {
+      throw new ConnectorError(`${path}: the options line is not valid JSON`);
+    }
+  }
+
   function loadTicket(id: string): Ticket {
     const path = join(ticketDir(id), "ticket.md");
     requireTicket(id);
@@ -272,8 +325,21 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       gesture: newer(fields.gesture), createdBy: newer(fields["created-by"]),
       // Ce que le pont du Studio sait de sa planification ; absents d'un ticket qui n'en vient pas.
       ...planningOf(fields),
+      ...studioViewOf(fields),
       // Les tickets attendus (T-12) : `depends-on: T-3,T-5` ; absent, aucun.
       ...(fields["depends-on"] ? { dependsOn: fields["depends-on"].split(",") } : {}),
+      // « Enchaîner » (T-134) : `chain: {"by":"…","at":"…"}` ; absent, l'option n'est pas posée.
+      ...(fields.chain ? { chain: chainOf(fields.chain, path) } : {}),
+      // « Faire passer maintenant » (T-134) : `pass: {"by":"…","at":"…","interrupted":{…}}` ; absent, pas de marque.
+      ...(fields.pass ? { pass: chainOf(fields.pass, path, "pass") } : {}),
+      // La pause du ticket (T-145) : `parked: {"by":"…","at":"…"}` ; absent, le ticket n'est pas en pause.
+      ...(fields.parked ? { parked: chainOf(fields.parked, path, "parked") } : {}),
+      // Le changement ouvert (T-146) : `changing: {"by":"…","at":"…","file":"spec","revision":2}` ; absent, aucun.
+      ...(fields.changing ? { changing: chainOf(fields.changing, path, "changing") } : {}),
+      // Le ticket annulé qu'il reprend (T-146) : `resumes: T-7` ; absent, il n'en reprend aucun.
+      ...(fields.resumes ? { resumes: fields.resumes } : {}),
+      // Les options cochées (T-133) : `options: {"launch":{"by":"…","at":"…"}}` ; absent, aucune.
+      ...(fields.options ? { options: optionsOf(fields.options, path) } : {}),
     }), id, path);
   }
 
@@ -362,6 +428,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       // ouverture et jamais réécrit (la réponse en est un autre), en a l'heure.
       at: newer(fields.at) ?? mtimeOf(path),
       context: newer(fields.context),
+      ...(newer(fields.type) !== null && { type: newer(fields.type) }),
       revision: answer === null ? 0 : meta === null ? 1 : num(meta.revision),
       answeredAt: meta === null ? null : newer(meta.at),
       answeredBy: meta === null ? null : newer(meta.by),
@@ -446,7 +513,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     const note = cut === -1 ? body.replace(/\n$/, "") : body.slice(0, cut);
     const rest = cut === -1 ? "" : body.slice(cut + 2);
     return parseRevision({
-      ticket, file, revision: n, note, at: fields.at, approvedAt: newer(fields.approved), approvedBy: newer(fields.by),
+      ticket, file, revision: n, note, at: fields.at, approvedAt: newer(fields.approved), approvedBy: newer(fields.by), optionBy: newer(fields["option-by"]),
       text: file === "spec" ? rest : null, items: file === "split" ? parseItems(rest, path) : null,
     });
   }
@@ -506,6 +573,23 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       name.startsWith(prefix + "-") && isTicketId(name) ? Math.max(max, idNumber(name)) : max, 0);
     const n = claimNext(highest, k => mkdirSync(ticketDir(`${prefix}-${k}`)));
     return `${prefix}-${n}`;
+  }
+
+  // Les lignes `studio-` reçues, vérifiées avant d'entrer dans un fichier : des clés `studio-`, jamais `studio-origin`,
+  // l'identité de la tâche, et un sprint et un rang que la lecture du ticket accepte.
+  function studioLines(lines: readonly StudioLine[], uuid: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const line of lines) {
+      const [key, value] = line;
+      if (!Array.isArray(line) || line.length !== 2 || typeof key !== "string" || typeof value !== "string" || !STUDIO_LINE.test(key) ||
+          key === "studio-origin" || /[\r\n]/.test(value) || Object.hasOwn(out, key)) throw new ConnectorError("invalid Studio header line");
+      out[key] = value;
+    }
+    if (out["studio-id"] !== uuid || !studioKey(out["studio-key"], out["studio-backlog"] ?? "")) throw new ConnectorError("invalid Studio header identity");
+    const sprint = out["studio-sprint"] ?? "", rank = out["studio-rank"] ?? "";
+    if (sprint !== "" && !isSprint({ name: sprint, state: out["studio-sprint-state"] ?? "" })) throw new ConnectorError("invalid Studio sprint");
+    if (rank !== "" && !isRank(rank)) throw new ConnectorError("invalid Studio rank");
+    return out;
   }
 
   const receipts = (origin: string) => join(dir, ".studio-imports", createHash("sha256").update(origin).digest("hex"));
@@ -695,20 +779,30 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       return { hasTicket: imports.hasTicket, ticketOf: (uuid: string) => imports.known.get(uuid), problems: imports.recover() };
     },
     resumeStudioTicket: (origin, uuid) => studioImports(origin).resume(uuid),
-    setStudioPlanning(origin, ticket, uuid, { sprint, rank }) {
-      if (!isTicketId(ticket) || !studioId(uuid)) throw new ConnectorError("invalid Studio planning target");
-      if (sprint !== null && !isSprint(sprint)) throw new ConnectorError("invalid Studio sprint");
-      if (rank !== null && !isRank(rank)) throw new ConnectorError("invalid Studio rank");
+    setStudioHeader(origin, ticket, uuid, lines) {
+      if (!isTicketId(ticket) || !studioId(uuid)) throw new ConnectorError("invalid Studio header target");
+      const received = studioLines(lines, uuid);
       const path = join(ticketDir(ticket), "ticket.md");
       requireTicket(ticket);
       const current = readDocument(path);
-      // Le ticket doit être celui de cette tâche, sous cette origine.
-      if (current.fields["studio-id"] !== uuid || current.fields["studio-origin"] !== origin) {
-        throw new StudioBaseError("Studio planning: the ticket's provenance changed.");
+      // Le ticket doit être celui de cette tâche, sous cette origine et cette clé (setStudioKey tient la clé, reçu compris).
+      if (current.fields["studio-id"] !== uuid || current.fields["studio-origin"] !== origin ||
+          current.fields["studio-key"] !== received["studio-key"] || current.fields["studio-backlog"] !== received["studio-backlog"]) {
+        throw new StudioBaseError("Studio header: the ticket's provenance changed.");
       }
-      const next = { "studio-sprint": sprint?.name ?? "", "studio-sprint-state": sprint?.state ?? "", "studio-rank": rank ?? "" };
-      if (Object.entries(next).every(([k, v]) => current.fields[k] === v)) return false;
-      replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
+      // Les lignes du runtime et `studio-origin` restent à leur place ; une ligne `studio-` que le Studio ne rend plus part.
+      const next: Record<string, string> = {};
+      for (const [key, value] of Object.entries(current.fields)) {
+        if (!STUDIO_LINE.test(key) || key === "studio-origin") next[key] = value;
+        else if (Object.hasOwn(received, key)) next[key] = received[key]!;
+      }
+      Object.assign(next, received);
+      if (JSON.stringify(Object.entries(next)) === JSON.stringify(Object.entries(current.fields))) return false;
+      // La date d'un ticket est celle de ses fichiers (lastChange). Les lignes `studio-` sont un reflet du Studio : les
+      // recopier, à la première passe comme aux suivantes, n'est pas un changement du ticket, et le fichier garde sa date.
+      const { atimeMs, mtimeMs } = statSync(path);
+      replaceFile(path, formatDocument(next, current.body));
+      utimesSync(path, atimeMs / 1000, mtimeMs / 1000);
       return true;
     },
     setStudioKey(origin, ticket, uuid, key, backlog) {
@@ -810,14 +904,17 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
         if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       }
     },
-    importStudioTicket({ origin, id: uuid, backlog, key }, draft) {
+    importStudioTicket({ origin, id: uuid, backlog, key }, draft, lines = []) {
       if (!studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio source");
+      const received = lines.length === 0 ? {} : studioLines(lines, uuid);
+      if (lines.length > 0 && (received["studio-key"] !== key || received["studio-backlog"] !== backlog)) throw new ConnectorError("invalid Studio header identity");
       // La lecture du détail ou de la branche peut avoir laissé le temps de
       // restaurer des tickets. Refaire la vérification juste avant l’allocation.
       const imports = studioImports(origin);
       const old = imports.resume(uuid);
       if (old !== null) return old;
-      const doc = ticketDocument(draft, { "studio-id": uuid, "studio-origin": origin, "studio-backlog": backlog, "studio-key": key });
+      // L'origine vient de la configuration ; les autres lignes `studio-` sont celles du Studio, dans son ordre.
+      const doc = ticketDocument(draft, { "studio-origin": origin, ...received, "studio-id": uuid, "studio-backlog": backlog, "studio-key": key });
       const folder = receipts(origin);
       mkdirSync(folder, { recursive: true });
       const id = reserveId();
@@ -880,6 +977,65 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       replaceFile(path, formatDocument({ ...keep, ...(dependsOn.length > 0 ? { "depends-on": dependsOn.join(",") } : {}) }, current.body));
       return loadTicket(id);
     },
+    async setTicketChain({ id, chain }) {
+      loadTicket(id);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { chain: _old, ...keep } = current.fields;
+      // Validé comme à la lecture : un auteur d'une ligne, une date ISO.
+      const stamp = chain === null ? null : parseTicket({ ...loadTicket(id), chain }).chain!;
+      replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { chain: JSON.stringify(stamp) }) }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketParked({ id, parked }) {
+      loadTicket(id);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { parked: _old, ...keep } = current.fields;
+      // Validé comme à la lecture : un auteur d'une ligne et une date ISO.
+      const stamp = parked === null ? null : parseTicket({ ...loadTicket(id), parked }).parked!;
+      replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { parked: JSON.stringify(stamp) }) }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketChanging({ id, changing }) {
+      loadTicket(id);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { changing: _old, ...keep } = current.fields;
+      // Validé comme à la lecture.
+      const stamp = changing === null ? null : parseTicket({ ...loadTicket(id), changing }).changing!;
+      replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { changing: JSON.stringify(stamp) }) }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketResumes({ id, resumes }) {
+      loadTicket(id);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { resumes: _old, ...keep } = current.fields;
+      // Validé comme à la lecture : un numéro de ticket, jamais le ticket lui-même.
+      if (resumes !== null && (resumes === id || !isTicketId(resumes))) throw new ConnectorError("resumes must be the number of another ticket");
+      replaceFile(path, formatDocument({ ...keep, ...(resumes === null ? {} : { resumes }) }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketPass({ id, pass }) {
+      loadTicket(id);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { pass: _old, ...keep } = current.fields;
+      // Validé comme à la lecture : un auteur d'une ligne, une date ISO, une mission interrompue bien formée.
+      const stamp = pass === null ? null : parseTicket({ ...loadTicket(id), pass }).pass!;
+      replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { pass: JSON.stringify(stamp) }) }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketOptions({ id, options }) {
+      loadTicket(id);
+      const clean = parseOptions(options);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { options: _old, ...keep } = current.fields;
+      replaceFile(path, formatDocument({ ...keep, ...(Object.keys(clean).length > 0 ? { options: JSON.stringify(clean) } : {}) }, current.body));
+      return loadTicket(id);
+    },
     async setTicketPriority({ id, priority }) {
       const t = parseTicket({ ...loadTicket(id), priority });
       const path = join(ticketDir(id), "ticket.md");
@@ -934,6 +1090,14 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     async setSubtaskStatus({ id, status, reason }) {
       return rewriteSubtask(id, { status, reason: reason ?? null });
     },
+    async setSubtaskText({ id, title, text }) {
+      // Le texte d'une sous-tâche, refait par une version du plan (T-146) : validé comme à la lecture, l'en-tête et le corps réécrits.
+      const s = parseSubtask({ ...subtaskById(id), title, text });
+      const path = join(ticketDir(s.ticket), "subtasks", `${id.slice(id.indexOf(".") + 1)}.md`);
+      const current = readDocument(path);
+      replaceFile(path, formatDocument({ ...current.fields, title: s.title ?? "" }, s.text));
+      return subtaskById(id);
+    },
     async setSubtaskLinks({ id, branch, pr }) {
       // Un lien omis est conservé tel quel (il ne s'efface pas).
       const change: Partial<Subtask> = {};
@@ -941,7 +1105,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       if (pr !== undefined) change.pr = pr;
       return rewriteSubtask(id, change);
     },
-    async openRequest({ ticket: ticketId, subtask, text, recommended, context }) {
+    async openRequest({ ticket: ticketId, subtask, text, recommended, context, type }) {
       loadTicket(ticketId);
       const on = subtask ?? null;
       if (on !== null && (!isSubtaskId(on) || !loadSubtasks(ticketId).some((s) => s.id === on))) {
@@ -950,7 +1114,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       const at = now().toISOString();
       parseRequest({
         id: "1", ticket: ticketId, subtask: on, text, recommended: recommended ?? null, answer: null, at,
-        context: context ?? null, revision: 0, answeredAt: null, answeredBy: null,
+        context: context ?? null, revision: 0, answeredAt: null, answeredBy: null, ...(type !== undefined && { type }),
       });
       const folder = join(ticketDir(ticketId), "requests");
       mkdirSync(folder, { recursive: true });
@@ -959,7 +1123,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
         (k) =>
           claimFile(
             join(folder, `${k}.md`),
-            formatDocument({ id: String(k), subtask: on ?? "", recommended: recommended ?? "", at, ...(context ? { context } : {}) }, text),
+            formatDocument({ id: String(k), subtask: on ?? "", recommended: recommended ?? "", at, ...(context ? { context } : {}), ...(type !== undefined ? { type } : {}) }, text),
           ),
       );
       return loadRequest(ticketId, String(n));
@@ -1106,18 +1270,19 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       requireTicket(ticket);
       return loadRevisions(ticket);
     },
-    async approveRevision({ ticket: ticketId, file, revision, by }) {
+    async approveRevision({ ticket: ticketId, file, revision, by, optionBy }) {
       requireTicket(ticketId);
       if (!(REVISION_FILES as readonly string[]).includes(file)) throw new ConnectorError(`invalid version file: ${JSON.stringify(file)}`);
       if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
         throw new ConnectorNotFound(`${file} version not found: ${JSON.stringify(revision)}`);
       }
       if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
+      if (optionBy !== undefined && optionBy !== null && !isLabel(optionBy)) throw new ConnectorError("optionBy must be one line of at most 64 bytes");
       const v = loadRevision(ticketId, file, revision);
       if (v.approvedAt !== null) throw new ConnectorError(`${file} version ${revision} is already approved`);
       const path = join(ticketDir(ticketId), "revisions", `${file}-${revision}.md`);
       const current = readDocument(path);
-      replaceFile(path, formatDocument({ ...current.fields, approved: now().toISOString(), by: by ?? "" }, current.body));
+      replaceFile(path, formatDocument({ ...current.fields, approved: now().toISOString(), by: by ?? "", ...(optionBy ? { "option-by": optionBy } : {}) }, current.body));
       return loadRevision(ticketId, file, revision);
     },
     async writeMission({ ticket: ticketId, file, text }) {

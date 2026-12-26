@@ -46,6 +46,13 @@ export function allowlistPath(): string {
   return join(configDir(), "egress-allowlist");
 }
 
+// Le script de préparation des exécuteurs (T-169) : un dossier à côté de config.json, 0700, fichiers 0600, que le seul
+// compte de forge lit. Jamais sous le dossier des briefs (monté, lisible de tous), jamais monté : le dossier de
+// configuration est interdit au montage. `config.json` ne le nomme pas : sa présence est le réglage.
+export function prepareDir(): string {
+  return join(configDir(), "prepare");
+}
+
 function configDir(): string {
   const base = process.env.XDG_CONFIG_HOME || join(forgeHome(), ".config");
   return join(base, "agent-forge");
@@ -72,6 +79,16 @@ export function orchestratorDataDir(): string {
   return join(dataDir(), "orchestrator");
 }
 
+// Les sockets du conteneur de l'orchestrateur côté hôte (T-75) : un dossier par projet
+// Incus, 0700 à l'utilisateur forge, que Incus remplit (device `proxy` en `bind=host`).
+// Un dossier à part : ni l'état (`orchestratorDataDir()/<projet>`) ni aucun autre ne
+// le contient, aucun device ne le monte, donc le conteneur ne peut ni remplacer ni
+// déplacer ce qui y est. Sur disque, pas sous /run : Incus démarre les conteneurs
+// avant tout service de l'utilisateur, et un dossier absent les empêche de démarrer.
+export function orchestratorSocketsRoot(): string {
+  return join(dataDir(), "orchestrator-run");
+}
+
 // L'aperçu qui tourne : son processus et les ports qu'il relaie, que lit forge-host team preview pipe.
 export function previewStatePath(): string {
   return join(dataDir(), "preview.json");
@@ -85,6 +102,12 @@ export function previewLockPath(): string {
 // La dernière activité d'une connexion relayée (sa date de modification) : l'aperçu muet s'arrête seul.
 export function previewActivityPath(): string {
   return join(dataDir(), "preview.activity");
+}
+
+// La sortie du script de préparation de chaque exécuteur (T-169), un fichier par exécuteur, que seul le compte de
+// forge lit. Un dossier à côté des autres états de l'hôte : aucun device ne le monte, aucune clé d'instance n'en porte le texte.
+export function prepareOutputDir(): string {
+  return join(dataDir(), "prepare-output");
 }
 
 // Le journal de l'API, les fiches des branches et le verrou des missions y vivent.

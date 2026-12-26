@@ -310,7 +310,7 @@ test("no delay of the screen is under what the engine may take for the action, t
     "projects.list": c("status"), "issues.list": c("tickets.list"), "missions.list": c("tickets.list"), "issues.show": c("ticket.read"),
     "missions.show": mission, "develop.start": mission, "missions.create": c("pilot.open") + mission,
     "requests.answer": answer, "questions.reply": answer, "questions.validate": answer,
-    "tickets.retry": c("ticket.retry"), "tickets.cancel": c("ticket.cancel"),
+    "tickets.retry": c("ticket.retry"), "tickets.cancel": c("ticket.cancel"), "tickets.replace": c("ticket.replace"),
     "pilot.messages": c("pilot.messages"), "pilot.send": c("pilot.send"), "agents.restartPilot": c("pilot.start"),
     "agents.read": c("agents.read"), "agents.set": c("agents.write"), "launch.read": c("launch.read"), "launch.write": c("launch.write"), "preview-env.read": c("preview-env.read"), "preview-env.write": c("preview-env.write"), "briefs.list": c("brief.read"), "briefs.push": 180_000 + c("brief.read"),
   };
@@ -1008,10 +1008,15 @@ function harness() {
   const calls: { action: string; payload: any }[] = [];
   const hcCalls: unknown[][] = [];
   const state = { engine: ((): unknown => failed) as Engine, props: { engine: "/e/engine.sh" } as Record<string, unknown> };
+  const sent = new Map<string, string>();
   Object.assign(H, {
-    exec: async (_sh: string, args: string[]) => {
+    // The payload reaches the engine through a file, never the arguments.
+    appHome: () => "/app",
+    writeTextFile: async (path: string, text: string) => { sent.set(path, text); return null; },
+    exec: async (command: string, args: string[]) => {
+      if (command !== "sh") return { code: 0, stdout: "", stderr: "" };
       const action = args[1]!;
-      const payload = JSON.parse(args[2]!);
+      const payload = JSON.parse(sent.get(args[2]!.slice(1))!);
       calls.push({ action, payload });
       return { stdout: JSON.stringify(await state.engine(action, payload)) };
     },
@@ -4466,6 +4471,7 @@ for (const read of [false, true]) {
     shown = consoleLayout("/e/engine.sh", "forge-local-control/b", "pilot", "chat", false, "b");
     sets.length = 0;
     await chat.close(); // Herdr closes A's chat
+    await flush(); // the engine's request file is written before the program starts
     assert.equal(readings, read ? 2 : 1, "la lecture d’avant l’envoi est partie");
     before.resolve(failed); // 3: A's reading fails, late
     await flush();
@@ -4625,6 +4631,7 @@ async function failingBeforeSend(opts: { alias: string; published?: string; move
   h.draw(chat);
   h.act(chat, () => chat.sendToPilot("Mardi", h.cx)); // the reading before the send, on its way
   opts.move?.(h);
+  await flush(); // the engine's request file is written before the program starts
   assert.equal(readings, 2, "la lecture d’avant l’envoi est partie");
   before.resolve(failed); // it fails
   await flush();
@@ -4945,11 +4952,9 @@ test("who has a ticket in hand: the human first, then a problem, then an agent a
   // The time is forge's: the wait's for the human, the preparation's for the Pilot; none is made up for an agent.
   assert.equal(situationOf({ waits: "review", waitingSince: "2026-12-06T05:19:25Z" }).since, "2026-12-06T05:19:25Z");
   assert.equal(situationOf({ working }).since, undefined);
-  // The proofs left to the human (T-27) ride on the line of a ticket that waits for them, and on no other.
+  // A host from before says `proofsLeft`: the line does not change (T-115).
   const text = (t: Record<string, unknown>) => situationOf(t).text;
-  assert.notEqual(text({ waits: "review", proofsLeft: 2 }), text({ waits: "review" }));
-  assert.notEqual(text({ waits: "review", proofsLeft: 2 }), text({ waits: "review", proofsLeft: 1 }));
-  assert.equal(text({ working, proofsLeft: 2 }), text({ working }));
+  assert.equal(text({ waits: "review", proofsLeft: 2 }), text({ waits: "review" }));
 });
 
 test("Suivi: the team of the forge shown, its Pilot first then each executor; one on a mission shows its ticket and opens it, a free one says so", async () => {
@@ -5379,6 +5384,29 @@ test("Close stays with the project of its first click: void when a later reading
   view.closeTicket("T-8", undefined, h.cx);
   await flush();
   assert.deepEqual(sent, []);
+});
+
+// T-56, rule 4 (a gesture that sets the QA going again): Replace asks first; without the confirmation, or after a no, nothing is sent.
+test("Replace sends ticket.replace only once confirmed, to the project of its first click; a ticket not in review has no such control", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  h.state.engine = (action: string, payload: any) => { if (action === "tickets.replace") sent.push(payload); return new Promise(() => {}); };
+  const view = h.view({}) as any;
+  view.open("T-8", h.cx);
+  view.detail = { issueKey: "T-8", host: "forge-a" };
+  view.replaceTicket("T-8", undefined, h.cx); // not asked: nothing
+  view.replacing = { key: "T-8", host: "forge-a", phase: "confirm" };
+  view.replacing = null; // a no
+  view.replaceTicket("T-8", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, []);
+  // Offered for a ticket in review, not for one in development.
+  assert.equal(view.replaceControl("T-8", undefined, { key: "T-8", status: "En développement" }), undefined);
+  assert.notEqual(view.replaceControl("T-8", undefined, { key: "T-8", status: "À relire" }), undefined);
+  view.replacing = { key: "T-8", host: "forge-a", phase: "confirm" };
+  view.replaceTicket("T-8", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, [{ issueKey: "T-8", host: "forge-a" }]);
 });
 
 test("no gesture on a ticket whose readings name two projects, whose project is unknown by alias, or without a host after an empty inventory", async () => {
@@ -5858,6 +5886,7 @@ test("Voir is ready with a list, says which repository lacks one, and leads to t
   h.act(page, () => go.click({}, h.cx));
   assert.deepEqual([page.page, page.settingsTab, page.settingsOn(), page.previewChoice.get("forge-a")], ["settings", "preview", "forge-a", "api"]);
   assert.equal(page.previewNote({ host: "forge-a", deliveryCommands: { fetch: [], ship: [] } }).map((el: any) => find(el.__node, "preview-open-settings")).find(Boolean), undefined);
+  for (let i = 0; i < 4; i++) await flush(); // the readings the gesture started end here, never in the next test
 });
 
 // The Paramètres page holds the preview and the models: each tab reads its own setting, of the one project the page shows.
@@ -5996,6 +6025,7 @@ test("while a setting is written from one place, the other sends nothing and off
   const sets = () => h.calls.filter((call) => call.action === "agents.set" || call.action === "agents.restartPilot").length;
   h.act(page, () => page.assign("forge-a", "dev", codex, h.cx)); // from Suivi
   assert.equal(page.agentsWriting("forge-a"), true);
+  await flush();
   const before = sets();
   page.page = "settings"; page.settingsTab = "models";
   const locked = h.draw(page);
@@ -6007,6 +6037,7 @@ test("while a setting is written from one place, the other sends nothing and off
   assert.ok(toolOptions.length > 1, "les outils sont listés");
   assert.deepEqual(toolOptions.map((node: any) => node.click), toolOptions.map(() => undefined));
   h.act(page, () => page.setAgent("forge-a", "qa", codex, h.cx));
+  await flush();
   assert.equal(sets(), before);
   // The other way: Paramètres writes, Suivi offers no restart.
   page.listsOf("forge-a").assigning = undefined;
@@ -6019,6 +6050,7 @@ test("while a setting is written from one place, the other sends nothing and off
   assert.ok(chip);
   assert.equal(chip.click, undefined);
   h.act(page, () => page.assign("forge-a", "dev", codex, h.cx));
+  await flush();
   assert.equal(sets(), before + 1);
 });
 
@@ -6208,6 +6240,40 @@ test("Relancer le Pilote on a working Pilot asks first: a no does nothing, a yes
   assert.equal(find(settings(), "agents-restart-pilot"), undefined, "restarted: no longer owed");
 });
 
+// T-62 (rule 3): the update kept the Pilot on its old instructions. The host says so in what Suivi reads of the team
+// (`pilotStale`): the console then offers the restart with no setting changed, and offers it no more once restarted.
+test("a Pilot the host keeps on old instructions is offered its restart in Suivi and in Paramètres, until restarted", async (t) => {
+  const h = harness();
+  H.popover = openList;
+  t.after(() => { delete H.popover; });
+  const roles = { pilot: claude, dev: claude, qa: claude };
+  let stale = true;
+  const control = (extra: object) => ({ name: "agent-control", kind: "control", present: true, session: "idle", mission: null, ...extra });
+  h.state.engine = (action: string) => {
+    if (action === "team.list") return { data: [control(stale ? { pilotStale: true } : {})] };
+    if (action === "agents.restartPilot") { stale = false; return { data: { working: false } }; }
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  const suivi = () => { page.page = "development"; return h.draw(page); };
+  const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+  page.listsOf("forge-a").team = [];
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined, "nothing said yet: nothing offered");
+  h.act(page, () => page.readTeam("forge-a", h.cx));
+  await flush();
+  assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
+  assert.ok(find(settings(), "agents-restart-pilot"));
+  await h.click(page, "agents-restart-pilot");
+  assert.equal(h.calls.filter((call) => call.action === "agents.restartPilot").length, 1);
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
+  // The host no longer says it: the next reading offers nothing.
+  h.act(page, () => page.readTeam("forge-a", h.cx));
+  await flush();
+  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
+});
+
 // The bug: the reading promised after an answer lost was the one already in flight; when that one failed, nothing read
 // the host again, and the next choice wrote the former tool over the one the host had taken.
 test("a reading that fails after a write whose answer is lost is done again, in Paramètres as in Suivi", async () => {
@@ -6323,6 +6389,64 @@ test("Briefs: the entries are computed from the files and tickets the page alrea
   assert.equal(seen["briefs.entries"]!.length, 2);
 });
 
+test("Briefs: a visit reads again the files of a folder the list says changed, once, and not those of an unchanged one", async () => {
+  const h = harness();
+  let set = { set: "docs", files: 1, bytes: 1, modified: "2026-12-01", pilot: 0 };
+  let listed = [{ path: "a.md", bytes: 1, text: true }];
+  const seen: Record<string, number> = {};
+  h.state.engine = (action: string, payload: any) => {
+    seen[action] = (seen[action] ?? 0) + 1;
+    if (action === "briefs.sets") return { data: { host: payload.host, sets: [set] } };
+    if (action === "briefs.list") return { data: { host: payload.host, set: "docs", files: listed } };
+    if (action === "briefs.tickets") return { data: { host: payload.host, tickets: [], unread: 0 } };
+    if (action === "briefs.entries") return { data: { host: payload.host, set: "docs", entries: [], gone: [] } };
+    if (action === "briefs.file") return { data: { host: payload.host, path: payload.path, text: `text ${seen["briefs.file"]}`, bytes: 1 } };
+    return failed;
+  };
+  const page = twoServers(h);
+  const visit = async () => { h.act(page, () => page.readBriefs("forge-a", h.cx, true)); await flush(); };
+  await visit();
+  assert.equal(seen["briefs.list"], 1);
+  // Unchanged: not read again.
+  await visit();
+  assert.equal(seen["briefs.list"], 1);
+  // A file added on the host: read at the next visit, and the text read before falls.
+  page.briefTexts.set("forge-a\ndocs/a.md", { text: "old", bytes: 1 });
+  set = { ...set, files: 2, bytes: 3, modified: "2026-12-02" };
+  listed = [...listed, { path: "b.md", bytes: 2, text: true }];
+  await visit();
+  assert.equal(seen["briefs.list"], 2);
+  assert.deepEqual(page.briefFiles.get("forge-a\ndocs")!.files, listed);
+  assert.notEqual(page.briefTexts.get("forge-a\ndocs/a.md")?.text, "old");
+  // Once: the next visit finds it unchanged.
+  await visit();
+  assert.equal(seen["briefs.list"], 2);
+});
+
+test("Briefs: a visit sends briefs.file again for a changed single-document folder, never for an unchanged one", async () => {
+  const h = harness();
+  let set = { set: "docs", files: 1, bytes: 1, modified: "2026-12-01", pilot: 0 };
+  const seen: Record<string, number> = {};
+  h.state.engine = (action: string, payload: any) => {
+    seen[action] = (seen[action] ?? 0) + 1;
+    if (action === "briefs.sets") return { data: { host: payload.host, sets: [set] } };
+    if (action === "briefs.list") return { data: { host: payload.host, set: "docs", files: [{ path: "a.md", bytes: 1, text: true }] } };
+    if (action === "briefs.tickets") return { data: { host: payload.host, tickets: [], unread: 0 } };
+    if (action === "briefs.entries") return { data: { host: payload.host, set: "docs", entries: [{ name: "a.md", main: "a.md" }], gone: [] } };
+    if (action === "briefs.file") return { data: { host: payload.host, path: payload.path, text: "t", bytes: 1 } };
+    return failed;
+  };
+  const page = twoServers(h);
+  const visit = async () => { h.act(page, () => page.readBriefs("forge-a", h.cx, true)); await flush(); };
+  await visit();
+  assert.equal(seen["briefs.file"], 1);
+  await visit();
+  assert.equal(seen["briefs.file"], 1);
+  set = { ...set, bytes: 2, modified: "2026-12-02" };
+  await visit();
+  assert.equal(seen["briefs.file"], 2);
+});
+
 // ---- T-38.5: fewer readings, nothing read for a page that is not on screen (rule 3) ----------------------------------
 
 const mission729 = { issueKey: "T-1", host: "a", title: "Un", stage: "develop", crew: [] };
@@ -6383,4 +6507,43 @@ test("a page that is not in front reads nothing of its own; the menu's list alon
   await flush();
   assert.equal(asked("missions.show"), 1);
   assert.equal(asked("issues.list"), 1);
+});
+
+test("a ticket held back says by which tickets, with their subjects; only a ticket nothing holds stays « en file »", () => {
+  const situationOf = rest.situationOf as (t: Record<string, unknown>, issues?: unknown[]) => { tone: string; text: string; blockedBy?: { key: string; title?: string }[] };
+  const list = [{ key: "T-1", host: "h", title: "Un titre" }, { key: "T-2", host: "h", title: "Deux" }, { key: "T-1", host: "other", title: "Autre" }];
+  const held = (dependsOn: { key: string; satisfied: boolean }[], retained = true) => ({ host: "h", phase: "dev", retained, dependsOn });
+  // One waited ticket: its subject (cleaned), from the list of its own host.
+  assert.deepEqual(situationOf(held([{ key: "T-1", satisfied: false }]), list).blockedBy, [{ key: "T-1", title: "Un titre" }]);
+  // Several: all named, in order; a satisfied one is not a blocker.
+  assert.deepEqual(situationOf(held([{ key: "T-1", satisfied: false }, { key: "T-2", satisfied: false }, { key: "T-3", satisfied: true }]), list).blockedBy?.map((one) => one.key), ["T-1", "T-2"]);
+  // Absent from the list (finished, cancelled): its number alone.
+  assert.deepEqual(situationOf(held([{ key: "T-9", satisfied: false }]), list).blockedBy, [{ key: "T-9" }]);
+  // Nothing holds it: queued for an executor, no blocker.
+  assert.equal(situationOf({ host: "h", phase: "dev", dependsOn: [{ key: "T-1", satisfied: true }] }, list).blockedBy, undefined);
+  assert.equal(situationOf({ host: "h", phase: "dev", retained: false }, list).blockedBy, undefined);
+  // Only the mirror holds it (all satisfied): not a held-back ticket here.
+  assert.equal(situationOf(held([{ key: "T-1", satisfied: true }]), list).blockedBy, undefined);
+  // Someone at work, or waiting for the human, comes before it.
+  assert.equal(situationOf({ ...held([{ key: "T-1", satisfied: false }]), waits: "review" }, list).tone, "human");
+});
+
+// The notebook's banner (T-113): the urgent entries, in the order the host sent them, and nothing when there is none.
+test("the banner names the urgent entries of the notebook only, and counts them", () => {
+  const { urgentEntries, bannerHeading } = inboxRules;
+  const entry = (id: string, urgent: boolean) => ({ id, ticket: "T-1", event: "1", at: "2026-12-20T10:00:00.000Z", kind: urgent ? "vulnerability" : "idea", files: [], title: id, text: "", urgent, author: "qa" });
+  assert.deepEqual(urgentEntries([entry("a", true), entry("b", false), entry("c", true)]).map((e: { id: string }) => e.id), ["a", "c"]);
+  assert.deepEqual(urgentEntries(undefined), []);
+  assert.equal(bannerHeading(1), "1 entrée urgente au carnet");
+  assert.equal(bannerHeading(2), "2 entrées urgentes au carnet");
+});
+
+// The notebook's authors (T-113): the Pilot's entries, and the older `human-review` value, read as the Pilot's work from the human's review.
+test("the notebook entry's author is labelled: the Pilot for its own entries and the old value, the others unchanged", () => {
+  const { authorLabel } = inboxRules;
+  assert.equal(authorLabel("pilot"), "Pilote, d’après votre revue");
+  assert.equal(authorLabel("human-review"), authorLabel("pilot"));
+  assert.equal(authorLabel("qa"), "QA");
+  assert.equal(authorLabel("follow-up"), "proposition de suite convertie");
+  assert.equal(authorLabel("other"), "other");
 });

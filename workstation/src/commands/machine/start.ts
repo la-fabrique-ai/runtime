@@ -10,7 +10,7 @@ import { limaInstance, LIMA_NAME } from "../../services/install/lima.ts";
 import { consoleReady as realConsoleReady, consoleSupported, hasScreen as realHasScreen, openConsole as realOpenConsole } from "../../services/herdr/console.ts";
 import { machineName } from "../../services/herdr/machines.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../../services/host/state.ts";
-import { stepsFor } from "./install.ts";
+import { INSTALL_STEPS } from "./install.ts";
 import { startPilot } from "./init.ts";
 import { cmdTeamLaptop } from "../team/index.ts";
 import { teamReady } from "../team/up.ts";
@@ -99,11 +99,10 @@ async function syncStudio(ctx: Context, deps: StartDeps, host: LaptopHost): Prom
   }
 }
 
-// L'hôte : celui nommé, sinon la VM locale, sinon le seul installé. Les VM de
-// contributeur ont forge cloud start.
+// L'hôte : celui nommé, sinon la VM locale, sinon le seul installé.
 async function chooseHost(ctx: Context, wanted: string | undefined): Promise<LaptopHost> {
   if (wanted !== undefined) return selectHost(ctx, wanted);
-  const hosts = loadHosts().filter((h) => h.kind !== "cloud");
+  const hosts = loadHosts();
   if (hosts.length === 0) throw new ForgeError("No forge on this machine yet: run forge init.");
   return hosts.find((h) => h.name === LIMA_NAME) ?? (hosts.length === 1 ? hosts[0] : selectHost(ctx));
 }
@@ -112,7 +111,7 @@ export async function cmdStart(ctx: Context, opts: StartOptions = {}): Promise<n
   const deps: StartDeps = { ...realDeps, ...opts.deps };
   const platform = opts.platform ?? process.platform;
   const host = await chooseHost(ctx, opts.host);
-  if (!stepsFor(host.kind).every((s) => host.done.includes(s))) {
+  if (!INSTALL_STEPS.every((s) => host.done.includes(s))) {
     throw new ForgeError(`${host.name} is not fully installed: run forge init, it resumes where it stopped.`);
   }
 

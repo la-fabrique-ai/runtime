@@ -2,6 +2,7 @@
 // `tickets-read`, `ticket-read`, `revision-read` et `brief-read`, déplacées ici. Chacune
 // rend son objet (sans `version`) et lève une RpcError ; les verbes de forge team les
 // enveloppent encore (host/src/commands/team/).
+import { resolutionOf } from "../../../shared/src/ticket/resolution.ts";
 import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../container-api/missions.ts";
@@ -13,20 +14,34 @@ import { listSets } from "../services/briefs/receive.ts";
 import { readProject } from "../services/project/write.ts";
 import { configPath } from "../services/config/paths.ts";
 import { sessionState } from "../services/sessions/hc-session.ts";
+import { pilotInstructionsStale } from "../services/sessions/pilot.ts";
+import { pilotRestartReading } from "../services/sessions/pilot-stale.ts";
 import { listInstances, type Instance } from "../services/incus/incus.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
+import { prepareMark, readPrepareOutput } from "../services/project/prepare-state.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
+import { originsOf, repairOf } from "../../../shared/src/ticket/fix-origin.ts";
 import { fixesWait, pendingReviews, refusedReviews } from "../../../shared/src/ticket/deposit.ts";
+import { optionsList } from "../../../shared/src/ticket/approval.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
+import { gaveUpOf } from "../../../shared/src/ticket/pilot-asks.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
-import { followUpOf, withTargetTitle } from "../../../shared/src/ticket/follow-up.ts";
-import { proposalsOf, reviewOf } from "../../../shared/src/ticket/review.ts";
-import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
+import { followUpOf } from "../../../shared/src/ticket/follow-up.ts";
+import { recordOf } from "../../../shared/src/ticket/qa-record.ts";
+import { lastRound } from "../../../shared/src/ticket/last-round.ts";
+import { recordReading } from "../../../shared/src/ticket/qa-record-reading.ts";
+import { tourReading } from "../../../shared/src/container-api/qa-tour.ts";
+import { tourOf, tourStateOf } from "../../../shared/src/ticket/tour.ts";
+import { dossierOf, dossierReading, dossierWrittenOf } from "../../../shared/src/ticket/dossier.ts";
+import { proposalsOf, reviewOf, toShip, withCurrentFollowUp } from "../../../shared/src/ticket/review.ts";
+import { acceptableEarly, acceptanceOfLast, awaitsDossier } from "../../../shared/src/ticket/accept.ts";
+import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
 import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
+import { stageAndState, stageFields, withPauses, type Stage, type State, type StateReason } from "../../../shared/src/ticket/stage-state.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
-import { CONTROL, projectMembers, repoOriginMirror, type ProjectMember } from "../services/project/project.ts";
+import { CONTROL, ORCHESTRATOR, projectMembers, repoOriginMirror, type ProjectMember } from "../services/project/project.ts";
 import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
 import { orchestratorState } from "../services/project/provision.ts";
 import { RpcError } from "../../../shared/src/workstation-api/envelope.ts";
@@ -34,11 +49,13 @@ import type { Params, Result } from "../../../shared/src/workstation-api/verbs.t
 import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Revision, type Run, type Subtask, type Ticket } from "../../../shared/src/ticket/model.ts";
 import type { HeldMission } from "../../../shared/src/container-api/missions.ts";
 import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
-import { readControl } from "./control.ts";
+import { humanCall, readControl } from "./control.ts";
+import { currentDiskProblems } from "../services/project/disk-state.ts";
 import { currentMemoryProblems } from "../services/project/memory-state.ts";
 
 const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
 import { pausedFor, PAUSED_KEY, DRAIN_KEY, readDrain, readPaused } from "../container-api/pause-marks.ts";
+import { readStop, STOP_KEY } from "../container-api/stop.ts";
 import type { PauseLine, PauseState } from "../../../shared/src/workstation-api/results.ts";
 
 // La pause d'un exécuteur, faite ou demandée ; null sans marque.
@@ -131,7 +148,9 @@ export async function memberStatuses(
     const row: ProjectMemberStatus = { name: m.name, kind: m.kind, present: inst !== undefined, mission: held === "unreadable" ? null : held, session };
     let text = label(m, held);
     if (m.kind === "control") {
-      row.orchestrator = inst?.status !== "Running" ? "inactive" : opts.marks ? "unknown" : await orchestratorState(ctx, m.name);
+      // L'orchestrateur est dans son conteneur (T-75), ou, avant la migration, dans le contrôle.
+      const holder = instances.get(ORCHESTRATOR) ?? inst;
+      row.orchestrator = holder?.status !== "Running" ? "inactive" : opts.marks ? "unknown" : await orchestratorState(ctx, holder.name);
       text = `orchestrator ${row.orchestrator}`;
     }
     // Une VM d'exécuteur se dit dans KIND ; une VM qui attend un redémarrage, dans MISSION.
@@ -141,8 +160,22 @@ export async function memberStatuses(
     const pause = m.kind === "executor" ? pauseOf(inst?.config) : null;
     if (pause !== null) row.pause = pause;
     if (waits !== undefined) row.restart = waits;
+    // La préparation par le script du projet (T-169) : l'état de cet exécuteur, et la fin de la sortie quand il est hors service.
+    const prepared = m.kind === "executor" ? prepareMark(inst?.config) : null;
+    if (prepared !== null) {
+      const mark = prepared === "unreadable" ? { state: "failed" as const, fingerprint: null, at: "", seconds: 0 } : prepared;
+      const tail = mark.state === "failed" ? (prepared === "unreadable" ? "its preparation record cannot be read" : readPrepareOutput(m.name)?.tail) : undefined;
+      row.prepare = { ...mark, ...(tail === undefined ? {} : { tail }) };
+      text = `${text}; preparation ${mark.state === "failed" ? "failed: out of service" : mark.state === "redo" ? "to redo" : `done (${mark.seconds} s)`}`;
+      if (mark.state === "failed") warn2(`WARNING: ${m.name} is out of service: the project's preparation script failed on it; it gets no mission. Fix the script (forge project), or forge team remove ${m.name}.`);
+    }
     if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
     if (pause !== null) text = `${text}; ${pauseText(pause)}`;
+    const stop = m.kind === "executor" && held !== null ? readStop(inst?.config[STOP_KEY]) : null;
+    if (stop !== null) {
+      row.stopping = { since: stop.at };
+      text = `${text}; its mission is being stopped since ${stop.at}`;
+    }
     // Le redémarrage que l'hôte a tenté d'une VM libre et qui a échoué : il ne le retente pas.
     const failed = inst?.config[RESTART_FAILED_KEY];
     if (failed !== undefined) {
@@ -167,14 +200,15 @@ export function pauseText(p: PauseState): string {
 // `status` : celui de `forge team status --json --quick`.
 export async function readStatus(ctx: Context, p: ProjectConfig): Promise<Result<"status">> {
   const { members } = await memberStatuses(ctx, p, null);
-  return { members, problems: null, tickets: null };
+  const pilotRestart = pilotRestartReading();
+  return { members, problems: null, tickets: null, ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}) };
 }
 
 // `tickets.list` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.
 export async function readTickets(ctx: Context, p: ProjectConfig, params: Params<"tickets.list">): Promise<Result<"tickets.list">> {
   const raw = params.statuses ?? [];
   const statuses = raw.length > 0 ? raw : TICKET_STATUSES.filter((s) => s !== "done" && s !== "cancelled");
-  const r = await readControl(ctx, ["forge-team", "tickets", ...statuses, "--json", "--full"]);
+  const r = await readControl(ctx, { op: "tickets", ...(statuses.length > 0 ? { status: statuses } : {}) });
   const { tickets, problems } = r as { tickets: Record<string, unknown>[]; problems: string[] };
   // Une seule commande git par miroir répond pour tous les tickets, au lieu d'un `git rev-parse` par ticket.
   const wanted = tickets.map(({ stack, rebasing }) => baseWanted(p, stack, rebasing === true));
@@ -188,10 +222,16 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   const lines = tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
     const w = wanted[i]!;
     const paused = pauses.get(String(line.id));
-    return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(paused === undefined ? {} : { paused }) };
+    // La pause d'un exécuteur (T-131) : le contrôle ne la voit pas, l'hôte la pose sur l'état que le canal a calculé.
+    const placed = paused === undefined || line.state === undefined ? {} : stageFields(withPauses(
+      { stage: (line.stage ?? null) as Stage | null, state: line.state as State | null, reason: (line.stateReason ?? null) as StateReason | null, since: (line.stateSince ?? null) as string | null }, paused));
+    return { ...line, ...placed, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(paused === undefined ? {} : { paused }) };
   });
   // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
-  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems: [...await currentMemoryProblems(ctx), ...pauseProblems(seen), ...problems] };
+  // T-134 : combien de tickets attendent la revue de l'humain (`awaits: "review"`, retenus après deux QA compris) : c'est ce nombre qui
+  // règle le débit, le travail en cours n'a pas de limite. Sur les tickets lus : une lecture filtrée par statut ne compte que les siens.
+  const awaitingReview = lines.filter((l) => (l as { awaits?: unknown }).awaits === "review").length;
+  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], awaitingReview, problems: [...await currentMemoryProblems(ctx), ...await currentDiskProblems(ctx), ...pauseProblems(seen), ...problems] };
 }
 
 // L'état de la base d'un ticket (conflits, §5.5) : `rebasing` pendant un rebase ;
@@ -260,22 +300,27 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const id = params.id;
   // Les deux lectures du contrôle ne s'ordonnent pas : elles partent ensemble.
   const [t, m] = await Promise.all([
-    readControl(ctx, ["forge-team", "ticket", id, "--json"]),
-    readControl(ctx, ["forge-team", "mission", id, "--json"]),
+    readControl(ctx, { op: "ticket", id }),
+    readControl(ctx, { op: "mission", id }),
   ]);
   const reply = t as {
     ticket: Ticket; subtasks: Subtask[]; requests: Request[]; runs?: Run[]; briefs?: { path: string; hash: string | null; version?: number }[];
-    problems?: { text: string; retryAt: string | null }[];
+    problems?: { code?: string; text: string; retryAt: string | null }[];
     // Un ticket préparé sur un écran (lot 4) ; absents d'un contrôle d'avant.
     preparation?: Preparation | null; questions?: Request[]; revisions?: Revision[];
     // Ce que le ticket attend (T-12) ; absents d'un contrôle d'avant.
     dependsOn?: WaitLine[]; retained?: boolean; startsFrom?: { ticket: string; branch: string } | null;
+    // T-146 : le ticket annulé qu'il reprend, et les tickets qui reprennent celui-ci ; absents d'un contrôle d'avant.
+    resumes?: { ticket: string; branch: string | null } | null; resumedBy?: string[];
+    // T-161.1 : sa place dans la file du Pilote, ou null ; absent d'un contrôle d'avant.
+    queueRank?: number | null;
   };
   const mission = m as { spec: string | null; answers: string | null; split: string | null };
   const prep = reply.preparation ?? null;
   const questions = reply.questions ?? [];
   const revisions = reply.revisions ?? [];
   const comments = ticketComments(id, t);
+  const origins = originsOf(comments);
   const store = briefsDir(p);
   const tk = reply.ticket;
   // Où en est sa pile face à sa base (#240, lot 2), comme dans la liste : le bas
@@ -293,34 +338,77 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const { awaits, waitingSince } = awaitsAndSince(tk.status, held, prep, [...reply.requests, ...questions], revisions, comments);
   // Un contrôle d'avant le lot 3 : ni passages, ni titres, ni date (null, jamais deviné).
   const runs = reply.runs ?? [];
-  // Le titre du ticket où la proposition de la QA ajoute ses points : l'humain décide en le voyant, pas en lisant un numéro.
+  // Une proposition de suite d'avant le carnet (T-113) : seule la section d'un compte rendu déjà écrit en montre l'état courant ;
+  // `ticket.read` ne la rend plus (un poste d'avant ne la trouve pas : le champ est facultatif).
   const proposal = followUpOf(comments);
-  const followUp = proposal === null || proposal.addTo === null ? proposal : withTargetTitle(proposal, await titleOf(ctx, proposal.addTo));
+  // L'étape et l'état (T-131), par le calcul que la liste appelle : ce que font les exécuteurs s'annote, une lecture qui échoue ne coûte que la pause.
+  const members = await memberStatuses(ctx, p, null, undefined, { marks: true }).then((r) => r.members, () => []);
+  const mine = members.flatMap((e) => e.mission?.ticket === id ? [e.mission.subtask] : []);
+  const working = mine.length + reply.subtasks.filter((x) => x.status === "in-dev" && !mine.includes(x.id)).length;
+  const stageState = stageAndState({
+    status: tk.status, prep, held, requests: [...reply.requests, ...questions], revisions, comments, parked: tk.parked ?? null, changing: tk.changing ?? null, pilotGaveUp: gaveUpOf(prep, comments),
+    refusedFixes: pendingWait === "closed" ? 0 : refusedReviews(comments).length,
+    problems: (reply.problems ?? []).flatMap((x) => x.code === undefined ? [] : [{ code: x.code }]), dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
+    subtasks: reply.subtasks, paused: pauseLines(members).get(id) ?? [], ready: reply.subtasks.filter((x) => x.status === "ready").length, working,
+  });
   return {
+    ...stageFields(stageState),
     ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
       repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })), updatedAt: tk.updatedAt ?? null,
       // Le nom donné par l'écran qui l'a créé (décision 96) ; null d'un contrôle d'avant.
-      createdBy: tk.createdBy ?? null },
+      createdBy: tk.createdBy ?? null,
+      // Les options que l'humain a cochées (T-133) : qui et quand ; vide d'un ticket sans option ou d'un contrôle d'avant.
+      options: optionsList(tk.options) },
     held,
     // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
     heldReason: heldReason(tk, comments),
+    // T-155 : « three-refusals » quand la QA a refusé trois fois de suite en nommant des défauts (champ de plus : `heldReason` garde
+    // ses valeurs) ; `offered` : les gestes de l'humain que cet état offre. Absents d'un hôte d'avant.
+    heldCause: heldCause(tk, comments),
+    offered: [
+      ...(heldCause(tk, comments) === "three-refusals" ? ["relaunch"] : []),
+      // « accepter malgré le refus » : un ticket « à vous » dont le dernier refus n'est pas encore accepté (T-155).
+      ...(heldForHuman(tk, comments) && acceptanceOfLast(comments) === null ? ["accept"] : []),
+      // Accepter plus tôt (T-155) : un premier ou un second refus dont les correctifs sont en cours ou finis, pas encore accepté.
+      ...(acceptableEarly(tk, comments) && acceptanceOfLast(comments) === null ? ["accept"] : []),
+    ],
+    // T-155 : le ticket attend le dossier que la mission courte de QA produit (le dernier refus est accepté plus tôt), « dossier » ; null
+    // sinon. Il n'est alors pas « à vous ». Absent d'un hôte d'avant.
+    awaiting: awaitsDossier(tk, comments) ? "dossier" : null,
+    // Ce que l'humain a accepté du dernier refus (T-155) : qui, quand, les défauts ; null sinon ; absent d'un hôte d'avant.
+    accepted: acceptanceOfLast(comments),
     // Les correctifs d'une revue déposés, pas encore créés (T-26) : par revue, ce qu'ils sont.
     pendingFixes: pendingReviews(comments).map((r) => ({ review: r.id, wait: pendingWait, fixes: r.fixes.map((f) => ({ fixes: f.fixes, title: f.title })) })),
     // Les revues refusées que l'humain n'a ni redéposées ni écartées (T-45), avec la raison du refus.
     refusedFixes: pendingWait === "closed" ? [] : refusedReviews(comments).map((r) => ({ review: r.id, reason: r.refused ?? "", fixes: r.fixes.map((f) => ({ fixes: f.fixes, title: f.title })) })),
     lastQa: lastVerdict(comments)?.verdict ?? null,
-    awaits, waitingSince,
+    // Un ticket retenu par l'humain (en pause, à lancer) ne compte pas dans le temps où un ticket l'attend (T-145).
+    awaits, waitingSince: tk.parked !== undefined || tk.changing !== undefined || awaits === "launch" ? null : waitingSince,
+    // La pause du ticket (T-145) : qui l'a posée et quand, ou null ; absent d'un contrôle d'avant. Pas la pause d'un exécuteur (`paused`).
+    parked: tk.parked ?? null,
+    // Le changement ouvert (T-146) : qui, quand, le fichier et la version, ou null ; absent d'un contrôle d'avant.
+    changing: tk.changing ?? null,
     // Les tickets qu'il attend, chacun avec son état et s'il est satisfait ; `retained` : prêt mais retenu par eux (T-12).
     dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
     // Le ticket dont il part (T-23), ou null.
     startsFrom: reply.startsFrom ?? null,
+    // Le lien d'un ticket repris (T-146) : l'ancien ticket annulé et la branche d'où il part, ou null ; `resumedBy` : ceux qui reprennent celui-ci.
+    resumes: reply.resumes ?? null, resumedBy: reply.resumedBy ?? [],
+    // « Enchaîner » (T-134) : qui a posé l'option et quand, ou null ; absent d'un contrôle d'avant.
+    chain: tk.chain ?? null,
+    // « Faire passer maintenant » (T-134) : qui a posé la marque, quand, et la mission interrompue pour lui, ou null ; absent d'un contrôle d'avant.
+    pass: tk.pass ?? null,
     base, baseBranch, repository,
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, ...(b.version === undefined ? {} : { version: b.version }), present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
       kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, title: s.title ?? null, text: s.text,
+      // T-154 : la sous-tâche de résolution d'un replacement dit laquelle elle a replacée ; absent des autres (et d'un hôte d'avant).
+      ...(resolutionOf(s) === null ? {} : { resolves: resolutionOf(s)!.replaced }),
+      // T-176 : un correctif posé pour une sous-tâche fusionnée dit laquelle, et sur quelle branche il est posé ; calculé par le programme.
+      ...(repairOf(s, origins) === undefined ? {} : { repairsMerged: repairOf(s, origins) }),
       // Ses passages, du plus ancien au plus récent : qui y a travaillé, quand, et comment ça a fini.
       runs: runs.filter((r) => r.subtask === s.id).map((r) => ({ id: r.id, executor: r.executor, kind: r.kind, startedAt: r.startedAt, endedAt: r.endedAt, outcome: r.outcome })) })),
-    requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, recommended: r.recommended, answer: r.answer })),
+    requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, type: r.type ?? null, recommended: r.recommended, answer: r.answer })),
     // La sous-tâche que la base garde (#240, lot 3) ; null pour un commentaire d'avant.
     // `gesture` et `by` : ceux d'un texte de l'humain sur un écran (lot 4), null sinon.
     comments: comments.map((c) => ({
@@ -331,31 +419,49 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     problems: reply.problems ?? [],
     // Chaque passage de QA, relu des verdicts de l'orchestrateur (#240).
     qa: qaPasses(comments),
+    // T-173 : ce que reproche le dernier tour d'un ticket retenu, et les tours d'avant à part ; null d'un ticket pas retenu ; absent d'un hôte d'avant.
+    lastRound: lastRound(tk, comments, reply.subtasks),
     // Le compte rendu de relecture de la dernière entrée en human-review, et la proposition de titre et de corps
     // de la PR de chaque sous-tâche (spec T-24) ; null et [] pour un ticket qui n'en a pas : le texte mécanique.
-    reviewReport: reviewOf(comments),
+    reviewReport: ((r) => (r === null ? null : { ...r, text: withCurrentFollowUp(r.text, proposal) }))(reviewOf(comments)),
+    // T-147 : le dossier de la QA, pièce après pièce dans l'ordre des lectures (notes de livraison, tests de l'humain,
+    // écart avec le cadre, résumé), avant les textes de pull request ; null pour un ticket qui n'en a pas.
+    dossier: dossierReading(dossierOf(comments), dossierWrittenOf(comments)),
+    // T-156 : la visite guidée (les étapes, leur sensibilité, la marque « pas complète »), la sensibilité du ticket et celle de chaque sous-tâche ; null sans visite.
+    // T-166 : sans visite contrôlée, l'état et sa cause (une liste fermée) à côté ; la sensibilité du ticket y est « inconnue ».
+    tour: tourReading(tourOf(comments), tourStateOf(comments), toShip(reply.subtasks, mergedOf(comments))),
+    tourState: tourStateOf(comments),
+    // T-148 : le relevé cumulé de ce que la QA a vérifié (chaque ligne avec son commit et sa marque) et ce qui est à revérifier ; null sans relevé.
+    record: recordReading(recordOf(comments, tk.id)),
     prProposals: proposalsOf(comments),
-    // La proposition de ticket de suite de la QA et ce que l'humain en a fait (T-52) ; null sans proposition.
-    followUp,
     // Lot 4 : la préparation d'un ticket préparé sur un écran, null pour un ticket du terminal.
-    preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments),
+    preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments, { changing: tk.changing ?? null, rank: reply.queueRank ?? null }),
   };
 }
 
-// Le titre d'un ticket, ou null s'il ne se lit pas (supprimé, contrôle injoignable) : un titre manquant ne fait pas échouer la lecture.
-async function titleOf(ctx: Context, id: string): Promise<string | null> {
-  try {
-    const t = (await readControl(ctx, ["forge-team", "ticket", id, "--json"])) as { ticket?: { title?: unknown } };
-    return typeof t.ticket?.title === "string" ? t.ticket.title : null;
-  } catch {
-    return null;
-  }
+// `notebook.read` (T-113) : les entrées du carnet, lues dans l'état de l'orchestrateur par le canal de l'humain, jamais par
+// celui du Pilote ni par le contrôle. Une entrée est un texte d'agent : rendue telle quelle, sans rien en faire ; la forme est
+// revérifiée par le schéma du verbe avant de partir pour le poste.
+export async function readNotebook(ctx: Context): Promise<Result<"notebook.read">> {
+  const reply = await humanCall(ctx, { op: "notebook" });
+  if (!Array.isArray(reply.entries) || typeof reply.truncated !== "boolean") throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
+  // `notReturned` (T-128) : combien d'entrées la lecture n'a pas rendues ; absent d'un orchestrateur d'avant.
+  // Le deuxième étage (T-128.3), tel que l'orchestrateur le rend ; la forme est revérifiée par le schéma du verbe.
+  const more = Object.fromEntries(["subjects", "subjectsNotReturned", "pending", "setAside", "setAsideNotReturned", "consolidation"].flatMap((k) => (reply[k] === undefined ? [] : [[k, reply[k]]])));
+  return { entries: reply.entries, truncated: reply.truncated, ...(typeof reply.notReturned === "number" ? { notReturned: reply.notReturned } : {}), ...more } as Result<"notebook.read">;
+}
+
+// `notebook.consolidate` (T-128.3) : la demande « Consolider maintenant », sur le canal de l'humain ; la consolidation part au tour suivant.
+export async function consolidateNotebook(ctx: Context): Promise<Result<"notebook.consolidate">> {
+  const reply = await humanCall(ctx, { op: "consolidate" });
+  if (typeof reply.pending !== "number") throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
+  return { pending: reply.pending, running: reply.running === true, already: reply.already === true } as Result<"notebook.consolidate">;
 }
 
 // `ticket.revision` : une version entière (lot 4, §7).
 export async function readRevision(ctx: Context, params: Params<"ticket.revision">): Promise<Result<"ticket.revision">> {
   const { id, file, revision } = params;
-  const t = await readControl(ctx, ["forge-team", "ticket", id, "--json"]);
+  const t = await readControl(ctx, { op: "ticket", id });
   const v = ((t as { revisions?: Revision[] }).revisions ?? []).find((r) => r.file === file && r.revision === revision);
   if (v === undefined) throw new RpcError("not-found", `${id} has no ${file} revision ${revision}`);
   return v as Result<"ticket.revision">;
@@ -392,7 +498,11 @@ export function readBrief(p: ProjectConfig, params: Params<"brief.read">): Resul
 }
 
 // briefs.list : ce que `forge team briefs-list` sait, en valeurs.
-export const readBriefSets = (p: ProjectConfig): Result<"briefs.list"> => ({ sets: listSets(briefsDir(p)) });
+// T-160 : le retrait est offert sur chaque jeu sauf celui que le Studio tient à son pas (l'hôte le refuserait) ; les tickets en cours
+// qui en viennent, il les relit au retrait.
+export const readBriefSets = (p: ProjectConfig): Result<"briefs.list"> => ({
+  sets: listSets(briefsDir(p)).map((s) => ({ ...s, actions: p.briefs.studio?.set === s.set ? [] : [{ verb: "briefs.remove" as const, params: { set: s.set } }] })),
+});
 
 // project.read : ce que `forge team project-read` rend, moins ce que la console n'a pas à voir : `kept`, `publicKeys`
 // (jamais une clé de déploiement, pas même sa moitié publique) et `version`. Par liste blanche, pour qu'un champ

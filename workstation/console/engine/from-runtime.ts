@@ -3,12 +3,17 @@
 // sub-task to an executor, its QA tests the stack. Nothing is invented here;
 // what the runtime does not say yet stays empty.
 import { machineName } from "../../src/services/herdr/machines.ts";
+import { CONSOLIDATION_BLOCKS } from "../../../shared/src/ticket/subjects.ts";
 import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
-import { followUpLines } from "../../../shared/src/ticket/follow-up.ts";
+import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
+import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import { stageFieldsOk, type NotebookReply } from "../../src/services/host/reading.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
-import { isCommentId } from "../../../shared/src/ticket/model.ts";
+import { isCommentId, OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
-import type { Development, IssueSummary, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
+import { itemFateLine, summaryLines } from "../../../shared/src/ticket/plan-summary.ts";
+import { planView } from "../../src/services/host/plan-view.ts";
+import type { Development, PlanChange, IssueSummary, TicketOption, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, RoundView, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
 import { replacementsOf } from "../../../shared/src/ticket/replacement.ts";
 import type { PrLine } from "../../src/services/git/sync-notes.ts";
@@ -18,6 +23,23 @@ const STATUS: Record<string, string> = {
   "human-review": "À relire", "pr-review": "PR à fusionner", done: "Terminé", cancelled: "Annulé",
 };
 const STAGE: Record<string, Stage> = { spec: "prepare", dev: "develop", qa: "test", "human-review": "validate", "pr-review": "validate", done: "validate" };
+
+// The stage of the host's own word (T-131) in the screen's four; a word it does not know (a newer host) gives none, and the local calculation stands.
+const HOST_STAGE: Record<string, Stage> = {
+  need: "prepare", spec: "prepare", plan: "prepare", ready: "prepare", development: "develop", qa: "test", review: "validate", "pull-request": "validate", done: "validate",
+};
+// The reasons of the state "you" that are an `awaits` word: the screen's `waits` is that word. The others (a review refused, a problem, a Pilot that gave up) are not one.
+const NOT_AWAITS = new Set(["refused-review", "problem", "pilot-silent", "pilot-stuck"]);
+
+/** What the host says of the stage and the state, kept only when its form is the one forge checks (the console does not go through `reading.ts`): else, as if it said nothing. */
+export function hostStageOf(line: { stage?: unknown; state?: unknown; stateReason?: unknown; stateSince?: unknown }): Pick<IssueSummary, "ticketStage" | "ticketState" | "stateReason" | "stateSince"> {
+  if (!stageFieldsOk(line)) return {};
+  const { stage, state, stateReason, stateSince } = line as { stage?: string; state?: string | null; stateReason?: { code: string; id?: string } | null; stateSince?: string | null };
+  return {
+    ...(typeof stage === "string" ? { ticketStage: stage } : {}), ...(typeof state === "string" ? { ticketState: state } : {}),
+    ...(typeof state === "string" && stateReason ? { stateReason } : {}), ...(typeof stateSince === "string" ? { stateSince } : {}),
+  };
+}
 
 /** `opened`: the operator handed the ticket to Pilot, and the runtime has not moved it out of `todo` yet. */
 export function stageOf(status: string, opened = false): Stage | undefined {
@@ -59,19 +81,22 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
   return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
 }
 
-export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "proofsLeft" | "paused">>, opened = false): IssueSummary {
-  const waits = waitsOf(line);
-  return { key: line.id, title: line.title, status: statusOf(line), phase: line.status, missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
+export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "stage" | "state" | "stateReason" | "stateSince" | "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "paused">>, opened = false): IssueSummary {
+  const host = hostStageOf(line);
+  // The state "you" of the host, with its reason, says what the human waits for; an older host, or a state it does not give, leaves forge's own rule.
+  const said = host.ticketState === "you" && host.stateReason && !NOT_AWAITS.has(host.stateReason.code) ? host.stateReason.code : undefined;
+  const waits = said ?? waitsOf(line);
+  // The title is cleaned here, where it enters the screen data: the screen is installed as one file and imports nothing of the repo.
+  return { key: line.id, title: stripHidden(line.title), status: statusOf(line), phase: line.status, missionStage: (host.ticketStage === undefined ? undefined : HOST_STAGE[host.ticketStage]) ?? stageOf(line.status, opened), ...host, problems: screenProblems(line.problems),
     // Who works on it and its sub-tasks, as forge says: absent from an older host.
     ...(Array.isArray(line.working) ? { working: line.working.map(({ subtask, executor, kind }) => ({ subtask, executor, kind })) } : {}),
     ...(line.subtasks ? { subtasks: { ready: line.subtasks.ready, inDev: line.subtasks.inDev, done: line.subtasks.done, cancelled: line.subtasks.cancelled } } : {}),
-    ...(line.pilot ? { pilot: { state: line.pilot.state, on: line.pilot.on, since: line.pilot.since } } : {}),
+    ...(line.pilot ? { pilot: { state: line.pilot.state, on: line.pilot.on, since: line.pilot.since, ...(line.pilot.queued === true && line.pilot.rank !== undefined ? { queued: true as const, rank: line.pilot.rank } : {}) } } : {}),
     ...(line.sprint ? { sprint: { name: line.sprint.name, state: line.sprint.state } } : {}), ...(line.rank ? { rank: line.rank } : {}),
     ...(line.dependsOn?.length ? { dependsOn: line.dependsOn.map((x) => ({ key: x.id, status: STATUS[x.status] ?? x.status, satisfied: x.satisfied })), retained: line.retained === true, ...(line.startsFrom ? { startsFrom: line.startsFrom.ticket } : {}) } : {}),
-    ...(typeof line.proofsLeft === "number" && line.proofsLeft > 0 ? { proofsLeft: line.proofsLeft } : {}),
     ...(typeof line.priority === "number" ? { priority: line.priority } : {}),
     // forge's time is the one of its own `awaits`: kept only when that is the reason given here (a held ticket's is its verdict's).
-    ...(waits ? { waits, ...(line.waitingSince && (waits === line.awaits || waits === "held") ? { waitingSince: line.waitingSince } : {}) } : {}) };
+    ...(waits ? { waits, ...(waits === said && host.stateSince ? { waitingSince: host.stateSince } : line.waitingSince && (waits === line.awaits || waits === "held") ? { waitingSince: line.waitingSince } : {}) } : {}) };
 }
 
 /**
@@ -131,6 +156,7 @@ function planOf(subtasks: LiveSubtask[]): Plan {
         after: before ? [before] : [], minutes: 0, sensitive: false, parallel: { dev: 1, step: index + 1 },
         ...(subtask.repository ? { repository: subtask.repository } : {}),
         ...(subtask.kind === "implementation" && subtask.pr ? { pr: subtask.pr } : {}),
+        ...(subtask.repairsMerged ? { repairsMerged: { repairs: stripHidden(subtask.repairsMerged.repairs).slice(0, 80), branch: stripHidden(subtask.repairsMerged.branch).slice(0, 200) } } : {}),
       };
     }),
   };
@@ -168,6 +194,25 @@ function runOf(subtask: LiveSubtask, seen: Seen, team: Member[]): TicketRun | un
     ? team.find((m) => m.kind === "executor" && m.mission?.subtask === subtask.id && m.mission.kind !== "qa")?.name
     : undefined;
   return { id: subtask.id, branch: subtask.branch ?? "", steps: [work], executor, ...(url && number ? { pr: { number, url } } : {}) };
+}
+
+// The last round of a held ticket (T-173): the host's reading, copied; its texts are agents', cleaned here (the screen cleans nothing)
+// and bounded again, whatever the host did. "unread": a held ticket whose host sends no field. Nothing recomputed.
+const ROUND_TEXT = 1_000, ROUND_DEFECTS = 30, ROUND_FIXES = 10, ROUND_EARLIER = 20;
+const roundText = (t: unknown, max: number): string => printableText(String(t)).replace(INVISIBLE, "").replace(/\r\n?/g, "\n").trim().slice(0, max);
+const roundOf = (r: NonNullable<TicketWhole["lastRound"]>["last"]): RoundView => ({
+  event: r.event, commit: r.commit === null ? null : roundText(r.commit, 64), omitted: r.omitted + Math.max(0, r.defects.length - ROUND_DEFECTS),
+  defects: r.defects.slice(0, ROUND_DEFECTS).map((d) => ({
+    subtask: d.subtask === null ? null : roundText(d.subtask, 40), text: roundText(d.text, ROUND_TEXT),
+    ...(d.security ? { security: true as const } : {}),
+    ...(d.fixDelivered && d.fixDelivered.length > 0 ? { fixDelivered: d.fixDelivered.slice(0, ROUND_FIXES).map((id) => roundText(id, 40)) } : {}),
+  })),
+});
+export function lastRoundOf(whole: Pick<TicketWhole, "lastRound">, held: boolean): MissionDetail["lastRound"] {
+  if (!held) return undefined;
+  if (whole.lastRound === undefined) return "unread";
+  if (whole.lastRound === null) return undefined;
+  return { last: roundOf(whole.lastRound.last), earlier: whole.lastRound.earlier.slice(0, ROUND_EARLIER).map(roundOf) };
 }
 
 function qaRunsOf({ ticket, comments, qa }: TicketWhole): QaRun[] {
@@ -236,7 +281,8 @@ function versionOf(prep: Preparation, file: PreparedFile, comments: TicketWhole[
   const last = prep[file].revisions.at(-1);
   if (last === undefined) return undefined;
   const asked = last.approvedAt === null ? changeAsked(comments, file, last.revision) : undefined;
-  return { version: last.revision, note: last.note, validated: last.approvedAt !== null, ...(asked !== undefined ? { changeAsked: asked } : {}) };
+  return { version: last.revision, note: last.note, validated: last.approvedAt !== null, ...(asked !== undefined ? { changeAsked: asked } : {}),
+    ...(last.depositedInReview === true ? { depositedInReview: true } : {}) };
 }
 
 /** The split under review as the plan of the screen: an item per sub-task to be, each after the one before it in its repository. */
@@ -245,6 +291,7 @@ function splitPlan(items: NonNullable<Preparation["split"]["items"]>, version: N
   return {
     found: [], testMinutes: 0, validationMinutes: 0, advice: "", team: ["claude"], launched: false,
     version: version.version, validated: version.validated, ...(version.changeAsked !== undefined ? { changeAsked: version.changeAsked } : {}),
+    ...(version.depositedInReview === true ? { depositedInReview: true, note: version.note } : {}),
     tickets: items.map((item, index) => {
       const id = String(index + 1);
       const before = last.get(item.repository);
@@ -259,12 +306,64 @@ function splitPlan(items: NonNullable<Preparation["split"]["items"]>, version: N
 function offersOf(actions: TicketWhole["actions"]): NonNullable<MissionDetail["offers"]> {
   const offers: NonNullable<MissionDetail["offers"]> = { approve: {}, change: {} };
   for (const action of actions ?? []) {
+    if (action?.verb === "ticket.launch") offers.launch = true;
     const { file, revision } = (action?.params ?? {}) as { file?: unknown; revision?: unknown };
     if ((file !== "spec" && file !== "split") || !Number.isSafeInteger(revision) || (revision as number) < 1) continue;
     if (action.verb === "ticket.approve") offers.approve[file] = revision as number;
     if (action.verb === "ticket.request-change") offers.change[file] = revision as number;
   }
   return offers;
+}
+
+/** What the host offers on any ticket now (`actions`): pause, resume, comment. Only what it offers; the console tries no verb of its own. */
+function ticketOffersOf(actions: TicketWhole["actions"]): NonNullable<MissionDetail["ticketOffers"]> {
+  const offers: NonNullable<MissionDetail["ticketOffers"]> = {};
+  for (const action of actions ?? []) {
+    if (action?.verb === "ticket.pause") offers.pause = true;
+    if (action?.verb === "ticket.resume") offers.resume = true;
+    if (action?.verb === "ticket.comment") offers.comment = true;
+    const subtask = (action?.params as { subtask?: unknown } | undefined)?.subtask;
+    if (action?.verb === "ticket.cancel-subtask" && typeof subtask === "string") (offers.cancelSubtasks ??= []).push(subtask);
+  }
+  return offers;
+}
+
+// The thread: the words people put on the ticket (the human's comments and messages, a change asked, a note of a peer), not the
+// QA's reports, the links or the orchestrator's own notes (those have a place of their own). Texts are data: cleaned here,
+// as the screen cleans nothing, and bounded; the last THREAD_MAX are kept, so a comment just sent is always among them.
+const THREAD_KINDS = new Set(["detail", "message", "change-request", "note"]);
+const THREAD_MAX = 100, THREAD_TEXT = 8_192;
+function threadOf(comments: TicketWhole["comments"]): NonNullable<MissionDetail["comments"]> {
+  return comments.filter((c) => THREAD_KINDS.has(c.kind) && !(c.kind === "note" && c.author === "orchestrator"))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || 0).slice(-THREAD_MAX)
+    .map((c) => ({ id: String(c.id), author: stripHidden(String(c.author).replace(/\s+/g, " ")).trim().slice(0, 80), at: String(c.at).slice(0, 40),
+      text: printableText(String(c.text).replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, THREAD_TEXT) }));
+}
+
+const approvalOfSplit = (whole: TicketWhole) => (whole.actions ?? []).find((a) => a?.verb === "ticket.approve" && (a.params as { file?: unknown })?.file === "split");
+/** The host offers the approval of a version of the split now (before `hello` is asked for the capability). */
+export const offersSplitApproval = (whole: TicketWhole): boolean => approvalOfSplit(whole) !== undefined;
+
+/**
+ * The pending version of the plan of a launched ticket that changes (T-164.2): the one `ticket.approve` is offered at, read
+ * from the host's `actions`, with the sub-task and the fate of each item and the summary of what approving does. Only numbers,
+ * identifiers and the words of shared/ come from the calculation; the titles are the Pilot's and are cleaned here. Undefined
+ * when the host does not announce `ticket.plan-fates` (`capable`), or offers no approval of the split, or says no fate.
+ */
+export function planChangeOf(whole: TicketWhole, capable: boolean): PlanChange | undefined {
+  if (!capable) return undefined;
+  const offered = approvalOfSplit(whole);
+  const revision = (offered?.params as { revision?: unknown } | undefined)?.revision;
+  const last = whole.preparation?.split.revisions.at(-1);
+  const items = whole.preparation?.split.items;
+  if (offered === undefined || last === undefined || last.revision !== revision || last.approvedAt !== null || !items) return undefined;
+  const view = planView(whole, items, true);
+  if (!view.fates || view.summary === null) return undefined;
+  return {
+    version: last.revision,
+    items: items.map((it) => ({ title: stripHidden(it.title).replace(/\s+/g, " ").trim().slice(0, 300), fate: itemFateLine("console", it, view.changeOpen) ?? "" })),
+    summary: summaryLines("console", view.summary), confirm: view.summary.needsConfirmation,
+  };
 }
 
 export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Member[], host?: string): MissionDetail {
@@ -277,15 +376,14 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
     issueKey: ticket.id, title: ticket.title, stage, host, details: [], questions: (whole.preparation?.questions ?? []).map(question),
     qaRuns: qaRunsOf(whole), replacements: replacementsOf(whole.comments), problems: screenProblems(whole.problems),
   };
+  detail.ticketOffers = ticketOffersOf(whole.actions);
+  detail.comments = threadOf(whole.comments);
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
+  if (detail.delivery === "held") detail.lastRound = lastRoundOf(whole, true);
   if (ticket.status === "pr-review") detail.delivery = "pr-review";
   if (detail.delivery !== undefined && whole.reviewReport != null) detail.reviewReport = whole.reviewReport.text;
   if (detail.delivery !== undefined && (whole.prProposals ?? []).length > 0) {
     detail.prProposals = (whole.prProposals ?? []).map((x) => ({ subtask: x.subtask, title: x.title, body: x.body }));
-  }
-  if (whole.followUp != null) {
-    const f = whole.followUp;
-    detail.followUp = { comment: f.comment, state: f.state, ticket: f.ticket, title: f.title, why: f.why, priority: f.priority, addTo: f.addTo, addToTitle: f.addToTitle ?? null, points: f.points.map((p) => ({ file: p.file, text: p.text })), lines: followUpLines(f, false) };
   }
   if (host && control && ["idle", "working", "blocked", "done"].includes(control.session)) {
     detail.pilotTerminal = { machine: machineName(host, control.name), name: "agent" };
@@ -296,14 +394,24 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   if (preparing !== null) {
     const spec = versionOf(preparing, "spec", whole.comments);
     if (spec !== undefined && preparing.spec.text !== null) {
-      detail.spec = { version: spec.version, note: spec.note, sections: sections(preparing.spec.text, "Pilot"), requests: [],
-        ...(spec.validated ? { validated: true } : {}), ...(spec.changeAsked !== undefined ? { changeAsked: spec.changeAsked } : {}) };
+      // T-152 : la ligne de forge (jamais celle du Pilote) dit que la spec est venue sans question ni demande.
+      const withoutQuestion = preparing.spec.withoutQuestion === true ? "Écrite sans aucune question et sans votre demande (note de forge). " : "";
+      detail.spec = { version: spec.version, note: `${withoutQuestion}${spec.note}`, sections: sections(preparing.spec.text, "Pilot"), requests: [],
+        ...(spec.validated ? { validated: true } : {}), ...(spec.changeAsked !== undefined ? { changeAsked: spec.changeAsked } : {}),
+        ...(spec.depositedInReview === true ? { depositedInReview: true } : {}) };
     }
     const split = versionOf(preparing, "split", whole.comments);
     if (split !== undefined && preparing.split.items !== null) detail.plan = splitPlan(preparing.split.items, split);
     const step = STEP[preparing.phase];
     if (step) detail.preparing = step;
     detail.offers = offersOf(whole.actions);
+    if (ticket.options !== undefined) {
+      // Who ticked and when are host texts: cleaned here, as the screen cleans nothing.
+      const said = (text: string) => stripHidden(String(text).replace(/\s+/g, " ")).trim().slice(0, 80);
+      detail.options = ticket.options.filter((o) => (OPTION_NAMES as readonly string[]).includes(o.option))
+        .map((o) => ({ option: o.option as TicketOption, by: said(o.by), at: said(o.at) }));
+      if (whole.chain) detail.chain = { by: said(whole.chain.by), at: said(whole.chain.at) };
+    }
     // Who owes the next step is the host's reading (`preparation.pilot`), not the control's session.
     if (preparing.pilot.state === "working" && preparing.pilot.on !== null && BUSY[preparing.pilot.on]) detail.pilotBusy = BUSY[preparing.pilot.on];
   } else {
@@ -322,4 +430,46 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
     detail.development = development;
   }
   return detail;
+}
+
+// The notebook as the screen reads it (T-113). Every text is an agent's: the screen is installed alone and cleans nothing, so
+// the control and invisible characters go here (a terminal escape, a hidden mention), the title is one line, and the files and
+// the texts keep the bounds the host wrote them with. Urgent entries first, then the most recent, whatever order the host used.
+const ENTRY_TITLE = 300, ENTRY_TEXT = 8_192, ENTRY_FILES = 10, ENTRY_FILE = 500;
+export function notebookOf(reply: NotebookReply): Omit<Results["notebook.read"], "host"> {
+  const line = (t: string, max: number) => stripHidden(t.replace(/\s+/g, " ")).trim().slice(0, max);
+  const entries = reply.entries.map((e): NotebookEntryView => ({
+    id: line(e.id, 80), ticket: line(e.ticket, 40), event: e.event === null ? null : line(e.event, 80), at: line(e.at, 40), kind: line(e.kind, 40),
+    files: e.files.slice(0, ENTRY_FILES).map((f) => line(f, ENTRY_FILE)).filter((f) => f !== ""),
+    title: line(e.title, ENTRY_TITLE), text: printableText(e.text.replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, ENTRY_TEXT), urgent: e.urgent, author: line(e.author, 40),
+  }));
+  entries.sort((a, b) => Number(b.urgent) - Number(a.urgent) || (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const out: Omit<Results["notebook.read"], "host"> = { entries, truncated: reply.truncated };
+  if (reply.notReturned !== undefined) out.notReturned = reply.notReturned;
+  // The second floor (T-128): the subjects are agents' texts as well, cleaned here with the same bounds; the order is the screen's.
+  if (reply.subjects !== undefined) {
+    out.subjects = reply.subjects.map((x): NotebookSubjectView => ({
+      id: line(x.id, 80), title: line(x.title, ENTRY_TITLE), kind: line(x.kind, 40),
+      files: x.files.slice(0, ENTRY_FILES).map((f) => line(f, ENTRY_FILE)).filter((f) => f !== ""),
+      text: printableText(x.text.replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, ENTRY_TEXT),
+      importance: x.importance === "high" || x.importance === "medium" ? x.importance : "low", urgent: x.urgent,
+      state: x.state === "retained" || x.state === "dismissed" ? x.state : "open",
+      observations: x.observations.map((o) => line(o, 80)), at: line(x.at, 40),
+    }));
+    if (reply.subjectsNotReturned !== undefined) out.subjectsNotReturned = reply.subjectsNotReturned;
+  }
+  if (reply.pending !== undefined) out.pending = reply.pending.map((o) => line(o, 80));
+  if (reply.setAside !== undefined) {
+    out.setAside = reply.setAside.map((x): NotebookSetAsideView => ({
+      observation: line(x.observation, 80), reason: x.reason === "fixed" || x.reason === "covered" ? x.reason : "vague", ref: x.ref === null ? null : line(x.ref, 200), at: line(x.at, 40),
+    }));
+    if (reply.setAsideNotReturned !== undefined) out.setAsideNotReturned = reply.setAsideNotReturned;
+  }
+  if (reply.consolidation !== undefined) {
+    const c = reply.consolidation;
+    out.consolidation = { requested: c.requested === true, running: c.running === true, failures: Number.isInteger(c.failures) ? c.failures : 0, stopped: c.stopped === true } satisfies NotebookConsolidationView;
+    // `blocked` (T-137) : un code que ce poste connaît ; un autre, ou l'absence d'un hôte plus ancien, ne dit rien.
+    if ((CONSOLIDATION_BLOCKS as readonly unknown[]).includes(c.blocked)) out.consolidation.blocked = c.blocked as NonNullable<NotebookConsolidationView["blocked"]>;
+  }
+  return out;
 }

@@ -51,3 +51,58 @@
   ansible.builtin.command:
     cmd: nft delete table inet forge_verify_sentinel
   changed_when: false
+
+# The egress chain, on the host that has just reloaded it. The SSH connection
+# Ansible runs these tasks over was opened before the reload and survives it
+# (its replies are established traffic): the tasks above and below it prove it.
+- name: Read the egress chain
+  ansible.builtin.command:
+    cmd: nft list chain inet forge_host output
+  register: verify_egress
+  changed_when: false
+
+- name: Check the egress chain refuses the private networks, the metadata service and the gateway
+  ansible.builtin.assert:
+    that:
+      - "'policy accept' in verify_egress.stdout"
+      # Each refusal carries its counter (nft lists it with its figures).
+      - verify_egress.stdout is search('ip daddr 169.254.169.254 counter packets \\d+ bytes \\d+ reject')
+      - verify_egress.stdout is search('ip6 daddr fd00:ec2::254 counter packets \\d+ bytes \\d+ reject')
+      - verify_egress.stdout is search('ip daddr @private_v4 counter packets \\d+ bytes \\d+ reject')
+      - verify_egress.stdout is search('ip6 daddr @private_v6 counter packets \\d+ bytes \\d+ reject')
+      - "'ip6 daddr @private_v6 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept' in verify_egress.stdout"
+      # DHCP by ports alone: no address in the rules.
+      - "'udp sport 68 udp dport 67 accept' in verify_egress.stdout"
+      - "'udp sport 546 udp dport 547 accept' in verify_egress.stdout"
+      - >-
+        forge_exposure != 'local'
+        or verify_egress.stdout is search('ip daddr ' ~ ansible_facts.default_ipv4.gateway
+        ~ ' counter packets \\d+ bytes \\d+ reject')
+
+# A connection to the default gateway (a private address on every test target)
+# is refused at once: a reject answers, a drop would wait for the timeout.
+- name: Connect to the gateway
+  ansible.builtin.shell: |
+    start=$(date +%s)
+    rc=0
+    timeout 8 bash -c 'exec 3<>/dev/tcp/{{ ansible_facts.default_ipv4.gateway }}/22' || rc=$?
+    if [ "$rc" -eq 0 ]; then echo connected; fi
+    echo "status=$rc seconds=$(( $(date +%s) - start ))"
+  args:
+    executable: /bin/bash
+  register: verify_gateway
+  changed_when: false
+  failed_when: false
+
+- name: Check the connection to the gateway failed at once
+  ansible.builtin.assert:
+    that:
+      - "'connected' not in verify_gateway.stdout"
+      - "'status=124' not in verify_gateway.stdout"
+      - verify_gateway.stdout is search('seconds=[0-2]$')
+    fail_msg: "{{ verify_gateway.stdout }}"
+
+- name: Connect to a public address
+  ansible.builtin.command:
+    cmd: timeout 15 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'
+  changed_when: false

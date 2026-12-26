@@ -14,7 +14,7 @@ import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
-import { clearStaleLocks, cloneStates, forgetCloneStates, handleMission, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
+import { arrivedSince, clearStaleLocks, cloneStates, commitsBehind, forgetCloneStates, handleMission, humanRelease, overlapWith, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
 import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
@@ -28,6 +28,7 @@ import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror
 import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../host/src/services/incus/containers.ts";
 import { withMissionLock } from "../host/src/container-api/mission-lock.ts";
+import { PR_BODY_MAX } from "../shared/src/safe-text/pr-text.ts";
 
 // readStoreFile vérifie le fichier ouvert par /proc/self/fd, que seul Linux a (l'hôte est sous Linux) :
 // ailleurs, les tests qui lisent un fichier du magasin sont sautés, avec cette raison.
@@ -53,6 +54,8 @@ const spec = (over: Partial<MissionSpec> = {}): MissionSpec => ({
 const TOP = "a".repeat(40);
 const REVIEW = { commit: TOP, findings: [], notRead: [], deduced: [] };
 const PRS = [{ subtask: "T-1.1", title: "feat: x", body: "b" }, { subtask: "T-1.2", title: "feat: y", body: "b" }];
+// T-147 : le dossier qu'un ok porte (qa-dossier.test.ts le contrôle) ; les autres tests du rapport le prennent tel quel.
+const PIECES = { summary: "It does the thing.", deliveryNotes: [], humanTests: [], frameGap: "Nothing." };
 const held = (over: Partial<MissionSpec> = {}): HeldMission => {
   const { instruction: _, files: _f, briefs: _b, ...rest } = spec(over);
   return rest;
@@ -80,31 +83,35 @@ let locksRemoved: Record<string, string[]>;
 function setup(rules: ExecRule[] = []): void {
   // L'état gardé d'un clone vit dans le module : un test ne lit pas celui du précédent.
   forgetCloneStates(E1); forgetCloneStates(E2);
-  ctx = fakeContext({ incus: fake, rules });
-  const inner = ctx.exec;
-  ctx.exec = async (argv, opts) => {
+  const own = fakeContext({ incus: fake, rules });
+  ctx = own;
+  // T-92 : ce faux exec est lié à son propre ctx et à ses propres files `ps` (celles de ce test, prises ici) ;
+  // une tâche qu'un test précédent a laissée ne peut pas écrire dans les appels ou les files du suivant.
+  const myPs = psQueue, myProcesses = processes, myLocks = locksRemoved;
+  const inner = own.exec;
+  own.exec = async (argv, opts) => {
     if (hangs.some((h) => argv.join(" ").includes(h))) {
-      ctx.calls.push(argv);
+      own.calls.push(argv);
       return opts?.timeoutMs === undefined
         ? { code: 99, stdout: "", stderr: "no timeout: this call would hang the queue" }
         : { code: 124, stdout: "", stderr: "", timedOut: true };
     }
     const container = argv[0] === "incus" ? argv[argv.indexOf("exec") + 1] : "";
     if (argv.includes("comm=")) {
-      ctx.calls.push(argv);
-      const out = psQueue[container]?.shift() ?? processes[container];
+      own.calls.push(argv);
+      const out = myPs[container]?.shift() ?? myProcesses[container];
       return out === "FAIL" ? { code: 1, stdout: "", stderr: "ps: boom" } : { code: 0, stdout: out ?? "bash\nps\n", stderr: "" };
     }
     if (argv[argv.indexOf("--") + 1] === "node" && argv.includes("-e") && argv.some((a) => a.includes("index.lock"))) {
-      ctx.calls.push(argv);
-      return { code: 0, stdout: JSON.stringify(locksRemoved[container] ?? []), stderr: "" };
+      own.calls.push(argv);
+      return { code: 0, stdout: JSON.stringify(myLocks[container] ?? []), stderr: "" };
     }
     const hc = argv.indexOf("hc");
     if (hc > 0 && argv[0] === "incus") {
       const container = argv[argv.indexOf("exec") + 1];
       const verb = argv[hc + 1];
       if (verb === "get") {
-        ctx.calls.push(argv);
+        own.calls.push(argv);
         const state = sessions[container] ?? "none";
         if (state === "none") return { code: 3, stdout: "", stderr: '{"error":{"kind":"not_found"}}' };
         return { code: 0, stdout: JSON.stringify(
@@ -113,7 +120,7 @@ function setup(rules: ExecRule[] = []): void {
               : { argv: ["/usr/local/bin/forge-agent"], state: "live", status: { state } }), stderr: "" };
       }
       if (verb === "ls") {
-        ctx.calls.push(argv);
+        own.calls.push(argv);
         return hcDown.has(container) ? { code: 1, stdout: "", stderr: "cannot reach the core" } : { code: 0, stdout: lsOut[container] ?? NO_TERMINAL, stderr: "" };
       }
       if (verb === "kill") sessions[container] = "exited";
@@ -270,7 +277,7 @@ test("a role set to OpenCode: without a login it runs a free model; with one, th
   assert.ok(run.includes("--forge-agent opencode --forge-model anthropic/claude-sonnet-5-5 --forge-mission --permission-mode bypassPermissions"), run);
 });
 
-test("strict executors: a Codex mission is refused until the allowlist reaches Codex's hosts", async (t) => {
+test("strict executors: a Codex mission is not refused for a list that lacks Codex's hosts: forge adds them", async (t) => {
   const xdg = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = join(home, ".config");
   cfg.project!.executors.strict = true;
@@ -280,11 +287,6 @@ test("strict executors: a Codex mission is refused until the allowlist reaches C
   });
   writeAgentSettings(applyChange(defaultSettings(), parseTarget("dev"), { agent: "codex", model: null, effort: null }), agentSettingsPath());
   writeFileSync(join(home, ".config", "agent-forge", "codex-auth.json"), JSON.stringify({ tokens: { access_token: "a".repeat(30) } }));
-  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
-  const refused = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
-  assert.match((refused as { error: string }).error, /chatgpt\.com, auth\.openai\.com/);
-  assert.ok(!joined().some((c) => c.includes("hc run")));
-  writeFileSync(join(home, ".config", "agent-forge", "egress-allowlist"), "api.anthropic.com\nchatgpt.com\n.openai.com\n");
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
 });
@@ -602,7 +604,7 @@ test("a git call that times out refuses the verb, and the queue goes on", async 
   hangs = ["fetch --no-tags src"];
   hold(E2, held({ subtask: "T-1.2", branch: "agent/T-1.2" }));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
-  assert.deepEqual(await call(E2, { op: "done" }), { ok: false, error: "copying agent/T-1.2 to the team mirror timed out after 120 s" });
+  assert.deepEqual(await call(E2, { op: "done", report: "r" }), { ok: false, error: "copying agent/T-1.2 to the team mirror timed out after 120 s" });
   hangs = [];
   assert.deepEqual(await call(CONTROL, { op: "release", to: E2 }), { ok: true });
 });
@@ -731,7 +733,8 @@ test("an executor's status is its mission", async () => {
 test("done with nothing beyond the base is refused", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
-  refused(await call(E1, { op: "done" }), /nothing committed on agent\/T-1\.1 beyond origin\/main.*no-object/);
+  assert.equal((await call(E1, { op: "done" }) as { code?: string }).code, "report-required");
+  refused(await call(E1, { op: "done", report: "r" }), /nothing committed on agent\/T-1\.1 beyond origin\/main.*no-object/);
   assert.ok(!joined().some((c) => c.includes("fetch --no-tags src")));
 });
 
@@ -748,7 +751,7 @@ test("done with tracked changes in any of the executor's clones, or a clone that
       `${E1}: git status in /workspace/api did not answer: try done again`],
   ] as [ExecRule[], string][]) {
     setup([...rules, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-    assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error });
+    assert.deepEqual(await call(E1, { op: "done", report: "r" }), { ok: false, error });
     assert.ok(!joined().some((c) => c.includes("fetch --no-tags src")));
   }
   assert.ok(d.journal.entries().every((e) => e.outcome !== "ok"));
@@ -762,7 +765,7 @@ test("a kept clean clone state is not what done reads, and a release forgets it"
   const clean = fakeContext();
   clean.exec = async () => ({ code: 0, stdout: "", stderr: "" });
   await cloneStates(clean, E1, cfg.project!);
-  refused(await call(E1, { op: "done" }), /uncommitted changes/);
+  refused(await call(E1, { op: "done", report: "r" }), /uncommitted changes/);
   // Kept clean again, then the release: the next read goes to the clone.
   await cloneStates(clean, E1, cfg.project!);
   assert.equal(await call(CONTROL, { op: "release", to: E1 }).then((r) => r.ok), true);
@@ -772,14 +775,14 @@ test("a kept clean clone state is not what done reads, and a release forgets it"
 });
 
 test("done without a mission is refused", async () => {
-  refused(await call(E1, { op: "done" }), /holds no mission/);
+  refused(await call(E1, { op: "done", report: "r" }), /holds no mission/);
 });
 
 test("done in an executor that has no clone of a repository added to the config says so, not that git did not answer (#190)", async () => {
   hold(E1, held());
   setup([{ match: "/workspace/api -c core.fsmonitor=false", code: 128, stderr: "fatal: cannot change to '/workspace/api'" },
     { match: "-- test -d /workspace/api/.git", code: 1 }, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-  const r = await call(E1, { op: "done" });
+  const r = await call(E1, { op: "done", report: "r" });
   assert.equal(r.ok, false);
   assert.match((r as { error: string }).error, /\/workspace\/api.*forge team converge/);
 });
@@ -787,7 +790,7 @@ test("done in an executor that has no clone of a repository added to the config 
 test("done fetches the branch into repo-web.agents.git, and events(0) returns it with last", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-  const r = await call(E1, { op: "done" });
+  const r = await call(E1, { op: "done", report: "r" });
   assert.deepEqual(r, { ok: true, id: 1 });
   const fetch = ctx.calls.find((c) => c[0] === "git" && c.includes("fetch"))!;
   assert.ok(fetch.includes(`--git-dir=${repoTeamMirror("web")}`), fetch.join(" "));
@@ -797,7 +800,7 @@ test("done fetches the branch into repo-web.agents.git, and events(0) returns it
   // Chaque objet reçu de l'exécuteur est vérifié (règle 1).
   assert.ok(fetch.includes("fetch.fsckObjects=true"), fetch.join(" "));
   const ev = await call(CONTROL, { op: "events", after: 0 });
-  assert.deepEqual(ev, { ok: true, events: [{ id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.1", branch: "agent/T-1.1", report: null, mission: "dev", qa: null }], last: 1 });
+  assert.deepEqual(ev, { ok: true, events: [{ id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.1", branch: "agent/T-1.1", report: "r", mission: "dev", qa: null }], last: 1 });
   // Les lectures acceptées du contrôle ne vont pas au journal : `last` ne bouge pas.
   assert.deepEqual(await call(CONTROL, { op: "events", after: 1 }), { ok: true, events: [], last: 1 });
   await call(CONTROL, { op: "status" });
@@ -811,7 +814,7 @@ test("two done calls racing: event ids follow their append order", async () => {
   hold(E1, held());
   hold(E2, held({ subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
-  const [a, b] = await Promise.all([call(E1, { op: "done" }), call(CONTROL, { op: "status" }), call(E2, { op: "done" })]).then(([x, , y]) => [x, y]);
+  const [a, b] = await Promise.all([call(E1, { op: "done", report: "r" }), call(CONTROL, { op: "status" }), call(E2, { op: "done", report: "r" })]).then(([x, , y]) => [x, y]);
   const ev = await call(CONTROL, { op: "events", after: 0 }) as unknown as { events: { id: number; executor: string }[]; last: number };
   const order = d.journal.entries().filter((e) => e.op === "done").map((e) => e.id);
   assert.deepEqual(ev.events.map((e) => e.id), order);
@@ -825,7 +828,7 @@ test("two done calls racing: event ids follow their append order", async () => {
 test("status and events replies pass the orchestrator's client", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
-  await call(E1, { op: "done" });
+  await call(E1, { op: "done", report: "r" });
   await withHost(async (host) => {
     const status = await host.status();
     assert.deepEqual(status.map((e) => [e.name, e.mission?.subtask ?? null]), [[E1, "T-1.1"], [E2, null]]);
@@ -896,7 +899,7 @@ test("done with a report gives an event with that report; {op:done} alone still 
   assert.ok(r.id > 0);
   hold(E2, held({ subtask: "T-1.2", branch: "agent/T-1.2" }));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
-  assert.equal((await call(E2, { op: "done" })).ok, true);
+  assert.equal((await call(E2, { op: "done", report: "r" })).ok, true);
   assert.deepEqual(await call(E2, { op: "done", force: true }), { ok: false, error: 'done: unknown field: "force"' });
 });
 
@@ -923,6 +926,16 @@ test("assign with files.spec: the folder is reset as root, spec.md pushed by roo
   assert.ok(!calls.some((c) => c.includes("answers.md")));
   assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
   assert.ok(!readFileSync(join(home, "api", "journal.jsonl"), "utf8").includes("# The spec"));
+});
+
+test("T-141: files.reports is pushed as reports.md in mode 444 and holds a secret nowhere; an assign without it pushes none", async () => {
+  setup(FRESH);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec({ files: files({ spec: "# The spec", reports: "## T-1.1\n> done" }) }) }), { ok: true });
+  const push = joined().find((c) => c.includes("file push") && c.includes(`${E1}${MISSION_FILES_DIR}/reports.md`));
+  assert.ok(push?.includes("--uid 0 --gid 0 --mode 444"), push);
+  const secret = await call(CONTROL, { op: "assign", to: E1, mission: spec({ files: files({ reports: "tok-123" }) }) });
+  refused(secret, /mission\.files\.reports holds a secret/);
+  assert.ok(!joined().some((c) => c.includes("reports.md") && c.includes("tok-123")));
 });
 
 test("Review Focus 4: an assign with no file, and a release, empty the folder and push nothing", async () => {
@@ -968,6 +981,18 @@ test("ask with nothing committed is accepted and copies nothing; its event carri
   }], last: r.id });
   // L'hôte ne libère pas : c'est l'orchestrateur qui le fait.
   assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
+});
+
+test("ask with a type: the event carries it; a type outside the list is refused and journaled as refused (T-133)", async () => {
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
+  const bad = await call(E1, { op: "ask", text: "Which limit?", type: "legal" });
+  assert.equal(bad.ok, false);
+  assert.match((bad as { error: string }).error, /type must be one of/);
+  const r = await call(E1, { op: "ask", text: "Which limit?", type: "security" }) as unknown as { ok: boolean; id: number };
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const ev = await call(CONTROL, { op: "events", after: 0 }) as unknown as { events: { type?: string }[] };
+  assert.deepEqual(ev.events.map((e) => e.type), ["security"]);
 });
 
 test("ask with commits copies the branch to the team mirror; recommended is optional (null)", async () => {
@@ -1106,7 +1131,7 @@ test("a fix's dev mission works on the branch it fixes: its record keeps that su
   const assign = (m: unknown) => () => parseMissionRequest(JSON.stringify({ op: "assign", to: E1, mission: m }), "control", []);
   assert.throws(assign(spec({ subtask: "T-1.3", branch: "agent/T-2.1" })), /assign: mission\.branch must be agent\/<a sub-task of T-1>/);
   assert.throws(assign(spec({ kind: "rebase", subtask: "T-1.2", branch: "agent/T-1.1", base: "origin/main" })), /assign: branch must be agent\/T-1\.2/);
-  assert.throws(assign({ ...spec(), kind: "review" }), /assign: mission\.kind must be "dev", "rebase" or "qa"/);
+  assert.throws(assign({ ...spec(), kind: "review" }), /assign: mission\.kind must be "dev", "rebase", "qa", "recheck" or "consolidate"/);
 });
 
 // ------------------------------------------- ce sur quoi une branche est posée
@@ -1129,7 +1154,7 @@ test("a done records as builtOn its base's tip in the host's origin mirror, not 
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" },
     { match: "rev-parse --verify --quiet refs/remotes/origin/main", stdout: `${OLD}\n` },
     tipRule(repoOriginMirror("web"), "refs/heads/main", SHA)]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 1 });
+  assert.deepEqual(await call(E1, { op: "done", report: "r" }), { ok: true, id: 1 });
   assert.equal(branchRecord("web", "agent/T-1.1")?.builtOn, SHA);
   const calls = joined();
   assert.ok(calls.some((c) => c.endsWith(teamAncestor(SHA, TEAM_BRANCH))), calls.join("\n"));
@@ -1143,7 +1168,7 @@ test("a stacked done records as builtOn its base's tip in the host's team mirror
   setup([{ match: "rev-list --count team/agent/T-1.1..agent/T-1.2", stdout: "1\n" },
     { match: "rev-parse --verify --quiet refs/remotes/team/agent/T-1.1", stdout: `${OLD}\n` },
     tipRule(repoTeamMirror("web"), TEAM_BRANCH, SHA)]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 1 });
+  assert.deepEqual(await call(E1, { op: "done", report: "r" }), { ok: true, id: 1 });
   assert.equal(branchRecord("web", "agent/T-1.2")?.builtOn, SHA);
   assert.ok(joined().some((c) => c.endsWith(teamAncestor(SHA, "refs/heads/agent/T-1.2"))), joined().join("\n"));
 });
@@ -1154,7 +1179,7 @@ test("a done whose copied branch does not hold the host's base tip leaves builtO
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" },
     tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: teamAncestor(SHA, TEAM_BRANCH), code: 1 }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 1 });
+  assert.deepEqual(await call(E1, { op: "done", report: "r" }), { ok: true, id: 1 });
   assert.equal(branchRecord("web", "agent/T-1.1")?.builtOn, OLD);
 });
 
@@ -1181,6 +1206,27 @@ test("a local branch that differs from its published ref, diverged from the team
   setup([onBranch, notAncestor(TEAM, "HEAD"), notAncestor("HEAD", TEAM), published(false)]);
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: false, error: DIVERGED });
   assert.ok(!joined().some((c) => c.includes(" switch")));
+});
+
+// T-74.3 : l'équipe a repris les commits signés de la livraison. Le clone qui porte l'ancienne branche non signée, sans
+// l'avoir rendue (une question sans commit), a la même pointe en arbre : il repart du miroir, sans perte.
+const sameTree = (same: boolean): ExecRule => ({
+  match: "rev-parse refs/heads/agent/T-1.1^{tree} refs/remotes/team/agent/T-1.1^{tree}", stdout: same ? "t1\nt1\n" : "t1\nt2\n",
+});
+
+test("a diverged clone whose tip has the tree of team/<branch> (the signed commits taken back) restarts from it; one with another tree is refused", async () => {
+  for (const rules of [
+    [onBranch, notAncestor(TEAM, "HEAD"), notAncestor("HEAD", TEAM)],
+    [{ match: "symbolic-ref --short HEAD", stdout: "main\n" }, notAncestor("agent/T-1.1", TEAM), notAncestor(TEAM, "agent/T-1.1")],
+  ] as ExecRule[][]) {
+    setup([...rules, published(false), sameTree(true)]);
+    assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+    assert.ok(joined().some((c) => c.endsWith(`${GIT} switch -C agent/T-1.1 team/agent/T-1.1`)), joined().join("\n"));
+    await call(CONTROL, { op: "release", to: E1 });
+    setup([...rules, published(false), sameTree(false)]);
+    assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: false, error: DIVERGED });
+    assert.ok(!joined().some((c) => c.includes(" switch")), joined().join("\n"));
+  }
 });
 
 // Un replacement interrompu (T-19) : la marque que l'hôte pose à l'attribution
@@ -1247,7 +1293,7 @@ test("a QA report is checked field by field, each refusal naming its field", () 
   const defect = (over: Record<string, unknown> = {}) => ({ subtask: "T-1.1", text: "the list is empty", ...over });
   assert.throws(qa({ verdict: "ko", defects: [defect()], extra: 1 }), /qa: unknown field: "extra"/);
   assert.throws(qa({ verdict: "ko", defects: [] }), /qa\.defects: a ko report has 1 to 50 defects/);
-  assert.throws(qa({ verdict: "ok", defects: [defect()], review: REVIEW }), /qa\.defects: an ok report has no defect/);
+  assert.throws(qa({ verdict: "ok", defects: [defect()], review: REVIEW, ...PIECES }), /qa\.defects: an ok report has no defect/);
   assert.throws(qa({ verdict: "ko", defects: [defect({ subtask: "T-2.1" })] }), /qa\.defects\[0\]\.subtask is not a sub-task of T-1/);
   assert.throws(qa({ verdict: "ko", defects: [defect(), defect({ text: "voici tok-123" })] }), /qa\.defects\[1\]\.text.*secret/);
   assert.throws(qa({ verdict: "ko", defects: Array.from({ length: 51 }, () => defect()) }), /qa\.defects: at most 50 defects/);
@@ -1262,10 +1308,10 @@ test("a QA report is checked field by field, each refusal naming its field", () 
 test("a QA report names its ticket: another ticket's report is refused, naming the one expected", () => {
   const ran = ["npm start, then the page"];
   const prs = [{ subtask: "T-21.1", title: "feat: x", body: "b" }];
-  assert.throws(() => parseQaReport({ ticket: "T-20", verdict: "ok", defects: [], ran, prs, review: REVIEW }, "T-21", []),
+  assert.throws(() => parseQaReport({ ticket: "T-20", verdict: "ok", defects: [], ran, prs, review: REVIEW, ...PIECES }, "T-21", []),
     /done: qa\.ticket is T-20: this mission is the QA of T-21/);
-  assert.throws(() => parseQaReport({ verdict: "ok", defects: [], ran, prs, review: REVIEW }, "T-21", []), /qa\.ticket must be T-21/);
-  assert.deepEqual(parseQaReport({ ticket: "T-21", verdict: "ok", defects: [], ran, prs, review: REVIEW }, "T-21", []), { verdict: "ok", defects: [], ran, prs, review: REVIEW });
+  assert.throws(() => parseQaReport({ verdict: "ok", defects: [], ran, prs, review: REVIEW, ...PIECES }, "T-21", []), /qa\.ticket must be T-21/);
+  assert.deepEqual(parseQaReport({ ticket: "T-21", verdict: "ok", defects: [], ran, prs, review: REVIEW, ...PIECES }, "T-21", []), { verdict: "ok", defects: [], ran, prs, review: REVIEW, ...PIECES });
 });
 
 test("a QA report's ran: an ok needs 1 to 20 one-line entries; a ko may leave it empty", () => {
@@ -1274,7 +1320,7 @@ test("a QA report's ran: an ok needs 1 to 20 one-line entries; a ko may leave it
     assert.throws(qa(ok), /qa\.ran: an ok verdict lists/);
   }
   const ran = ["npm run dev, then the cart page in Chrome: added two items, removed one", "curl POST /api/cart: 201"];
-  assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, prs: PRS, review: REVIEW }, "T-1", []), { verdict: "ok", defects: [], ran, prs: PRS, review: REVIEW });
+  assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, prs: PRS, review: REVIEW, ...PIECES }, "T-1", []), { verdict: "ok", defects: [], ran, prs: PRS, review: REVIEW, ...PIECES });
   assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran: [] }, "T-1", []).ran, []);
   assert.throws(qa({ verdict: "ok", defects: [], ran: ["two\nlines"] }), /qa\.ran\[0\] must be one line/);
   assert.throws(qa({ verdict: "ok", defects: [], ran: Array.from({ length: 21 }, () => "x") }), /qa\.ran holds at most 20 entries/);
@@ -1291,7 +1337,7 @@ test("a QA report's review: an ok without it is refused, a ko needs none, a find
   assert.throws(parse({ verdict: "ok", review: { ...REVIEW, commit: "abc" } }), /qa\.review\.commit must be the full sha/);
   assert.throws(parse({ verdict: "ok", review: { ...REVIEW, extra: 1 } }), /unknown field: "extra"/);
   const finding = (over: Record<string, unknown> = {}) => ({ subtask: "T-1.1", file: "src/a.ts", line: 4, text: "x fails when y", ...over });
-  assert.throws(parse({ verdict: "ok", review: { ...REVIEW, findings: [finding()] } }), /an ok report has no defect and no review finding/);
+  assert.throws(parse({ verdict: "ok", ...PIECES, review: { ...REVIEW, findings: [finding()] } }), /an ok report has no defect and no review finding/);
   assert.throws(parse({ verdict: "ko", prs: undefined, review: { ...REVIEW, findings: [finding({ line: 0 })] } }), /findings\[0\]\.line must be a line number/);
   assert.throws(parse({ verdict: "ko", prs: undefined, review: { ...REVIEW, findings: [finding({ file: "" })] } }), /findings\[0\]\.file must be one line/);
   assert.throws(parse({ verdict: "ko", prs: undefined, review: { ...REVIEW, findings: [finding({ subtask: "T-2.1" })] } }), /is not a sub-task of T-1/);
@@ -1304,8 +1350,8 @@ test("a QA report's review: an ok without it is refused, a ko needs none, a find
     { verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran });
 });
 
-test("a QA report's required reviews, attention points and follow-up are checked; a ko required review gives its findings", () => {
-  const base = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW };
+test("a QA report's required reviews and attention points are checked; a ko required review gives its findings", () => {
+  const base = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...PIECES };
   const parse = (v: unknown) => () => parseQaReport({ ...base, ...(v as object) }, "T-1", ["tok-123"]);
   const req = (over: Record<string, unknown> = {}) => ({ name: "security", commit: TOP, verdict: "ok", findings: [], ...over });
   assert.deepEqual(parse({ required: [req()] })().required, [req()]);
@@ -1314,27 +1360,48 @@ test("a QA report's required reviews, attention points and follow-up are checked
   assert.throws(parse({ required: [req({ verdict: "maybe" })] }), /verdict must be "ok" or "ko"/);
   assert.throws(parse({ attention: ["two\nlines"] }), /qa\.attention\[0\] must be one line/);
   assert.deepEqual(parse({ attention: ["a sensitive file is touched"] })().attention, ["a sensitive file is touched"]);
-  const followUp = { title: "Minor points of T-1", priority: 3, why: "same files, one cycle", addTo: null, points: [{ file: "docs/a.md", text: "accord the doc" }] };
-  assert.deepEqual(parse({ followUp })().followUp, followUp);
-  // `null` est le retrait explicite de la proposition précédente, gardé tel quel.
-  assert.equal(parse({ followUp: null })().followUp, null);
-  assert.throws(parse({ followUp: { ...followUp, points: [] } }), /followUp\.points lists 1 to 20/);
-  assert.throws(parse({ followUp: { ...followUp, priority: 9 } }), /priority is 0 to 4/);
-  // Un champ absent ne retire rien.
-  assert.equal("followUp" in parse({})(), false);
-  assert.throws(parse({ followUp: { ...followUp, title: "###" } }), /followUp\.title must not start with #/);
-  for (const bad of ["--", "…", " . ", "\u200b-\u200b"]) assert.throws(parse({ followUp: { ...followUp, title: bad } }), /followUp\.title says nothing/);
-  assert.throws(parse({ followUp: { ...followUp, title: "## Needs your attention" } }), /must not start with #/);
-  assert.throws(parse({ followUp: { ...followUp, title: "uses tok-123" } }), /followUp\.title.*secret/);
-  // La borne du canal (200 octets) : au-dessus, refusé ici avec la raison ; à la borne, accepté.
-  assert.throws(parse({ followUp: { ...followUp, title: "a".repeat(TICKET_TITLE_MAX + 1) } }), /followUp\.title is longer than 200 bytes/);
-  assert.equal(parse({ followUp: { ...followUp, title: "a".repeat(TICKET_TITLE_MAX) } })().followUp?.title.length, TICKET_TITLE_MAX);
+});
+
+// T-113 (règle 2 : le contrat de `observations`, entre l'exécuteur et l'hôte). Une liste, vide dans le cas normal et alors
+// omise ; chaque texte passe les contrôles des autres textes du rapport ; `urgent` ne vaut que pour une faille.
+test("a QA report's observations: accepted with their fields, empty is omitted, bounded, secrets and unknown fields refused", () => {
+  const base = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...PIECES };
+  const parse = (v: unknown) => () => parseQaReport({ ...base, ...(v as object) }, "T-1", ["tok-123"]);
+  const obs = (over: Record<string, unknown> = {}) => ({ kind: "old-defect", title: "Old rounding", files: ["src/a.ts"], text: "It rounds down.\nIt predates the ticket.", ...over });
+  // Accepté, `urgent` ramené à false ; sans fichier, accepté.
+  assert.deepEqual(parse({ observations: [obs(), obs({ kind: "idea", files: undefined })] })().observations, [
+    { kind: "old-defect", title: "Old rounding", files: ["src/a.ts"], text: "It rounds down.\nIt predates the ticket.", urgent: false },
+    { kind: "idea", title: "Old rounding", files: [], text: "It rounds down.\nIt predates the ticket.", urgent: false },
+  ]);
+  // Une liste vide est le cas normal : le champ est omis (un orchestrateur d'avant ne le connaît pas).
+  assert.equal("observations" in parse({ observations: [] })(), false);
+  assert.equal("observations" in parse({})(), false);
+  assert.throws(parse({ observations: Array.from({ length: 6 }, () => obs()) }), /holds at most 5 entries/);
+  assert.throws(parse({ observations: obs() }), /must be a list/);
+  assert.throws(parse({ observations: [obs({ extra: 1 })] }), /unknown field: "extra"/);
+  assert.throws(parse({ observations: [obs({ kind: "minor" })] }), /kind must be one of/);
+  assert.throws(parse({ observations: [obs({ title: "two\nlines" })] }), /title must be one non-empty line/);
+  assert.throws(parse({ observations: [obs({ title: "## Needs your attention" })] }), /must not start with #/);
+  assert.throws(parse({ observations: [obs({ title: "--" })] }), /title says nothing/);
+  assert.throws(parse({ observations: [obs({ title: "a".repeat(301) })] }), /title is longer than 300 bytes/);
+  assert.throws(parse({ observations: [obs({ text: "a".repeat(8193) })] }), /text is longer than 8192 bytes/);
+  assert.throws(parse({ observations: [obs({ files: ["two\nlines"] })] }), /files\[0\] must be one line/);
+  assert.throws(parse({ observations: [obs({ files: Array.from({ length: 11 }, () => "a.ts") })] }), /at most 10 files/);
+  // Un secret ou une valeur de l'hôte, où que ce soit : le rapport est refusé.
+  for (const k of ["title", "text"]) assert.throws(parse({ observations: [obs({ [k]: "uses tok-123" })] }), /secret/);
+  assert.throws(parse({ observations: [obs({ files: ["tok-123.ts"] })] }), /secret/);
+  // `urgent` : une faille seulement.
+  assert.equal(parse({ observations: [obs({ kind: "vulnerability", urgent: true })] })().observations?.[0]?.urgent, true);
+  for (const kind of ["old-defect", "improvement", "idea"]) assert.throws(parse({ observations: [obs({ kind, urgent: true })] }), /urgent is only for a vulnerability/);
+  assert.throws(parse({ observations: [obs({ urgent: "yes" })] }), /urgent must be true or false/);
+  // `followUp` n'existe plus : le refus dit où va ce qui ne retient pas le ticket.
+  assert.throws(parse({ followUp: null }), /qa\.followUp is gone.*qa\.observations/);
 });
 
 // T-52 (règle 3 : forge, pas l'agent, juge le sommet). Un verdict d'un commit qui n'est plus le sommet ne vaut pas.
 test("a QA ok whose review or required review covers another commit than the top of the stack is refused; a ko is kept", async () => {
   const tipRule = { match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` };
-  const ok = (over: Record<string, unknown> = {}) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...over });
+  const ok = (over: Record<string, unknown> = {}) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...PIECES, ...over });
   hold(E1, qaHeld());
   setup([tipRule]);
   assert.deepEqual(await call(E1, { op: "done", report: "r", qa: ok() }), { ok: true, id: 1 });
@@ -1348,32 +1415,47 @@ test("a QA ok whose review or required review covers another commit than the top
 // T-52 (règle 2 : ce que l'hôte écrit, l'orchestrateur le relit) : le rapport complet fait l'aller-retour du journal.
 test("a QA done carrying the review fields reaches the orchestrator's client unchanged", async () => {
   const qa = {
-    ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: { ...REVIEW, notRead: ["docs/big.md"], deduced: ["a race, unproven"] },
+    ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: { ...REVIEW, notRead: ["docs/big.md"], deduced: ["a race, unproven"] }, ...PIECES,
     required: [{ name: "security", commit: TOP, verdict: "ok", findings: [] }], attention: ["a sensitive file is touched"],
-    followUp: { title: "Minor points", priority: null, why: "one place", addTo: "T-9", points: [{ file: "docs/a.md", text: "accord" }] },
+    observations: [{ kind: "vulnerability", title: "Old check", files: ["src/a.ts"], text: "It predates the ticket.", urgent: true }],
   };
 
   hold(E1, qaHeld());
   setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
   assert.deepEqual(await call(E1, { op: "done", report: "r", qa }), { ok: true, id: 1 });
   const { ticket: _t, ...stored } = qa;
-  await withHost(async (host) => assert.deepEqual(((await host.events(0)).events[0] as { qa?: unknown }).qa, stored));
+  await withHost(async (host) => assert.deepEqual(((await host.events(0)).events[0] as { qa?: unknown }).qa, { ...stored, tourState: { state: "none", cause: "not-rendered" } }));
 });
 
-// Le retrait explicite d'une proposition en attente (`followUp: null`) arrive à l'orchestrateur, que le champ absent ne le fait pas.
-test("a QA done withdrawing the follow-up (followUp: null) reaches the orchestrator's client as null", async () => {
-  const qa = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, followUp: null };
+// T-113 (règle 2) : un rapport sans observation n'en porte pas le champ, pour un orchestrateur d'avant qui le refuserait.
+test("a QA done without observation reaches the orchestrator's client without the field", async () => {
+  const qa = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...PIECES, observations: [] };
   hold(E1, qaHeld());
   setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
   assert.deepEqual(await call(E1, { op: "done", report: "r", qa }), { ok: true, id: 1 });
-  await withHost(async (host) => assert.equal(((await host.events(0)).events[0] as { qa?: { followUp?: unknown } }).qa?.followUp, null));
+  await withHost(async (host) => assert.equal("observations" in ((await host.events(0)).events[0] as { qa: object }).qa, false));
+});
+
+// T-85 (règle 6, un bug arrivé : #601 à #603 sont parties avec chaque mot entre accents graves mangé par le shell).
+test("a QA report refuses a pull request text a shell ate words from, and accepts the right text of the same stack", () => {
+  const ran = ["npm start, then the page"];
+  const ok = (body: string) => () => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, ...PIECES, prs: [{ subtask: "T-1.1", title: "feat: x", body }] }, "T-1", []);
+  // #602 as published, and an item and a sentence the same way.
+  assert.throws(ok("Needs your attention\n\nCritical files touched: , , , : human review"), /qa\.prs\[0\]\.body has a hole.*quoted heredoc/);
+  assert.throws(ok("Fixes an  session that never ends"), /qa\.prs\[0\]\.body has a double space.*small edit/);
+  assert.throws(ok("Files:\n- \n- a.ts"), /empty list item/);
+  // A long run of commas is still refused as a hole. The linear cost is held by the shape of
+  // the expression (one pass, no nested quantifier, noted in pr-text.ts), not by the clock.
+  assert.throws(ok(",".repeat(19_000) + "x"), /a hole/);
+  const right = "Critical files touched: `a.ts`, `b.ts`, `c.ts` : human review\n\n- an `error` session ends\n\n```\nx  =  1\n```\n\n1.  one";
+  assert.equal(ok(right)().prs?.[0]?.body, right);
 });
 
 // T-49 (règles 1 et 3 : un texte écrit par un agent part sous le nom de l'humain) : ce que l'hôte
 // vérifie des textes de pull request d'une QA ; la pile à couvrir, l'orchestrateur la vérifie.
 test("a QA report's pull request texts: an ok carries them, once per sub-task of its ticket, one-line title, bounded, no secret; a ko writes none", () => {
   const ran = ["npm start, then the page"];
-  const ok = (prs: unknown) => () => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, ...(prs === undefined ? {} : { prs }) }, "T-1", ["tok-123"]);
+  const ok = (prs: unknown) => () => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, ...PIECES, ...(prs === undefined ? {} : { prs }) }, "T-1", ["tok-123"]);
   const text = (over: Record<string, unknown> = {}) => ({ subtask: "T-1.1", title: "feat: x", body: "why and what", ...over });
   // Que la pile attende un texte, `handBack` le tranche contre ses `ships` (une pile vide n'en attend aucun).
   assert.equal("prs" in ok(undefined)(), false);
@@ -1382,7 +1464,7 @@ test("a QA report's pull request texts: an ok carries them, once per sub-task of
   assert.throws(ok([text(), text({ title: "again" })]), /qa\.prs\[1\]: T-1\.1 has two texts/);
   assert.throws(ok([text({ title: "two\nlines" })]), /qa\.prs\[0\]\.title must be one non-empty line/);
   assert.throws(ok([text({ title: "x".repeat(201) })]), /title is longer than 200/);
-  assert.throws(ok([text({ body: "x".repeat(20_001) })]), /body is longer than 20000/);
+  assert.throws(ok([text({ body: "x".repeat(PR_BODY_MAX + 1) })]), new RegExp(`body is longer than ${PR_BODY_MAX}`));
   assert.throws(ok([text({ body: " " })]), /qa\.prs\[0\]\.body must be a non-empty string/);
   assert.throws(ok([text({ body: "uses tok-123" })]), /qa\.prs\[0\]\.body.*secret/);
   // Un titre que `parseProposal` retirerait de son dièse ou de son `title:` serait lu autrement qu'écrit : refusé, avec la raison.
@@ -1404,7 +1486,7 @@ test("a QA report's pull request texts are cleaned and counted like forge ship d
   const { cleanPrText, prTextProblems } = await import("../workstation/src/services/git/pr-text.ts");
   const ran = ["npm start"];
   const send = (title: string, body: string) => () =>
-    parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, prs: [{ subtask: "T-1.1", title, body }] }, "T-1", []);
+    parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, ...PIECES, prs: [{ subtask: "T-1.1", title, body }] }, "T-1", []);
   // A title that cleans to nothing is refused with its reason.
   for (const t of ["\u200b\u200d", "\u001b\u0007", "\u2060 \ufeff", "\u034f\ufe0e"]) {
     assert.equal(cleanPrText({ title: t, body: "b" }).title, "");
@@ -1412,16 +1494,16 @@ test("a QA report's pull request texts are cleaned and counted like forge ship d
   }
   // At the bound, accepted on both sides; one past it, refused on both sides. Outside the basic plane a character counts one.
   for (const unit of ["x", "\u{1F600}"]) {
-    for (const [n, ok] of [[20_000, true], [20_001, false]] as const) {
+    for (const [n, ok] of [[PR_BODY_MAX, true], [PR_BODY_MAX + 1, false]] as const) {
       const body = unit.repeat(n);
       const host = (() => { try { send("feat: x", body)(); return true; } catch { return false; } })();
-      const ship = prTextProblems(cleanPrText({ title: "feat: x", body }), "o/r").length === 0;
+      const ship = prTextProblems(cleanPrText({ title: "feat: x", body })).length === 0;
       assert.deepEqual([host, ship], [ok, ok], `${unit} x ${n}`);
     }
     for (const [n, ok] of [[200, true], [201, false]] as const) {
       const title = (unit === "x" ? "x" : "\u{10400}").repeat(n); // a letter: a title of symbols only says nothing
       const host = (() => { try { send(title, "b")(); return true; } catch { return false; } })();
-      const ship = prTextProblems(cleanPrText({ title, body: "b" }), "o/r").length === 0;
+      const ship = prTextProblems(cleanPrText({ title, body: "b" })).length === 0;
       assert.deepEqual([host, ship], [ok, ok], `title ${unit} x ${n}`);
     }
   }
@@ -1432,9 +1514,9 @@ test("a QA report's pull request texts are cleaned and counted like forge ship d
 test("a dev done cannot carry pull request texts: only the QA of a ticket deposits them", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-  assert.deepEqual(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW } }), { ok: false, error: "this is not a QA mission" });
+  assert.deepEqual(await call(E1, { op: "done", report: "r", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...PIECES } }), { ok: false, error: "this is not a QA mission" });
   hold(E1, held({ kind: "qa", ticket: "T-2", subtask: "T-2.2", branch: "agent/T-2.2", base: "agent/T-2.1" }));
-  refused(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW } }), /qa\.ticket is T-1: this mission is the QA of T-2/);
+  refused(await call(E1, { op: "done", report: "r", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...PIECES } }), /qa\.ticket is T-1: this mission is the QA of T-2/);
 });
 
 // T-49 (règle 2) : la pile de la mission de QA est tenue par l'hôte, qui refuse au done un ok sans
@@ -1443,7 +1525,7 @@ test("a QA ok without the text of a sub-task of its stack is refused at done, na
   hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
   keys(E1)[QA_SHIPS_KEY] = JSON.stringify(["T-1.1", "T-1.2"]);
   setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
-  const ok = (prs: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], prs, review: REVIEW });
+  const ok = (prs: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], prs, review: REVIEW, ...PIECES });
   refused(await call(E1, { op: "done", qa: ok([PRS[0]]) }), /qa\.prs: the pull request text of T-1\.2 is missing/);
   assert.equal((await call(E1, { op: "done", qa: ok(PRS) })).ok, true);
 });
@@ -1454,7 +1536,7 @@ test("a QA ok on an empty stack passes without text; with no recorded stack it s
   hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
   keys(E1)[QA_SHIPS_KEY] = "[]";
   setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
-  const ok = (prs?: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], review: REVIEW, ...(prs === undefined ? {} : { prs }) });
+  const ok = (prs?: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], review: REVIEW, ...PIECES, ...(prs === undefined ? {} : { prs }) });
   assert.equal((await call(E1, { op: "done", qa: ok() })).ok, true);
   hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
   delete keys(E1)[QA_SHIPS_KEY];
@@ -1479,6 +1561,7 @@ test("a QA assign records its stack, and one that is not a QA's or not the ticke
 });
 
 const qaHeld = () => held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" });
+const recheckHeld = () => held({ kind: "recheck", subtask: "T-1.2", branch: "agent/T-1.2", base: "origin/main" });
 const rebaseHeld = () => held({ kind: "rebase", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" });
 const KO = { ticket: "T-1", verdict: "ko", defects: [{ subtask: "T-1.1", text: "empty" }, { subtask: null, text: "slow" }] };
 
@@ -1499,23 +1582,49 @@ test("a QA done without its report, a dev done carrying a report of QA: refused"
   refused(await call(E1, { op: "done" }), /--qa-report-file/);
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-  assert.deepEqual(await call(E1, { op: "done", qa: KO }), { ok: false, error: "this is not a QA mission" });
+  assert.deepEqual(await call(E1, { op: "done", report: "r", qa: KO }), { ok: false, error: "this is not a QA mission" });
   assert.ok(d.journal.entries().every((e) => e.outcome !== "ok"));
+});
+
+test("a recheck assign is refused (T-154: the mission is retired), a recheck mission already held is still served", async () => {
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec({ kind: "recheck", subtask: "T-1.2", branch: "agent/T-1.2", base: "origin/main" }) }), /recheck" is retired/);
+  assert.deepEqual(readBranchRecords(), []);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+});
+
+test("a recheck done copies nothing and carries its report and its kind; it takes no QA report, no ask, no no-object", async () => {
+  hold(E1, recheckHeld());
+  refused(await call(E1, { op: "done", report: "r", qa: KO }), /not a QA mission/);
+  refused(await call(E1, { op: "ask", text: "which?" }), /recheck mission ends with forge-team done/);
+  refused(await call(E1, { op: "no-object", text: "nothing" }), /recheck mission ends with forge-team done/);
+  assert.deepEqual(await call(E1, { op: "done", report: "Verdict: replace\nReason: x" }), { ok: true, id: 4 });
+  assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")), joined().join("\n"));
+  const ev = (await call(CONTROL, { op: "events", after: 0 })) as unknown as { events: { mission: string; qa: unknown; report: string }[] };
+  assert.deepEqual(ev.events.map((e) => [e.mission, e.qa, e.report]), [["recheck", null, "Verdict: replace\nReason: x"]]);
+});
+
+test("a recheck done on a clone with tracked changes is refused: it can only discard them", async () => {
+  hold(E1, recheckHeld());
+  setup([{ match: "/workspace/web -c core.fsmonitor=false", stdout: " M a.ts\n" }]);
+  refused(await call(E1, { op: "done", report: "Verdict: replace" }), /discard them/);
 });
 
 test("a rebase done must stand on its base's tip, with a commit beyond it: refused and nothing copied otherwise", async () => {
   hold(E1, rebaseHeld());
   setup([notAncestor("team/agent/T-1.1", "agent/T-1.2"), { match: "rev-list --count", stdout: "1\n" }]);
-  refused(await call(E1, { op: "done" }), /does not stand on agent\/T-1\.1/);
+  refused(await call(E1, { op: "done", report: "r" }), /does not stand on agent\/T-1\.1/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")));
   // Rendu vide : rien au-delà de la base, rien de copié.
   setup([{ match: "rev-list --count", stdout: "0\n" }]);
-  refused(await call(E1, { op: "done" }), /nothing committed on agent\/T-1\.2 beyond agent\/T-1\.1.*no-object/);
+  refused(await call(E1, { op: "done", report: "r" }), /nothing committed on agent\/T-1\.2 beyond agent\/T-1\.1.*no-object/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch") && c.includes("src")));
-  setup([{ match: "rev-list --count", stdout: "1\n" }]);
+  // T-154 : le rendu entre sous une réf d'attente, est jugé, puis la branche avance sur ce commit (host/tests/replacement-done.test.ts).
+  setup([{ match: "rev-list --count", stdout: "1\n" }, { match: "rev-parse --verify --quiet refs/forge/candidate/agent/T-1.2", stdout: `${"c".repeat(40)}\n` }]);
+  d.replacementCheck = async () => ({ kind: "checked", replayed: 1, onTop: 0 });
   // Les refus d'avant ont pris les ids 1 et 2 du journal.
   assert.deepEqual(await call(E1, { op: "done", report: "no conflict" }), { ok: true, id: 3 });
-  assert.ok(ctx.calls.some((c) => c[0] === "git" && c.at(-1) === "+refs/heads/agent/T-1.2:refs/heads/agent/T-1.2"));
+  assert.ok(ctx.calls.some((c) => c[0] === "git" && c.at(-1) === "+refs/heads/agent/T-1.2:refs/forge/candidate/agent/T-1.2"));
+  assert.ok(ctx.calls.some((c) => c.includes("update-ref") && c.includes("refs/heads/agent/T-1.2") && c.includes("c".repeat(40))));
   const ev = await call(CONTROL, { op: "events", after: 0 }) as unknown as { events: { mission: string }[] };
   assert.equal(ev.events[0].mission, "rebase");
 });
@@ -1525,6 +1634,11 @@ test("a rebase done must stand on its base's tip, with a commit beyond it: refus
 const tipRule = (mirror: string, ref: string, sha: string | null): ExecRule => ({
   match: `--git-dir=${mirror} rev-parse --verify --quiet ${ref}`, ...(sha === null ? { code: 1 } : { stdout: `${sha}\n` }),
 });
+// T-148 : `tip` (la pointe de la branche) est testé à part ; les autres lectures de `stack` la mettent de côté.
+const bare = (r: unknown): unknown => {
+  const o = r as { branches?: { tip?: string }[] };
+  return o.branches === undefined ? r : { ...o, branches: o.branches.map(({ tip: _tip, ...rest }) => rest) };
+};
 const STACK = [
   { repository: "web", branch: "agent/T-1.1", base: "origin/main" },
   { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" },
@@ -1537,7 +1651,9 @@ test("stack: each branch against the tip of its base today, from the host's mirr
   recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "agent/T-1.1", executor: E2 });
   setBuiltOn("web", "agent/T-1.2", OLD);
   setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", TEAM_TIP)]);
-  assert.deepEqual(await call(CONTROL, { op: "stack", branches: STACK }), { ok: true, branches: [
+  const read = (await call(CONTROL, { op: "stack", branches: STACK })) as unknown as { branches: { tip?: string }[] };
+  assert.equal(read.branches[0]!.tip, TEAM_TIP);
+  assert.deepEqual(bare(read), { ok: true, branches: [
     { branch: "agent/T-1.1", current: true, builtOn: SHA, behind: false },
     { branch: "agent/T-1.2", current: false, builtOn: OLD, behind: false },
   ] });
@@ -1549,8 +1665,8 @@ test("stack: each branch against the tip of its base today, from the host's mirr
 // Décision 48 : une branche sans fiche est derrière sa base ; seule la fusion
 // d'essai qui entre en conflit la dit à rebaser.
 test("stack: a branch without a record is behind, not current when its trial merge conflicts; one the team mirror lacks is refused; an executor may not ask", async () => {
-  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-tree", code: 1 }]);
-  assert.deepEqual(await call(CONTROL, { op: "stack", branches: [STACK[0]] }), { ok: true, branches: [
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: `git --git-dir=${repoOriginMirror("web")} merge-base --is-ancestor`, code: 1 }, { match: "merge-tree", code: 1 }]);
+  assert.deepEqual(bare(await call(CONTROL, { op: "stack", branches: [STACK[0]] })), { ok: true, branches: [
     { branch: "agent/T-1.1", current: false, builtOn: null, behind: true },
   ] });
   setup([tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.2", null)]);
@@ -1585,9 +1701,33 @@ test("replace: a branch already on its base is current, the verb is journaled; a
   assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
 });
 
+// T-118 : le verbe `compare` est du contrôle seul, en lecture ; sans fiche de base, la liste est inconnue (la QA entière).
+test("compare: a verb of the control only, with exact fields and commit ids; a branch with no record gives an unknown list", async () => {
+  const COMPARE = { repository: "web", branch: "agent/T-1.2", oldBase: SHA, oldTip: SHA };
+  setup([{ match: "rev-parse", stdout: `${SHA}\n` }]);
+  assert.deepEqual(await call(E1, { op: "compare", ...COMPARE }), { ok: false, error: "compare is not a verb of the executor container" });
+  assert.deepEqual(await call(CONTROL, { op: "compare", ...COMPARE, extra: 1 }), { ok: false, error: 'compare: unknown field: "extra"' });
+  assert.deepEqual(await call(CONTROL, { op: "compare", ...COMPARE, oldTip: "--output=x" }), { ok: false, error: "compare: oldBase and oldTip must be commit ids" });
+  assert.deepEqual(await call(CONTROL, { op: "compare", ...COMPARE, branch: "main" }), { ok: false, error: "compare: branch must be agent/<sub-task>" });
+  const r = await call(CONTROL, { op: "compare", ...COMPARE }) as { ok: boolean; comparison: { kind: string } };
+  assert.equal(r.ok, true);
+  assert.equal(r.comparison.kind, "unknown");
+});
+
+// T-65 : le geste `replace` appelle `refuseReplace` (les tests de la fonction ne le prouvent pas) ; un refus ne touche à rien.
+test("replace: a base that is not the noted one, and a branch an executor holds, are refused by the verb itself, with no git call", async () => {
+  recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "origin/main", executor: E1 });
+  setup([{ match: "rev-parse", stdout: `${SHA}\n` }, { match: "cat-file", code: 0 }, { match: "merge-base", code: 0 }]);
+  refused(await call(CONTROL, { op: "replace", ...REPLACE }), /its base is origin\/main, not agent\/T-1\.1/);
+  hold(E1, held({ subtask: "T-1.2", branch: "agent/T-1.2" }));
+  refused(await call(CONTROL, { op: "replace", ...REPLACE, base: "origin/main" }), /holds T-1\.2, on this branch/);
+  assert.deepEqual(ctx.calls.filter((c) => c[0] === "git"), []);
+});
+
 test("a rebase mission stopped by a question (rebase aborted, so not on its base) may still ask", async () => {
   hold(E1, rebaseHeld());
-  setup([notAncestor("team/agent/T-1.1", "agent/T-1.2"), { match: "rev-list --count", stdout: "1\n" }]);
+  setup([notAncestor("team/agent/T-1.1", "agent/T-1.2"), { match: "rev-list --count", stdout: "1\n" },
+    tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.2", "5".repeat(40))]);
   assert.deepEqual(await call(E1, { op: "ask", text: "Which side of the conflict?" }), { ok: true, id: 1 });
 });
 
@@ -1599,14 +1739,14 @@ test("a fix done with nothing beyond what the team mirror holds of its branch is
   const TIP = "4".repeat(40);
   const inTeam = tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", TIP);
   setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "0\n" }]);
-  refused(await call(E1, { op: "done" }), /beyond team\/agent\/T-1\.1.*no-object/);
+  refused(await call(E1, { op: "done", report: "r" }), /beyond team\/agent\/T-1\.1.*no-object/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("src")));
   // Le second cas du 17 décembre : sa cible n'existe plus, le correctif n'a rien à commiter : il se rend sans objet.
   assert.equal((await call(E1, { op: "no-object", text: "The code this fix targets was removed by T-1.1's second commit." })).ok, true);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("src")));
   setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "3\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "1\n" }]);
   setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "3\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "1\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 3 });
+  assert.deepEqual(await call(E1, { op: "done", report: "r" }), { ok: true, id: 3 });
 });
 
 
@@ -1707,6 +1847,7 @@ test("brief-write: the host writes the brief, marks it as the Pilot's, updates t
     assert.equal(no.ok, false, JSON.stringify(bad));
   }
   assert.deepEqual(await call(E1, { op: "brief-write", set: "shop", path: "n.md", text: "x" }), { ok: false, error: "brief-write is not a verb of the executor container" });
+  assert.deepEqual(await call(E1, { op: "brief-options-spent", entries: [] }), { ok: false, error: "brief-options-spent is not a verb of the executor container" });
 });
 
 test("brief-links: the host sets a ticket's links with the hashes of now; a path that is not a file of the store refuses the whole list", async () => {
@@ -1762,7 +1903,16 @@ function realMirrors() {
     g(work, "push", "-q", origin, "main:main");
     return g(work, "rev-parse", "HEAD");
   };
-  return { base, branch, moveBase };
+  // A branch with no history in common with the base: `git merge-base` finds nothing and exits 1.
+  const orphan = (name: string) => {
+    g(work, "checkout", "-q", "--orphan", name);
+    g(work, "rm", "-rfq", ".");
+    writeFileSync(join(work, "z.txt"), "z\n");
+    g(work, "add", "-A");
+    g(work, "commit", "-q", "-m", name);
+    g(work, "push", "-q", team, `+${name}:refs/heads/${name}`);
+  };
+  return { base, branch, moveBase, orphan };
 }
 const counting = () => {
   const ctx = createContext();
@@ -1782,7 +1932,7 @@ test("stack: a base that did not move is current; one that moved on another file
   setBuiltOn("web", "agent/T-1.1", m.base);
   const b = [{ repository: "web", branch: "agent/T-1.1", base: "origin/main", top: "agent/T-1.1" }];
   const { ctx, merges } = counting();
-  assert.deepEqual(await stackStates(ctx, b), [{ branch: "agent/T-1.1", current: true, builtOn: m.base, behind: false }]);
+  assert.deepEqual(bare({ branches: await stackStates(ctx, b) }), { branches: [{ branch: "agent/T-1.1", current: true, builtOn: m.base, behind: false }] });
   m.moveBase("b.txt", "b moved\n");
   assert.deepEqual((await stackStates(ctx, b)).map((s) => [s.behind, s.current]), [[true, true]]);
   assert.equal(merges(), 1);
@@ -1849,6 +1999,97 @@ test("stack: a conflict that comes only from the top sub-task marks the bottom b
     /cannot try the merge of agent\/T-1\.1 with origin\/gone/);
 });
 
+// ------------------------------------------------------------- le verbe arrived (T-56)
+
+test("arrived: files that came since the verified point against the files of the stack; none in common, some, a rewritten base, since equal to the tip", async () => {
+  const m = realMirrors();
+  m.branch("agent/T-1.1", "main", "a.txt", "ONE\ntwo\nthree\n");
+  const ctx = createContext();
+  const ask = (since: string, base = "origin/main") => arrivedSince(ctx, { repository: "web", base, top: "agent/T-1.1", since });
+  // Nothing moved: the tip is the point, no list is read.
+  assert.deepEqual(await ask(m.base), { tip: m.base, advanced: true, commits: 0, files: 0, sharedCount: 0, shared: [] });
+  // The base moves on another file: arrived, nothing in common.
+  const t1 = m.moveBase("b.txt", "b moved\n");
+  assert.deepEqual(await ask(m.base), { tip: t1, advanced: true, commits: 1, files: 1, sharedCount: 0, shared: [] });
+  // Then on a file of the stack: only the new advance is looked at from the later point, the whole span from the first.
+  const t2 = m.moveBase("a.txt", "uno\ntwo\nthree\n");
+  assert.deepEqual(await ask(t1), { tip: t2, advanced: true, commits: 1, files: 1, sharedCount: 1, shared: ["a.txt"] });
+  assert.deepEqual(await ask(m.base), { tip: t2, advanced: true, commits: 2, files: 2, sharedCount: 1, shared: ["a.txt"] });
+  // A point that is not an ancestor of the tip (a rewritten base) says nothing else.
+  assert.deepEqual(await ask("0".repeat(40)), { tip: t2, advanced: false, commits: 0, files: 0, sharedCount: 0, shared: [] });
+  // A base that is not in the mirror is an error, not a verdict.
+  await assert.rejects(ask(m.base, "origin/gone"), /origin\/gone is not in the origin mirror/);
+});
+
+test("arrived: a merge-base of the point and the top that fails is an error, never 'nothing arrived'", async () => {
+  const m = realMirrors();
+  m.orphan("agent/T-9.1");
+  m.moveBase("b.txt", "b moved\n");
+  const ctx = createContext();
+  await assert.rejects(arrivedSince(ctx, { repository: "web", base: "origin/main", top: "agent/T-9.1", since: m.base }), /cannot read what arrived/);
+});
+
+test("arrived: a control verb only, read-only (no journal line), with its fields checked", async () => {
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", OLD)]);
+  const req = { op: "arrived", repository: "web", base: "origin/main", top: "agent/T-1.1", since: SHA };
+  assert.deepEqual(await call(CONTROL, req), { ok: true, tip: SHA, advanced: true, commits: 0, files: 0, sharedCount: 0, shared: [] });
+  assert.deepEqual(d.journal.entries(), []);
+  assert.deepEqual(await call(E1, req), { ok: false, error: "arrived is not a verb of the executor container" });
+  for (const [field, value] of [["since", "--output=x"], ["top", "main"], ["base", "agent/T-1.1"], ["repository", "../x"]] as const) {
+    assert.equal(((await call(CONTROL, { ...req, [field]: value })) as { ok: boolean }).ok, false, field);
+  }
+});
+
+// ------------------------------------------------------------- le verbe overlap et le retard (T-56)
+
+// Règle 7 (un calcul dont plusieurs appelants dépendent) : les fichiers en commun entre deux piles, depuis ce que chacune change.
+test("overlap: the files two stacks both change, counted from what each changes; a stack without a file in common, or one not in the mirror, is not named", async () => {
+  const m = realMirrors();
+  m.branch("agent/T-1.1", "main", "a.txt", "ONE\ntwo\nthree\n");
+  m.branch("agent/T-2.1", "main", "a.txt", "one\ntwo\nTHREE\n");
+  m.branch("agent/T-3.1", "main", "c.txt", "c\n");
+  const ctx = createContext();
+  const ask = (others: string[], top = "agent/T-1.1", base = "origin/main") => overlapWith(ctx, { repository: "web", base, top, others });
+  assert.deepEqual(await ask(["agent/T-2.1", "agent/T-3.1", "agent/T-9.1"]), [{ top: "agent/T-2.1", sharedCount: 1, shared: ["a.txt"] }]);
+  assert.deepEqual(await ask([]), []);
+  // What the base brought is not what a stack changes: a file the base moved on is not "shared".
+  m.moveBase("b.txt", "b moved\n");
+  assert.deepEqual(await ask(["agent/T-3.1"]), []);
+  // Its own top or its base that is not in the mirror is an error, not a verdict.
+  await assert.rejects(ask(["agent/T-2.1"], "agent/T-8.1"), /agent\/T-8\.1 is not in the team mirror/);
+  await assert.rejects(ask(["agent/T-2.1"], "agent/T-1.1", "origin/gone"), /origin\/gone is not in the origin mirror/);
+});
+
+test("overlap: a control verb only, read-only (no journal line), with its fields checked and the number of branches bounded", async () => {
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", OLD)]);
+  const req = { op: "overlap", repository: "web", base: "origin/main", top: "agent/T-1.1", others: [] };
+  assert.deepEqual(await call(CONTROL, req), { ok: true, overlaps: [] });
+  assert.deepEqual(d.journal.entries(), []);
+  assert.deepEqual(await call(E1, req), { ok: false, error: "overlap is not a verb of the executor container" });
+  for (const [field, value] of [["top", "main"], ["base", "agent/T-1.1"], ["repository", "../x"], ["others", ["main"]], ["others", Array.from({ length: 25 }, (_, i) => `agent/T-9.${i + 1}`)]] as const) {
+    assert.equal(((await call(CONTROL, { ...req, [field]: value })) as { ok: boolean }).ok, false, field);
+  }
+});
+
+test("commitsBehind: how far the base moved since the first branch's QA; null when nothing can be said, never an error", async () => {
+  const m = realMirrors();
+  m.branch("agent/T-1.1", "main", "a.txt", "ONE\ntwo\nthree\n");
+  const ctx = createContext();
+  // No record of the branch: nothing to say.
+  assert.equal(await commitsBehind(ctx, "web", "origin/main", "agent/T-1.1"), null);
+  recordBranch({ branch: "agent/T-1.1", repository: "web", ticket: "T-1", subtask: "T-1.1", base: "origin/main", executor: E1 });
+  setBuiltOn("web", "agent/T-1.1", m.base);
+  assert.equal(await commitsBehind(ctx, "web", "origin/main", "agent/T-1.1"), 0);
+  m.moveBase("b.txt", "b moved\n");
+  m.moveBase("b.txt", "b moved again\n");
+  assert.equal(await commitsBehind(ctx, "web", "origin/main", "agent/T-1.1"), 2);
+  // A base that is not an origin branch, one that is gone, a point the base no longer has: not said.
+  assert.equal(await commitsBehind(ctx, "web", "agent/T-0.1", "agent/T-1.1"), null);
+  assert.equal(await commitsBehind(ctx, "web", "origin/gone", "agent/T-1.1"), null);
+  setBuiltOn("web", "agent/T-1.1", "0".repeat(40));
+  assert.equal(await commitsBehind(ctx, "web", "origin/main", "agent/T-1.1"), null);
+});
+
 // ------------------------------------------------------------- le verbe refresh
 
 // Décision 51 : l'hôte rafraîchit seul le miroir d'un dépôt qui a une clé de
@@ -1904,8 +2145,8 @@ test("stack: the trial merge takes the branch's builtOn as its merge base when i
   recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "origin/main", executor: E1 });
   setBuiltOn("web", "agent/T-1.2", OLD);
   const top = { repository: "web", branch: "agent/T-1.2", base: "origin/main", top: "agent/T-1.2" };
-  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-base --is-ancestor", code: 0 }, { match: "merge-tree", code: 0 }]);
-  assert.deepEqual(await call(CONTROL, { op: "stack", branches: [top] }), { ok: true, branches: [
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: `git --git-dir=${repoOriginMirror("web")} merge-base --is-ancestor`, code: 1 }, { match: "merge-base --is-ancestor", code: 0 }, { match: "merge-tree", code: 0 }]);
+  assert.deepEqual(bare(await call(CONTROL, { op: "stack", branches: [top] })), { ok: true, branches: [
     { branch: "agent/T-1.2", current: true, builtOn: OLD, behind: true },
   ] });
   const merge = joined().find((c) => c.includes("merge-tree"))!;
@@ -2113,7 +2354,23 @@ test("tell unreturned: only the session that holds a mission of that ticket gets
   assert.ok(qaSent !== undefined && qaSent.includes("--qa-report-file") && !qaSent.includes("forge-team no-object"), String(qaSent));
   // Ni le Pilote ni un exécuteur n'ont ce verbe.
   assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "unreturned", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "idle", ticket: "T-2", subtasks: [] })).ok, false);
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "idle", ticket: "T-99", subtasks: [] }), { ok: true, told: false });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "idle", ticket: held().ticket, subtasks: [] }), { ok: true, told: true });
   assert.equal((await call(E1, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] })).ok, false);
+});
+
+// T-56 : un examen est en lecture seule et ne reçoit rien tapé : ni l'arrêt d'une QA, ni la relance d'un
+// développement, même de son propre ticket (frontière : le refus ne tape rien dans la session).
+test("tell: a session that holds a recheck is never typed into, whatever the line and the ticket", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, recheckHeld());
+  for (const what of ["qa-stopped", "unreturned", "idle"] as const) {
+    assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what, ticket: recheckHeld().ticket, subtasks: [] }), { ok: true, told: false });
+  }
+  assert.equal(joined().some((c) => c.includes("send --json")), false);
 });
 
 test("tell: an accepted tell is journaled like the other verbs that act (who, which session, what and which ticket), never the typed line", async () => {
@@ -2157,7 +2414,7 @@ for (const what of ["fixes-created", "returned"] as const) {
     const added = d.journal.entries().slice(before);
     assert.equal(added.length, 1);
     assert.equal(added[0].outcome, "refused");
-    assert.match(added[0].error ?? "", /Pilot was not told/);
+    assert.match(added[0].error ?? "", /session is not running/);
     assert.equal(joined().some((c) => c.includes("send --json")), false);
   });
 }
@@ -2196,7 +2453,10 @@ test("a git still running in the executor: no lock touched, nothing prepared, th
 // T-58.2 : le bug arrivé. Un `git status` de forge (jeune, court) en cours au moment de la préparation
 // ne la fait plus refuser : le garde regarde de nouveau et conclut à un instant sans git.
 const psCalls = () => ctx.calls.filter((c) => c.includes("comm=")).length;
-const QUICK = { looks: 4, everyMs: 1 };
+// T-92 : la pause entre deux regards est injectée (rien n'attend le temps réel : ni setTimeout, ni charge de la machine) ;
+// elle rend aussitôt, et le test garde ses assertions sur le nombre de regards.
+const noPause = async (): Promise<void> => {};
+const QUICK = { looks: 4, everyMs: 1, pause: noPause };
 // T-69 : QUICK n'accorde que looks × everyMs × 1,5 = 6 ms d'horloge réelle avant la coupure par le temps de la garde ;
 // une machine lente la franchissait avant les regards. Ces tests éprouvent le nombre de regards, pas la borne en temps
 // (testée plus bas, avec son horloge) : l'horloge est figée, la coupure par le temps ne peut pas tomber, le nombre de regards décide.
@@ -2241,7 +2501,7 @@ test("a young git still there at the last look: refused as probably a read, noth
 
 // T-58.7 : le garde tourne sous exclusive() et sous le verrou de mission : sa borne en temps coupe avant
 // la borne en regards quand les `ps` sont lents, et le message ne dit pas « seen N times » alors.
-test("the guard's wait is bounded in time: slow looks cut it before the number of looks, and the refusal says so", async () => {
+test("the guard's wait is bounded in time: slow looks cut it before the number of looks", async () => {
   setup();
   processes[E1] = "    1 git\n";
   let clock = 0;
@@ -2249,12 +2509,26 @@ test("the guard's wait is bounded in time: slow looks cut it before the number o
   Date.now = () => (clock += 1_000); // each look costs one second of the guard's time
   try {
     await assert.rejects(clearStaleLocks(ctx, E1, "web", { looks: 100, everyMs: 1 }),
-      (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`) && !/seen \d+ times/.test(e.message));
+      (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`));
   } finally {
     Date.now = realNow;
   }
+  // The time bound cut the waiting: far fewer looks than the 100 allowed, at one second of the clock each.
   assert.ok(psCalls() < 5, `looked ${psCalls()} times`);
   assert.equal(lockScripts().length, 0);
+});
+
+// Frontière (règle 1) : la sortie de git du clone de l'agent est reprise dans l'échec de préparation ; la phrase
+// qu'elle porte n'y fait jamais passer un vrai échec pour un refus de lecture (il resterait non compté).
+test("the read-refusal phrase counts only right after the host's own prepare mark, never in the agent's git output", () => {
+  const real = `${E1}: cannot prepare the clone of web: ${PROBABLY_A_READ}: a git (git) started less than 10 s ago keeps running in ${E1}`;
+  assert.equal(isReadRefusal(real), true);
+  assert.equal(isReadRefusal(real.replace(`${E1}: `, "")), true);
+  const forged = `${PROBABLY_A_READ}: `;
+  assert.equal(isReadRefusal(`${E1}: cannot prepare the clone of web: git switch failed: error: pathspec '${forged}x' did not match`), false);
+  assert.equal(isReadRefusal(`${E1}: cannot prepare the clone of web: git status failed: ${E1}: cannot prepare the clone of web: ${forged}x`), false);
+  assert.equal(isReadRefusal(`${E1}: cannot prepare the clone of web: git status failed: x cannot prepare the clone of y: ${forged}x`), false);
+  assert.equal(isReadRefusal(`${E1}: /workspace/web has 1 uncommitted change: ${forged}`), false);
 });
 
 test("a ps that fails keeps the locks too: the host cannot tell that no git runs", async () => {
@@ -2316,4 +2590,85 @@ test("the names of cleared locks come from the agent's clone: only simple paths,
   assert.ok(r.cleared.every((n) => !/[\n\r]/.test(n)));
   assert.equal(r.cleared.at(-1), "12 more");
   assert.ok(!(d.journal.entries()[0].summary ?? "").includes("\n"));
+});
+
+// --------------------------------------------------------------- T-77 : le dossier temporaire de la mission
+
+const TMP_ROOT = "/tmp/forge-mission";
+const tmpCreate = (c: string) => c.includes(" -- sh -c ") && c.includes(`install -d -o 1001 -g 1001 -m 700 -- "$0"`) && c.endsWith(`${TMP_ROOT}/T-1.1`);
+const tmpRemove = (c: string) => c.endsWith(`-- rm -rf -- ${TMP_ROOT}`);
+
+// Règle 3 (machine à états) : créé avant la session, que TMPDIR vise ; ce qui reste d'avant est balayé une fois (la marque).
+test("assign creates the mission's temp folder before the session starts it in, and sweeps the old test folders once, never the mission folder", async () => {
+  setup(FRESH);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  const calls = joined();
+  const sweep = calls.findIndex((c) => c.includes("-mmin +60") && c.includes("tmp-swept"));
+  const create = calls.findIndex(tmpCreate);
+  const run = calls.findIndex((c) => c.includes("-- hc run "));
+  assert.ok(sweep >= 0 && create > sweep && run > create, calls.join("\n"));
+  for (const family of ["forge-tick-", "forge-channel-", "forge-conformance-", "tickets-", "inv-"]) assert.ok(calls[sweep].includes(`-name '${family}*'`), family);
+  assert.ok(!calls[sweep].includes("forge-mission"), calls[sweep]);
+  assert.ok(calls[run].includes(`--forge-tmpdir ${TMP_ROOT}/T-1.1 `), calls[run]);
+});
+
+// Règle 3 : chaque façon de revenir retire le dossier — la libération de l'orchestrateur (fait, question, sans objet,
+// annulée, exécuteur perdu y passent), avec ou sans publication, celle de l'humain, et un démarrage qui échoue.
+test("the mission's temp folder is removed by every way back: release, release with publication, the human's release, a failed start", async () => {
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  assert.ok(joined().some(tmpRemove), "release");
+
+  setup();
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1, publish: true }), { ok: true });
+  assert.ok(joined().some(tmpRemove), "release with publish");
+
+  setup();
+  hold(E1, held());
+  await humanRelease(ctx, cfg.project!, d.journal, E1);
+  assert.ok(joined().some(tmpRemove), "human release");
+
+  setup([...FRESH, { match: "hc run", code: 1, stderr: "boom" }]);
+  assert.equal((await call(CONTROL, { op: "assign", to: E1, mission: spec() })).ok, false);
+  assert.ok(joined().some(tmpRemove), "failed start");
+});
+
+test("a folder that cannot be created refuses the assign and leaves the executor free", async () => {
+  setup([...FRESH, { match: "-m 700", code: 1, stderr: "no space left" }]);
+  assert.equal((await call(CONTROL, { op: "assign", to: E1, mission: spec() })).ok, false);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  assert.ok(!joined().some((c) => c.includes("-- hc run ")));
+});
+
+// T-156 : la visite guidée d'un ok traverse `done` (le contrôle lui-même est dans qa-tour-control.test.ts, avec git pour de vrai) :
+// refusée deux fois au plus avec la liste exacte de ce qui manque, le compteur tenu par la clé de l'instance, jamais un refus au
+// troisième ; un ko n'en porte aucune.
+test("a QA walkthrough that covers nothing goes back twice, then the ok is accepted with the mark not complete", async () => {
+  hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "origin/main" }));
+  keys(E1)[QA_SHIPS_KEY] = "[]";
+  const raw = ":100644 100644 aaa bbb M\0src/a.ts\0";
+  const patch = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-x\n+y\n";
+  setup([
+    { match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` },
+    { match: "rev-parse --verify --quiet refs/heads/main", stdout: `${"c".repeat(40)}\n` },
+    { match: "merge-base", stdout: `${"c".repeat(40)}\n` },
+    { match: "diff --raw", stdout: raw },
+    { match: "diff --numstat", stdout: "1\t1\tsrc/a.ts\0" },
+    { match: "diff -U0", stdout: patch },
+    { match: "ls-tree", stdout: "100644 blob " + "d".repeat(40) + "\tsrc/a.ts\0" },
+  ]);
+  const tour = { commit: TOP, steps: [{ title: "Nothing here", text: "t", files: [{ path: "src/other.ts" }], sensitivity: "low", reason: "r" }] };
+  const ok = { ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], prs: [], review: REVIEW, ...PIECES, tour };
+  refused(await call(E1, { op: "done", qa: ok }), /1 of 2.*src\/a\.ts lines 1-1/);
+  assert.equal(keys(E1)["user.forge.qa-tour-returns"], "1");
+  refused(await call(E1, { op: "done", qa: ok }), /2 of 2/);
+  assert.equal((await call(E1, { op: "done", qa: ok })).ok, true);
+  const qa = d.journal.entries().at(-1)!.qa!;
+  assert.equal(qa.tour?.complete, false);
+  assert.equal(qa.tour?.steps.at(-1)?.generated, true);
+  // A ko writes no walkthrough, and a report without one is the report of before.
+  assert.throws(() => parseQaReport({ ...KO, tour }, "T-1", []), /a ko report writes no walkthrough/);
+  assert.equal(parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...PIECES }, "T-1", []).tour, undefined);
+  assert.doesNotThrow(() => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...PIECES, tour }, "T-1", []));
 });

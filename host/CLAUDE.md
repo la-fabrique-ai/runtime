@@ -3,8 +3,8 @@
 Ce projet : Ansible et le programme `forge-host`, sur l'hôte. Les règles communes (git, sécurité, documentation) sont dans le `CLAUDE.md` de la racine.
 
 - **Lis d'abord [README.md](README.md)** : ce que le projet fait, où il tourne, à qui il fait confiance, ce qui traverse sa frontière, ses fichiers critiques.
-- **Ce que tu peux importer** : `shared/` seulement (et `node:*`). Une seule exception : `src/forge-host.ts` charge `contributor/src/commands/relay.ts` quand on tape `forge relay` (design §7.4). `tests/import-rule.test.ts` le vérifie.
-- **Les tests** : `pnpm run test:unit`, `test:contract` et `test:bash` dans ce dossier. Pour Ansible, à la racine : `pnpm run test:ansible` et `ansible-lint host/ansible/` ; `ansible/tests/vm-test.sh` sur la VM de dev seulement, et seulement quand le changement touche `ansible/` (une cible, voir le `CLAUDE.md` de la racine).
+- **Ce que tu peux importer** : `shared/` seulement (et `node:*`). Aucune exception. `tests/import-rule.test.ts` le vérifie.
+- **Les tests** : `pnpm run test:unit`, `test:contract` et `test:bash` dans ce dossier. Pour Ansible, à la racine : `pnpm run test:ansible` et `ansible-lint host/ansible/` ; `ansible/tests/vm-test.sh` seulement dans un exécuteur en VM, et seulement quand le changement touche `ansible/` (une cible, voir le `CLAUDE.md` de la racine).
 - **Un fichier critique** (la liste du README) : dis dans ton compte rendu que tu l'as changé ; il demande une revue humaine.
 
 ## Le contexte du projet
@@ -33,11 +33,14 @@ strict), `docs/superpowers/specs/2026-10-17-v2-orchestration-herdr-design.md`
   `user.forge.commit`. La configuration de l'instance est faite par Ansible,
   `host/ansible/image.yml` (rôle `forge_image`), via la connexion
   `community.general.incus`.
-- Sortie réseau : ouverte par défaut (plages privées bloquées par
-  `forge-egress`) ; mode strict pour les exécuteurs (`strict: true` dans `project.executors`) ou par container
-  (`forge egress`), à travers `forge-proxy` et la liste blanche.
+- Sortie réseau : tout container du projet (contrôle, orchestrateur, exécuteurs en container, aperçu) est lancé avec sa
+  propre règle, le proxy et le DHCP (`strictLaunchArgs`, ACL `forge-egress-strict`) ; aucun réglage, aucune option, aucune
+  commande ne rend une sortie directe (`forge egress … open` n'existe plus). `strict` dans `project.executors` ne choisit que
+  la liste du proxy (fermée, ou tout nom public). Un container d'avant garde la carte ouverte du profil `agent-forge` jusqu'à son
+  passage : `forge update` (la convergence, `services/egress/passage.ts`) les passe un par un, après une vérification
+  par une sonde (`passage-reach.ts`), jamais pendant une mission ; le profil change en dernier (`agent-profile.ts`).
 
-- **Conteneur relais** (mode contributeur) : `forge-relay`, créé et convergé par `forge setup` (jamais par Ansible), seul à tenir la clé de l'App GitHub ; son ACL ne joint que le port relais de `forge-proxy` (3129), où une règle fixe laisse passer `github.com` et `api.github.com`. Le service « prêt ? » y est poussé par l'hôte (son Node et trois fichiers de `shared/src/contributor/`) et tourne dans le conteneur : le jeton de l'App n'en sort pas, l'hôte ne lit qu'une réponse de forme fermée. Sans `forge-proxy` (Incus trop ancien), aucun conteneur relais et aucun repli ouvert.
+- **Conteneur relais** (mode contributeur) : `forge-relay`, créé par `forge setup` seulement sur un hôte qui a un dépôt en mode contributeur (ou avec `--relay`), puis convergé par lui sans jamais être retiré (jamais par Ansible), seul à tenir la clé de l'App GitHub ; son ACL ne joint que le port relais de `forge-proxy` (3129), ouvert à sa seule adresse, où une règle fixe laisse passer `github.com` et `api.github.com`. Le service « prêt ? » y est poussé par l'hôte (son Node et trois fichiers de `shared/src/contributor/`) et tourne dans le conteneur : le jeton de l'App n'en sort pas, l'hôte ne lit qu'une réponse de forme fermée. Sans `forge-proxy` (Incus trop ancien), aucun conteneur relais et aucun repli ouvert.
 
 ## Les capacités de l'hôte (`hello`)
 - `hello` rend, en plus des verbes, `capabilities` (des noms courts et stables, `domaine.sujet`) et `commitDate`, deux champs optionnels qu'un poste plus ancien ignore. La liste décrit ce que l'hôte sait faire, elle n'autorise rien : chaque demande reste validée comme avant.

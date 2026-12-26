@@ -109,20 +109,43 @@ meanwhile; the files the Pilot wrote in those briefs and nobody pulled are
 replaced too. A ticket under way that comes from a replaced brief stops, as
 for any change below.
 
+**Options at the sending.** `forge briefs push --approve-spec --approve-plan --launch` ticks, for **every ticket created from the briefs this push carries**, the options of [the preparation](preparation.md): approve the spec, approve the split, launch. They are a parameter of the push, never a line of a brief: a brief that says `launch: true` ticks nothing, and the Pilot cannot write them (they are kept by the host under `.forge/options/<set>.json`, with who sent and when, and `write-brief` refuses every path under `.forge`). A push gives exactly the options of the briefs it sends: without a flag, it unticks them; the other briefs of the set keep theirs. A ticket that cites several briefs gets an option only if each of them has it. They are applied when the Pilot creates the tickets (`create-tickets`), and an option holds for a ticket as it does when you tick it there: one version, then it unticks itself, except launch. **Chain.** `forge briefs push --chain` (host capability `briefs.chain`; a host without it refuses the push) sets the chain option of [the tickets](tickets.md) the same way: a parameter of the push, kept next to the options in the same file, set on each ticket the Pilot creates from those briefs, only when every brief the ticket cites has it. A brief that says `chain: true` sets nothing. A base that does not keep the chain option applies none, and the orchestrator's log says so. A ticket already created keeps what it has; tick or untick on the ticket (`forge ticket <id> option`). The host must have the capability `briefs.options`; without it the push with an option is refused, never sent without. What an option lets through is an agent's text that nobody read: the tickets and the review report say it. The options file is written readable by the orchestrator's group, like the rest of the briefs store, whatever the host's umask (a file written by an earlier version as owner-only is rewritten readable by the next push of its set). If the orchestrator cannot read it, the ticket gets no option, never a ticked one, and the orchestrator's log says so (`create-tickets <id>: the options file … cannot be read`). An option holds for **the text that was sent**. With the options of a brief, the host keeps the fingerprint (SHA-256) of the brief as it received it: the file itself, or, for a folder brief, all its files. When the Pilot creates a ticket, the orchestrator computes the fingerprint of the brief in the briefs folder itself, never reads the one in the Pilot's link, and applies the options only if the two are equal. A brief the Pilot rewrote since the push (`write-brief`) gives no option; the ticket is prepared by your gestures, and the orchestrator's log says why (`create-tickets <id>: … is not the text that was sent with its options`). An entry written by an earlier version has no fingerprint and is read as no option: push again to set them. When in doubt (file unreadable, fingerprint missing, brief not found) there is no option. Push again after a rewrite to give the options to the new text. An option holds **once**: the tickets created by the first `create-tickets` that cites the brief (all of them, when one call creates several) get it, then the host retires it from the options file (the orchestrator reads the briefs folder read-only and asks the host to do it; the Pilot has no way to write or give back an option). A ticket created later from the same brief gets nothing and is prepared by your gestures; push again to give the options once more. If the host cannot retire them, no option is applied and the orchestrator's log says so. A replayed `create-tickets` (the ticket is already there) applies none. An option lets through an agent's text that nobody read (the spec, the plan): that is its meaning; it only bounds which brief, which text and how many tickets it applies to.
+
 **A brief that changes.** Deposit the folder again after a change: forge
 compares the files each ticket comes from (only for the briefs the push
-carries), keeps their previous version, and
-stops every ticket under way that points to them (a request on the ticket, as
-for a developer's question; the mission under way finishes). The push lists
-the tickets it touched, and the Pilot gets one line. The Pilot reads the
-before and the after: a typo or a rewording it clears itself and tells you;
-anything else it explains to you, and you decide together. It then updates the
-spec, cancels the sub-tasks that have not started and no longer hold, creates
-fixes for what is built and new sub-tasks for what is missing, and answers
-the request with your decision; the ticket starts again. What is built is
-never cancelled: it is fixed. To drop a whole ticket, from your machine:
-open it in `forge` and choose **Cancel the ticket** (it asks first; the
-executor working on it is released, its branches stay in the team mirror).
+carries), keeps their previous version, and **opens a change** on every ticket
+that points to them and is not `done` or `cancelled` (host capability
+`ticket.brief-change`). Nothing is stopped:
+
+- a ticket that has started keeps its missions, which finish normally, but its
+  transitions are held, as for [a change of the spec or the plan after the
+  launch](tickets.md#change-the-spec-or-the-plan-after-the-launch): no
+  sub-task is handed out, the QA does not start, nothing is shipped;
+- a ticket that has not started stays at its step, and nothing automatic plays
+  on it (no approval by an option, no launch) until you have decided;
+- both are **yours**, with the reason that the brief changed (`changing.file`
+  is `brief`, `changing.revision` the number of the change), and the
+  orchestrator leaves a note `[forge brief] change <n>` on the ticket.
+
+The push lists the tickets it touched (`held`), and the Pilot gets one line. The
+Pilot reads the before and the after and tells you, on the ticket, what the
+change touches. **You decide, by a gesture** (`ticket.decide-brief`, the loop
+of `forge`, or `forge call ticket.decide-brief`):
+
+- **continue**: the change has no effect, the transitions resume, nothing else
+  changes;
+- **ask a new version** of the spec or of the plan (`ticket.request-change`, or
+  `ticket.decide-brief` with `decision: change`, with your text): the change
+  becomes that request; the Pilot deposits the version and you approve it, and
+  the fate of each sub-task comes with the plan;
+- **cancel** the ticket (it asks first; the executor working on it is
+  released, its branches stay in the team mirror).
+
+The text of a changed brief reaches no mission: only an approved version of the
+spec or of the plan does. A brief changed while a change of the spec or the
+plan is already open adds a note and does not replace that change. A ticket
+base whose adapter does not keep the mark gets the note only (`noted`): nothing
+is held, and nothing is stopped either.
 
 **Remove a brief.** A push never removes one; `forge briefs remove
 <set>/<brief>` does, after a yes that says its version, its files and the
@@ -144,7 +167,7 @@ they go too. The host refuses the set kept in step with Le Studio
 (`project.briefs.studio`), and a set that a ticket under way (neither `done`
 nor `cancelled`) comes from, naming the tickets: their missions hold a copy of
 its files. When the tickets cannot be read (the control container stopped), it
-refuses too. A finished or cancelled ticket keeps its links, to files then
+refuses too. A ticket that [resumes a cancelled one](tickets.md#resume-a-cancelled-ticket) carries the same briefs (the same links). A finished or cancelled ticket keeps its links, to files then
 absent (`forge ticket` shows them missing); the folders of past changes stay.
 Your folder and forge's record of what you pushed are the only things on your
 machine: the folder stays, the record goes, so a later push of that name
@@ -154,6 +177,67 @@ starts afresh.
 attachments included, read-only under `/etc/forge/mission/briefs/` (at most
 50 MiB per ticket): a QA checks a screen against its mockup. The image renders
 PDF pages (`poppler-utils`).
+
+## The set Le Studio keeps in step
+
+When `project.briefs.studio` names a folder of the Studio's specifications,
+the orchestrator keeps one set in step with it, in both directions. A file of
+that set is the document the Studio returns in its exchange format: a header of
+`studio-` lines between two `---` lines, then the text.
+
+```
+---
+studio-id: 5b0c…
+studio-type: brief
+studio-title: PRD
+studio-revision: 2026-12-25T09:12:44.120Z
+studio-updated: 2026-12-25T09:12:44.120Z
+studio-backlog: PLAN
+studio-path: Brief/PRD
+---
+# PRD
+…
+```
+
+- **The `studio-` lines are read-only**, for you, the Pilot and the agents:
+  they reflect the Studio. Edit the text under the header. A header erased,
+  damaged or changed by hand is written again at the next pass, from the
+  Studio; it creates no duplicate. A block between two `---` lines is a header
+  only when one of its lines is a `studio-<key>: <value>` line: a text that
+  opens on a Markdown rule, or your own front matter, is all text. A line of
+  prose slipped into the header is text too, with what follows it: forge reads
+  a damaged header as the Studio does, so both judge the same text.
+- **Only `studio-` lines enter a header.** forge writes the header the Studio
+  returns only when each key is `studio-…`, each value is one line of 1,024
+  bytes at most without control or hidden characters, and the whole header
+  holds in 8,192 bytes. Anything else is a problem of that document, named by
+  `forge tickets`, and the file is left as it is.
+- **A change is judged on the text**, not on the header. A pass that only
+  writes a header (the first one after an upgrade adds it to every file of the
+  set) is not a change of the brief: its version does not move, no ticket is
+  stopped, the Pilot is told nothing, and the tickets and the options sent
+  with the brief follow the file. A changed text does all of that, as before.
+  So does a write over a header that was not one of the Studio's (a foreign
+  line in it, a hidden character): what it removes was readable, so it counts.
+- **A file is known by its path**, never by its `studio-id`. A copy of a file,
+  header included, is a new document in the Studio and gets its own header
+  back. A file you create without a header is all text; it becomes a brief in
+  the Studio and gets its header at the same pass.
+- **Changed on both sides** since the last pass, a document is written on
+  neither: `forge tickets` names it until the two texts are equal.
+- **A diagram** of the Studio has no text: it is never written into the set.
+- **A Studio that returns no `document`** is too old: the pass writes nothing
+  on either side and says so, with no fallback.
+
+**Pushing and pulling that set.** A header the host wrote and your folder does
+not hold yet never stands in your way. A push is judged on the text: a file
+whose text is the host's, under an older header or none, changes nothing (the
+host keeps its file, no version moves, no ticket stops), and a file whose text
+you changed is accepted at once, as one change of the brief; the next pass
+puts the Studio's header back. `forge briefs pull` (and `forge start`) brings
+the headers to your folder when you have not changed the brief there. A text
+that arrived from the Studio, or that the Pilot wrote, is another matter: it is
+a new version of the brief, to pull first, as for any set.
 
 ## What a brief is in a set
 
