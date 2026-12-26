@@ -202,3 +202,32 @@ test("an adapter that does not keep the mark holds nothing: the note alone, as b
   assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
   assert.equal(await markOf(tickets), null);
 });
+
+// T-188 : « continuer » comme la boucle l'envoie (avec `gesture`) passe ; « changer » sans `gesture` reste refusé.
+test("decide continue and cancel ignore a gesture a loop sends; change still needs it", async () => {
+  const { tickets } = await setup();
+  await launched(tickets);
+  const d = channelOn(tickets);
+  await human(d, CHANGED("T-2"));
+  const kept = await human(d, { op: "decide-brief", id: "T-2", decision: "continue", gesture: "g-1" });
+  assert.deepEqual([kept.ok, kept.already, kept.changing], [true, false, null]);
+  await human(d, CHANGED("T-2", 2));
+  const bare = await human(d, { op: "decide-brief", id: "T-2", decision: "change", file: "spec", revision: 1, text: "Say 25." });
+  assert.equal(bare.ok, false);
+  assert.deepEqual(await markOf(tickets), ["brief", 2]);
+  const gone = await human(d, { op: "decide-brief", id: "T-2", decision: "cancel", gesture: "g-2" });
+  assert.equal(gone.ok, true, JSON.stringify(gone));
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "cancelled");
+});
+
+// T-188 règle 3 : sans version de la spec, un brief renvoyé ne retient rien et le Pilote est prévenu.
+test("a changed brief on a ticket with no spec version holds nothing and leaves a note", async () => {
+  const { tickets } = await setup();
+  const d = channelOn(tickets);
+  const t = await tickets.createTicket({ title: "New", description: "d", repositories: [{ name: "web", base: "main" }] });
+  assert.deepEqual(await human(d, CHANGED(t.id)), { ok: true, outcome: "noted" });
+  assert.equal(await markOf(tickets, t.id), null);
+  assert.deepEqual(await human(d, CHANGED(t.id)), { ok: true, outcome: "noted" });
+  const notes = (await tickets.listComments({ ticket: t.id })).comments.filter((c) => c.author === "orchestrator");
+  assert.equal(notes.length, 1);
+});
