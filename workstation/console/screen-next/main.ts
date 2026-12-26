@@ -2,9 +2,10 @@
 // block in its layout, so the width of the window decides everything: the rail of the hosts, the project's menu, the page. The data are
 // read by `ShellStore` and `YouStore` (no Herdr in them); this class only wires them to the engine's link, the timer and the drawing.
 // Rules: workstation/console/CLAUDE.md.
-import { InputState } from "gpui-base";
+import { InputState, TextareaState } from "gpui-base";
 import { div, View, type Context } from "gpui-kit";
 import { checking, pickFolder, props, setShared, shared } from "herdr";
+import type { FocusHandle } from "gpui-kit";
 import { call, openEngine } from "./engine/session.ts";
 import { headerModel } from "./model/header-model.ts";
 import { menuModel, type MenuEntry } from "./model/menu-model.ts";
@@ -13,11 +14,15 @@ import { railModel } from "./model/rail-model.ts";
 import { whileModel } from "./model/while-model.ts";
 import { shell } from "./shell/shell.ts";
 import { viewportWidth } from "./shell/viewport.ts";
-import { HOST, OPEN_OLD } from "./shared-keys.ts";
+import { HOST, OPEN_OLD, PILOT_PANEL, TABS, TICKET } from "./shared-keys.ts";
 import { widthsFor, widthsKey } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
 import { PilotWriter } from "./store/pilot-writer.ts";
 import { ShellStore } from "./store/shell-store.ts";
+import { TicketStore } from "./store/ticket-store.ts";
+import { listKey } from "./state/list-keys.ts";
+import { ticketPageModel } from "./ticket/page-model.ts";
+import type { TicketView } from "./shell/ticket-page.ts";
 import { YouStore } from "./store/you-store.ts";
 import { parseOldTarget } from "./switch/old-target.ts";
 import { switchToOld } from "./switch/to-old.ts";
@@ -32,7 +37,8 @@ const CODE_OLDER = "code-older";
 const PILOT_NOTICE = "pilot-line";
 const BRIEF_NOTICE = "brief";
 
-type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit };
+type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore };
+const TICKET_NOTICE_ID = "ticket-gesture";
 
 export default class NextConsole extends View {
   private stores: Stores | null = null;
@@ -41,8 +47,10 @@ export default class NextConsole extends View {
   private width: number | null = null;
   private pilotField: InputState | null = null;
   private nameField: InputState | null = null;
+  private panelField: TextareaState | null = null;
+  private menuFocus: FocusHandle | null = null;
 
-  init(_props: unknown, cx: Pick<Context, "timer" | "notify">) {
+  init(_props: unknown, cx: Pick<Context, "timer" | "notify" | "focus_handle">) {
     if (checking()) return; // `herdr-app check` runs init() for real: nothing starts then (and no field initialiser has an effect either)
     // Only the copy that draws the page asks the engine to start: the layout has one block of this module, with no `part`.
     const { part } = (props() ?? {}) as { part?: string };
@@ -59,7 +67,11 @@ export default class NextConsole extends View {
     const pilot = new PilotWriter(read, write, () => Date.now(), notify);
     const say = (id: string) => (text: string, tone: "info" | "warning") => you.notice(id, text, tone);
     const brief = new BriefDeposit(read, write, () => pickFolder({ prompt: WORDS.brief.button }), () => shellStore.host, say(BRIEF_NOTICE), notify);
-    this.stores = { shell: shellStore, you, pilot, brief };
+    const ticket = new TicketStore(shellStore, read, write, () => Date.now(), notify, { ticket: shared(TICKET), tabs: shared(TABS), pilot: shared(PILOT_PANEL) },
+      (kept) => { setShared(TICKET, kept.ticket); setShared(TABS, kept.tabs); setShared(PILOT_PANEL, kept.pilot); }, (text, tone) => you.notice(TICKET_NOTICE_ID, text, tone));
+    this.panelField = TextareaState.new({ placeholder: WORDS.ticket.panel.changePlaceholder, rows: 3 });
+    this.menuFocus = cx.focus_handle();
+    this.stores = { shell: shellStore, you, pilot, brief, ticket };
     this.pilotField = InputState.new({ placeholder: WORDS.pilotBox.placeholder });
     this.pilotField.on("change", () => { const host = shellStore.host; if (host !== null) pilot.draftChanged(host, this.pilotField?.value() ?? ""); cx.notify(); });
     this.nameField = InputState.new({ placeholder: WORDS.brief.nameField });
@@ -70,7 +82,7 @@ export default class NextConsole extends View {
       });
     };
     cx.timer.every(CODE_CHECK_MS, watch);
-    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); });
+    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); });
     // The Pilot's conversation is named by its own reading, so a text typed for it is bound to the conversation it was typed under.
     cx.timer.every(PILOT_READ_MS, () => { const host = shellStore.host; if (host !== null) void pilot.refresh(host); });
     watch();
@@ -78,7 +90,39 @@ export default class NextConsole extends View {
   }
 
   private onMenu = (entry: MenuEntry): void => {
-    if (entry.opens.kind === "old") switchToOld({ page: entry.opens.page });
+    const s = this.stores;
+    if (entry.opens.kind === "old") return switchToOld({ page: entry.opens.page });
+    if (s === null) return;
+    // « À vous » is the page without a ticket; the line under « Tickets » opens the ticket last opened on this host.
+    if (entry.opens.page === "you") return s.ticket.close();
+    const host = s.shell.host, last = s.ticket.lastOf(host);
+    if (host !== null && last !== null) s.ticket.openTicket(host, last);
+  };
+
+  /** A gesture of a ticket's page: the old console takes what this page does not take over (the target is a closed value: host alias and ticket key). */
+  private inOld = (): void => {
+    const o = this.stores?.ticket.open;
+    if (o !== undefined && o !== null) switchToOld({ host: o.host, ticket: o.key });
+  };
+
+  private onPlusKey = (keystroke: string): void => {
+    const t = this.stores?.ticket;
+    if (t === undefined) return;
+    const result = listKey(keystroke, t.plusIndex, t.entries().length);
+    t.plusIndex = result.index;
+    if (result.action === "close") t.closeMenus();
+    if (result.action === "choose") { const entry = t.entries()[t.plusIndex]; t.closeMenus(); if (entry !== undefined) t.choose(entry.kind); }
+    this.cx?.notify();
+  };
+
+  private onPriorityKey = (keystroke: string): void => {
+    const t = this.stores?.ticket;
+    if (t === undefined) return;
+    const result = listKey(keystroke, t.priorityIndex, 5);
+    t.priorityIndex = result.index;
+    if (result.action === "close") t.closeMenus();
+    if (result.action === "choose") void t.setPriority(t.priorityIndex);
+    this.cx?.notify();
   };
 
   private onResize = (size: { width: number; height: number }): void => {
@@ -93,6 +137,9 @@ export default class NextConsole extends View {
     if (s === null) return;
     if (gesture.where === "here") { if (gesture.kind === "start" || gesture.kind === "resume") void s.you.gesture(row, gesture.kind); return; }
     if (gesture.where === "old-pilot") return switchToOld({ page: "pilot" });
+    // Only « Ouvrir le ticket » opens the page of the new console for now: the gestures of a reason (answer, validate, review…) still go where they
+    // are done, in the old console, until the tabs of the page take them over.
+    if (gesture.kind === "open") return s.ticket.openTicket(row.host, row.key);
     const target = { host: row.host, ticket: row.key };
     if (parseOldTarget(target) === null) return s.you.notice("gesture", WORDS.gesture.findInOld(row.key), "info");
     switchToOld(target);
@@ -110,22 +157,44 @@ export default class NextConsole extends View {
     });
   };
 
+  /** The page of the open ticket: the model's data and the handlers that send a click or a key to the ticket's store. */
+  private ticketView(page: ReturnType<typeof ticketPageModel>, t: TicketStore): TicketView {
+    return {
+      page, widths: widthsFor(this.width ?? viewportWidth()), panelField: this.panelField, menuFocus: this.menuFocus,
+      header: {
+        onPriority: () => { t.togglePriority(page.header?.priority ?? null); this.menuFocus?.focus(); },
+        onPilot: () => t.togglePilot(), onPlus: () => { t.togglePlus(); this.menuFocus?.focus(); },
+        onWatch: this.inOld, onFixes: () => t.askFixes(), onOldConsole: this.inOld, onBack: () => t.close(),
+      },
+      panel: {
+        onYes: () => void t.yes(this.panelField?.value() ?? "").then(() => { this.panelField?.set_value(""); }), onNo: () => { t.no(); this.panelField?.set_value(""); },
+        onPick: (id) => t.pick(id),
+      },
+      onTab: (tab) => t.setTab(tab),
+      onPlusChoose: (id) => { const entry = t.entries().find((e) => e.kind === id); t.closeMenus(); if (entry !== undefined) t.choose(entry.kind); },
+      onPlusClose: () => { t.closeMenus(); this.cx?.notify(); }, onPlusKey: this.onPlusKey,
+      onPriorityChoose: (id) => void t.setPriority(Number(id)), onPriorityClose: () => { t.closeMenus(); this.cx?.notify(); }, onPriorityKey: this.onPriorityKey,
+      onClosePilot: () => t.setPilot(false, null),
+    };
+  }
+
   render() {
     const s = this.stores;
     if (s === null) return div(); // `herdr-app check` draws once with no init(): nothing to show yet
     const now = Date.now();
-    const { shell: store, you, pilot, brief } = s;
+    const { shell: store, you, pilot, brief, ticket } = s;
     const host = store.host;
     return shell({
       widths: widthsFor(this.width ?? viewportWidth()),
       rail: railModel(store),
-      menu: menuModel(store, "you"),
+      menu: menuModel(store, ticket.open !== null ? "ticket" : "you", ticket.lastOf(host)),
       header: headerModel(store, now),
-      page: pageModel(store, you),
+      page: pageModel(store, you, ticket),
+      ticket: ticket.open === null ? null : this.ticketView(ticketPageModel(ticket), ticket),
       you: {
         whileModel: whileModel(store, you),
         widths: widthsFor(this.width ?? viewportWidth()),
-        rows: { onGesture: this.onGesture, busy: you.busy },
+        rows: { onGesture: this.onGesture, onOpen: (row) => ticket.openTicket(row.host, row.key), busy: you.busy },
         column: {
           onOpen: (page) => switchToOld({ page }),
           pilotBox: {
