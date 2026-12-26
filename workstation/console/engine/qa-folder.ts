@@ -50,9 +50,9 @@ export function qaFolderOf(whole: Pick<TicketWhole, "dossier" | "tour" | "qa" | 
     tour: tour === null ? null : { steps: list(tour.steps).length, files: files.size, complete: tour.complete !== false },
     passes: passes.slice(-MAX_PASSES).map((p) => ({
       event: p.event, verdict: p.verdict, at: clean(p.at, 40),
-      defects: p.defects.slice(0, MAX_DEFECTS).filter(isObj).map((d) => ({ subtask: typeof d.subtask === "string" ? d.subtask : null, text: clean(d.text, 600) })),
+      defects: p.defects.slice(0, MAX_DEFECTS).filter(isObj).map((d) => ({ subtask: typeof d.subtask === "string" ? clean(d.subtask, 40) : null, text: clean(d.text, 600) })),
       omitted: Math.max(0, p.defects.length - MAX_DEFECTS),
-      fixes: p.fixes.slice(0, MAX_ITEMS).filter((f): f is string => typeof f === "string"),
+      fixes: p.fixes.slice(0, MAX_ITEMS).filter((f): f is string => typeof f === "string").map((f) => clean(f, 40)),
     })),
     passCount: passes.length,
   };
