@@ -23,6 +23,7 @@ import { capturesOf } from "./captures-view.ts";
 import { CapturesCache } from "../../src/services/captures/cache.ts";
 import { decodeCapture } from "../../src/services/captures/sync.ts";
 import { issueOf, missionOf, offersSplitApproval, planChangeOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
+import { codeFetch, codeRead, repositoryOf as ticketRepository, type CodeDeps } from "./code-read.ts";
 import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
@@ -79,6 +80,8 @@ async function hostAnnounces(forge: Forge, home: string, capability: string): Pr
   announced.set(key, { at: Date.now(), capabilities });
   return capabilities.includes(capability);
 }
+
+const codeDeps: CodeDeps = { clonePath: (host, repository) => loadHosts().find((h) => h.name === host)?.clones?.[repository] };
 
 function saveSnapshot(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -426,6 +429,21 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return verb(await plainVerb(forge, "briefs.sent", { set: name, files: files.map(({ path, hash }) => ({ path, hash })) }), { host });
       },
       "briefs.versions": async ({ set }) => verb(await plainVerb(forge, "briefs.versions", { set: briefSet(set) }), { host }),
+      // T-180.2: the code of the ticket, read in this machine's clone with git-read.ts (nothing of the repository is run). The host says the ticket; the clone is this machine's.
+      "code.fetch": async ({ issueKey, repository }) => {
+        const whole = await ticket(forge, id(issueKey));
+        const repo = ticketRepository(whole, repository);
+        if (repo === null) throw new CommandError("Choisissez le dépôt de ce ticket.");
+        return { data: await codeFetch(host, whole, repo, codeDeps) };
+      },
+      "code.read": async ({ issueKey, repository, subtask, files }) => {
+        const whole = await ticket(forge, id(issueKey));
+        const repo = ticketRepository(whole, repository);
+        if (repo === null) throw new CommandError("Choisissez le dépôt de ce ticket.");
+        if (typeof subtask !== "string" || !whole.subtasks.some((s) => s.id === subtask)) throw new CommandError("Sous-tâche inconnue.");
+        if (files !== undefined && !(Array.isArray(files) && files.length <= 400 && files.every((f) => typeof f === "string"))) throw new CommandError("Demande illisible.");
+        return { data: await codeRead(host, whole, repo, subtask, files, codeDeps) };
+      },
       // Le geste de l'humain, confirmé sur l'écran : la raison est écrite dans le ticket, l'exécuteur libéré.
       "tickets.cancelSubtask": async ({ issueKey, subtask, reason, confirm }) => {
         const { warnings } = await gesture(forge, "ticket.cancel-subtask", { id: id(issueKey), subtask, reason, ...(confirm === true ? { confirm: true } : {}) });

@@ -1,6 +1,7 @@
 import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import type { SubtaskKind, SubtaskStatus } from "../../../shared/src/ticket/model.ts";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
+import type { CodeFetchReply, CodeReadReply } from "../../../shared/src/console-engine/code-diff.ts";
 import type { PilotConversation } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 
 export type Stage = "prepare" | "develop" | "test" | "validate";
@@ -740,6 +741,10 @@ export interface Payloads {
   "tickets.chain": OfMission & { on: boolean; confirm?: true };
   "tickets.pass": OfMission & { on: boolean; confirm?: true };
   "tickets.merged": OfMission & { confirm?: true };
+  /** T-180.2: fetch the branches of the ticket's stack into this machine's clone as review references (nothing else is written there), and say which are there. `repository`: needed when the ticket has several. */
+  "code.fetch": OfMission & { repository?: string };
+  /** T-180.2: one step of the stack read from the clone: the sub-task's branch against the one below (or the base). `files`: the paths of one step of the tour. */
+  "code.read": OfMission & { repository?: string; subtask: string; files?: string[] };
   /** Cancel one sub-task of a ticket in development (ticket.cancel-subtask), with the reason; `confirm`: the sub-tasks stacked on it were shown. Its executor is released and the ticket goes on. */
   "tickets.cancelSubtask": OfMission & { subtask: string; reason: string; confirm?: true };
   /** Make the ticket wait for the ticket `on` (ticket.depends-add), until it is launched. */
@@ -873,6 +878,8 @@ export interface Results {
   "tickets.decideBrief": null;
   /** `file` as the host names it (`spec` or `split`); `text` is null when the host keeps none for that version. */
   "tickets.revision": { issueKey: string; file: PreparedFile; revision: number; text: string | null; note: string; at: string };
+  "code.fetch": CodeFetchReply;
+  "code.read": CodeReadReply;
   /** forge cancelled the sub-task. The ticket is read again. */
   "tickets.cancelSubtask": null;
   /** forge changed what the ticket waits for. It is read again. */

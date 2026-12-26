@@ -1,0 +1,184 @@
+// T-180.2 — CRITICAL FILE (workstation/README.md): the one place where the console's engine runs `git` in the maintainer's clone.
+// What an agent's branch holds is hostile data. So here, and nowhere else in the engine:
+//  - git is started with an argument LIST (`spawn`, `shell: false`): no shell reads a ref, a path or an address;
+//  - its environment is built from nothing (never inherited): no GIT_* variable of the maintainer (GIT_EXTERNAL_DIFF, GIT_CONFIG_PARAMETERS, GIT_SSH_COMMAND,
+//    GIT_DIR…), no pager; the user's and the system's git configuration are switched off (GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM);
+//  - what the clone's own `.git/config` or attributes could make git run is turned off on the command line, which wins over every file: hooks
+//    (`core.hooksPath=/dev/null`), the file-system monitor (`core.fsmonitor=false`), the pager, an external diff and a text conversion (`--no-ext-diff`,
+//    `--no-textconv`, `diff.external=`), the attributes file, the automatic gc and maintenance, every transport but ssh and https; a clean/smudge filter
+//    only acts between the working tree and the index, and nothing here touches either (a diff from commit to commit);
+//  - a ref is a FULL name `refs/remotes/<remote>/…` of a fixed shape, resolved by git to a commit id, and git is then given the id (hexadecimal: it cannot be
+//    an option, and a tag cannot take its place); a path comes after `--`, taken literally (`--literal-pathspecs`), and never starts with a dash;
+//  - the fetch writes only review references (`refs/remotes/…`), from addresses this machine already knows, with no tag, no prune, no submodule, no FETCH_HEAD.
+import { spawn } from "node:child_process";
+
+export const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+/** A full remote-tracking ref of the fixed shape, never an option, never a range, never `..`. */
+export const REVIEW_REF = /^refs\/remotes\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+/** The task name a branch must have: `agent/<sub-task id>` exactly, as forge gives it (T-<n>.<n>). */
+export const SUBTASK_BRANCH = /^agent\/(T-[1-9][0-9]{0,8}\.[1-9][0-9]{0,8})$/;
+const BASE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+
+export const refIsSafe = (ref: string): boolean => REVIEW_REF.test(ref) && !ref.includes("..") && !ref.includes("//") && !ref.endsWith("/") && !ref.endsWith(".lock");
+export const baseIsSafe = (b: string): boolean => BASE_BRANCH.test(b) && b !== "HEAD" && !b.includes("..") && !b.includes("//") && !b.endsWith("/") && !b.endsWith(".lock");
+/** The review ref of a sub-task's branch on a team remote; null unless the branch is exactly `agent/<id>` of that sub-task. */
+export function teamRef(remote: string, subtask: string, branch: string | null): string | null {
+  if (branch === null || SUBTASK_BRANCH.exec(branch)?.[1] !== subtask) return null;
+  const ref = `refs/remotes/${remote}/${branch}`;
+  return refIsSafe(ref) ? ref : null;
+}
+/** A path read from git (an agent's file name) that may go after `--`: not empty, no dash first, no control character, bounded. */
+export const pathIsSafe = (p: string): boolean => p !== "" && p.length <= 500 && !p.startsWith("-") && !/[\u0000-\u001f\u007f-\u009f]/u.test(p);
+
+/** The bounds of the reading (reported to the screen in the reply, and said in docs/console.md). */
+export const LIMITS = {
+  /** Files rendered per request (a step of the stack). */
+  files: 60,
+  /** Lines rendered per request, all files together. */
+  lines: 6_000,
+  /** Lines (added + removed) of one file above which it is named and not rendered. */
+  fileLines: 2_000,
+  /** Bytes of git's output kept per call: above, the call is a refusal named « over-limit », never a cut. */
+  bytes: 8 * 1024 * 1024,
+  readMs: 20_000,
+  fetchMs: 120_000,
+} as const;
+
+// The options in front of every command: the clone's configuration cannot say otherwise (the command line wins).
+const SAFE_CONFIG = [
+  "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.pager=cat", "core.attributesFile=/dev/null", "core.quotePath=false", "core.untrackedCache=false",
+  "diff.external=", "diff.submodule=short", "gc.auto=0", "maintenance.auto=false", "fetch.recurseSubmodules=false", "fetch.prune=false", "fetch.pruneTags=false",
+  "fetch.writeCommitGraph=false", "protocol.allow=never", "protocol.ssh.allow=always", "protocol.https.allow=always", "safe.bareRepository=explicit",
+  // What the fetch could still take from the clone's configuration: the program that carries ssh, a credential helper, a proxy command, and the form of a diff's file names.
+  "core.sshCommand=ssh", "credential.helper=", "core.gitProxy=", "fetch.fsckObjects=true", "transfer.fsckObjects=true", "diff.noprefix=false", "diff.mnemonicPrefix=false",
+];
+const GLOBAL = ["--no-pager", "--no-optional-locks", "--literal-pathspecs", ...SAFE_CONFIG.flatMap((c) => ["-c", c])];
+
+/** The environment of a command: nothing of the maintainer's, but what ssh needs when the command talks to a host (`network`). */
+export function environment(network: boolean, inherited: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {
+    PATH: inherited.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C", LC_ALL: "C",
+    GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_ATTR_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat", PAGER: "cat", GIT_OPTIONAL_LOCKS: "0", GIT_ASKPASS: "/bin/false", SSH_ASKPASS: "/bin/false",
+    HOME: network ? inherited.HOME ?? "/nonexistent" : "/nonexistent",
+  };
+  if (network) for (const k of ["USER", "LOGNAME", "SSH_AUTH_SOCK", "SSH_AGENT_PID"]) if (inherited[k] !== undefined) env[k] = inherited[k]!;
+  return env;
+}
+
+export type Ran = { code: number | null; stdout: string; stderr: string; /** git's output went over the bound: stdout is not whole. */ capped: boolean; timedOut: boolean };
+
+/** Runs git with the safe options and environment in `cwd`; never rejects (a spawn failure is a code of null). */
+export function runGit(cwd: string, args: readonly string[], opts: { network?: boolean; timeoutMs?: number; maxBytes?: number; env?: NodeJS.ProcessEnv } = {}): Promise<Ran> {
+  const maxBytes = opts.maxBytes ?? LIMITS.bytes;
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn("git", [...GLOBAL, ...args], { cwd, env: environment(opts.network === true, opts.env), shell: false, stdio: ["ignore", "pipe", "pipe"] });
+    } catch { resolve({ code: null, stdout: "", stderr: "", capped: false, timedOut: false }); return; }
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let size = 0, capped = false, timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, opts.timeoutMs ?? LIMITS.readMs);
+    child.stdout.on("data", (b: Buffer) => { size += b.length; if (size > maxBytes) { capped = true; child.kill("SIGKILL"); } else out.push(b); });
+    child.stderr.on("data", (b: Buffer) => { if (Buffer.concat(err).length < 4_096) err.push(b); });
+    child.on("error", () => { clearTimeout(timer); resolve({ code: null, stdout: "", stderr: "", capped, timedOut }); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout: capped ? "" : Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8"), capped, timedOut });
+    });
+  });
+}
+
+/** The commit a full review ref names in this clone, or null (absent, not a commit, or not a safe name). */
+export async function resolveRef(root: string, ref: string): Promise<string | null> {
+  if (!refIsSafe(ref)) return null;
+  const r = await runGit(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
+  const sha = r.stdout.trim();
+  return r.code === 0 && SHA.test(sha) ? sha : null;
+}
+
+/** Whether the commit id is an object of this clone. */
+export async function hasCommit(root: string, sha: string): Promise<boolean> {
+  if (!SHA.test(sha)) return false;
+  return (await runGit(root, ["cat-file", "-e", `${sha}^{commit}`])).code === 0;
+}
+
+export async function mergeBase(root: string, a: string, b: string): Promise<string | null> {
+  if (!SHA.test(a) || !SHA.test(b)) return null;
+  const r = await runGit(root, ["merge-base", a, b]);
+  const sha = r.stdout.trim();
+  return r.code === 0 && SHA.test(sha) ? sha : null;
+}
+
+export type Numstat = { path: string; oldPath: string | null; added: number | null; removed: number | null };
+
+// The diff of two commit ids: no external program, no text conversion, no color, renames found (the command line says -M whatever diff.renames says).
+const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "-M"];
+
+/** The files two commits differ in, with their counts (`null`: binary), in git's order. `null` when git could not tell. */
+export async function numstat(root: string, from: string, to: string): Promise<Numstat[] | null> {
+  if (!SHA.test(from) || !SHA.test(to)) return null;
+  const r = await runGit(root, [...DIFF, "--numstat", "-z", from, to, "--"]);
+  if (r.code !== 0 || r.capped || r.timedOut) return null;
+  const out: Numstat[] = [];
+  const parts = r.stdout.split("\0");
+  for (let i = 0; i < parts.length; i++) {
+    const head = parts[i]!;
+    if (head === "") continue;
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(head);
+    if (m === null) return null;
+    const count = (s: string) => (s === "-" ? null : Number(s));
+    if (m[3] === "") { // a rename: the two names follow as their own fields
+      const oldPath = parts[++i], path = parts[++i];
+      if (oldPath === undefined || path === undefined) return null;
+      out.push({ path, oldPath, added: count(m[1]!), removed: count(m[2]!) });
+    } else out.push({ path: m[3]!, oldPath: null, added: count(m[1]!), removed: count(m[2]!) });
+  }
+  return out;
+}
+
+/** The patch of the given files between two commit ids. Every path was checked by `pathIsSafe`; `paths` is never empty. `null`: not whole (over the bound or git failed). */
+export async function patchOf(root: string, from: string, to: string, paths: readonly string[]): Promise<string | null> {
+  if (!SHA.test(from) || !SHA.test(to) || paths.length === 0 || !paths.every(pathIsSafe)) return null;
+  const r = await runGit(root, [...DIFF, "--unified=3", from, to, "--", ...paths]);
+  return r.code === 0 && !r.capped && !r.timedOut ? r.stdout : null;
+}
+
+/** The team remotes this clone already knows for a host: `forge-<team>` whose address is `<host alias>:team-<team>`, as `forge fetch` wrote it. */
+export async function knownTeamRemote(root: string, alias: string): Promise<{ team: string; remote: string } | null> {
+  const r = await runGit(root, ["config", "--get-regexp", "^remote\\.forge-.+\\.url$"]);
+  if (r.code !== 0) return null;
+  for (const line of r.stdout.split("\n")) {
+    const m = /^remote\.(forge-([a-z][a-z0-9]*(?:-[a-z0-9]+)*))\.url (\S+)$/.exec(line.trim());
+    if (m !== null && m[3] === `${alias}:team-${m[2]}`) return { team: m[2]!, remote: m[1]! };
+  }
+  return null;
+}
+
+/** The address of `origin` as the clone configured it, when it is a GitHub address (`parse` is `parseGithubUrl`); never run through `insteadOf`. */
+export async function originAddress(root: string, parse: (url: string) => string | null): Promise<string | null> {
+  const r = await runGit(root, ["config", "--get", "remote.origin.url"]);
+  const url = r.stdout.trim();
+  return r.code === 0 && parse(url) !== null && !url.startsWith("-") && !/\s/.test(url) ? url : null;
+}
+
+/**
+ * Fetches review references only: `refspecs` are `+refs/heads/<x>:refs/remotes/<y>` built by the caller from checked names. The address is given as such
+ * (not a remote name: no configuration decides it), with no tag, no prune, no submodule and no FETCH_HEAD. The branch checked out, the working tree and
+ * `.git/config` are not touched. `uploadPack`: the program that serves the repository on the other side (for the team mirror, forge's own).
+ */
+export async function fetchReviewRefs(
+  root: string, address: string, refspecs: readonly string[], opts: { uploadPack?: string; protocols?: readonly string[] } = {},
+): Promise<{ ok: boolean; why: string }> {
+  if (address.startsWith("-") || /\s/.test(address)) return { ok: false, why: "address" };
+  const specs = refspecs.filter((s) => /^\+refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*:refs\/remotes\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(s) && !s.includes(".."));
+  if (specs.length === 0 || specs.length !== refspecs.length) return { ok: false, why: "refspec" };
+  const allow = (opts.protocols ?? []).flatMap((p) => (/^[a-z]+$/.test(p) ? ["-c", `protocol.${p}.allow=always`] : []));
+  const r = await runGit(root, [
+    ...allow, "fetch", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-gc", "--no-show-forced-updates", "--quiet",
+    ...(opts.uploadPack === undefined ? [] : [`--upload-pack=${opts.uploadPack}`]), "--", address, ...specs,
+  ], { network: true, timeoutMs: LIMITS.fetchMs });
+  if (r.code === 0) return { ok: true, why: "" };
+  return { ok: false, why: r.timedOut ? "timeout" : "failed" };
+}
