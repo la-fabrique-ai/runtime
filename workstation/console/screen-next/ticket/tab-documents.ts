@@ -102,7 +102,8 @@ function fileModel(file: "spec" | "split", detail: IssueDetail | undefined, read
     else if (read.phase === "failed") { blocks = []; message = WORDS.docs.versionUnreadable; }
     else if (read.value.text === null) { blocks = []; message = WORDS.docs.versionUnreadable; }
     else { blocks = parseDocument(read.value.text); note = read.value.note.trim() === "" ? null : clip(read.value.note, 600); at = read.value.at === "" ? null : read.value.at; }
-    if (pending) addGestures();
+    // The pending version is approved only once its text is drawn.
+    if (pending && blocks !== null && message === null) addGestures();
   } else {
     const source = file === "spec" ? (mission?.spec === undefined ? null : specSource(mission.spec)) : (mission?.plan === undefined ? null : planSource(mission.plan));
     blocks = source === null || source.trim() === "" ? [] : parseDocument(source);

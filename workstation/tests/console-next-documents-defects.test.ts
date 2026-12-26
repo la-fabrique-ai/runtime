@@ -13,6 +13,7 @@ const pending = () => detail("T-1", { plan: running as any, versions: { plan: { 
 test("a launched plan with a version awaiting approval draws that version's text, and asks for its reading", () => {
   const loading = docModel("plan", pending(), { selected: () => null, revision: () => undefined });
   assert.deepEqual([loading.wants, loading.blocks, loading.shown], [2, null, 2], "grey shapes, never the running text under v2");
+  assert.deepEqual(loading.gestures.map((g) => g.id), ["talk"], "no approval of a text not drawn yet");
   const read = docModel("plan", pending(), { selected: () => null, revision: (_f, n) => (n === 2 ? { phase: "ready", stale: false, value: { text: "## T-1.1 · New", note: "", at: "" } } : undefined) });
   assert.match(JSON.stringify(read.blocks), /New/);
   assert.doesNotMatch(JSON.stringify(read.blocks), /RUNNING/);
