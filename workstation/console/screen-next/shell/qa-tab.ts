@@ -29,8 +29,9 @@ export function qaTab(m: QaModel) {
       .child(h_flex().gap(6).children([...(d.subtask === null ? [] : [div().text_size(12).text_color(COLORS.faint).child(d.subtask)]), ...(d.security === true ? [div().text_size(12).text_color(TONES.alert.fg).child(q.security)] : [])]))
       .child(quote(d.text))))
     .children(m.omitted > 0 ? [div().text_size(12).text_color(COLORS.faint).child(q.defectsMore(m.omitted))] : [])];
+  const dossier = m.summary === null ? [] : [card("qa-summary").child(label(q.summary)).child(quote(m.summary))];
   const earlier = m.earlier.length === 0 ? [] : [card("qa-earlier").child(label(q.earlier))
     .children(m.earlier.map((e, i) => div().id(`qa-earlier-${i}`).text_size(12.5).text_color(COLORS.muted).child(`${e.verdict === "ok" ? q.ok : e.verdict === "ko" ? q.ko : q.report} · ${q.at(e.at)}`)))];
-  return v_flex().id("qa-tab").flex_none().gap(12).w_full().max_w(760).child(head).children(ran).children(defects).children(earlier)
+  return v_flex().id("qa-tab").flex_none().gap(12).w_full().max_w(760).child(head).children(ran).children(dossier).children(defects).children(earlier)
     .child(div().text_size(12).text_color(COLORS.faint).child(q.missing));
 }

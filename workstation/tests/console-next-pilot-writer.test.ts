@@ -125,3 +125,13 @@ test("a text typed before the first reading is bound by a reading made at the fi
   assert.equal((await t.w.send("a", "x")).kind, "consent");
   assert.equal(t.count("pilot.send"), 0);
 });
+
+test("a message with a joiner (an emoji family) is recognised as delivered when read back: the engine hands the text as stored", async () => {
+  const text = "ok 👨‍👩‍👧 fine";
+  let messages: any[] = [{ who: "pilot", at: "t1", text: "hello" }];
+  const t = writer({ "pilot.messages": () => conv({ messages }), "pilot.send": () => refused("outcome_unknown", "no ack") });
+  assert.equal((await t.w.send("a", text)).kind, "unknown");
+  messages = [...messages, { who: "human", at: "t2", text, shown: text }];
+  const settled = await t.w.send("a", text);
+  assert.deepEqual([settled.kind, "clear" in settled && settled.clear], ["settled", true]);
+});

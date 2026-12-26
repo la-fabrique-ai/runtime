@@ -143,6 +143,8 @@ export interface HostSize {
 
 export interface IssueDetail extends IssueSummary {
   description: string;
+  /** The summary of the QA's dossier when it exists, an agent's text cleaned like the others (the description holds it too, when it stands in for it); absent without a dossier summary. */
+  qaSummary?: string;
   url: string;
   /** The ticket's mission, built from the same reading when it has one: the screen then asks for no second `missions.show` to open it. */
   mission?: MissionDetail;
@@ -769,7 +771,8 @@ export interface Results {
   "projects.list": Project[];
   /** The sole success envelope is { data: null }. */
   "pilot.send": null;
-  "pilot.messages": Omit<PilotConversation, "version"> & { host: string };
+  /** `messages[].text` is what the host stored, untouched (the read-back of a send compares it with the typed text); `shown` is the same text cleaned, the only one a screen draws. */
+  "pilot.messages": Omit<PilotConversation, "version" | "messages"> & { host: string; messages: (PilotConversation["messages"][number] & { shown: string })[] };
   "briefs.push": BriefSet & { pilotNotified?: false };
   /** text indicates a text file. Only metadata is returned. */
   "briefs.list": BriefSet & { files: { path: string; bytes: number; text: boolean }[] };

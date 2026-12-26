@@ -17,7 +17,7 @@ import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTi
 import { call, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
 import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
-import { consoleTicketText } from "./ticket-text.ts";
+import { consoleTicketText, qaSummaryOf } from "./ticket-text.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { capturesOf } from "./captures-view.ts";
 import { CapturesCache } from "../../src/services/captures/cache.ts";
@@ -327,7 +327,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const mission = await missionOf_(key, whole, team).catch(() => undefined);
         // Who waits for it is in the list, not in the ticket: a list that fails leaves the own priority.
         const waited = await tickets(forge).then((l) => shownEffective(l.tickets).get(key), () => undefined);
-        return { data: { ...issueOf(line, kept(key).opened), host, ...effectiveOf(waited), description: consoleTicketText(t.description, whole.dossier), url: "", ...(mission ? { mission } : {}) } };
+        return { data: { ...issueOf(line, kept(key).opened), host, ...effectiveOf(waited), description: consoleTicketText(t.description, whole.dossier), ...qaSummaryOf(whole.dossier), url: "", ...(mission ? { mission } : {}) } };
       },
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
       "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),

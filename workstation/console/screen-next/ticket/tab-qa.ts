@@ -1,6 +1,6 @@
 // « QA »: the last verdict, what the host says ran (the report of the executor and the note of the verdict, verbatim and apart as quotes), the defects of
-// the last round, and the sensitivity of the walkthrough when the host gives it. The summary of the QA's dossier and the tries left to the human are not
-// given to the engine: the tab says so and shows nothing in their place. A verdict is read from the passes' `verdict` field, never from a text.
+// the last round, and the sensitivity of the walkthrough when the host gives it. The summary of the QA's dossier is the engine's own field of the detail (cleaned),
+// drawn as an agent's text; the tries left to the human are not given to the engine: the tab says so and shows nothing in their place. A verdict is read from the passes' `verdict` field, never from a text.
 import type { IssueDetail, IssueSummary, RoundDefectView } from "../../engine/contract.ts";
 
 export type QaPass = { at: string; verdict: "ok" | "ko" | "none" };
@@ -17,6 +17,8 @@ export type QaModel = {
   commit: string | null;
   earlier: QaPass[];
   sensitivity: string | null;
+  /** The summary of the QA's dossier, when it exists (an agent's text). */
+  summary: string | null;
   /** The detail is not read yet. */
   reading: boolean;
 };
@@ -36,6 +38,7 @@ export function qaModel(summary: IssueSummary | undefined, detail: IssueDetail |
     report: clip(last?.report), note: clip(last?.note),
     defects: round?.defects ?? [], omitted: round?.omitted ?? 0, commit: round?.commit ?? null,
     earlier: runs.slice(0, -1).map((r): QaPass => ({ at: r.at, verdict: r.verdict ?? "none" })).reverse(),
+    summary: clip(detail?.qaSummary),
     sensitivity: summary?.sensitivity ?? detail?.sensitivity ?? null,
     reading: detail === undefined,
   };

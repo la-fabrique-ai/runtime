@@ -265,7 +265,7 @@ test("the Pilot's conversation, an unverifiable session, and the briefs of a set
   const conversation = "00000000-0000-4000-8000-000000000001";
   r.put("pilot.messages", { session: "idle", conversation, accepts: true, truncated: false, messages: [{ who: "human", at: "2026-12-01T10:00:00.000Z", text: "Bonjour" }] });
   assert.deepEqual((await r.action("pilot.messages", {})).data, { host: "forge-dev", session: "idle", conversation, accepts: true, truncated: false,
-    messages: [{ who: "human", at: "2026-12-01T10:00:00.000Z", text: "Bonjour" }] });
+    messages: [{ who: "human", at: "2026-12-01T10:00:00.000Z", text: "Bonjour", shown: "Bonjour" }] });
   r.put("pilot.messages", refusal("pilot-session-unverified"));
   assert.equal((await r.action("pilot.messages", {})).error.code, "pilot_session_unverified");
   r.put("brief.read", { set: "shop", files: [{ path: "story.md", bytes: 8, text: true }] });

@@ -260,7 +260,8 @@ export const WORDS = {
     none: "Aucun passage de QA n’est enregistré sur ce ticket.", running: "Une QA tourne sur ce ticket.", ok: "QA réussie", ko: "QA refusée", report: "Rapport reçu, verdict pas encore enregistré",
     ran: "Ce qui a tourné (rapport de la QA et note du verdict, tels que l’hôte les donne)", note: "Note du verdict", defects: "Défauts du dernier tour", defectsMore: (n: number) => `${n} défaut${n > 1 ? "s" : ""} de plus ne sont pas affichés.`,
     security: "sécurité", earlier: "Passages précédents", at: (at: string) => `le ${at}`, commit: (c: string) => `commit testé ${c}`, sensitivity: (s: string) => `Sensibilité de la visite guidée : ${s}`,
-    missing: "Le résumé du dossier de la QA et les essais à faire par vous ne sont pas donnés au moteur : cet onglet ne les montre pas.",
+    summary: "Résumé du dossier de la QA (texte d’un agent)",
+    missing: "Les essais à faire par vous ne sont pas donnés au moteur : cet onglet ne les montre pas.",
     reading: "Lecture de la QA…",
   },
   questions: {

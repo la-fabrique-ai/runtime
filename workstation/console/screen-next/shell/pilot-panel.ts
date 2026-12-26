@@ -17,7 +17,7 @@ function message(m: PilotPanelModel["messages"][number], i: number) {
   const mine = m.who === "human";
   return v_flex().id(`pilot-msg-${i}`).flex_none().gap(2).items_start()
     .child(div().text_size(11).text_color(COLORS.faint).child(`${WORDS.ticket.pilotPanel.who[m.who] ?? m.who} · ${m.at}`))
-    .child(div().max_w(280).px(10).py(7).rounded(10).bg(mine ? COLORS.accentSoft : COLORS.card).text_size(13).text_color(COLORS.text).child(m.text));
+    .child(div().max_w(280).px(10).py(7).rounded(10).bg(mine ? COLORS.accentSoft : COLORS.card).text_size(13).text_color(COLORS.text).child(m.shown));
 }
 
 export function pilotPanel(model: PilotPanelModel, field: TextareaState | null, h: PilotPanelHandlers) {

@@ -39,8 +39,27 @@ test("the Pilot conversation's messages are cleaned by the engine", async (t) =>
   const r = runtime(t);
   r.put("pilot.messages", { session: "idle", accepts: true, truncated: false, messages: [{ who: "pilot", at, text: bad }] });
   const m = (await r.action("pilot.messages", {})).data.messages[0];
-  assert.equal(m.text, clean);
+  assert.equal(m.shown, clean);
+  assert.equal(m.text, bad, "the text stays as stored: the read-back of a send compares it with the typed text");
   assert.equal(m.at, at);
+});
+
+test("a message with a zero-width joiner keeps its text as stored and is cleaned only in `shown`", async (t) => {
+  const r = runtime(t);
+  const text = "ok 👨‍👩‍👧 fine";
+  r.put("pilot.messages", { session: "idle", accepts: true, truncated: false, messages: [{ who: "human", at, text }] });
+  const m = (await r.action("pilot.messages", {})).data.messages[0];
+  assert.equal(m.text, text);
+  assert.equal(m.shown, "ok 👨👩👧 fine");
+});
+
+test("the QA dossier's summary is its own cleaned field of the detail, absent without one", async (t) => {
+  const r = runtime(t);
+  const w = whole("human-review");
+  r.put("ticket-T-3", { ...w, dossier: { ...(w as any).dossier, summary: bad } });
+  assert.equal((await r.action("issues.show", { key: "T-3" })).data.qaSummary, clean);
+  r.put("ticket-T-3", { ...w, dossier: null });
+  assert.equal((await r.action("issues.show", { key: "T-3" })).data.qaSummary, undefined);
 });
 
 test("the QA summary shown instead of the description is cleaned like the other agent texts", () => {

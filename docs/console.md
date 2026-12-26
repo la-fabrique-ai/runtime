@@ -294,8 +294,9 @@ the size of what is coming hold the places.
   are the host's offers on the current version: « Approuver la spec v2 » (named, sent with that version; refused and re-read if it changed), « Demander
   un changement », « En parler au Pilote ». The option that acts on the next version is said where it acts.
 - **QA** shows the last verdict (from the pass's `verdict` field, never from a text), what ran (the executor's report and the verdict's note, as the
-  host gives them, as quotes), the defects of the last round, earlier passes, and the sensitivity of the walkthrough when the host gives it. **Not
-  shown, said on the tab**: the summary of the QA's dossier and the tries left to the human (the engine does not receive them).
+  host gives them, as quotes), the summary of the QA's dossier when it exists (an agent's text, cleaned by the engine, which hands it over as the detail's
+  own `qaSummary` field, drawn as a quote), the defects of the last round, earlier passes, and the sensitivity of the walkthrough when the host gives it.
+  **Not shown, said on the tab**: the tries left to the human (the engine does not receive them).
 - **Questions** lists every question and answer, the Pilot's and the executors', open ones first (the open one is also at the head of « Suivi »). The
   date, author, type and step of a question are **not given by the host** and not shown.
 - **Revue** exists only when the host gives a review report (`reviewReport`), drawn as a document. The reading of the code is a later piece.

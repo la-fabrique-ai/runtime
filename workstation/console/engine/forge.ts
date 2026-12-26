@@ -148,8 +148,9 @@ export async function pilotMessages(forge: Forge): Promise<Results["pilot.messag
   const reply = pilotConversation({ version: 1, ...data });
   if (!reply) throw outdated();
   const { version: _v, ...conversation } = reply;
-  // The engine is the frontier: what the Pilot or forge wrote is cleaned before the panel draws it.
-  const messages = conversation.messages.map((m) => ({ ...m, at: printable(m.at).slice(0, 40), text: printableText(m.text).replace(INVISIBLE, "") }));
+  // The engine is the frontier: what the Pilot or forge wrote is cleaned before the panel draws it, in `shown`. `text` stays as the host stored it:
+  // the read-back of a send compares it with the typed text, and a cleaning would break that for an emoji with a joiner or a Persian text.
+  const messages = conversation.messages.map((m) => ({ ...m, at: printable(m.at).slice(0, 40), shown: printableText(m.text).replace(INVISIBLE, "") }));
   return { host: forge.host, ...conversation, messages };
 }
 

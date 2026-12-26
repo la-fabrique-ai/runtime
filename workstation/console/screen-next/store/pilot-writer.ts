@@ -8,7 +8,7 @@ import { WORDS } from "../words.ts";
 import type { Reader } from "./shell-store.ts";
 
 type Marker = { who: string; at: string; text: string } | null;
-export type Conversation = Omit<PilotConversation, "version"> & { host: string };
+export type Conversation = Omit<PilotConversation, "version" | "messages"> & { host: string; messages: (PilotConversation["messages"][number] & { shown: string })[] };
 
 /** What a send came to; `text` is the line to say (a notice), `clear`: the typed text went and its field can be emptied. */
 export type PilotResult =

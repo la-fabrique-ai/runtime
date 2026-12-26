@@ -5,7 +5,7 @@ import type { Conversation } from "../store/pilot-writer.ts";
 import { SHOWN_MESSAGES } from "../store/pilot-chat.ts";
 import { WORDS } from "../words.ts";
 
-export type PilotMessageView = { who: "human" | "pilot" | "forge"; at: string; text: string };
+export type PilotMessageView = { who: "human" | "pilot" | "forge"; at: string; text: string; /** The text cleaned by the engine: the only one drawn. */ shown: string };
 export type PilotPanelModel = {
   ticket: string | null;
   /** The state's word, or null before any reading. */
