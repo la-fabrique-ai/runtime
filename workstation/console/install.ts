@@ -44,7 +44,7 @@ export function rewriteRelativeImports(js: string): string {
 // Installs a screen folder as one mod: every .ts under it becomes a .js at the same relative place, types
 // stripped and relative imports rewritten; the other files (mod.json) are copied as they are. `bar/` (a mod of its
 // own) and `icons/` (copied whole by the caller) are not screen files.
-// `scripts: false`: the .ts files are left out (the new console's are assembled into one file instead).
+// `scripts: false`: the .ts files are left out (the new console's are assembled into one file instead), and so is every file but mod.json.
 export function installScreenFolder(source: string, mod: string, options: { scripts?: boolean } = {}): void {
   const walk = (dir: string, rel: string): void => {
     for (const entry of readdirSync(join(source, dir), { withFileTypes: true })) {
@@ -53,6 +53,8 @@ export function installScreenFolder(source: string, mod: string, options: { scri
       if (entry.isDirectory()) { if (options.scripts !== false) mkdirSync(join(mod, path), { recursive: true }); walk(path, path); continue; }
       if (!entry.isFile()) continue;
       if (entry.name.endsWith(".ts")) { if (options.scripts !== false) writeFileSync(join(mod, path.replace(/\.ts$/, ".js")), rewriteRelativeImports(stripTypeScriptTypes(readFileSync(join(source, path), "utf8")))); }
+      // The new console's folder (`scripts: false`) gives its module only mod.json: any other file (a raw main.js, say) would skip the assembly and the import rule.
+      else if (options.scripts === false && path !== "mod.json") continue;
       else { mkdirSync(dirname(join(mod, path)), { recursive: true }); copyFileSync(join(source, path), join(mod, path)); }
     }
   };

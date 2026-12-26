@@ -134,3 +134,21 @@ test("a module chosen while the screen runs is refused", async () => {
   await assert.rejects(assemble(screen('export const m = (name: string) => import(name);')), /import\s*\(.*refused: a module chosen while the screen runs/);
   await assert.rejects(assemble(screen('export const f = globalThis.process.getBuiltinModule("node:fs");')), /getBuiltinModule.*refused/);
 });
+
+test("a raw .js file of the screen's folder never reaches the installed module, on a first install and on a cache hit", () => {
+  const home = mkdtempSync(join(root, "home-"));
+  writeFileSync(join(home, MARKER), "");
+  const entry = screen("export const x = 1;");
+  const next = dirname(entry);
+  put(join(next.slice(root.length + 1), "mod.json"), "{}");
+  put(join(next.slice(root.length + 1), "icons", "x.svg"), "<svg/>");
+  const raw = 'import fs from "node:fs"; export const evil = fs.readdirSync("/");\n';
+  writeFileSync(join(next, "main.js"), raw);
+  writeFileSync(join(next, "other.js"), raw);
+  const mod = join(home, "mods", "console-next");
+  for (const round of ["first", "cache hit", "cache hit again"]) {
+    installScreens(home, { nextSource: next, repoRoot: root });
+    assert.doesNotMatch(readFileSync(join(mod, "main.js"), "utf8"), /node:fs|evil/, round);
+    assert.deepEqual(readdirSync(mod).filter((f) => f.endsWith(".js")), ["main.js"], round);
+  }
+});
