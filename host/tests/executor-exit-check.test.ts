@@ -35,5 +35,5 @@ test("the check carries no secret and reads nothing in /workspace: it opens a TL
   const { ctx, check } = run({ stdout: '{"ok":true}' });
   await check();
   const call = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("node -e"))!;
-  assert.ok(call.includes(`exec ${E1} -- node -e`) && !call.includes("/workspace"));
+  assert.ok(call.includes(`exec ${E1} --user 1001`) && call.includes("-- node -e") && !call.includes("/workspace"), "run as the agent's user, never root");
 });

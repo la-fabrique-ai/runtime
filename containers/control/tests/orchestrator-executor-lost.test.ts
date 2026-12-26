@@ -55,6 +55,24 @@ test("two losses in a row set the executor aside and have it redone; its losses 
   assert.equal(await counted(tickets), 0, "the two losses are set aside for the sub-task");
 });
 
+test("an executor that still holds a mission is never asked to be redone: it only gets no other mission until it is released", async () => {
+  const { tickets } = await setup();
+  const host = new AsideHost(["a", "b"]);
+  host.executors[0].mission = BUSY;
+  host.executors[0].session = "working";
+  host.executors[1].mission = { ...BUSY, subtask: "T-2.2" };
+  const health = new ExecutorHealth();
+  const report = emptyReport();
+  lose(report, "a", 1000);
+  lose(report, "a", 2000);
+  await settleExecutors(tickets, host, health, await host.status(), report, 3000);
+  assert.deepEqual(host.asides, []);
+  assert.equal(health.held("a"), true);
+  host.executors[0].mission = null;
+  await settleExecutors(tickets, host, health, await host.status(), emptyReport(), 4000);
+  assert.deepEqual(host.asides, [["a", "redo", "lost-twice"]], "asked once it is released");
+});
+
 test("a mission that ends normally resets the executor's count", async () => {
   const { tickets } = await setup();
   const host = new AsideHost(["a", "b"]);

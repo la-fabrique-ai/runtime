@@ -240,6 +240,13 @@ export async function settleExecutors(
       reportAside(report, name, "suspect", health);
       continue;
     }
+    // Jamais une demande pour un exécuteur qui tient une mission : l'orchestrateur ne demande de refaire que celui dont il a lui-même libéré
+    // la mission. Il ne reçoit plus rien en attendant ; si la mission qu'il tient finit normalement, le compte repart de zéro.
+    if (ex.mission !== null) {
+      health.setPhase(name, "suspect", probation ? "lost-after-redo" : null);
+      say(report, "executor-aside", `${name}: ${health.streakOf(name)} missions lost in a row, and it holds a mission now: it gets no other, and is set aside once that mission is released (a mission that ends normally clears the count)`);
+      continue;
+    }
     // L'exécuteur est en cause : ses pertes sont mises de côté pour leurs sous-tâches, puis il est refait (ou, refait déjà, écarté pour l'humain).
     for (const l of health.streak(name)) await setLossAside(tickets, report, l);
     const action: AsideAction = probation ? "human" : "redo";

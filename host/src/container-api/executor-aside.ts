@@ -8,7 +8,7 @@ import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { exitCheckFailed, type AsideAction, type AsideEffect, type AsideReason } from "../../../shared/src/container-api/aside.ts";
-import { listInstancesOrFail, instanceCall } from "../services/incus/incus.ts";
+import { execAsAgentArgv, listInstancesOrFail } from "../services/incus/incus.ts";
 import { withMissionLock } from "./mission-lock.ts";
 import { dropRedone } from "../services/project/executor-aside.ts";
 import { prepareMark, writePrepareMark } from "../services/project/prepare-state.ts";
@@ -77,7 +77,8 @@ export function readExitCheck(stdout: string): { ok: true } | { ok: false; what:
 export async function requireExit(ctx: Context, to: string): Promise<void> {
   let r;
   try {
-    r = await instanceCall(ctx, to, ["exec", to, "--", "node", "-e", EXIT_CHECK_SCRIPT, EXIT_CHECK_HOST], { timeoutMs: EXIT_CHECK_MS });
+    // En aiuser, jamais en root : ni le proxy ni le fournisseur n'en ont besoin, et le `node` cherché dans le PATH n'est pas celui d'un root.
+    r = await execAsAgentArgv(ctx, to, ["node", "-e", EXIT_CHECK_SCRIPT, EXIT_CHECK_HOST], { timeoutMs: EXIT_CHECK_MS });
   } catch (e) {
     throw new ForgeError(exitCheckFailed(to, `the check could not run (${printableText(e instanceof ForgeError ? e.message : "error").slice(0, 120)})`));
   }
