@@ -1576,8 +1576,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       const out = await exclusive(() => withMissionLock(() => handBack({ ...d, ctx: bounded(d.ctx) }, caller, r), { target: caller.name }));
       // T-183 : une mission qui finit normalement (rendue, sans objet, rendue avec une question) efface « refait » : l'exécuteur a fait ses preuves.
       dropRedone(caller.name);
-      // T-184 : un exécuteur marqué « à refaire » qui rend sa mission est refait tout de suite (le sien seulement : il ne marque rien, il est lu).
-      kickRedo(d, caller.name);
+      // T-184 : l'exécuteur qui rend sa mission ne demande pas la file lui-même (un agent n'a aucune main sur la reconstruction d'une machine) : la
+      // prochaine lecture d'état de l'orchestrateur, au tour même, le voit libre et marqué, et la lance (status).
       return out;
     }
   }

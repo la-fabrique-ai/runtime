@@ -432,8 +432,8 @@ timer (60 s), and the timer skipped its turn while the previous one had not fini
 minutes, so the next marked executor waited for it (the six minutes of 26 December). Now:
 
 - **The queue.** Any executor the host holds « to redo », whatever the reason (a changed script, or the rule of T-183), is redone as soon
-  as it is free: the release of its mission (`release`, `done`, `ask`, `no-object`), the `aside` verb and every read of the state by the
-  orchestrator ask the queue (`prepare-redo.ts`, `redoWhenFree`); the timer is only the safety net and no longer waits for it. The queue
+  as it is free: the orchestrator's `release` of its mission, the `aside` verb and every read of the state by the orchestrator (the
+  one after a `done`, `ask` or `no-object` sees it free: an agent never asks the queue itself) ask the queue (`prepare-redo.ts`, `redoWhenFree`); the timer is only the safety net and no longer waits for it. The queue
   redoes **one executor at a time**, like the creation (`creating` in `provision.ts`): the memory rule of the host (`vmFit`) counts the
   place of each VM, and removing the next one before the previous is back would lose two places at once. A call during a pass joins it: an
   executor freed while another is redone enters the same queue, and the state of the team says *waits its turn behind agent-executor-2*.

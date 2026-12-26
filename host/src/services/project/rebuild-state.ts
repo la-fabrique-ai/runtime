@@ -40,14 +40,24 @@ export function setRebuildStep(name: string, step: RebuildStep, now: Date = new 
   if (file === null) return;
   const before = readRebuild(name);
   const since = before !== null && REBUILD_STEPS.indexOf(before.step) <= REBUILD_STEPS.indexOf(step) ? before.since : now.toISOString();
-  mkdirSync(executorRebuildDir(), { recursive: true, mode: 0o700 });
-  chmodSync(executorRebuildDir(), 0o700);
-  writeFileSync(file, JSON.stringify({ step, since } satisfies Rebuild), { mode: 0o600 });
+  // Un témoin pour l'état de l'équipe : qu'il ne s'écrive pas (disque plein) n'arrête jamais une création ni n'interrompt un retrait déjà fait.
+  try {
+    mkdirSync(executorRebuildDir(), { recursive: true, mode: 0o700 });
+    chmodSync(executorRebuildDir(), 0o700);
+    writeFileSync(file, JSON.stringify({ step, since } satisfies Rebuild), { mode: 0o600 });
+  } catch {
+    // L'instance dit encore sa création par sa clé ; seul le « retiré, pas encore recréé » se tait.
+  }
 }
 
 export function endRebuild(name: string): void {
   const file = fileOf(name);
-  if (file !== null) rmSync(file, { force: true });
+  if (file === null) return;
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // Un fichier qui ne part pas se lit périmé (l'instance entière l'emporte) et repart à la lecture suivante.
+  }
 }
 
 // L'exécuteur est-il en reconstruction, d'après l'instance (`undefined` : absente) et le fichier ? Une instance qui porte la clé de création
