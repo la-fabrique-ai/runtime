@@ -20,7 +20,7 @@ export const SUBTASK_BRANCH = /^agent\/(T-[1-9][0-9]{0,8}\.[1-9][0-9]{0,8})$/;
 const BASE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 
 export const refIsSafe = (ref: string): boolean => REVIEW_REF.test(ref) && !ref.includes("..") && !ref.includes("//") && !ref.endsWith("/") && !ref.endsWith(".lock");
-export const baseIsSafe = (b: string): boolean => BASE_BRANCH.test(b) && !b.includes("..") && !b.includes("//") && !b.endsWith("/") && !b.endsWith(".lock");
+export const baseIsSafe = (b: string): boolean => BASE_BRANCH.test(b) && b !== "HEAD" && !b.includes("..") && !b.includes("//") && !b.endsWith("/") && !b.endsWith(".lock");
 /** The review ref of a sub-task's branch on a team remote; null unless the branch is exactly `agent/<id>` of that sub-task. */
 export function teamRef(remote: string, subtask: string, branch: string | null): string | null {
   if (branch === null || SUBTASK_BRANCH.exec(branch)?.[1] !== subtask) return null;
@@ -49,6 +49,8 @@ const SAFE_CONFIG = [
   "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.pager=cat", "core.attributesFile=/dev/null", "core.quotePath=false", "core.untrackedCache=false",
   "diff.external=", "diff.submodule=short", "gc.auto=0", "maintenance.auto=false", "fetch.recurseSubmodules=false", "fetch.prune=false", "fetch.pruneTags=false",
   "fetch.writeCommitGraph=false", "protocol.allow=never", "protocol.ssh.allow=always", "protocol.https.allow=always", "safe.bareRepository=explicit",
+  // What the fetch could still take from the clone's configuration: the program that carries ssh, a credential helper, a proxy command, and the form of a diff's file names.
+  "core.sshCommand=ssh", "credential.helper=", "core.gitProxy=", "fetch.fsckObjects=true", "transfer.fsckObjects=true", "diff.noprefix=false", "diff.mnemonicPrefix=false",
 ];
 const GLOBAL = ["--no-pager", "--no-optional-locks", "--literal-pathspecs", ...SAFE_CONFIG.flatMap((c) => ["-c", c])];
 
@@ -112,7 +114,7 @@ export async function mergeBase(root: string, a: string, b: string): Promise<str
 export type Numstat = { path: string; oldPath: string | null; added: number | null; removed: number | null };
 
 // The diff of two commit ids: no external program, no text conversion, no color, renames found (the command line says -M whatever diff.renames says).
-const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "-M"];
+const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "-M"];
 
 /** The files two commits differ in, with their counts (`null`: binary), in git's order. `null` when git could not tell. */
 export async function numstat(root: string, from: string, to: string): Promise<Numstat[] | null> {
