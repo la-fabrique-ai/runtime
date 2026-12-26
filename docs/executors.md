@@ -461,6 +461,16 @@ minutes, so the next marked executor waited for it (the six minutes of 26 Decemb
   capability knows no `marks`, an older orchestrator never asks: both behave as before, except that the host now reads a rebuilding executor
   `unknown` (never « free ») whoever asks.
 
+- **A CI check is the same case (T-189).** The host marks an executor that runs the repository's CI command (`user.forge.ci`, below) from before
+  the check starts to its end. Its `assign` is refused with the same code `executor-not-ready` (the sentence still says the check), and the host
+  tells the orchestrator which executor it is: a field `ci` (`{repository, branch}`) of the executor's reading, asked apart from `marks` and only
+  after the host announced `executors.ci-state` (`redo` takes no new value). The orchestrator then offers such an executor no mission, whatever
+  it remembers: its table of the checks it started (45 minutes, in memory, forgotten at a restart, and never filled for a check it found already
+  running) is only the fallback for a host without the capability, and an executor is not kept longer than the host says. On 26 December 2026
+  the table was empty after a restart, six missions were offered to the executor that ran the check and six problems were written while
+  another executor was free. Now the mission goes to the free one in the same turn; with none free it waits, and the ticket says it waits for an
+  executor (`executor-free`), with no problem line.
+
 **The missions know.** The « Où tu es » section of an executor's instructions gains one line: prepared by the project's script,
 its fingerprint and its date. The Pilot's instructions do not change (the Pilot is not marked to restart).
 
@@ -591,7 +601,8 @@ Results are kept on the host (`ci-results.json` in the API data folder, readable
 repository, commit and setting (command and time): the result of a base stays as long as the base keeps its commit, and
 a new commit or a changed setting runs again. A file an executor can write is never where a result lives, so an executor
 cannot declare itself green or the base red. While a check runs, the executor carries `user.forge.ci` until its deadline
-(the setting's time plus five minutes): `assign` and a second `ci-run` refuse it. One check per executor; the orchestrator
+(the setting's time plus five minutes): `assign` (with the code `executor-not-ready`, T-189) and a second `ci-run` refuse it, and the host says the
+check, its repository and its branch in the reading of the executor (`ci`) and of the team. One check per executor; the orchestrator
 decides how many run at once and in what order.
 
 
