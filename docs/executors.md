@@ -164,8 +164,12 @@ kept), then `forge-host team converge`.
 With `"kind": "vm"` in `project.executors` (`forge project` asks it), every
 executor of the project is an Incus VM rather than a container; the control
 stays a container. In its VM the agent is root (`sudo` without a password):
-it can install what it needs and run Incus, Lima, Docker or a playbook's
-tests. `forge project` asks the kind only of a host that can start a VM:
+it can install what it needs and run Docker or a playbook's tests. It
+never initialises Incus, builds a bridge or changes a route, firewall rule or
+DNS on its own VM, nor runs the playbook or `forge setup` there (it would lose
+its egress): Incus runs only inside the nested VM of `vm-test.sh`. The
+instructions say so, as a help; the barrier is the rule below that sets aside
+and redoes an executor that loses two missions in a row. `forge project` asks the kind only of a host that can start a VM:
 Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
 
 - `packages`: apt packages installed as root in each VM when it is created,
