@@ -39,7 +39,7 @@ import { prepareMark, prepareRefusal } from "../services/project/prepare-state.t
 import { ASIDE_ACTIONS, ASIDE_CAPABILITY, ASIDE_REASONS, isAsideAction, isAsideReason, type AsideAction, type AsideReason } from "../../../shared/src/container-api/aside.ts";
 import { asideOf, dropRedone } from "../services/project/executor-aside.ts";
 import { NOT_READY_CODE, REBUILD_CAPABILITY } from "../../../shared/src/container-api/rebuild.ts";
-import { CI_STATE_CAPABILITY } from "../../../shared/src/container-api/ci-state.ts";
+import { CI_STATE_CAPABILITY, ciPassOf } from "../../../shared/src/container-api/ci-state.ts";
 import { rebuildOf } from "../services/project/rebuild-state.ts";
 import { requireExit, setAside } from "./executor-aside.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
@@ -2861,7 +2861,7 @@ async function status(
     const asideShown = aside === undefined ? row : { ...row, aside };
     // T-189 : le passage de CI, tel que la marque de l'hôte le dit (champ à part de `redo`, demandé par `ci`).
     const pass = opts.ci && row.redo === undefined ? ciBusy(inst?.config[CI_KEY], Date.now()) : null;
-    const shown = pass === null ? asideShown : { ...asideShown, ci: pass };
+    const shown = pass === null ? asideShown : { ...asideShown, ci: ciPassOf(pass) };
     if (row.redo !== undefined || mark === null || mark === "unreadable" || mark.state !== "redo") return shown;
     // À refaire : libre, la file le prend tout de suite ; qu'il tienne du travail ou non, il ne reçoit rien (assign le refuse).
     if (inst !== undefined && row.mission === null && ciBusy(inst.config[CI_KEY], Date.now()) === null && !pauseMarked(inst.config)) opts.onRedoFree?.();

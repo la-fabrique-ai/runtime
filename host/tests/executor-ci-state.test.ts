@@ -81,6 +81,9 @@ test("`ci` is rendered only to a read that asks for it, apart from `marks`: an o
   assert.deepEqual(asked.executors.find((e) => e.name === E1)!.ci, { repository: "web", branch: "origin/main" });
   assert.equal(asked.executors.find((e) => e.name === E2)!.ci, undefined);
   assert.equal(asked.executors.find((e) => e.name === E1)!.redo, undefined, "no value of `redo` says the pass");
+  // Un nom de branche long est borné : la lecture entière n'est jamais refusée par le lecteur strict de l'orchestrateur.
+  keys(E1)[CI_KEY] = JSON.stringify({ repository: "web", branch: `origin/${"x".repeat(400)}`, until: Date.now() + 600_000 });
+  assert.equal(((await call(CONTROL, { op: "status", ci: true }) as Status).executors.find((e) => e.name === E1)!.ci as { branch: string }).branch.length, 200);
   // Une marque dépassée ne se dit pas.
   markCi(E1, Date.now() - 1_000);
   assert.equal(((await call(CONTROL, { op: "status", ci: true }) as Status).executors.find((e) => e.name === E1)!).ci, undefined);

@@ -18,3 +18,6 @@ export const isCiPass = (v: unknown): v is CiPass => {
   const ok = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 200;
   return Object.keys(o).length === 2 && ok(o.repository) && ok(o.branch);
 };
+
+// Ce que l'hôte rend d'une marque : les deux textes bornés comme le lecteur strict les accepte (un nom de branche long ne fait jamais refuser la lecture entière).
+export const ciPassOf = (m: CiPass): CiPass => ({ repository: m.repository.slice(0, 200), branch: m.branch.slice(0, 200) });
