@@ -36,7 +36,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 const KEEP = /[^\p{L}\p{N} .,;'’\-/+=%?"]/gu;
 export function cleanText(v: unknown, max: number): string {
   if (typeof v !== "string") return "";
-  const t = v.replace(KEEP, " ").replace(/\bwww\./gi, "www ").replace(/\s+/g, " ").trim();
+  // Un début de ligne qui ouvrirait une liste (`- x`, `1. x`) ou un titre (`===`) est retiré : la légende reste du texte.
+  const t = v.replace(KEEP, " ").replace(/\bwww\./gi, "www ").replace(/\s+/g, " ").trim().replace(/^(?:[-+=.\/%?"'’,; ]|\d+[. ])+/, "");
   return [...t].slice(0, max).join("").trim();
 }
 const cleanLabel = (v: unknown): string => cleanText(v, LABEL_MAX) || "image";
@@ -91,7 +92,9 @@ export function inspectImage(buf: Buffer): Inspected {
 
 // ---------------------------------------------------------------- le disque
 
-type Pending = { images: Record<string, { format: CaptureFormat; width: number; height: number; bytes: number }>; refused: CaptureRefusal[] };
+type Pending = { images: Record<string, { format: CaptureFormat; width: number; height: number; bytes: number }>; refused: CaptureRefusal[]; calls?: number };
+// Les envois qu'un tour peut faire, refusés compris : un agent qui boucle sur `capture` n'écrit pas sans fin.
+export const CAPTURE_CALLS_MAX = CAPTURES_MAX * 3;
 const ticketDir = (root: string, ticket: string): string => {
   if (!isTicketId(ticket)) throw new Error("not a ticket id");
   return join(root, ticket);
@@ -116,7 +119,8 @@ export function storeCapture(root: string, ticket: string, input: { data: unknow
   const dir = ticketDir(root, ticket);
   const label = cleanLabel(input.label);
   if (input.fresh === true) rmSync(join(dir, "pending"), { recursive: true, force: true });
-  const pending = input.fresh === true ? { images: {}, refused: [] } : readPending(dir);
+  const pending: Pending = input.fresh === true ? { images: {}, refused: [] } : readPending(dir);
+  pending.calls = (pending.calls ?? 0) + 1;
   const refuse = (reason: string): Stored => {
     if (pending.refused.length < CAPTURES_MAX * 2) pending.refused.push({ label, reason });
     mkdirSync(join(dir, "pending"), { recursive: true, mode: 0o700 });
@@ -124,6 +128,7 @@ export function storeCapture(root: string, ticket: string, input: { data: unknow
     return { ok: false, reason };
   };
   // Le poids se juge avant de décoder le base64 : une requête emballée ne fait pas allouer plus.
+  if (pending.calls > CAPTURE_CALLS_MAX) return refuse(`more than ${CAPTURE_CALLS_MAX} images sent in a round`);
   if (typeof input.data !== "string" || input.data === "") return refuse("no image data was sent");
   if (input.data.length > Math.ceil((CAPTURE_BYTES_MAX * 4) / 3) + 8) return refuse(`heavier than ${CAPTURE_BYTES_MAX} bytes`);
   const bytes = Buffer.from(input.data, "base64");

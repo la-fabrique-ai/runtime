@@ -7,12 +7,13 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commitCaptures, inspectImage, readCaptureImage, readCaptures, storeCapture, sweepCaptures } from "../host/src/container-api/captures.ts";
+import { CAPTURE_CALLS_MAX } from "../host/src/container-api/captures.ts";
 import { CAPTURES_MAX, CAPTURE_BYTES_MAX } from "../shared/src/container-api/qa-captures.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { fakeContext } from "./lib/fake-context.ts";
 import { parseConfig } from "../host/src/services/config/config.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
-import { handleMission, MISSION_KEY } from "../host/src/container-api/missions.ts";
+import { handleMission, MISSION_KEY, parseMissionRequest } from "../host/src/container-api/missions.ts";
 import { CONTROL, executorName, projectMembers } from "../host/src/services/project/project.ts";
 
 // Un PNG réduit à son en-tête (signature, bloc IHDR) : tout ce que l'hôte lit.
@@ -88,6 +89,9 @@ test("a caption is cleaned: no link, no image, no mention, no reference, no code
   assert.doesNotMatch(cleaned, /www\./i);
   assert.ok([...cleaned].length <= 120, String(cleaned.length));
   assert.match(cleaned, /click here/);
+  // A caption that would open a list or a heading in a renderer starts with a letter.
+  const lead = send(png(), "l.png", true) as { id: string };
+  assert.match(commitCaptures(root, "T-1", { items: [{ id: lead.id, caption: "- 1. === item", subtask: null }] }, new Date()).captures[0]!.caption, /^item$/);
   // A label is cleaned the same way, and a sub-task of another ticket is not kept.
   const b = send(png(), "[x](http://evil)@y.png", true) as { id: string };
   const refused = send("AAAA", "[x](http://evil)@y.png", false) as { ok: false };
@@ -190,4 +194,13 @@ test("only a QA mission deposits images, and a development mission cannot", asyn
   assert.match((r as { error: string }).error, /QA mission only/);
   assert.equal(existsSync(join(root, "T-1")), false);
   rmSync(home, { recursive: true, force: true });
+});
+
+test("the control cannot deposit an image, and a round has a bound on the calls it makes, refused ones included", () => {
+  assert.throws(() => parseMissionRequest(JSON.stringify({ op: "capture", data: "AAAA", label: "a", fresh: true }), "control", []), /capture/);
+  assert.equal(send("AAAA", "a", true).ok, false);
+  for (let i = 1; i < CAPTURE_CALLS_MAX; i++) send("AAAA", "a");
+  assert.match((send(png()) as { reason: string }).reason, /images sent in a round/);
+  // A fresh start begins the count again.
+  assert.equal(send(png(), "b", true).ok, true);
 });
