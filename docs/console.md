@@ -293,10 +293,21 @@ the size of what is coming hold the places.
   and no gesture acts on it; a version the host cannot give is said unreadable, never shown as read). The choice is not kept. The gestures of the step
   are the host's offers on the current version: « Approuver la spec v2 » (named, sent with that version; refused and re-read if it changed), « Demander
   un changement », « En parler au Pilote ». The option that acts on the next version is said where it acts.
-- **QA** shows the last verdict (from the pass's `verdict` field, never from a text), what ran (the executor's report and the verdict's note, as the
-  host gives them, as quotes), the summary of the QA's dossier when it exists (an agent's text, cleaned by the engine, which hands it over as the detail's
-  own `qaSummary` field, drawn as a quote), the defects of the last round, earlier passes, and the sensitivity of the walkthrough when the host gives it.
-  **Not shown, said on the tab**: the tries left to the human (the engine does not receive them).
+- **QA** is the QA's folder (T-180.1), as the mock-up draws it: at the head the **verdict** (from the pass's `verdict` field, never from a text; « QA
+  réussie au 2ᵉ tour »: the pass count is the host's), how many sub-tasks and files (the files are the walkthrough's, counted once) on how many
+  repositories, the commit of the walkthrough, the **sensitivity** (the host's own word, `sensitivity`) and « Ouvrir la visite guidée » (it opens the
+  « Revue » tab when the host gives a review report, and is off with its reason otherwise: the walkthrough itself is a later piece). Under it, **blocks that
+  exist only when the QA wrote them** (`Nothing.` counts as not written): the **summary**; **À essayer par vous** (each test with what to do and what to
+  expect, and a box); **À regarder de près** (the points of « Needs your attention » of the review report); **the QA's rounds** (each pass of the host:
+  its verdict, its defects, the fixes created for them; a defect is marked « corrigé » only when the held ticket's last round says its fix is delivered);
+  **the delivery notes**; **the gap with the frame**; **the pull-request texts the QA proposes**, folded (nothing here sends them); **the captures** (the
+  thumbnails of the cache, or why there are none; a host that does not announce them is said). A held ticket keeps the old console's « dernier tour » block.
+  Two columns at 1200 px and more, one under it (nothing overlaps at 960 px). **The boxes are yours alone**: they are kept on this machine, in the key
+  `next.qaChecks`, by ticket and for the dossier they were ticked on (the commit the tests were written at, and what the tests say: a new dossier starts
+  empty). They go to no host, decide no gesture and are no proof of a review. Every text of the folder is an agent's, cleaned by the engine and drawn as data:
+  none decides a label, a colour, the sensitivity or a gesture. The engine hands it over as `mission.qaFolder` (`engine/qa-folder.ts`), built from the
+  `dossier`, `tour` and `qa` fields `ticket.read` already carries: no field, verb or capability is added. **Not shown, no host data**: the line of the QA's
+  security pass (the reading of the ticket does not carry it).
 - **Questions** lists every question and answer, the Pilot's and the executors', open ones first (the open one is also at the head of « Suivi »). The
   date, author, type and step of a question are **not given by the host** and not shown.
 - **Revue** exists only when the host gives a review report (`reviewReport`), drawn as a document. The reading of the code is a later piece.
