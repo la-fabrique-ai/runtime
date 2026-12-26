@@ -200,6 +200,40 @@ export async function changesInBase(
   }
 }
 
+// T-190 : « le contenu de la branche est dans la base », prouvé par l'arbre, quels que soient les identifiants des
+// commits. La fusion de la pointe dans la base ne change rien à l'arbre de la base. Une pile rejouée (copies des
+// commits) puis fusionnée avec les commits d'origine, ou écrasée en un seul, n'a ni les mêmes identifiants ni les
+// mêmes changements commit par commit : seul l'arbre le dit. Gardes : la branche a au moins un commit propre
+// (`builtOn` à la pointe) et son arbre diffère de celui de `builtOn` (une branche vide, ou dont les commits ne
+// changent rien, n'a rien à être fusionnée). Sans `builtOn`, rien ne se prouve. Jamais une erreur : un échec de git,
+// un conflit ou une histoire sans ancêtre commun est « pas prouvé ». Frontière de `changesInBase` : lecture seule
+// (`merge-tree --write-tree` n'écrit que des objets, sans réf), sans arbre de travail, attributs de l'arbre vide.
+export async function treeInBase(
+  ctx: Context, mirror: string, q: { tip: string; onto: string; builtOn: string | null },
+): Promise<boolean> {
+  if (!isSha(q.tip) || !isSha(q.onto) || q.builtOn === null || !isSha(q.builtOn)) return false;
+  const git = gitIn(ctx, mirror);
+  const run = async (args: string[], extra: Parameters<typeof git>[2] = {}) => {
+    const r = await git(GIT_MS, args, extra);
+    return r.timedOut || r.code !== 0 || r.tooLarge === true ? null : r;
+  };
+  try {
+    if ((await run(["merge-base", "--is-ancestor", q.builtOn, q.tip])) === null) return false;
+    const counted = await run(["rev-list", "--count", q.tip, "--not", q.builtOn]);
+    if (counted === null || !/^[1-9]\d*$/.test(counted.stdout.trim())) return false;
+    const trees = await run(["rev-parse", `${q.tip}^{tree}`, `${q.builtOn}^{tree}`, `${q.onto}^{tree}`]);
+    const [tipTree, builtTree, ontoTree] = trees?.stdout.trim().split("\n") ?? [];
+    if (![tipTree, builtTree, ontoTree].every((t) => t !== undefined && isSha(t)) || tipTree === builtTree) return false;
+    const empty = await run(["hash-object", "-t", "tree", "--stdin"], { input: "" });
+    const emptyTree = empty?.stdout.trim() ?? "";
+    if (!isSha(emptyTree)) return false;
+    const merged = await run(["merge-tree", "--write-tree", "--no-messages", q.onto, q.tip], { env: { GIT_ATTR_SOURCE: emptyTree } });
+    return merged !== null && merged.stdout.split("\n", 1)[0]!.trim() === ontoTree;
+  } catch {
+    return false;
+  }
+}
+
 // Replace `branch` (de `repository`) sur la pointe de sa base `base`
 // (`origin/<b>` ou `agent/<x>`), sans exécuteur. Les commits propres à la
 // branche sont ceux de `builtOn` (la pointe de la base sur laquelle sa fiche dit
@@ -262,6 +296,11 @@ export async function replayBranch(
   // Seulement pour une base `origin/<b>` : sur une base `agent/<x>`, la preuve par pareil pourrait rendre une sous-tâche du haut sans objet à tort.
   const equivalent = base.startsWith("origin/") ? await changesInBase(ctx, team, { tip: oldTip, onto, builtOn: record?.builtOn ?? null }) : null;
   if (equivalent?.proved === true) return { kind: "no-object", onto, commits: equivalent.commits };
+  // T-190 : la lecture seule (`check`) reconnaît aussi une branche dont la fusion ne change rien à l'arbre de la base.
+  // Le vrai replacement n'y change rien : il rejoue comme avant (rien ne l'a demandé).
+  if (opts.dryRun === true && base.startsWith("origin/") && await treeInBase(ctx, team, { tip: oldTip, onto, builtOn: record?.builtOn ?? null })) {
+    return { kind: "no-object", onto, commits: 0 };
+  }
   // Demandé ici, pas avant : une branche déjà sur son socle ne rejoue rien et n'interroge pas git là-dessus.
   // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
   // des arbres fusionnés. Une autre version de git pourrait le lire ; un
