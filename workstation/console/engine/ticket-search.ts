@@ -43,7 +43,7 @@ export const setNames = (issue: IssueSummary): string[] => [...new Set((issue.br
 /** The only fields the library is given, and their weights: the title weighs the most. Nothing else of a ticket reaches it. */
 const KEYS = [{ name: "title", weight: 3 }, { name: "number", weight: 2 }, { name: "brief", weight: 1 }];
 
-// Judged on the cases of the brief (tests/console-next-search-engine.test.ts): « exprot csv » (a transposition in a word of six letters) needs 0.35; a wider threshold
+// Judged on the cases of the brief (workstation/tests/console-search-engine.test.ts): « exprot csv » (a transposition in a word of six letters) needs 0.35; a wider threshold
 // lets unrelated short words in. Several words match any of them, the tickets that hold more of them first (token search), as in the mock-up.
 const OPTIONS: IFuseOptions<Doc> = {
   keys: [...KEYS], includeMatches: true, includeScore: true, ignoreDiacritics: true, isCaseSensitive: false, ignoreLocation: true, minMatchCharLength: 2,
