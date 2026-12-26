@@ -46,8 +46,15 @@ export function prepareOf(raw: unknown): TeamMember["prepare"] | undefined {
   const fingerprint = typeof p.fingerprint === "string" && FINGERPRINT.test(p.fingerprint) ? p.fingerprint : null;
   return { state: p.state, fingerprint, at: printable(p.at).slice(0, 40), seconds: p.seconds, ...(p.state === "failed" && typeof p.tail === "string" ? { tail: printableText(p.tail).slice(0, 16_384) } : {}) };
 }
-const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart, prepare }) => ({ name, kind, present, session,
+// What the host says of a CI check run in an executor (T-189): a repository and a branch, short printable texts, nothing else.
+export function ciOf(raw: unknown): TeamMember["ci"] | undefined {
+  const c = raw as { repository?: unknown; branch?: unknown } | null | undefined;
+  if (typeof c !== "object" || c === null || typeof c.repository !== "string" || typeof c.branch !== "string") return undefined;
+  return { repository: printable(c.repository).slice(0, 80), branch: printable(c.branch).slice(0, 120) };
+}
+const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart, prepare, ci }) => ({ name, kind, present, session,
   ...(prepareOf(prepare) ? { prepare: prepareOf(prepare) } : {}),
+  ...(ciOf(ci) ? { ci: ciOf(ci) } : {}),
   mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null,
   ...(orchestrator ? { orchestrator } : {}), ...(vm ? { vm } : {}), ...(restart ? { restart } : {}) }));
 

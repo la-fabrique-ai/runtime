@@ -127,6 +127,11 @@ export interface TeamMember {
    * mission. `step`: where the rebuild is when the host knows it; `behind`: the executor that is being redone first. Absent otherwise, and from an older host.
    */
   rebuild?: RebuildView;
+  /**
+   * An executor that runs the repository's CI check, without an agent (T-189, host capability `executors.ci-state`): the repository and the branch it
+   * checks. It gets no mission, and is never "free". Absent otherwise, and from an older host.
+   */
+  ci?: { repository: string; branch: string };
   /** The control only: its Pilot's session runs on old instructions (kept at the last update): the console offers to restart it. */
   pilotStale?: true;
   /**
