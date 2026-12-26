@@ -16,8 +16,16 @@ import { actionsOf } from "../../../host/src/workstation-api/actions.ts";
 type Reply = { ok: boolean; error?: string; code?: string; [k: string]: unknown };
 const host = { base: async () => ({ base: "main", present: true }) } as unknown as HostApi;
 
+// Une horloge qui avance d'une milliseconde à chaque lecture : deux écritures ne portent jamais la même heure. Avec l'horloge
+// réelle, la dernière réponse et la lecture de la boîte tombaient parfois dans la même milliseconde, et la règle « à la même
+// milliseconde ou après » (preparation.ts, `from`) gardait le ticket dans la file après le dépôt de la spec (T-185).
+function steadyClock(): () => Date {
+  let t = Date.parse("2026-01-01T00:00:00.000Z");
+  return () => new Date((t += 1));
+}
+
 async function setup(): Promise<{ d: ChannelDeps; tickets: Connector }> {
-  const tickets = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-no-gesture-")));
+  const tickets = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-no-gesture-")), { now: steadyClock() });
   await tickets.createTicket({ title: "Paginate", description: "Page the list.", repositories: [{ name: "web", base: "main" }] });
   return { d: { tickets, problems: () => [], log: () => {}, host }, tickets };
 }
