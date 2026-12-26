@@ -111,6 +111,9 @@ export class TicketStore {
   /** Back to « À vous »; the ticket stays the last one opened. */
   close(): void { this.open = null; this.closeMenus(); this.panel = null; this.changed(); }
 
+  /** Whether the ticket shown is still `o`: a gesture started for it is not sent once the screen shows another. */
+  private is(o: { host: string; key: string }): boolean { return this.open !== null && this.open.host === o.host && this.open.key === o.key; }
+
   closeMenus(): void { this.plusOpen = false; this.priorityOpen = false; }
 
   // ---- what is read -------------------------------------------------------------------------------------------------------------
@@ -309,8 +312,7 @@ export class TicketStore {
   }
 
   /** The payload and the engine action of a gesture; null: nothing to send (a version that changed, a choice missing). */
-  private async prepare(kind: GestureKind, detail: IssueDetail, more: { chosen?: string | null; text?: string }): Promise<{ action: string; payload: Record<string, unknown>; subtask?: string } | "changed" | null> {
-    const o = this.open!;
+  private async prepare(kind: GestureKind, detail: IssueDetail, more: { chosen?: string | null; text?: string }, o: { host: string; key: string }): Promise<{ action: string; payload: Record<string, unknown>; subtask?: string } | "changed" | null> {
     const base = { host: o.host, issueKey: o.key };
     const g = detail.mission?.gestures;
     switch (kind) {
@@ -392,7 +394,7 @@ export class TicketStore {
    * (`"changed"`: it no longer does, nothing is sent and the screen has the new reading; null: nothing to send). One at a time; an unknown outcome is read
    * back first. Returns whether it was done.
    */
-  async runGesture(kind: string, build: (fresh: IssueDetail) => Built | "changed" | null, changedWord: string = WORDS.gesture.changed): Promise<boolean> {
+  async runGesture(kind: string, build: (fresh: IssueDetail, at: { host: string; key: string }) => Built | "changed" | null, changedWord: string = WORDS.gesture.changed): Promise<boolean> {
     const o = this.open;
     if (o === null) return false;
     if (this.busy !== null) { this.notice(WORDS.gesture.busy, "warning"); return false; }
@@ -401,7 +403,9 @@ export class TicketStore {
     try {
       const fresh = await this.reread(o.host, o.key).catch(() => null);
       if (fresh === null) { this.notice(WORDS.gesture.unreadable, "warning"); return false; }
-      const built = build(fresh);
+      // The ticket was changed during the read: the gesture was for the other one, nothing is sent.
+      if (!this.is(o)) return false;
+      const built = build(fresh, { host: o.host, key: o.key });
       if (built === null) return false;
       if (built === "changed") { this.notice(changedWord, "warning"); return false; }
       const outcome = await this.writes.send({
@@ -430,14 +434,15 @@ export class TicketStore {
     try {
       const reread = await this.reread(o.host, o.key).catch(() => null);
       if (reread === null) { this.panel = null; return this.notice(WORDS.gesture.unreadable, "warning"); }
-      const prepared = await this.prepare(kind, reread, more);
+      if (!this.is(o)) return;
+      const prepared = await this.prepare(kind, reread, more, o);
       if (prepared === null) { this.panel = null; return; }
       if (prepared === "changed") { this.panel = null; return this.notice(kind === "change" ? m.staleVersion : WORDS.gesture.changed, "warning"); }
       const outcome = await this.writes.send({
         send: () => this.write(prepared.action, prepared.payload),
         settle: async () => { const again = await this.reread(o.host, o.key).catch(() => null); return again === null ? null : happened(kind, this.panel?.subtask ?? prepared.subtask, again, more); },
       });
-      this.panel = null;
+      if (this.is(o)) this.panel = null;
       this.say(outcome, m.doneWords[kind === "cancel-subtask" ? "cancelSubtask" : kind === "approve-spec" || kind === "approve-plan" || kind === "approve-launch" ? "option" : kind] ?? "");
       if (outcome.kind === "done" || outcome.kind === "settled") { await this.reread(o.host, o.key).catch(() => null); void this.shell.refresh(); }
     } finally {
