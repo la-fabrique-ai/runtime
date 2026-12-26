@@ -3,8 +3,9 @@
 - **What it does:** the `forge` CLI and Herdr App's console, the human's side of Runtime.
 - **Where it runs:** on the human's machine (macOS or Linux), in the repository's checkout, as the
   human.
-- **What it may import:** `shared/`, `node:*` and `@clack/prompts`, the only dependency it declares,
-  imported by `src/ui/clack-prompt.ts` alone (`tests/import-rule.test.ts`).
+- **What it may import:** `shared/`, `node:*` and `@clack/prompts`, imported by `src/ui/clack-prompt.ts`
+  alone (`tests/import-rule.test.ts`); and `rolldown`, which assembles the new console's screen, imported by
+  `console/assemble-screen.ts` alone (run by `console/install.ts` in a process of its own).
 - **Critical files to review:**
   - `src/commands/project/contributor-journey.ts` — the guided contributor-mode path of `forge project` (protocol verbs `contributor.*`; resumes at the first step not done; asks before erasing the key).
   - `src/commands/project/contributor-app.ts` — sends the GitHub App's key to the host (stdin only, never shown) and asks whether a repository is ready, sets the per-repository mode and removes the key (after asking).
@@ -16,6 +17,16 @@
     when a computer is attached, and what it writes before that is settled.
   - `src/services/install/embedded-node.ts`, `src/services/install/embedded-node.yml` — download, verify (sha256
     pinned in the repo) and pose the embedded Node (`node/bin/node`) that the launcher runs before the PATH's node.
+  - `console/install.ts`, `console/assemble-screen.ts`, `console/assemble-cli.ts`, `console/assemble-key.ts`, `console/import-rule.ts` and
+    `tests/console-screen-imports.test.ts` — what goes into the new console's screen, which runs in Herdr App on the
+    human's machine with the screen's powers over it (run a program, read and write files): the assembly, the rule
+    that says what it may import (its folder, `shared/` without `node:*`, the listed packages, the app's modules;
+    never `engine/`), and the test that reads the sources against that rule. They hold alone the frontier that
+    "nothing outside the screen's folder" held for the old console, which keeps its own rule.
+  - `console/screen-packages.txt` — the closed list of the packages a screen may import (one `<name>: <reason>` per
+    line, empty today). A line added is said in the report, read by a human and goes through the security reviewer:
+    the package's version is fixed in `package.json`, its licence is compatible with AGPL-3.0, pnpm's protections
+    hold, and each package it imports in turn has a line of its own.
 
 A change to a critical file is said in the report and needs a human review.
 

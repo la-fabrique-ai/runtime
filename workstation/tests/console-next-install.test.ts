@@ -24,7 +24,7 @@ test("both modules and both layouts are installed; the old console's files are w
     assert.ok(files.includes("main.js") && files.includes("mod.json") && files.includes("code.json"));
     assert.ok(files.some((f) => f.startsWith("icons/") && f.endsWith(".svg")), "its own icons");
     assert.ok(!files.some((f) => f.endsWith(".ts")), "types stripped, no TypeScript left");
-    assert.match(readFileSync(join(mod, "main.js"), "utf8"), /from "\.\/engine\/session\.js"/, "relative imports point at the .js files");
+    assert.deepEqual(files.filter((f) => f.endsWith(".js")), ["main.js"], "the screen is one assembled file (tests/console-next-assembly.test.ts)");
     assert.equal(typeof JSON.parse(readFileSync(join(mod, "code.json"), "utf8")).stamp, "string");
     assert.deepEqual(list(join(dir, "layouts")), [`${NEXT_LAYOUT}.json`, `${LAYOUT}.json`]);
     // The old layout is the one it was: a rail, a menu, tabs and the page, each a copy of the old module.
