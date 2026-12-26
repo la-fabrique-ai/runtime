@@ -4,7 +4,7 @@
 // Rules: workstation/console/CLAUDE.md.
 import { InputState, TextareaState } from "gpui-base";
 import { div, View, type Context } from "gpui-kit";
-import { checking, pickFolder, props, setShared, shared } from "herdr";
+import { checking, home, pickFolder, props, setShared, shared } from "herdr";
 import type { FocusHandle } from "gpui-kit";
 import { call, openEngine } from "./engine/session.ts";
 import { headerModel } from "./model/header-model.ts";
@@ -23,7 +23,9 @@ import { DocStore } from "./store/doc-store.ts";
 import { FollowStore } from "./store/follow-store.ts";
 import { PilotChat } from "./store/pilot-chat.ts";
 import { QaStore } from "./store/qa-store.ts";
+import { DecideStore } from "./store/decide-store.ts";
 import { ReviewStore } from "./store/review-store.ts";
+import { launcher } from "./shell/delivery-terminal.ts";
 import { TicketStore } from "./store/ticket-store.ts";
 import { listKey } from "./state/list-keys.ts";
 import { ticketPageModel } from "./ticket/page-model.ts";
@@ -44,7 +46,7 @@ const CODE_OLDER = "code-older";
 const PILOT_NOTICE = "pilot-line";
 const BRIEF_NOTICE = "brief";
 
-type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat; qa: QaStore; review: ReviewStore };
+type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat; qa: QaStore; review: ReviewStore; decide: DecideStore };
 const PANEL_SLOT = "panel";
 const TICKET_NOTICE_ID = "ticket-gesture";
 
@@ -59,6 +61,7 @@ export default class NextConsole extends View {
   private reasonField: TextareaState | null = null;
   private answerField: TextareaState | null = null;
   private commentField: TextareaState | null = null;
+  private filterField: InputState | null = null;
   /** The ticket the typed zones belong to: a text typed for one ticket is emptied when another opens (or none), never sent to it. */
   private zonesOf: string | null = null;
   private pilotPanelField: TextareaState | null = null;
@@ -91,7 +94,9 @@ export default class NextConsole extends View {
     this.pilotPanelField = TextareaState.new({ placeholder: WORDS.ticket.pilotPanel.placeholder, rows: 3 });
     this.pilotPanelField.on("change", () => { const host = panelHost(ticket.open, shellStore.host); if (host !== null) pilot.draftChanged(host, this.pilotPanelField?.value() ?? "", PANEL_SLOT); cx.notify(); });
     this.stores = { shell: shellStore, you, pilot, brief, ticket, follow: new FollowStore(ticket, () => Date.now()), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
-      review: new ReviewStore(read, shared(TOUR_SEEN), (kept) => { setShared(TOUR_SEEN, kept); }, notify) };
+      review: new ReviewStore(read, shared(TOUR_SEEN), (kept) => { setShared(TOUR_SEEN, kept); }, notify), decide: new DecideStore(launcher, () => home(), notify) };
+    this.filterField = InputState.new({ placeholder: WORDS.review.filterPlaceholder });
+    this.filterField.on("change", () => { const o = ticket.open; if (o !== null) this.stores?.review.setFilter(`${o.host}/${o.key}`, this.filterField?.value() ?? ""); });
     this.pilotField = InputState.new({ placeholder: WORDS.pilotBox.placeholder });
     this.pilotField.on("change", () => { const host = shellStore.host; if (host !== null) pilot.draftChanged(host, this.pilotField?.value() ?? ""); cx.notify(); });
     this.nameField = InputState.new({ placeholder: WORDS.brief.nameField });
@@ -210,7 +215,7 @@ export default class NextConsole extends View {
   private readChat(chat: PilotChat): void { const host = panelHost(this.stores?.ticket.open ?? null, this.stores?.shell.host ?? null); if (host !== null) void chat.read(host); }
 
   /** The page of the open ticket: the model's data and the handlers that send a click or a key to the ticket's store. */
-  private ticketView(page: ReturnType<typeof ticketPageModel>, t: TicketStore, f: FollowStore, docs: DocStore, chat: PilotChat, qa: QaStore, review: ReviewStore): TicketView {
+  private ticketView(page: ReturnType<typeof ticketPageModel>, t: TicketStore, f: FollowStore, docs: DocStore, chat: PilotChat, qa: QaStore, review: ReviewStore, decide: DecideStore): TicketView {
     const field = page.panel?.kind === "cancel-subtask" ? this.reasonField : this.panelField;
     const doc = page.doc;
     const file = page.tab === "spec" ? "spec" : "split";
@@ -222,7 +227,8 @@ export default class NextConsole extends View {
         onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTerminal: () => switchToOld({ page: "pilot" }),
       },
       qa: { onTest: (ticket, dossier, index) => qa.toggle(ticket, dossier, index), onProposal: (id) => qa.togglePr(id), onTour: () => t.setTab("review") },
-      review: this.reviewHandlers(page, t, chat, review),
+      review: this.reviewHandlers(page, t, chat, review, decide),
+      reviewExtras: { filterField: this.filterField, confirming: decide.confirming === `${t.open?.host}/${t.open?.key}`, failed: decide.failed !== null },
       doc: {
         onVersion: (n) => void docs.select(file, n),
         onGesture: (g) => {
@@ -256,7 +262,7 @@ export default class NextConsole extends View {
   }
 
   /** « Revue »: the clicks of the row of steps, the code and the foot, by the id the store keeps the ticket under (`host/key`). */
-  private reviewHandlers(page: ReturnType<typeof ticketPageModel>, t: TicketStore, chat: PilotChat, review: ReviewStore): TicketView["review"] {
+  private reviewHandlers(page: ReturnType<typeof ticketPageModel>, t: TicketStore, chat: PilotChat, review: ReviewStore, decide: DecideStore): TicketView["review"] {
     const o = t.open, id = o === null ? "" : `${o.host}/${o.key}`;
     const m = page.review, total = m?.pills.length ?? 0, now = m?.current ?? 0;
     return {
@@ -266,7 +272,21 @@ export default class NextConsole extends View {
       onPrev: () => review.goTo(id, now - 1, total),
       onMark: () => { if (m?.commit != null) { review.markSeen(id, m.commit, now); review.goTo(id, now + 1, total); } },
       onFixes: () => { t.askFixes(); this.readChat(chat); }, fixes: page.header?.buttons.includes("fixes") === true,
+      onKind: (kind) => review.setKind(id, kind), onPickFile: (subtask, path) => review.selectFile(id, subtask, path),
+      onShip: () => this.openTerminal("ship", decide, page.decide.ship),
+      onRelaunch: () => this.openTerminal("relaunch", decide, page.decide.relaunch),
+      // « Accepter malgré le refus » asks first, here, naming the defects; only the yes opens the terminal, where the human is asked again.
+      onAccept: () => decide.askAccept(id),
+      onAcceptYes: () => this.openTerminal("accept", decide, page.decide.accept?.argv ?? null),
+      onAcceptNo: () => decide.refuseAccept(),
     };
+  }
+
+  /** A decision gesture: a terminal on the command the engine gave, for the ticket and the host that are open (the store checks the command again). */
+  private openTerminal(kind: "ship" | "accept" | "relaunch", decide: DecideStore, argv: string[] | null): void {
+    const o = this.stores?.ticket.open;
+    if (o === undefined || o === null || argv === null) return;
+    void decide.open(kind, `${o.host}/${o.key}`, o.key, o.host, argv, WORDS.review.terminalTitle(kind, o.key, o.host));
   }
 
   /** What the engine must be asked for the tab shown: the branches fetched when the tab opens, the step's readings; leaving the tab lets the next opening fetch again. */
@@ -288,6 +308,9 @@ export default class NextConsole extends View {
     if (zonesKey !== this.zonesOf) {
       this.zonesOf = zonesKey;
       for (const f of [this.answerField, this.commentField, this.panelField, this.reasonField]) f?.set_value("");
+      // The filter of « Fichiers » is kept by ticket: the field shows the one of the ticket now open.
+      this.filterField?.set_value(ticket.open === null ? "" : s.review.filter(`${ticket.open.host}/${ticket.open.key}`));
+      s.decide.leave();
     }
     const host = store.host;
     const width = this.width ?? viewportWidth();
@@ -302,7 +325,7 @@ export default class NextConsole extends View {
       menu: menuModel(store, ticket.open !== null ? "ticket" : "you", ticket.lastOf(host)),
       header: headerModel(store, now),
       page: pageModel(store, you, ticket),
-      ticket: page === null ? null : this.ticketView(page, ticket, s.follow, s.docs, s.chat, s.qa, s.review),
+      ticket: page === null ? null : this.ticketView(page, ticket, s.follow, s.docs, s.chat, s.qa, s.review, s.decide),
       you: {
         whileModel: whileModel(store, you),
         widths: widthsFor(this.width ?? viewportWidth()),

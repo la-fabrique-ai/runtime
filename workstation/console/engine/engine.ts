@@ -208,6 +208,8 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         mission.deliveryCommands = {
           fetch: [bin, "fetch", key, "--host", host],
           ship: [bin, "ship", key, "--host", host],
+          ...(mission.heldOffers?.accept === true ? { accept: [bin, "ticket", key, "accept", "--host", host] } : {}),
+          ...(mission.heldOffers?.relaunch === true ? { relaunch: [bin, "ticket", key, "relaunch", "--host", host] } : {}),
           ...(repository !== null ? { previewRepository: repository } : {}),
           ...(await launchListed(forge, repository) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
         };

@@ -482,6 +482,13 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   if (marks !== undefined) detail.marks = marks;
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
   if (detail.delivery === "held") detail.lastRound = lastRoundOf(whole, true);
+  if (detail.delivery === "held") {
+    // Only the two words the engine knows, from the host's own list: a text of an agent never says a gesture is offered.
+    const offered = (whole as { offered?: unknown }).offered;
+    const words = Array.isArray(offered) ? offered : [];
+    const heldOffers = { ...(words.includes("accept") ? { accept: true as const } : {}), ...(words.includes("relaunch") ? { relaunch: true as const } : {}) };
+    if (Object.keys(heldOffers).length > 0) detail.heldOffers = heldOffers;
+  }
   if (ticket.status === "pr-review") detail.delivery = "pr-review";
   if (detail.delivery !== undefined && whole.reviewReport != null) detail.reviewReport = agentText(whole.reviewReport.text);
   if (detail.delivery !== undefined && (whole.prProposals ?? []).length > 0) {

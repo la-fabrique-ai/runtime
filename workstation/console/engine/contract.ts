@@ -467,7 +467,9 @@ export interface MissionDetail extends Mission {
   /** Full argv for separate operator actions in a visible terminal, available during delivery.
    * Run fetch for inspection. Run ship only on a subsequent operator action. `preview` (fetch, then the web project
    * run on this machine) only when the ticket's repository has a launch list; `previewRepository` names that repository (absent: the ticket has none to run). */
-  deliveryCommands?: { fetch: string[]; ship: string[]; preview?: string[]; previewRepository?: string };
+  deliveryCommands?: { fetch: string[]; ship: string[]; preview?: string[]; previewRepository?: string; /** T-180.4: only when the host offers the gesture (`offered` of ticket.read): `forge ticket <id> accept` and `relaunch`, in a terminal. */ accept?: string[]; relaunch?: string[] };
+  /** T-180.4: the gestures of the human the host offers on a held ticket (`offered` of ticket.read, closed list): "relaunch" after three refusals, "accept" despite the last refusal. Absent: none. */
+  heldOffers?: { accept?: true; relaunch?: true };
   problems?: TicketProblem[];
   /** forge sync's reading of each sub-task's pull request on GitHub, while the ticket waits for the merge (pr-review). */
   pullRequests?: PullRequestState[];
