@@ -702,16 +702,18 @@ test("write-brief tells a connector that has briefWritten; one that throws does 
 // Un brief qui change (canal réservé) : depuis T-146 il ouvre un changement du ticket au lieu de l'arrêter (le détail : brief-change-decision.test.ts).
 const CHANGED = (id: string, change = 1) => ({ op: "brief-changed", id, change, paths: ["shop/stories/s1.md"] });
 
-test("brief-changed: a ticket in dev gets an open change and a note, no request; sent again, nothing new; a second change is only a note", async () => {
+test("brief-changed: a ticket in dev gets an open change and a note, no request; sent again, nothing new; a second change moves the open mark to its number and adds a note", async () => {
   const { d, tickets } = await setup();
   const [q] = await tickets.listRequests({ ticket: "T-1" });
   await tickets.answerRequest({ ticket: "T-1", id: q!.id, text: "100" });
+  await tickets.addRevision({ ticket: "T-1", file: "spec", text: "# Spec\n\nv1\n", note: "n" });
   assert.deepEqual(await human(d, CHANGED("T-1")), { ok: true, outcome: "held" });
   assert.equal((await tickets.listRequests({ ticket: "T-1", open: true })).length, 0);
   assert.deepEqual((await tickets.getTicket({ id: "T-1" })).changing && [(await tickets.getTicket({ id: "T-1" })).changing!.file, (await tickets.getTicket({ id: "T-1" })).changing!.revision], ["brief", 1]);
   assert.deepEqual(await human(d, CHANGED("T-1")), { ok: true, outcome: "held" });
   assert.deepEqual(await human(d, CHANGED("T-1", 2)), { ok: true, outcome: "held" });
-  assert.equal((await tickets.getTicket({ id: "T-1" })).changing!.revision, 1);
+  // T-188: a brief sent again while a brief change is open refreshes the mark (channel.ts briefChanged), it no longer stays on the first number.
+  assert.equal((await tickets.getTicket({ id: "T-1" })).changing!.revision, 2);
   const notes = (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.author === "orchestrator");
   assert.deepEqual(notes.map((c) => c.text.split("\n")[0]), ["[forge brief] change 1", "[forge brief] change 2"]);
   // Not a verb of the Pilot's channel.
@@ -720,6 +722,7 @@ test("brief-changed: a ticket in dev gets an open change and a note, no request;
 
 test("brief-changed: a ticket in human-review is held too, a done one is ignored", async () => {
   const { d, tickets } = await setup();
+  await tickets.addRevision({ ticket: "T-1", file: "spec", text: "# Spec\n\nv1\n", note: "n" });
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
   assert.deepEqual(await human(d, CHANGED("T-1")), { ok: true, outcome: "held" });
   assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.length, 1);
