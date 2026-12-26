@@ -123,3 +123,14 @@ test("an assembly already made for the same code is kept, and made again when th
   assert.doesNotMatch(readFileSync(main, "utf8"), /\/\/ kept/);
   assert.match(readFileSync(main, "utf8"), /\by = 2\b|export \{[^}]*\by\b/, "the code that changed: assembled again");
 });
+
+test("a path into node_modules does not reach a package the list does not name", async () => {
+  const entry = screen('import { trial } from "../../node_modules/trial-pkg/index.js";\nexport const t = trial;');
+  await assert.rejects(assemble(entry), /package "trial-pkg", which is not in the list/);
+  assert.match(await assemble(entry, parsePackageList("trial-pkg: the trial of the rule")), /\b42\b/);
+});
+
+test("a module chosen while the screen runs is refused", async () => {
+  await assert.rejects(assemble(screen('export const m = (name: string) => import(name);')), /import\s*\(.*refused: a module chosen while the screen runs/);
+  await assert.rejects(assemble(screen('export const f = globalThis.process.getBuiltinModule("node:fs");')), /getBuiltinModule.*refused/);
+});

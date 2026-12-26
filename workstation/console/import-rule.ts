@@ -51,10 +51,15 @@ const inside = (root: string, file: string): boolean => file === root || file.st
 
 /**
  * What the rule says of a file a screen file leads to (an absolute path): null when allowed, else why not.
- * `roots`: the screen's folder and `shared/`; `engine`: the engine's folder, named in the refusal. A file of a package is judged by `nodeModules`.
+ * `roots`: the screen's folder and `shared/`; `engine`: the engine's folder, named in the refusal. A file of a package is judged by `nodeModules` and the list.
  */
-export function refuseFile(file: string, roots: { screen: string; shared: string; engine: string; nodeModules: readonly string[] }): string | null {
-  if (inside(roots.screen, file) || inside(roots.shared, file) || roots.nodeModules.some((m) => inside(m, file))) return null;
+export function refuseFile(file: string, roots: { screen: string; shared: string; engine: string; nodeModules: readonly string[] }, packages: PackageList = new Map()): string | null {
+  if (inside(roots.screen, file) || inside(roots.shared, file)) return null;
+  if (roots.nodeModules.some((m) => inside(m, file))) {
+    // A path cannot reach a package the list does not name (`../node_modules/x/…`, `pkg/../x`): the package is the folder after the last node_modules/.
+    const name = packageName(file.slice(file.lastIndexOf(`${sep}node_modules${sep}`) + "/node_modules/".length).split(sep).join("/"));
+    return packages.has(name) ? null : `${file} is a file of the package "${name}", which is not in the list of packages a screen may import (workstation/console/screen-packages.txt)`;
+  }
   if (inside(roots.engine, file)) return `${file} is the engine's: the screen never imports from engine/`;
   return `${file} is outside the screen's folder and shared/: the screen may import nothing else of the repository`;
 }

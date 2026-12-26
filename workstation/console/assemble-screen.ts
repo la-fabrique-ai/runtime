@@ -64,14 +64,25 @@ export async function assembleScreen(options: AssembleOptions): Promise<string> 
       const resolved = await this.resolve(specifier, importer, { skipSelf: true });
       if (resolved === null || resolved.external === true) return refuse(importer, specifier, `it leads to no file${isRelative(specifier) ? "" : " (is the package installed? run `pnpm install`)"}`);
       const file = existsSync(resolved.id) ? realpathSync(resolved.id) : resolved.id;
-      const outside = refuseFile(file, roots);
+      const outside = refuseFile(file, roots, options.packages);
       if (outside !== null) return refuse(importer, specifier, outside);
       if (!parent.has(file)) parent.set(file, importer);
       return { ...resolved, id: file };
     },
   };
 
-  const bundle = await rolldown({ input: entry, cwd: repoRoot, platform: "neutral", plugins: [rule], logLevel: "silent", experimental: { attachDebugInfo: "simple" } });
+  // A module chosen while it runs escapes the rule above, which reads literal specifiers only: refused wherever it is written.
+  const dynamic: Plugin = {
+    name: "console-no-dynamic-module",
+    transform(code, id) {
+      const found = /\bimport\s*\(\s*(?!["'`])|\brequire\s*\(|\bgetBuiltinModule\b|\bimport\s*\(\s*`[^`]*\$\{/.exec(code);
+      if (found === null) return null;
+      const line = code.slice(0, found.index).split("\n").length;
+      first.refusal ??= new Error(`${shown(id)}:${line}: "${found[0].trim()}" refused: a module chosen while the screen runs is not read by the rule (only a literal import("…") is allowed)`);
+      throw first.refusal;
+    },
+  };
+  const bundle = await rolldown({ input: entry, cwd: repoRoot, platform: "neutral", plugins: [rule, dynamic], logLevel: "silent", experimental: { attachDebugInfo: "simple" } });
   try {
     const { output } = await bundle.generate({ format: "esm", minify: false, codeSplitting: false });
     const chunks = output.filter((o) => o.type === "chunk");
