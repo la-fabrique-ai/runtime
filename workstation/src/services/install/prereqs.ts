@@ -11,6 +11,8 @@ import { githubAgent } from "./keys.ts";
 
 const LIMA_FLOOR = "2.1.2";
 const ANSIBLE_FLOOR = "2.20";
+// T-181.3: `gh --attach` (images in a pull request, by `forge ship`) exists from gh 2.99.
+export const GH_ATTACH_MIN = "2.99.0";
 
 export type HostKind = "lima" | "remote";
 export type Prerequisite = {
@@ -25,7 +27,7 @@ export type Prerequisite = {
 };
 
 // Comparaison numérique composante par composante (2.10.0 > 2.9.9).
-function atLeast(found: string, floor: string): boolean {
+export function atLeast(found: string, floor: string): boolean {
   const a = found.split(".").map(Number);
   const b = floor.split(".").map(Number);
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
@@ -118,6 +120,9 @@ async function probe(ctx: Context, kind: HostKind, platform: NodeJS.Platform, on
     ["pnpm", "--version"]);
   await present({ id: "gh", label: "gh (GitHub CLI)", required: true, brew: "gh", manual: mac ? "brew install gh (Homebrew: https://brew.sh)" : "the GitHub CLI: https://cli.github.com" },
     ["gh", "--version"], /gh version (\S+)/);
+  // Optional: an older gh ships as before, without the QA's captures (forge ship says so). Said here, not at the first delivery.
+  await versioned({ id: "gh-attach", label: "gh 2.99 or newer (optional: uploads the QA's captures when you ship)", required: false, brew: null, manual: mac ? "brew upgrade gh" : "the GitHub CLI: https://cli.github.com" },
+    ["gh", "--version"], /gh version (\d+(?:\.\d+)*)/, GH_ATTACH_MIN);
   // github.com seulement : un ancien login sur un autre hôte ne compte pas.
   await present({ id: "gh-auth", label: "gh logged in to github.com", required: true, brew: null, manual: "gh auth login" },
     ["gh", "auth", "status", "--hostname", "github.com"]);

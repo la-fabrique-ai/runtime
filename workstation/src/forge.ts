@@ -85,7 +85,7 @@ type LaptopOptions = {
   // forge briefs push (T-133): the options of the tickets that come from the briefs sent.
   approveSpec?: boolean; approvePlan?: boolean; launch?: boolean; chain?: boolean;
 };
-type CommandArgs = { json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; smallModel?: string; appId?: string; branch?: string };
+type CommandArgs = { json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; smallModel?: string; appId?: string; branch?: string; captures?: boolean; noCaptures?: boolean };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
 
 // The commands that reach a forge host: the shared connection is opened first, once, without the
@@ -128,7 +128,10 @@ async function dispatch(
       if (args.json && a === undefined) throw new UsageError("forge fetch --json needs a ticket: forge fetch <ticket> --json");
       return cmdFetch(ctx, { host: laptop.host, json: args.json, ...(a === undefined ? {} : { ticket: a }) });
     }
-    case "ship": return cmdShip(ctx, a, { host: laptop.host });
+    case "ship": {
+      if (args.captures && args.noCaptures) throw new UsageError(`forge ship takes --captures or --no-captures, not both\n${usage()}`);
+      return cmdShip(ctx, a, { host: laptop.host, ...(args.captures ? { captures: "yes" as const } : args.noCaptures ? { captures: "no" as const } : {}) });
+    }
     case "review":
       if (a === "setup" && b === undefined) return cmdReviewSetup(ctx);
       if (a === undefined || !isTicketId(a) || b !== undefined) throw new UsageError(`forge review takes a ticket id, such as T-3, or setup: forge review <ticket>, forge review setup\n${usage()}`);
@@ -267,7 +270,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
       pid: { type: "string" }, "rss-kib": { type: "string" }, count: { type: "string" }, "limit-kib": { type: "string" }, "peak-kib": { type: "string" }, fresh: { type: "boolean" }, "bypass-permissions": { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
-      "bounded-pilot": { type: "boolean" },
+      "bounded-pilot": { type: "boolean" }, captures: { type: "boolean" }, "no-captures": { type: "boolean" },
       "approve-spec": { type: "boolean" }, "approve-plan": { type: "boolean" }, launch: { type: "boolean" }, chain: { type: "boolean" },
       "ask-again": { type: "boolean" }, reinstall: { type: "boolean" }, fingerprint: { type: "boolean" }, yes: { type: "boolean" },
       agent: { type: "string" },
@@ -363,7 +366,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     approveSpec: values["approve-spec"] === true, approvePlan: values["approve-plan"] === true, launch: values.launch === true, chain: values.chain === true,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
-    { json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, smallModel: values["small-model"], appId: values["app-id"], branch: values.branch },
+    { json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, smallModel: values["small-model"], appId: values["app-id"], branch: values.branch, captures: values.captures, noCaptures: values["no-captures"] },
     { pid: values.pid, rssKib: values["rss-kib"], count: values.count, limitKib: values["limit-kib"], peakKib: values["peak-kib"] });
 }
 

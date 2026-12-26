@@ -103,7 +103,10 @@ test("allPrerequisites lists every tool with its state, gh-stack not required", 
   assert.equal(stack.state, "missing");
   assert.equal(stack.required, false);
   // The default agent is claude: required; the other two CLIs are optional.
-  assert.ok(list.filter((p) => !["gh-stack", "codex", "opencode"].includes(p.id)).every((p) => p.state === "present" && p.required), JSON.stringify(list));
+  assert.ok(list.filter((p) => !["gh-stack", "gh-attach", "codex", "opencode"].includes(p.id)).every((p) => p.state === "present" && p.required), JSON.stringify(list));
+  // T-181.3: the gh that uploads the captures (2.99) is optional, and a gh before it is said at the install, not at the first delivery.
+  const attach = list.find((p) => p.id === "gh-attach")!;
+  assert.deepEqual([attach.state, attach.required, attach.needs], ["old", false, "2.99.0"]);
   assert.equal(list.find((p) => p.id === "claude")!.required, true);
   assert.equal(list.find((p) => p.id === "codex")!.required, false);
   assert.equal(list.find((p) => p.id === "opencode")!.required, false);

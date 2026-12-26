@@ -10,6 +10,7 @@
   - `src/commands/project/contributor-journey.ts` — the guided contributor-mode path of `forge project` (protocol verbs `contributor.*`; resumes at the first step not done; asks before erasing the key).
   - `src/commands/project/contributor-app.ts` — sends the GitHub App's key to the host (stdin only, never shown) and asks whether a repository is ready, sets the per-repository mode and removes the key (after asking).
   - `src/services/captures/` (T-181.2) — what the console writes on this machine from the host's images: the cache writes only in its own folder, from a verified identifier, bounded, erased with the ticket; what the host sends is checked again (id, weight, signature).
+  - `src/services/captures/ship-captures.ts`, `src/commands/git/ship-captures.ts` (T-181.3) — the one gesture that publishes an image: asks first, uploads to the ticket's pull requests with `gh pr edit --attach`, adds the `Captures` section after the checks of the text, puts the text back when GitHub does not hold the images.
   - `src/services/git/` — the human's clone and GitHub.
   - `src/services/install/ssh-config.ts` — forge's block in `~/.ssh/config.d/`.
   - `src/services/install/host-cert.ts` — signs the host key with the human's key through the agent, and writes the

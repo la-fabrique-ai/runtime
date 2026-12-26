@@ -303,7 +303,15 @@ is said in the report.
   `capture.read`, on the human's channel only (no executor, control, orchestrator or Pilot op reads or lists them), by an
   identifier of a closed form that only picks a file the host named; the console checks again what it receives (the id asked
   for, the weight, the signature) and keeps it in a cache that writes only in its own folder, from that identifier, bounded
-  and erased with the ticket.
+  and erased with the ticket. Publishing an image is a gesture toward the outside, and `forge ship` is its only place
+  (T-181.3): it runs on the human's machine, says how many images go and to which pull request of which repository before
+  anything is signed, and asks (a no, no terminal without `--captures`, a `gh` older than 2.99 or a failed read delivers
+  without them and uploads nothing); it goes to the ticket's pull requests and nowhere else. The program writes the
+  `Captures` section of the text itself after the checks of the text: the captions are cleaned again and written as plain
+  text in a code span, the image is the path of a file of the cache named by an identifier of the host, and the address it
+  ends with is the one `gh` gave, read back and checked (https, GitHub's own hosts), or the text of before is put back.
+  What stays: the image is hosted by GitHub, seen by whoever can read the repository, and stays there if the pull request
+  is edited later; a failed upload can leave GitHub holding an image that no text shows.
 - An agent can send out what it can read (its code and its token) to any
   name the proxy's list lets through: with the closed list only a listed
   name, with the default list every public name on ports 80 and 443.
