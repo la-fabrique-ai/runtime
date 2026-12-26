@@ -450,6 +450,13 @@ says `non prise` and takes nothing. This repository keeps such a script, [`.runt
 installs both (Herdr App at a fixed version, checked against its SHA-256, under `/opt`), and a person sends it with
 `forge project prepare send .runtime/prepare`, from the merged base branch.
 
+The same script initialises the Incus of a VM executor (a storage pool, a bridge on a range Incus picks among the free ones,
+`aiuser` in `incus-admin`), so that `host/ansible/tests/vm-test.sh` can launch its nested VM without an agent touching the
+executor's network. The forge itself is never installed in an executor: its bridge would take the address of the executor's
+gateway and cut it off. The step checks that the machine still reaches its gateway the way it did, and removes its bridge
+and fails otherwise. An agent's session may not hold the group: it runs Incus under it, `sg incus-admin -c '<command>'`
+(so `sg incus-admin -c 'host/ansible/tests/vm-test.sh'`).
+
 ## The CI check (T-127)
 
 A repository with a [`ci` setting](project.md) can have its CI command run by the program, with no agent, on the tip of

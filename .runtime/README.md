@@ -9,7 +9,7 @@ What is here:
 
 | Path | What it is | How it reaches a forge |
 | --- | --- | --- |
-| `prepare/` | [The preparation script](../docs/executors.md#the-preparation-script-t-169) of the executors: `xvfb` and Herdr App at a fixed version, for [the capture of the console](../docs/executors.md#looking-at-the-console-from-a-vm-executor-t-168) | `forge project prepare send .runtime/prepare --host <name>`, by a person, from the merged base branch (see the rules) |
+| `prepare/` | [The preparation script](../docs/executors.md#the-preparation-script-t-169) of the executors: `xvfb` and Herdr App at a fixed version, for [the capture of the console](../docs/executors.md#looking-at-the-console-from-a-vm-executor-t-168); the executor's own Incus initialised (a bridge on a free range, no forge in it), for the nested VM of `host/ansible/tests/vm-test.sh` | `forge project prepare send .runtime/prepare --host <name>`, by a person, from the merged base branch (see the rules) |
 
 ## The rules of this folder
 
