@@ -865,6 +865,25 @@ carries `pause`:
 - A sub-task held by a paused executor shows on its ticket line: `paused` of `tickets.list`, `forge tickets`, `forge team status`
   and the screens.
 
+### An executor to redo or being rebuilt (T-184)
+
+Capability `executors.rebuild-state` of `hello`. A host without it says none of what follows; a workstation that does not know the field
+reads the member as before (it ignores what it does not know), and a console shows no rebuild.
+
+- **The member's state** (`status`, `forge team status --json`): an executor that is removed or being created again has `rebuild`:
+  `{state: "rebuilding", step, since}`, `step` one of `removed`, `created`, `packages`, `script`, `clones`, `token` (or null when the host
+  does not know it) and `since` an ISO 8601 date (or null); its `session` reads `unknown`, never free, and the table says `rebuilding since …`.
+  An executor marked to redo and free that waits for the queue has `{state: "queued", behind, since}`: `behind` is the executor being
+  redone (null when it is its turn). One that holds a mission, a CI check or a pause stays « to redo » in `prepare`/`aside` only. Optional:
+  absent from every other executor and from an older host.
+- **The orchestrator's read** (the control container's socket, not a workstation verb): `status` accepts `marks: true`, and then each executor
+  may carry `redo`: `marked` (the host holds it to redo, whatever the reason) or `rebuilding`. The orchestrator asks only after the host
+  announced the capability in a previous answer; the answer to `status` lists `capabilities` (it carries `executors.set-aside` and
+  `executors.rebuild-state`). No other field is accepted, and nothing in the request changes anything: no verb of the container API, of the
+  Pilot or of a ticket text marks, releases or redoes an executor.
+- **The refusal** of `assign` for an executor that is not ready carries the code `executor-not-ready` (the field `code` of a refusal): the
+  orchestrator gives the mission to another executor, without a delay for the sub-task and without a problem.
+
 ### An executor that loses its missions (T-183)
 
 Capability `executors.set-aside` of `hello`. A host without it knows none of what follows, and a workstation offers nothing of it.

@@ -174,6 +174,11 @@ variables of its environment): a bridge or a route changed by hand is the usual 
   back: **`forge team remove agent-executor-<n>`, then `forge team converge`** (the instance is created again, prepared, and its mark is
   gone). The remove is the one retained: it is allowed for an out-of-service executor even though it is in the config, and it keeps
   `/workspace`. Fix the cause first, or the new instance will lose its missions too.
+- *Rebuilding* (`rebuilding since … , <step>`, T-184): the machine is removed or being created again, from the removal to the end of its
+  preparation (the steps: removed, created, packages, script, clones, token). It gets no mission and the state of the team never says it
+  is free; nothing to do. *Waits its turn behind agent-executor-<n>*: the host redoes one executor at a time (memory), this one is next. A
+  rebuild that does not move for a long time: read the end of the script's output (`forge project prepare show`) and `incus list`; a host
+  that restarted in the middle resumes it by its timer or by `forge team converge`.
 - *The host cannot redo it* (an older host, no `executors.set-aside`): the executor takes no mission from the orchestrator, but the host
   marks nothing, so `forge team remove` refuses it (it is in the config and has no `failed` mark). Fix the cause on the machine, then
   restart the orchestrator (`incus restart agent-orchestrator`): it forgets the set-aside, which lives in its memory only. `forge update`
