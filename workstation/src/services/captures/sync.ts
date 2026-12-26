@@ -58,7 +58,8 @@ export async function syncCaptures(opts: {
     if (path === null && now() < until) {
       try {
         const got = await opts.fetchImage(e.id);
-        path = opts.cache.put(opts.ticket, e.id, got.format, got.bytes);
+        // The image is of the format the list announced: another one would be kept under a name the list never looks for.
+        path = got.format === e.format ? opts.cache.put(opts.ticket, e.id, got.format, got.bytes) : null;
       } catch { path = null; }
     }
     if (path === null) missing += 1;

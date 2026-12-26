@@ -114,6 +114,9 @@ test("a capture that does not come stops nothing: it is counted, the others are 
   const second = await syncCaptures({ cache, ticket: "T-1", field, fetchImage });
   assert.deepEqual(asked, [id(2)]);
   assert.equal(second.missing, 1);
+  // An image of another format than the list announced is not kept (it would sit under a name nobody looks for).
+  const jpegLie = await syncCaptures({ cache: new CapturesCache(join(root, "lie")), ticket: "T-1", field: { ...field, items: [{ ...item(1), format: "jpeg" }] }, fetchImage });
+  assert.equal(jpegLie.items[0]!.path, null);
   // A budget spent starts no further download: the rest comes at the next reading.
   const late = await syncCaptures({ cache: new CapturesCache(join(root, "late")), ticket: "T-1", field, fetchImage, budgetMs: 0, now: () => 5 });
   assert.equal(late.missing, 3);
