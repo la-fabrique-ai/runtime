@@ -36,7 +36,7 @@ export const rowId = (host: string, key: string): string => `${host}/${key}`;
 
 /** The numeric part of a key (`T-38` → 38); a key with none sorts as 0. */
 export function numberOf(key: string): number {
-  const found = /(\d+)(?!.*\d)/.exec(key);
+  const found = key.match(/(\d+)(?!.*\d)/);
   return found === null ? 0 : Number(found[1]);
 }
 
