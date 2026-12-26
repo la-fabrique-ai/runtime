@@ -11,6 +11,7 @@ import { readTicket } from "../../services/host/stack.ts";
 import { workingClone, type Repository } from "../../services/git/clones.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
+import { commandCapturesCache, readTicketCaptures } from "../../services/captures/ticket-captures.ts";
 import { isTaskName } from "../../../../shared/src/safe-text/validate.ts";
 
 export type Fetched = {
@@ -268,6 +269,14 @@ async function showTicket(
     below = { ref: head, label: s.branch };
   }
   if (t.unfinished.length > 0) ctx.out(`${t.id} is still moving: ${t.unfinished.join(", ")} not done`);
+  // T-181.3: the QA's captures come to this machine with the ticket (the cache of the commands). One that does not come, or a host
+  // that cannot read them, is said and stops nothing.
+  const caps = await readTicketCaptures(ctx, host, id, commandCapturesCache(host));
+  if (caps.state === "shown") {
+    ctx.out(`QA captures: ${caps.items.length - caps.missing} of ${caps.items.length} in the cache of this machine${caps.missing > 0 ? `; ${caps.missing} did not come (run forge fetch ${id} again)` : ""}`);
+  } else if (caps.state === "unread") {
+    ctx.out(`QA captures: not read (${caps.why === "old-host" ? `${host.name} does not read them: forge update` : caps.why === "unreadable" ? "the host's list is not one this forge reads" : printable(caps.message ?? "the host did not answer")})`);
+  }
   const top = t.subtasks.at(-1);
   const topRef = top === undefined ? null : agentRef(remote, top.branch.slice("agent/".length));
   if (topRef !== null) {

@@ -151,7 +151,9 @@ To ship a ticket's work and read its pull requests' comments (`forge ship`,
 `forge comments`), install the GitHub CLI and log it in (`gh auth login`,
 https://cli.github.com). Its `gh-stack` extension is optional
 (`gh extension install github/gh-stack`): with it, a ticket's pull requests are
-linked as a stack on GitHub.
+linked as a stack on GitHub. `gh` 2.99 or newer is needed to send the QA's captures with a
+ticket (`forge ship` uploads them to the pull request, after asking); `forge init` lists it as
+optional, and with an older `gh` the delivery goes on without the captures and says so.
 
 **Both:** you need git, and an SSH key that GitHub accepts, loaded in the
 agent that ssh uses for `github.com` (`ssh-add -L` lists it). The host clones

@@ -29,6 +29,8 @@ import { pairsOf } from "../../services/git/pairs.ts";
 import { hostHas, readCapabilities } from "../../services/host/capability.ts";
 import { alignCount } from "../../../../shared/src/ticket/aligned.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
+import { chooseCaptures, publishCaptures, type CapturesChoice } from "./ship-captures.ts";
+import { withoutSection } from "../../services/captures/ship-captures.ts";
 
 import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
 
@@ -86,7 +88,7 @@ async function confirmPreviewed(ctx: Context, root: string, remote: string, t: T
 }
 
 export async function cmdShip(
-  ctx: Context, ticket: string | undefined, opts: { host?: string; cwd?: string; sign?: boolean } = {},
+  ctx: Context, ticket: string | undefined, opts: { host?: string; cwd?: string; sign?: boolean; captures?: CapturesChoice } = {},
 ): Promise<number> {
   if (ticket !== undefined && isSubtaskId(ticket)) throw new ForgeError(`forge ship takes a ticket: forge ship ${ticket.slice(0, ticket.indexOf("."))}`);
   // Sans ticket : ceux qui attendent la revue de l'humain, proposés (décision 60).
@@ -209,6 +211,14 @@ export async function cmdShip(
       ctx.out(`agent/${plan.task}: already on GitHub, nothing to sign or push`);
     }
   }
+  // T-181.3: what of the QA's captures would go to GitHub is said and asked before anything is signed or pushed; a no (or any doubt)
+  // ships without them, and nothing is uploaded.
+  const lastStep = steps.at(-1);
+  const captureTargets = await chooseCaptures(ctx, {
+    host, ticket: t.id, ownerRepo, root, choice: opts.captures,
+    prs: new Map(steps.filter((s) => !s.merged).map((s) => [s.subtask.id, `agent/${s.plan.task}`])),
+    top: lastStep !== undefined && !lastStep.merged ? `agent/${lastStep.plan.task}` : null,
+  });
   await confirmSigning(ctx, root, steps.map((s) => s.plan), specCommit ? spec : null, sign);
 
   // 5. (a) every commit is signed in one run, and only then does anything leave the clone.
@@ -248,6 +258,7 @@ export async function cmdShip(
   const links = t.tour === null || tourPaths.length === 0 ? null
     : await tourLinks(ctx, root, t.tour.commit, tips.get(topBranch) ?? await resolveRef(ctx, root, githubRef(topBranch)), specCommit, tourPaths);
   const withPr: string[] = [];
+  const prUrls = new Map<string, string>();
   for (const { plan, merged, subtask, open: openPr } of steps) {
     const branch = `agent/${plan.task}`;
     const pushed = tips.has(branch);
@@ -270,6 +281,7 @@ export async function cmdShip(
       // Only a pull request the human was shown as open: one opened since is not replaced unseen.
       if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text, chosen.by, tourOf(chosen, links));
       urls.set(subtask.id, pr.url);
+      prUrls.set(branch, pr.url);
       withPr.push(branch);
       ctx.out(`${branch}: ${what}, ${pr.created ? "created" : "existing"} PR ${pr.url}`);
     } catch (e) {
@@ -280,6 +292,10 @@ export async function cmdShip(
         `forge ship ${t.id} again resumes there: nothing is signed or pushed again`);
     }
   }
+
+  // T-181.3: the captures go now that every pull request has its text, in a section the program adds after the checks. A failure here
+  // never stops the delivery: it is said, and the pull request stays open without the image.
+  await publishCaptures(ctx, ownerRepo, captureTargets, prUrls);
 
   // 6. The GitHub stack, when there are at least two open pull requests.
   const open = steps.filter((s) => !s.merged && urls.has(s.subtask.id)).map((s) => urls.get(s.subtask.id)!);
@@ -441,7 +457,7 @@ async function textItems(
       if (!proposal) continue;
       const text = await openPrText(ctx, root, ownerRepo, step.open);
       // What GitHub holds is the text that was published, author line included: the proposal is compared as it would be published.
-      const a = cleanPrText({ title: text.title, body: withoutTourBlock(text.body) }), b = withAuthorLine(cleanPrText(proposal));
+      const a = cleanPrText({ title: text.title, body: withoutSection(withoutTourBlock(text.body)) }), b = withAuthorLine(cleanPrText(proposal));
       if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });
     } else if (plan.commits.length > 0 || plan.rewrite || plan.shipped || (specCommit && i === steps.length - 1)) {
       items.push(base);
