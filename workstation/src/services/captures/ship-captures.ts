@@ -102,7 +102,9 @@ export async function upload(ctx: Context, ownerRepo: string, url: string, uploa
   } catch (e) {
     return { ok: false, reason: printableText(e instanceof Error ? e.message : String(e)), kept: false };
   }
-  if (hasSection(before.body)) return { ok: false, reason: "the pull request already has its captures", kept: true };
+  // A text that already holds one of the two markers (a section from an earlier ship, or a marker an agent wrote in a fenced block) cannot
+  // take a second section reliably: nothing is uploaded, and the human is told so.
+  if (before.body.includes(OPEN) || before.body.includes(CLOSE)) return { ok: false, reason: "the text of the pull request already holds the marker of a captures section (an earlier ship, or the text itself)", kept: true };
   const body = withSection(before.body, section(uploads));
   const argv = ["gh", "pr", "edit", url, "--repo", ownerRepo, "--body", body, ...uploads.flatMap((u) => ["--attach", placeholder(u)])];
   const r = await ctx.exec(argv, { cwd });

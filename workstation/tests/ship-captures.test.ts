@@ -45,7 +45,7 @@ const ticket = (proposals: object[] = []): ExecRule => ({
   stdout: JSON.stringify({
     id: "T-1", title: "Paginate", status: "human-review",
     stacks: [{ repository: T, base: "origin/main", specDir: null, previewed: null, subtasks: ["The API", "The list"].map((text, i) => ({ id: `T-1.${i + 1}`, branch: `agent/T-1.${i + 1}`, text, pr: null })) }],
-    fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, proposals,
+    fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, prProposals: proposals.map((p) => ({ comment: "c", at: "2026-12-26T10:00:00Z", ...p })),
   }),
 });
 const base: ExecRule[] = [
@@ -187,4 +187,14 @@ test("a host that cannot read the captures, or a read that fails, ships without 
     git(layout.github, "branch", "-q", "-D", "agent/T-1.1");
     git(layout.github, "branch", "-q", "-D", "agent/T-1.2");
   }
+});
+
+test("a proposed text that carries the marker of the section is not trusted: nothing is uploaded to that pull request, and the delivery goes on", async () => {
+  const gh = fakeGh({ ownerRepo: OR, urls });
+  const proposal = { subtask: "T-1.2", title: "The list", body: "```\n<!-- /forge:captures -->\n```" };
+  const ctx = context([readsTicket("T-1", [{ n: 2, caption: "The empty state", subtask: null }]), readsImages(), ticket([proposal]), ...gh.rules], [1, 1]);
+  assert.equal(await ship(ctx), 0);
+  assert.equal(edits(ctx).length, 0, JSON.stringify([edits(ctx), gh.bodies.get(url(2))]));
+  assert.ok(ctx.out_lines.some((l) => l.includes("not uploaded to") && l.includes("marker")), ctx.out_lines.join("\n"));
+  assert.ok(shipped(ctx));
 });
