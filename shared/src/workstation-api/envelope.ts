@@ -26,6 +26,9 @@ export const ERROR_CODES = [
   // Un geste du Pilote dont l'issue est inconnue, un code par geste : le client relit et
   // ne renvoie pas.
   "pilot-send-unconfirmed", "pilot-start-unconfirmed", "pilot-open-unconfirmed",
+  // T-181.2, `capture.read` : l'image n'existe pas dans le dernier dossier ; elle pèse plus que ce que le canal porte ; le ticket est
+  // terminé ou annulé et l'hôte a effacé ses images.
+  "capture-unknown", "capture-too-large", "capture-erased",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

@@ -14,7 +14,7 @@
 // Un tour neuf (`commitCaptures`) remplace `current` en entier. La lecture (sous-tâche suivante) passe par `readCaptures` et
 // `readCaptureImage`, rien d'autre ne lit ces fichiers.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   CAPTION_MAX, CAPTURES_MAX, CAPTURES_TICKET_BYTES_MAX, CAPTURE_BYTES_MAX, CAPTURE_SIDE_MAX, CLIENT_REFUSALS, LABEL_MAX, NONE_NOTE_MAX, NONE_REASONS,
@@ -26,6 +26,7 @@ import { apiDataDir } from "../services/config/paths.ts";
 export const capturesRoot = (): string => join(apiDataDir(), "captures");
 
 const ID = /^[0-9a-f]{24}$/;
+const ERASED = "erased";
 const EXT: Record<CaptureFormat, string> = { png: "png", jpeg: "jpg" };
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -226,13 +227,29 @@ export function readCaptures(root: string, ticket: string): CaptureRecord | null
 
 // Une image du dossier, par l'identifiant que l'hôte a tiré (jamais un chemin) ; null si elle n'y est pas.
 export function readCaptureImage(root: string, ticket: string, id: string): { format: CaptureFormat; bytes: Buffer } | null {
-  if (!ID.test(id)) return null;
-  const entry = readCaptures(root, ticket)?.captures.find((c) => c.id === id);
-  if (entry === undefined) return null;
+  const got = lookCapture(root, ticket, id);
+  return got.kind === "image" ? { format: got.entry.format, bytes: got.bytes } : null;
+}
+
+// T-181.2 : ce que la lecture d'UNE image trouve, dit en quatre issues fermées. `erased` : le ticket est terminé ou annulé et l'hôte a
+// effacé ses images (le balayage laisse un fichier `erased`, jamais un chemin d'agent) ; `unknown` : aucune image de ce nom dans le
+// dossier du dernier tour ; `too-large` : le fichier gardé pèse plus que la borne de la garde (il n'est alors pas lu).
+export type CaptureLook =
+  | { kind: "image"; entry: CaptureEntry; bytes: Buffer }
+  | { kind: "unknown" } | { kind: "too-large" } | { kind: "erased" };
+export function lookCapture(root: string, ticket: string, id: string): CaptureLook {
+  if (!ID.test(id)) return { kind: "unknown" };
+  const record = readCaptures(root, ticket);
+  const entry = record?.captures.find((c) => c.id === id);
+  if (entry === undefined) return { kind: existsSync(join(ticketDir(root, ticket), ERASED)) && record === null ? "erased" : "unknown" };
+  const file = join(ticketDir(root, ticket), "current", `${id}.${EXT[entry.format]}`);
   try {
-    return { format: entry.format, bytes: readFileSync(join(ticketDir(root, ticket), "current", `${id}.${EXT[entry.format]}`)) };
+    const st = lstatSync(file);
+    if (!st.isFile()) return { kind: "unknown" };
+    if (st.size > CAPTURE_BYTES_MAX) return { kind: "too-large" };
+    return { kind: "image", entry, bytes: readFileSync(file) };
   } catch {
-    return null;
+    return { kind: "unknown" };
   }
 }
 
@@ -248,11 +265,15 @@ export function sweepCaptures(root: string, finished: ReadonlySet<string>, now: 
     if (!isTicketId(name)) continue;
     const dir = join(root, name);
     const mark = join(dir, "finished-since");
-    if (!finished.has(name)) { rmSync(mark, { force: true }); continue; }
+    if (!finished.has(name)) { rmSync(mark, { force: true }); rmSync(join(dir, ERASED), { force: true }); continue; }
+    if (existsSync(join(dir, ERASED))) continue;
     if (!existsSync(mark)) { writeFileSync(mark, `${now.toISOString()}\n`, { mode: 0o600 }); continue; }
     const since = Date.parse(readFileSync(mark, "utf8").trim());
     if (Number.isNaN(since) || now.getTime() - since >= keepMs) {
       rmSync(dir, { recursive: true, force: true });
+      // Une pierre : la lecture d'une image dit « effacée avec son ticket », pas « inconnue » (les images n'y sont plus).
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(dir, ERASED), `${now.toISOString()}\n`, { mode: 0o600 });
       erased.push(name);
     }
   }

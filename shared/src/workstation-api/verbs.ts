@@ -11,6 +11,7 @@ import { OPTION_NAMES, TICKET_TITLE_MAX } from "../ticket/model.ts";
 import * as c from "./contributor.ts";
 import { isBriefPath, isSetName } from "../ticket/brief-links.ts";
 import { BRIEF_BOUNDS } from "./briefs-archive.ts";
+import { captureId } from "./captures.ts";
 
 // Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés ; la borne d'un titre
 // (TICKET_TITLE_MAX) en est importée : une seule valeur pour le canal, l'hôte et ce schéma.
@@ -76,6 +77,9 @@ export const VERBS = {
   "status": read(30_000, z.strictObject({}), r.statusResult, CONTROL),
   "tickets.list": read(30_000, z.strictObject({ statuses: z.array(z.enum(TICKET_STATUSES)).optional() }), r.ticketsListResult, READ),
   "ticket.read": read(30_000, z.strictObject({ id: ticketId }), r.ticketReadResult, READ),
+  // T-181.2 (capacité `ticket.captures`) : UNE image du dernier dossier de la QA, par l'identifiant que `ticket.read` donne dans `captures`
+  // (une forme fermée : jamais un chemin). Le canal de l'humain seul ; aucun agent ne la lit ni ne la dépose par là.
+  "capture.read": read(30_000, z.strictObject({ id: ticketId, capture: captureId }), r.captureReadResult, [...READ, "capture-unknown", "capture-too-large", "capture-erased"]),
   "ticket.revision": read(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.ticketRevisionResult, READ),
   // Un jeu, ou `<jeu>/<chemin>` ; le magasin des briefs est sur l'hôte, pas dans le contrôle.
   "brief.read": read(30_000, z.strictObject({ path: z.string().min(1).max(4096) }), r.briefReadResult, [...BASE, "not-found"]),

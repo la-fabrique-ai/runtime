@@ -6,6 +6,7 @@ import type { AgentKind, AgentProfile, AgentSettings, Effort } from "../config/a
 import type { HeldMission, SessionState } from "../container-api/missions.ts";
 import type { ProjectMember } from "../config/project-config.ts";
 import { launchSchema } from "./launch.ts";
+import { captureReadResult as captureRead } from "./captures.ts";
 import { previewEnvSchema, repositoryName } from "./preview-env.ts";
 import { CONSOLIDATION_BLOCKS } from "../ticket/subjects.ts";
 import type { PrepareState } from "./prepare-script.ts";
@@ -99,12 +100,17 @@ export const ticketReadResult = z.looseObject({
   record: loose.nullable().optional(),
   // T-173, absent d'un hôte d'avant : ce que reproche le dernier tour de QA d'un ticket retenu, les tours d'avant à part ; null sinon.
   lastRound: loose.nullable().optional(),
+  // T-181.2, absent d'un hôte d'avant (capacité `ticket.captures`) : les captures du dernier dossier de la QA, ou null (aucun tour n'en a rendu) ;
+  // le poste valide sa forme (`capturesField`, captures.ts) et lit ce qui n'y est pas comme « non lu ».
+  captures: loose.nullable().optional(),
   // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
   reviewReport: z.looseObject({ id: str, at: str, text: str }).nullable().optional(),
   prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),
   // Ce que le ticket accepte maintenant (§4) : une indication pour un menu.
   actions: z.array(z.looseObject({ verb: str, params: z.record(str, z.unknown()) })),
 });
+
+export const captureReadResult = captureRead;
 
 export const ticketRevisionResult = z.looseObject({
   ticket: str,
