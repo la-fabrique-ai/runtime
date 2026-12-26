@@ -149,9 +149,14 @@ remains and "Run forge update again to finish".
   proxy's address included), so the check runs from a **probe**: a throwaway container of the base image,
   launched on the proxy-and-DHCP rule only, with no credential, removed at once. One probe serves a kind
   of container (executors, orchestrator, control, preview); a probe that cannot be launched is a failed
-  check. When a check fails nothing changes for that kind, the command names the domain that failed and
-  what you can do (add it to `project.egress.allowlist` and run `forge setup`, or look at the proxy with
-  `forge-host egress log`), and the others go on. It cannot check the domains of an external ticket
+  check. When a check fails nothing changes for that kind, and the command says which step failed and
+  how: the probe did not start or has no address, the connection to the proxy got no answer or was
+  refused, the proxy refused a domain, or a service did not answer (a call cut by the host is said as
+  such). The advice follows that step: adding a domain to `project.egress.allowlist` (then `forge setup`)
+  is advised only for a domain the proxy refused; for a proxy that does not answer, look on the host at
+  whether `forge-proxy` runs and read its journal with `forge-host egress log` (a command of the host,
+  not of the workstation). The probe ends by itself as soon as it has written its result, and any
+  answer that is missing, partial or unreadable counts as a failed check. The others go on. It cannot check the domains of an external ticket
   connector (a third-party program): with the closed list, add them to the project's list yourself.
 - **The orchestrator** changes between two of its turns: with the mission lock held, which every
   assignment, release and return of a mission takes. **The control container** (the Pilot) goes last, and

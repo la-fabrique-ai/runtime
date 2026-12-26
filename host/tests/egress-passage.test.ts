@@ -106,7 +106,7 @@ test("a container that was running runs again after the change, and one that was
 test("a check that fails changes nothing for that kind, says which name failed, and the other kinds go on", async () => {
   const fake = oldForge();
   const verify: PassageOptions["verify"] = async (_c, _p, needs) =>
-    needs.some((n) => n.host === "api.anthropic.com") ? { ok: false, failures: [{ name: "api.anthropic.com", what: "refused by the proxy (403)" }] } : PASS;
+    needs.some((n) => n.host === "api.anthropic.com") ? { ok: false, failures: [{ name: "api.anthropic.com", what: "refused by the proxy (403)", cause: "domain" }] } : PASS;
   const { ctx, done } = run(fake, { ...calm, verify });
   const r = await done;
   assert.equal(behind(fake, executorName(1)), false);
@@ -134,7 +134,7 @@ test("a probe that cannot be launched is a failed check: nothing changes, and no
 
 test("a proxy that does not answer is a failed check", async () => {
   const fake = oldForge();
-  const probe = JSON.stringify({ proxy: { ok: false, what: "ECONNREFUSED" }, results: [] });
+  const probe = '{"step":"address","ok":true}\n{"step":"proxy","ok":false,"why":"refused","what":"ECONNREFUSED"}\n{"step":"done"}';
   const { ctx, done } = run(fake, { pilotMoment: calm.pilotMoment, preparationOpen: calm.preparationOpen, lockWaitMs: 50, pauseMs: 0 },
     [{ match: "forge-probe -- node -e", stdout: `${probe}\n` }]);
   await done;
