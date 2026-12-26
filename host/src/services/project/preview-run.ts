@@ -30,7 +30,7 @@ import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror } from "./project.ts";
 import { repoBase } from "../git/repo-base.ts";
 import { clonePreview, executorsEnvNotice, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
-import { clearPreviewState, previewActivity, processIdentity, readPreviewState, releasePreviewLock, takePreviewLock, touchPreviewActivity, writePreviewState } from "./preview-state.ts";
+import { clearPreviewState, markPreviewLockStopping, previewActivity, processIdentity, readPreviewState, releasePreviewLock, takePreviewLock, touchPreviewActivity, writePreviewState } from "./preview-state.ts";
 import { limitBytes } from "./team-memory.ts";
 
 // Une ligne de sortie d'un service, au plus : au-delà, coupée.
@@ -290,14 +290,17 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
   // La liste du dépôt du ticket, lue avec lui, avant tout ce qui coûte : posée sous le verrou, au premier usage.
   let launch!: Launch;
   let ports = new Map<number, number>();
-  // Un seul run à la fois : un second ne touche ni au container ni à l'état du premier.
-  takePreviewLock();
+  // Un seul run à la fois : un second ne touche ni au container ni à l'état du premier. Un premier qui s'arrête
+  // (verrou marqué stopping) est attendu : le suivant prend le verrou dès qu'il est rendu.
+  await takePreviewLock();
   const stream = deps.stream ?? spawnStreamed;
   const children: Streamed[] = [];
   let stopped = false;
   let onStop: (() => void) | null = null;
   const stopAll = () => {
     stopped = true;
+    // Marqué dès l'arrêt demandé : le run suivant attendra ce verrou au lieu de refuser devant un aperçu qui s'en va.
+    markPreviewLockStopping();
     for (const c of children) c.kill();
     onStop?.();
   };
