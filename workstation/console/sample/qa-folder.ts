@@ -22,8 +22,13 @@ export const T2_FOLDER = {
   },
   tour: { commit: COMMIT, complete: true, sensitivity: "normal", subtasks: { "T-2.1": "normal", "T-2.2": "low" },
     steps: [
-      { title: "The file is written", text: "One line per entry.", sensitivity: "normal", reason: "A new file format.", files: [{ path: "src/export/write.ts" }, { path: "src/export/columns.ts" }], subtasks: ["T-2.1"] },
-      { title: "The button", text: "A button on the list.", sensitivity: "low", reason: "Display only.", files: [{ path: "src/list/button.ts" }], subtasks: ["T-2.2"] },
+      { title: "The columns", text: "A list of named columns, one place to say what a file holds.", sensitivity: "low", reason: "A new list of names: nothing reads it yet.", files: [{ path: "boutique-api/src/exports/columns.ts" }], subtasks: ["T-2.1"] },
+      { title: "The right to export", text: "Only a person with the exporter role may ask for the file.", sensitivity: "high", reason: "A right: who may export changes with it.", files: [{ path: "boutique-api/src/auth/can-export.ts" }], subtasks: ["T-2.2"] },
+      { title: "The writing of the file", text: "The export wrote the values as they came, separated by commas. It now writes the named columns, separated by semicolons, and puts between quotes what holds a separator.", sensitivity: "normal", reason: "A file opened by a spreadsheet: a badly escaped value changes what the reader sees.", files: [{ path: "boutique-api/src/exports/csv.ts" }], subtasks: ["T-2.1"] },
+      { title: "The button", text: "A button on the list page, shown only to who may export.", sensitivity: "low", reason: "Display only.", files: [{ path: "boutique-web/src/list/button.ts" }], subtasks: ["T-2.2"] },
+      { title: "The tests", text: "A value with a separator is quoted.", sensitivity: "low", reason: "Tests only.", files: [{ path: "boutique-api/tests/exports/csv.test.ts" }], subtasks: ["T-2.1"] },
+      { title: "The documentation", text: "A page that says what the file holds.", sensitivity: "low", reason: "A text.", files: [{ path: "docs/exporting.md" }], subtasks: ["T-2.2"] },
+      { title: "Divers", text: "What no other step covers.", sensitivity: "low", reason: "Put together by forge.", files: [], subtasks: ["T-2.1"], generated: true },
     ] },
   reviewReport: { id: "c1", at: "2026-01-02T09:40:00Z", text: [
     "[forge review] T-2", "", "## Needs your attention", "",

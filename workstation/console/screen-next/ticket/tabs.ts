@@ -1,4 +1,4 @@
-// The tabs of the page: Suivi, Besoin, Spec, Plan, QA, Questions, and Revue when there is a review report. No tab for the Pilot (a panel). A tab turns
+// The tabs of the page: Suivi, Besoin, Spec, Plan, QA, Questions, and Revue when there is a walkthrough or a review report. No tab for the Pilot (a panel). A tab turns
 // yellow when something waits for the human there: an open question, a version of the spec or the plan the host offers to approve. The host's
 // offers decide it; a text never does.
 import type { IssueDetail } from "../../engine/contract.ts";
@@ -31,6 +31,7 @@ export function tabsOf(detail: IssueDetail | undefined): TabView[] {
     { id: "spec", ...spec }, { id: "plan", ...plan }, { id: "qa", note: null, yellow: false },
     { id: "questions", note: open > 0 ? WORDS.ticket.tabOpenQuestions(open) : null, yellow: open > 0 },
   ].map((t) => ({ ...t, label: WORDS.ticket.tabs[t.id]! })) as TabView[];
-  if (mission?.reviewReport !== undefined) tabs.push({ id: "review", label: WORDS.ticket.tabs.review!, note: null, yellow: false });
+  // « Revue »: the walkthrough of the QA, or (an older ticket) the review report of the host: the tab opens on the code either way.
+  if (mission?.reviewReport !== undefined || mission?.qaFolder?.visit != null) tabs.push({ id: "review", label: WORDS.ticket.tabs.review!, note: null, yellow: false });
   return tabs;
 }
