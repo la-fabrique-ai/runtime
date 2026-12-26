@@ -41,10 +41,10 @@ test("a spec or a plan to approve names the version the host offers; « Demander
   assert.ok(!ids(block("split-approval", { gestures: { approve: { split: 1 }, withdrawChange: true } })).includes("change"));
 });
 
-test("the plan changed after the launch lists what approving does, as the forge's own table says it", () => {
-  const b = block("split-approval", { gestures: { approve: { split: 3 } }, planChange: { version: 3, items: [{ title: "T-41.2", fate: "à refaire" }], summary: ["Une mission est arrêtée."], confirm: true } })!;
-  assert.ok(b.quoted.includes("Une mission est arrêtée.") && b.quoted.includes("T-41.2 — à refaire"));
-  assert.equal(b.lines.length, 2);
+test("the plan changed after the launch says what changes, what happens while reading and what the agreement stops, from the forge's own table", () => {
+  const b = block("split-approval", { gestures: { approve: { split: 3 } }, planChange: { version: 3, items: [{ title: "x", fate: "à refaire", subtask: "T-41.2", code: "redo" }], summary: ["Une mission est arrêtée."], confirm: true, stopped: ["T-41.2"] } })!;
+  assert.match(b.title, /version 3/);
+  assert.ok(b.lines.includes("Une mission est arrêtée.") && b.lines.some((l) => l.includes("T-41.2") && l.includes("arrêtée")) && b.lines.some((l) => l.includes("aucune sous-tâche nouvelle")));
 });
 
 test("the start names the versions with how each was approved; it is offered only when the host offers it", () => {

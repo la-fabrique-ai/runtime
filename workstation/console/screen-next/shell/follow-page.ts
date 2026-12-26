@@ -5,6 +5,8 @@ import { h_flex, v_flex } from "gpui-base";
 import type { TextareaState } from "gpui-base";
 import type { FollowModel } from "../ticket/follow-model.ts";
 import type { ShellWidths } from "../state/widths.ts";
+import { followFates } from "./follow-fates.ts";
+import { followWaits, type WaitsHandlers } from "./follow-waits.ts";
 import { followHead, headShape, type HeadHandlers } from "./follow-head.ts";
 import { followSide } from "./follow-side.ts";
 import { followSubtasks, type SubtaskHandlers } from "./follow-subtasks.ts";
@@ -12,14 +14,18 @@ import { followSubtasks, type SubtaskHandlers } from "./follow-subtasks.ts";
 export type FollowView = {
   model: FollowModel; widths: ShellWidths; now: number; busy: string | null;
   answerField: TextareaState | null; commentField: TextareaState | null;
-  head: HeadHandlers; subtasks: SubtaskHandlers; onComment(): void;
+  head: HeadHandlers; subtasks: SubtaskHandlers; waits: WaitsHandlers; onComment(): void;
 };
 
 export function followPage(view: FollowView) {
   const { model } = view;
   const head = model.head === null ? headShape() : followHead(model.head, view.answerField, view.busy, view.head);
   if (model.plain) return v_flex().id("follow").flex_none().gap(16).child(head);
-  const left = v_flex().flex_1().min_w_0().gap(18).child(head).child(followSubtasks(model.subtasks, view.widths, view.busy, view.subtasks));
+  const waits = model.waits === null ? [] : [followWaits(model.waits, model.waitsAsHead, view.busy, view.waits)];
+  // The waits block is the head when nothing waits for the human; else it comes under it.
+  const top = model.waitsAsHead ? waits : [head, ...waits];
+  const list = model.fates !== null ? followFates(model.fates, view.subtasks) : followSubtasks(model.subtasks, view.widths, view.busy, view.subtasks);
+  const left = v_flex().flex_1().min_w_0().gap(18).children(top).child(list);
   const side = followSide(model.journal, model.replacement, { show: model.comment, field: view.commentField, busy: view.busy === "comment", onSend: view.onComment }, view.now, !view.widths.sideBeside);
   return view.widths.sideBeside
     ? h_flex().id("follow").flex_none().gap(24).items_start().child(left).child(side)

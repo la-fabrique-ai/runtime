@@ -6,13 +6,14 @@ import type { IssueDetail, IssueSummary, TicketOption } from "../../engine/contr
 import { Writes } from "../engine/writes.ts";
 import { arrived, missed, type Loadable } from "../state/loadable.ts";
 import { isTab, type Tab } from "../ticket/tabs.ts";
+import { waitsOf } from "../ticket/waits.ts";
 import { plusEntries, type PlusEntry, type PlusKind } from "../ticket/plus.ts";
 import { WORDS } from "../words.ts";
 import type { Reader, ShellStore } from "./shell-store.ts";
 import { rowId } from "../you/rows.ts";
 
 /** What a panel asks first: a line of « Plus », or the cancel of one sub-task. */
-export type GestureKind = PlusKind | "cancel-subtask";
+export type GestureKind = PlusKind | "cancel-subtask" | "unwait" | "chain";
 export type Built = { action: string; payload: Record<string, unknown>; happened: (detail: IssueDetail) => boolean; done: string };
 export const TICKET_NOTICE = "ticket-gesture";
 const DETAIL_EVERY_MS = 6_000;
@@ -248,6 +249,7 @@ export class TicketStore {
     if (panel.kind === "wait" && panel.chosen === null) return;
     if (panel.kind === "change" && (panel.chosen === null || text.trim() === "")) return;
     if (panel.kind === "cancel-subtask" && text.trim() === "") return;
+    if ((panel.kind === "pass" || panel.kind === "chain") && panel.yes === WORDS.ticket.panel.close) return this.no();
     this.panel = { ...panel, phase: "sending" };
     this.changed();
     await this.send(panel.kind, { chosen: panel.chosen, text });
@@ -258,10 +260,19 @@ export class TicketStore {
     const o = this.open;
     if (o === null) return;
     this.passRead = { host: o.host, key: o.key };
-    const reply = await this.read("tickets.pass", { host: o.host, issueKey: o.key, on: true }).catch(() => null);
+    await this.readEffect("tickets.pass", { host: o.host, issueKey: o.key, on: true }, "pass");
+  }
+
+  /** What the host says it would do (a read, nothing written), shown in the panel of `kind` before the « Oui »; no word from it means nothing is sent. */
+  private async readEffect(action: "tickets.pass" | "tickets.chain", payload: Record<string, unknown>, kind: "pass" | "chain"): Promise<void> {
+    const asked = { host: payload.host, key: payload.issueKey };
+    const reply = await this.read(action, payload).catch(() => null);
+    // A late reply belongs to the ticket it was asked for: if another one is open now, it is dropped and that ticket's panel stays as it is.
+    if (this.open?.host !== asked.host || this.open?.key !== asked.key) return;
     const effect = reply !== null && "data" in reply ? (reply.data as { effect?: unknown }).effect : undefined;
-    if (this.panel?.kind !== "pass") return;
-    this.panel = typeof effect === "string" && effect.trim() !== "" ? { ...this.panel, lines: [effect.trim().slice(0, 600)], phase: "asking" } : { ...this.panel, lines: [WORDS.ticket.panel.passUnread], phase: "asking", yes: WORDS.ticket.panel.close };
+    if (this.panel?.kind !== kind) return;
+    const unread = kind === "pass" ? WORDS.ticket.panel.passUnread : WORDS.follow.waits.chainUnread;
+    this.panel = typeof effect === "string" && effect.trim() !== "" ? { ...this.panel, lines: [effect.trim().slice(0, 600)], phase: "asking" } : { ...this.panel, lines: [unread], phase: "asking", yes: WORDS.ticket.panel.close };
     this.changed();
   }
 
@@ -304,6 +315,15 @@ export class TicketStore {
       case "resume": return g?.resume === true ? { action: "tickets.resume", payload: base } : "changed";
       case "cancel": return g?.cancel === true ? { action: "tickets.cancel", payload: base } : "changed";
       case "pass": return g?.pass?.on === true ? { action: "tickets.pass", payload: { ...base, on: true, confirm: true } } : "changed";
+      case "unwait": {
+        // The wait is stopped only where the host accepts it: a ticket not launched, or a wait for a cancelled ticket.
+        const key = more.chosen ?? "", row = waitsOf(detail, detail, this.list(), this.now())?.rows.find((r) => r.key === key);
+        return row?.canStop === true ? { action: "tickets.undepend", payload: { ...base, on: key } } : "changed";
+      }
+      case "chain": {
+        const on = more.chosen === "on";
+        return g?.chain?.on === on ? { action: "tickets.chain", payload: { ...base, on, confirm: true } } : "changed";
+      }
       case "cancel-subtask": {
         const sub = this.panel?.subtask, offered = (g?.cancelSubtasks ?? []).find((c) => c.subtask === sub);
         const reason = (more.text ?? "").trim();
@@ -327,6 +347,28 @@ export class TicketStore {
         return { action: file === "spec" ? "spec.change" : "plan.change", payload: { ...base, text: more.text ?? "", revision } };
       }
     }
+  }
+
+  /** The cross of a wait line: asks first, because stopping the last wait that is not satisfied launches the ticket. Sends nothing until « Oui ». */
+  askUnwait(key: string): void {
+    const o = this.open, d = this.detail();
+    if (o === null || d.phase !== "ready") return;
+    const m = WORDS.follow.waits;
+    this.closeMenus();
+    this.panel = { kind: "unwait", title: m.stopTitle(key), lines: [m.stopLine], choices: [], chosen: key, text: false, yes: m.stop, phase: "asking", versions: {} };
+    this.changed();
+  }
+
+  /** « Poser / Retirer l'option enchaîner »: the host first says what it would do (a read, nothing written); the panel shows it before the « Oui ». */
+  askChain(on: boolean): void {
+    const o = this.open, d = this.detail();
+    if (o === null || d.phase !== "ready" || d.value.mission?.gestures?.chain?.on !== on) return;
+    const m = WORDS.follow.waits;
+    this.closeMenus();
+    this.panel = { kind: "chain", title: m.chainTitle(on), lines: [m.chainRead], choices: [], chosen: on ? "on" : "off", text: false, yes: WORDS.ticket.panel.yes, phase: "reading", versions: {} };
+    this.passRead = { host: o.host, key: o.key };
+    this.changed();
+    void this.readEffect("tickets.chain", { host: o.host, issueKey: o.key, on }, "chain");
   }
 
   /** « Annuler la sous-tâche »: the panel names what the host says is lost (the sub-tasks stacked on it, its pull request, its partial work) and asks for the reason; « Non » sends nothing. */
@@ -411,6 +453,8 @@ export function happened(kind: GestureKind, subtask: string | undefined, detail:
     case "cancel": return detail.ticketStage === "cancelled";
     case "pass": return g.pass?.on === false;
     case "wait": return (detail.dependsOn ?? []).some((d) => d.key === more.chosen);
+    case "unwait": return !(detail.dependsOn ?? []).some((d) => d.key === more.chosen);
+    case "chain": return g.chain?.on !== (more.chosen === "on");
     case "approve-spec": return (detail.mission?.options ?? []).some((o) => o.option === "approve-spec");
     case "approve-plan": return (detail.mission?.options ?? []).some((o) => o.option === "approve-plan");
     case "approve-launch": return (detail.mission?.options ?? []).some((o) => o.option === "launch");

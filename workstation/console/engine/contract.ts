@@ -373,7 +373,13 @@ export type CapturesView =
   | { state: "unread"; why: "old-host" | "unreadable" };
 
 /** One item of a changed plan: its title (cleaned) and the line that says its sub-task and its fate. */
-export type PlanChangeItem = { title: string; fate: string };
+export type PlanChangeItem = {
+  title: string;
+  fate: string;
+  /** T-171.3: the sub-task the item names and its fate as a closed code (forge's calculation, `shared/src/ticket/plan-summary.ts`); absent when the version says none. `new`: an item with no sub-task. */
+  subtask?: string;
+  code?: "keep" | "redo" | "remove" | "new";
+};
 export type PlanChange = {
   /** The version `ticket.approve` is sent at. */
   version: number;
@@ -382,6 +388,8 @@ export type PlanChange = {
   summary: string[];
   /** Approving stops a mission or removes a sub-task: the screen asks « Oui / Non » first. */
   confirm: boolean;
+  /** T-171.3: the sub-tasks whose mission under way approving stops (forge's calculation). */
+  stopped?: string[];
 };
 
 export interface MissionDetail extends Mission {

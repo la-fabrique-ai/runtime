@@ -255,6 +255,31 @@ the size of what is coming hold the places.
 - **What the engine reads more** (nothing new from the host): `MissionDetail.subtaskLines` (the sub-tasks with executor, duration and filed report),
   `MissionDetail.marks` (who and when of the pause, the change asked, the « pass now ») and `LastVersion.writtenAt`.
 
+#### The waits between tickets and the plan changed after the start (T-171.3)
+
+- **What the ticket waits for** (a ticket that waits for no one has no such block): one line per awaited ticket (`dependsOn`): which one, its step and the
+  count of its sub-tasks as the list gives them, how far it is awaited (its merge, or its QA when the host decided to start from its branch,
+  `startsFrom`), « À vous » when that ticket itself asks the human. When nothing waits for the human the block **is** the head of « Suivi » (the pill
+  « Attend 2 tickets » is the host's own calculation; « depuis … » only when `stateSince` is given); otherwise it sits under the head block.
+- **What the host does is said as it does it**: « part de la branche de T-41 dès sa QA réussie » (one awaited ticket, same repository, option « enchaîner »
+  set), « … quand elle est livrée à votre revue » (option not set), « attend la fusion de tous » (several waits: `startsFrom` is empty). No threshold per
+  line; the former « enchaîner » checkbox is gone. The state of the option is shown under the line that lends the branch, with its implication. It is read
+  from the host's offer (`ticket.chain`, which says what the verb would set); without the offer the screen says the command to run, `forge ticket <id>
+  chain on|off`. With the offer, the button reads the host's effect first, then sends with the confirmation.
+- **The cross** (« ne plus attendre », asks first: if it was the last wait, the ticket starts) and **« Attendre un autre ticket »** are shown only where the
+  host accepts them: a ticket not launched, or a wait for a cancelled ticket (the human's exception); « Attendre un ticket » of « Plus » is the first wait.
+- **« Le plus loin aujourd'hui »** is calculated from the step of each awaited ticket by the order of `stage-state.ts`, and told only when that order
+  decides (two awaited tickets at the same step: nothing is said). No time threshold; no « CI verte » (the host does not give a CI: a ticket in pull
+  request is said « en pull request »).
+- **Not shown, because the host cannot do it** (a brief of its own would be needed): a threshold chosen per line; one line lending its branch while the
+  others wait for their merge; adding, removing or changing a wait on a launched ticket.
+- **The plan changed after the start**: the head block is « Plan changé · version N »: what changes (the forge's sentences, `PlanChange.summary`), what
+  happens while the human reads (no new sub-task starts, the one running finishes), what the agreement stops (`PlanChange.stopped`), and the Pilot's note as a
+  quote. The gestures: approve the version named, read the plan, « Retirer le changement » (in place of « Demander un changement », which the host does not
+  offer while a change is open), talk to the Pilot. Under it, **the fate of each sub-task if the human approves**: kept, to redo, added, removed. The fate
+  is the closed code of the forge's calculation (T-164, `PlanChange.items[].code`); the sentence comes from the code and from whether the mission runs
+  (« à refaire »: its mission is stopped, it restarts from the same commits, no commit is erased); a title never changes any of it.
+
 ### The target left for the old console
 
 Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`pilot`, `issues`,

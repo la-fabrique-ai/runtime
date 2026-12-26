@@ -53,6 +53,9 @@ test("with the capability, the pending version gives each item its sub-task and 
   assert.equal(new Set(planChange.items.map((i: any) => i.fate)).size, 3);
   assert.ok(!planChange.items[0].title.includes("\u001b"), "an agent's title is cleaned by the engine");
   assert.equal(planChange.confirm, true);
+  // T-171.3: the screen reads the closed code and the sub-task, and the missions the agreement stops, never the title's words.
+  assert.deepEqual(planChange.items.map((i: any) => [i.subtask ?? null, i.code]), [["T-3.1", "redo"], ["T-3.2", "keep"], [null, "new"]]);
+  assert.deepEqual(planChange.stopped, ["T-3.1"]);
   assert.ok(planChange.summary.some((l: string) => l.includes("T-3.1")), "the mission under way is named in the summary");
 });
 

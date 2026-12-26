@@ -195,6 +195,7 @@ export default class NextConsole extends View {
         now: Date.now(), answerField: this.answerField, commentField: this.commentField,
         head: { onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => this.answerField?.set_value(text) },
         subtasks: { onReport: (id) => f.toggleReport(id), onCancel: (id) => t.askCancelSubtask(id), reportOpen: (id) => f.reportOpen(id) },
+        waits: { onStop: (key) => t.askUnwait(key), onAdd: () => t.choose("wait"), onChain: (on) => t.askChain(on) },
         onComment: () => void f.comment(this.commentField?.value() ?? "").then((done) => { if (done) this.commentField?.set_value(""); }),
       },
       header: {

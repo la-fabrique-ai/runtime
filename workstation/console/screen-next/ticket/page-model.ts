@@ -53,7 +53,7 @@ export function ticketPageModel(store: TicketStore, now: number = Date.now()): T
     priority: { open: store.priorityOpen, index: store.priorityIndex },
     panel: store.panel,
     pilot: { open: store.pilot.open, ticket: store.pilot.ticket },
-    follow: followModel(summary, detail, now),
+    follow: followModel(summary, detail, now, list),
     busy: store.busy,
   };
 }

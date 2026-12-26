@@ -12,9 +12,9 @@ import { marksOf, subtaskLinesOf } from "./subtask-lines.ts";
 import { stageFieldsOk, type NotebookReply } from "../../src/services/host/reading.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isBriefPath } from "../../../shared/src/ticket/brief-links.ts";
-import { isCommentId, OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
+import { isCommentId, isSubtaskId, OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
-import { itemFateLine, summaryLines } from "../../../shared/src/ticket/plan-summary.ts";
+import { fateOf, itemFateLine, summaryLines } from "../../../shared/src/ticket/plan-summary.ts";
 import { planView } from "../../src/services/host/plan-view.ts";
 import type { CancellableSubtask, Development, LastVersion, PlanChange, TicketGestures, VersionApproval, IssueSummary, TicketOption, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, RoundView, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
@@ -445,8 +445,14 @@ export function planChangeOf(whole: TicketWhole, capable: boolean): PlanChange |
   if (!view.fates || view.summary === null) return undefined;
   return {
     version: last.revision,
-    items: items.map((it) => ({ title: stripHidden(it.title).replace(/\s+/g, " ").trim().slice(0, 300), fate: itemFateLine("console", it, view.changeOpen) ?? "" })),
-    summary: summaryLines("console", view.summary), confirm: view.summary.needsConfirmation,
+    items: items.map((it) => {
+      const code = fateOf(it, view.changeOpen);
+      return {
+        title: stripHidden(it.title).replace(/\s+/g, " ").trim().slice(0, 300), fate: itemFateLine("console", it, view.changeOpen) ?? "",
+        ...(it.subtask !== undefined && isSubtaskId(it.subtask) ? { subtask: it.subtask } : {}), ...(code === null ? {} : { code }),
+      };
+    }),
+    summary: summaryLines("console", view.summary), confirm: view.summary.needsConfirmation, stopped: [...view.summary.stopped],
   };
 }
 
