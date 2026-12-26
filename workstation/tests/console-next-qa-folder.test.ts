@@ -53,6 +53,11 @@ test("what the engine does not know the shape of is read as absent: a malformed 
   assert.deepEqual([f!.passes.length, f!.passes[0]!.defects, f!.passes[0]!.fixes, f!.tests, f!.tour], [1, [{ subtask: null, text: "d" }], ["T-1.2"], null, null]);
 });
 
+test("the sub-task names and fix ids of a pass are cleaned and bounded like any agent text", () => {
+  const f = qaFolderOf({ dossier: null, tour: null, subtasks: [], qa: [{ verdict: "ko", event: 1, at: "t", defects: [{ subtask: "T-1.1\u202E", text: "d" }], fixes: [`T-1.2\u0007${"9".repeat(200)}`] }] } as any)!;
+  assert.deepEqual([f.passes[0]!.defects[0]!.subtask, f.passes[0]!.fixes[0]!.length <= 41, /[\u0007\u202E]/.test(f.passes[0]!.fixes[0]!)], ["T-1.1", true, false]);
+});
+
 test("the loading keeps the places: no detail yet is `reading`, and a detail that fails to refresh keeps the folder shown", async () => {
   assert.equal(qaModel(undefined, undefined).reading, true);
   let fail = false;
