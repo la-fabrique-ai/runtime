@@ -27,6 +27,7 @@ import { PrepareFailure } from "./prepare-run.ts";
 import { readPrepareScript, type PrepareScript } from "./prepare-script.ts";
 import { recordRedone } from "./executor-aside.ts";
 import { dropPrepareOutput, prepareMark, writePrepareMark } from "./prepare-state.ts";
+import { readRebuild, setRebuildStep } from "./rebuild-state.ts";
 
 // Ce que l'application d'un changement a fait de chaque exécuteur (dit par forge-host team prepare-push et prepare-remove).
 export type RedoEffect = "unchanged" | "redone" | "marked" | "failed" | "absent" | "waiting";
@@ -55,7 +56,8 @@ export function holdsWork(i: Instance, now: number): boolean {
 }
 
 // `before` : appelé une fois, avant de retirer le premier exécuteur (ce qu'il faut pour le recréer : QEMU et l'image d'une VM).
-type Options = { kvm?: string; hostMemory?: number; now?: () => Date; create?: boolean; before?: () => Promise<void> };
+// `only` (T-184) : un seul exécuteur, celui que la file de reconstruction prend à son tour.
+type Options = { kvm?: string; hostMemory?: number; now?: () => Date; create?: boolean; before?: () => Promise<void>; only?: string };
 
 // Applique le script du projet (`script`, ou null : retiré) à chaque exécuteur déjà là. `create` : recréer ceux qu'on retire
 // (faux dans la convergence, qui crée elle-même ce qui manque, avec sa règle de mémoire). Un échec de préparation d'un exécuteur
@@ -72,7 +74,7 @@ export async function applyPrepareChange(ctx: Context, cfg: ForgeConfig, p: Proj
     const marked = prepareMark(first.config);
     return redoDue(script, first.config) || (marked !== null && marked !== "unreadable" && marked.state === "redo");
   };
-  const executors = projectMembers(p).filter((m) => m.kind === "executor");
+  const executors = projectMembers(p).filter((m) => m.kind === "executor" && (opts.only === undefined || m.name === opts.only));
   if (opts.before !== undefined && executors.some((m) => seen.has(m.name) && pending(m))) await opts.before();
   for (const m of executors) {
     if (!pending(m)) {
@@ -104,6 +106,8 @@ export async function applyPrepareChange(ctx: Context, cfg: ForgeConfig, p: Proj
       // Son secret de VM : une instance recréée sous ce nom en reçoit un neuf.
       removeSecret(m.name);
       dropPrepareOutput(m.name);
+      // T-184 : retiré, pas encore recréé : l'instance n'existe plus, ce fichier de l'hôte dit la reconstruction (aucune mission, l'état de l'équipe).
+      setRebuildStep(m.name, "removed", now());
       // T-183 : refait sur la demande de l'orchestrateur, il s'en souvient : sa première mission perdue l'écartera pour l'humain.
       if (ordered) recordRedone(m.name, "lost-twice", now().toISOString());
       return "redone";
@@ -138,14 +142,58 @@ export async function applyPrepareChange(ctx: Context, cfg: ForgeConfig, p: Proj
 // Le script du projet tel que l'hôte le garde, pour les appelants qui n'ont rien d'autre à lire.
 export const currentScript = (): PrepareScript | null => readPrepareScript();
 
-// Le minuteur de l'hôte (restarts.ts) : un exécuteur marqué `redo` qui est libre maintenant est refait. Sans marque, rien n'est lu.
-export async function redoWhenFree(ctx: Context, cfg: ForgeConfig, opts: Options = {}): Promise<RedoReport[]> {
+// La file de reconstruction (T-184) : un exécuteur marqué `redo` et libre est refait tout de suite, un seul à la fois. Elle est entrée par la
+// libération d'une mission (missions.ts), par le verbe `aside` et, au plus tard, par le minuteur de l'hôte (restarts.ts) : un appel pendant qu'elle
+// tourne ne lance rien de plus, il lui dit de relire l'état à la fin du passage (un exécuteur libéré pendant qu'un autre se refait entre ainsi
+// dans la même file). Un par un, comme la création (`creating`, provision.ts) : la règle de la mémoire de l'hôte (vmFit) compte la place de
+// chaque VM ; retirer le suivant avant que le précédent soit recréé ferait perdre sa place à deux machines à la fois.
+// Refaire détruit la machine : chaque retrait reste décidé par applyPrepareChange sous le verrou des missions, sur l'instance relue
+// (holdsWork) ; la file ne choisit que l'ordre, jamais de passer outre une mission, une CI ou une pause.
+let draining: Promise<RedoReport[]> | null = null;
+let again = false;
+
+export function redoWhenFree(ctx: Context, cfg: ForgeConfig, opts: Options = {}): Promise<RedoReport[]> {
+  if (draining !== null) {
+    again = true;
+    return draining;
+  }
+  again = false;
+  const run = drain(ctx, cfg, opts).finally(() => { draining = null; });
+  draining = run;
+  return run;
+}
+
+async function drain(ctx: Context, cfg: ForgeConfig, opts: Options): Promise<RedoReport[]> {
   const p = cfg.project;
   if (p === null) return [];
-  const names = new Set(projectMembers(p).filter((m) => m.kind === "executor").map((m) => m.name));
-  const waiting = (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).some((i) => {
-    const mark = prepareMark(i.config);
-    return names.has(i.name) && mark !== null && mark !== "unreadable" && mark.state === "redo";
-  });
-  return waiting ? applyPrepareChange(ctx, cfg, p, readPrepareScript(), opts) : [];
+  const now = opts.now ?? (() => new Date());
+  const names = projectMembers(p).filter((m) => m.kind === "executor").map((m) => m.name).sort();
+  const reports: RedoReport[] = [];
+  // Ceux que ce passage a regardés sans les refaire (une mission, une CI ou une pause les retient) : ils ne sont pas repris en boucle.
+  const settled = new Set<string>();
+  for (;;) {
+    const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
+    const byName = new Map(instances.map((i) => [i.name, i]));
+    // Un exécuteur est encore retiré ou en création : le suivant attend son tour (le minuteur et la fin de sa création reprennent la file).
+    if (names.some((n) => { const i = byName.get(n); return i === undefined ? readRebuild(n) !== null : i.config[PROVISIONING_KEY] !== undefined; })) break;
+    const next = names.find((n) => {
+      const i = byName.get(n);
+      if (i === undefined || settled.has(n)) return false;
+      const mark = prepareMark(i.config);
+      return mark !== null && mark !== "unreadable" && mark.state === "redo" && !holdsWork(i, now().getTime());
+    });
+    if (next === undefined) {
+      if (!again) break;
+      again = false;
+      settled.clear();
+      continue;
+    }
+    const done = await applyPrepareChange(ctx, cfg, p, readPrepareScript(), { ...opts, only: next });
+    reports.push(...done);
+    const effect = done.find((r) => r.executor === next)?.effect;
+    if (effect !== "redone") settled.add(next);
+    // Retiré mais pas recréé (la place manque) : la file s'arrête ici ; la recréation est celle du minuteur, qui reprend la file ensuite.
+    if (effect === "waiting") break;
+  }
+  return reports;
 }

@@ -68,8 +68,8 @@ test("a marked executor is redone by the host's timer once its mission is gone, 
   await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 });
   const cfg = loadConfig(configPath());
   const before = ctx.calls.length;
-  // Toujours en mission : le minuteur ne retire rien et redit la marque.
-  assert.deepEqual((await redoWhenFree(ctx, cfg)).map((r) => [r.executor, r.effect]), [[E1, "unchanged"], [E2, "marked"]]);
+  // Toujours en mission : la file ne retire rien et ne touche pas à l'exécuteur (T-184 : elle ne prend que ce qui est marqué ET libre).
+  assert.deepEqual((await redoWhenFree(ctx, cfg)).map((r) => [r.executor, r.effect]), []);
   assert.ok(!ctx.calls.slice(before).some((c) => c.includes("delete")), "no delete during a mission");
   assert.equal((mark(fake, E2) as { state: string }).state, "redo");
   // La mission est libérée : refait.

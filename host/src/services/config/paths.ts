@@ -116,6 +116,12 @@ export function executorAsideDir(): string {
   return join(dataDir(), "executor-aside");
 }
 
+// Les exécuteurs en reconstruction (T-184), un fichier par exécuteur : entre son retrait et sa recréation l'instance n'existe plus, et c'est
+// le seul endroit où « retiré, pas encore recréé » et l'étape se gardent, d'un processus de l'hôte à l'autre.
+export function executorRebuildDir(): string {
+  return join(dataDir(), "executor-rebuild");
+}
+
 // Le journal de l'API, les fiches des branches et le verrou des missions y vivent.
 export function apiDataDir(): string {
   return join(dataDir(), "api");

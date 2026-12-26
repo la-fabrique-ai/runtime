@@ -38,6 +38,8 @@ import { RESTART_KEY } from "../services/incus/containers.ts";
 import { prepareMark, prepareRefusal } from "../services/project/prepare-state.ts";
 import { ASIDE_ACTIONS, ASIDE_CAPABILITY, ASIDE_REASONS, isAsideAction, isAsideReason, type AsideAction, type AsideReason } from "../../../shared/src/container-api/aside.ts";
 import { asideOf, dropRedone } from "../services/project/executor-aside.ts";
+import { NOT_READY_CODE, REBUILD_CAPABILITY } from "../../../shared/src/container-api/rebuild.ts";
+import { rebuildOf } from "../services/project/rebuild-state.ts";
 import { requireExit, setAside } from "./executor-aside.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
@@ -167,7 +169,8 @@ export const QA_DOSSIER_ONLY_KEY = "user.forge.qa-dossier-only";
 export const CONSOLIDATION_KEY = "user.forge.consolidation";
 
 export type MissionRequest =
-  | { op: "status" }
+  // `marks` (T-184) : l'orchestrateur veut `redo` de chaque exécuteur ; il ne le demande qu'à un hôte qui annonce REBUILD_CAPABILITY.
+  | { op: "status"; marks?: boolean }
   | { op: "assign"; to: string; mission: MissionSpec }
   // `publish` (T-48.10) : avant de libérer, les commits de la mission tenue que le miroir d'équipe n'a pas y sont copiés (comme `ask`) : la sous-tâche redonnée à un autre exécuteur repart d'eux.
   | { op: "release"; to: string; publish?: true }
@@ -259,7 +262,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions", "captures"], capture: ["data", "label", "fresh"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
+  status: ["marks"], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions", "captures"], capture: ["data", "label", "fresh"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], aside: ["to", "action", "reason"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
 };
@@ -777,8 +780,11 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       checkText(report, INSTRUCTION_MAX, "report", secrets);
       return { op: "interim", report };
     }
-    default:
-      return { op: "status" };
+    default: {
+      // T-184 : `marks` seul ; une autre forme est un refus, jamais « faux » en silence.
+      if (json.marks !== undefined && typeof json.marks !== "boolean") throw new ForgeError("status: marks must be true or false");
+      return json.marks === true ? { op: "status", marks: true } : { op: "status" };
+    }
   }
 }
 
@@ -1225,6 +1231,17 @@ export const returnedNotice = (ticket: string): string =>
 // `skipped` : le geste n'a rien fait (un `tell` qui n'a rien tapé) ; le journal le dit `refused`, avec cette raison.
 type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean; note?: string; skipped?: string };
 
+// T-184 : la file de reconstruction (prepare-redo.ts) est demandée, sans attendre : elle ne refait que ce qui est marqué ET libre, sous le verrou
+// des missions et sur l'instance relue (holdsWork). Un échec ne défait rien : le minuteur de l'hôte la reprend. Importé ici : prepare-redo.ts
+// importe ce fichier. Le nom d'un exécuteur n'est que le dire du journal ; la file lit tout l'état elle-même.
+function kickRedo(d: ApiDeps, name?: string): void {
+  const redo = d.redoNow ?? (async () => {
+    const { redoWhenFree } = await import("../services/project/prepare-redo.ts");
+    await redoWhenFree(d.ctx, d.cfg, d.hostMemory === undefined ? {} : { hostMemory: d.hostMemory });
+  });
+  void redo().catch((e: unknown) => d.ctx.err(`WARNING: redoing ${name ?? "the executors"} failed (${printableText(e instanceof ForgeError ? e.message : "internal error").slice(0, 200)}): the host tries again`));
+}
+
 const restarter = (d: ApiDeps) => ({ ctx: d.ctx, cfg: d.cfg, restartVm: d.restartVm ?? restartFreeVm });
 const member = (p: ProjectConfig, name: string): ProjectMember => projectMembers(p).find((m) => m.name === name)!;
 
@@ -1259,6 +1276,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }, { target: to }));
       // Libre, elle repart redémarrer si elle attendait (au mieux, sans attendre).
       restartAfterRelease(restarter(d), member(p, to));
+      // T-184 : libéré et marqué « à refaire » (quelle qu'en soit la raison), il est refait tout de suite, pas au prochain tour du minuteur.
+      kickRedo(d, to);
       return { reply: () => ({ ok: true }) };
     }
     case "stop": {
@@ -1277,9 +1296,9 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       {
         // Un arrêt marqué que ce processus ne suit pas (l'hôte a redémarré) reprend ici, au tour de l'orchestrateur.
-        const rows = await status(d.ctx, p, (name, mark) => beginStop(d, name, mark, false));
-        // `capabilities` (T-183) : ce que l'hôte annonce à l'orchestrateur ; absent d'un hôte plus ancien.
-        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY] }), quiet: true };
+        const rows = await status(d.ctx, p, (name, mark) => beginStop(d, name, mark, false), { marks: req.marks === true, onRedoFree: () => kickRedo(d) });
+        // `capabilities` (T-183, T-184) : ce que l'hôte annonce à l'orchestrateur ; absent d'un hôte plus ancien.
+        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY] }), quiet: true };
       }
     case "events":
       return events(d, req.after);
@@ -1341,14 +1360,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       const effect = await exclusive(() => setAside(bounded(d.ctx), req.to, req.action, req.reason, d.now));
       // Un exécuteur libre est refait tout de suite, hors de la file et du verrou (qui durent : la recréation) ; sinon l'hôte le refait
       // dès qu'il est libre, par le minuteur (restarts.ts). Un échec ici ne défait pas la marque : le minuteur la reprend.
-      if (effect === "marked") {
-        // Importé ici : prepare-redo.ts importe ce fichier.
-        const redo = d.redoNow ?? (async () => {
-          const { redoWhenFree } = await import("../services/project/prepare-redo.ts");
-          await redoWhenFree(d.ctx, d.cfg, d.hostMemory === undefined ? {} : { hostMemory: d.hostMemory });
-        });
-        void redo().catch((e: unknown) => d.ctx.err(`WARNING: redoing ${req.to} failed (${printableText(e instanceof ForgeError ? e.message : "internal error").slice(0, 200)}): the host tries again`));
-      }
+      if (effect === "marked") kickRedo(d, req.to);
       return { reply: () => ({ ok: true, effect }), note: `${req.to} set aside (${req.action}, ${req.reason}): ${effect}` };
     }
     case "usage": {
@@ -1564,6 +1576,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       const out = await exclusive(() => withMissionLock(() => handBack({ ...d, ctx: bounded(d.ctx) }, caller, r), { target: caller.name }));
       // T-183 : une mission qui finit normalement (rendue, sans objet, rendue avec une question) efface « refait » : l'exécuteur a fait ses preuves.
       dropRedone(caller.name);
+      // T-184 : l'exécuteur qui rend sa mission ne demande pas la file lui-même (un agent n'a aucune main sur la reconstruction d'une machine) : la
+      // prochaine lecture d'état de l'orchestrateur, au tour même, le voit libre et marqué, et la lance (status).
       return out;
     }
   }
@@ -1626,6 +1640,12 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   forgetCloneStates(to);
   const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
   const target = instances.find((i) => i.name === to);
+  // T-184 : retiré ou en création, de son retrait à la fin de sa préparation (jeton, consignes et clones compris) : rien ne lui est confié, ni sur
+  // une machine sans lanceur ni sur une instance qui n'existe pas encore. Un code que l'orchestrateur reconnaît : la mission va à un autre.
+  const rebuilding = rebuildOf(to, target);
+  if (rebuilding !== null) {
+    throw new CodedRefusal(`${to} is being rebuilt (${rebuilding.step}): it takes a mission once its preparation is done`, NOT_READY_CODE);
+  }
   if (target === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
   // En pause, ou qui attend son repos pour s'y mettre : rien ne lui est confié,
   // pas même la reprise de ce qu'il tient (forge team resume la fait).
@@ -1652,7 +1672,11 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   }
   // Un exécuteur dont la préparation a échoué, ou qui attend d'être refait (T-169), ne reçoit pas de nouvelle mission.
   const unprepared = prepareRefusal(to, target.config);
-  if (mine === null && unprepared !== null) throw new ForgeError(unprepared);
+  if (mine === null && unprepared !== null) {
+    // À refaire : un refus que l'orchestrateur reconnaît (T-184), la mission va à un autre exécuteur sans délai. Hors service : un refus comme avant.
+    const mk = prepareMark(target.config);
+    throw mk !== null && mk !== "unreadable" && mk.state === "redo" ? new CodedRefusal(unprepared, NOT_READY_CODE) : new ForgeError(unprepared);
+  }
   for (const other of executors(p)) {
     if (other.name === to) continue;
     const theirs = readHeld(instances.find((i) => i.name === other.name)?.config[MISSION_KEY]);
@@ -2794,12 +2818,18 @@ export async function bottomRewritten(ctx: Context, repository: string, noted: s
 // L'exécuteur dont la mission change en ce moment (le verrou le nomme) est
 // `unknown` : sa session est en train d'être remplacée, rien ne doit la
 // reprendre (#190, point 11).
-async function status(ctx: Context, p: ProjectConfig, onStopping?: (name: string, mark: Stopping) => void): Promise<ExecutorStatus[]> {
+// T-184 : un exécuteur en reconstruction (retiré, ou en création) se lit `unknown` : jamais libre, aucune mission, aucune reprise. Avec `marks`
+// (un orchestrateur qui annonce la lecture, REBUILD_CAPABILITY), `redo` le dit : `rebuilding`, ou `marked` (à refaire, quelle qu'en soit la
+// raison : le script a changé, ou l'orchestrateur l'a demandé). `onRedoFree` : un exécuteur marqué est libre à cet instant, la file le refait.
+async function status(
+  ctx: Context, p: ProjectConfig, onStopping?: (name: string, mark: Stopping) => void, opts: { marks?: boolean; onRedoFree?: () => void } = {},
+): Promise<ExecutorStatus[]> {
   const instances = await listInstancesOrFail(ctx, { timeoutMs: LIST_MS });
   const changing = missionChangeTarget();
   const rows = await Promise.all(executors(p).map(async (m): Promise<ExecutorStatus> => {
     const inst = instances.find((i) => i.name === m.name);
     const mission = readHeld(inst?.config[MISSION_KEY]);
+    if (rebuildOf(m.name, inst) !== null) return { name: m.name, mission: null, session: "unknown", ...(opts.marks ? { redo: "rebuilding" as const } : {}) };
     if (mission === "unreadable") {
       // Ni libre ni reprenable : `unknown`, et l'humain est prévenu.
       ctx.err(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
@@ -2819,8 +2849,14 @@ async function status(ctx: Context, p: ProjectConfig, onStopping?: (name: string
   }));
   // T-183 : l'exécuteur écarté parce qu'il perd ses missions, tel que l'hôte le garde (sa marque, ou le fichier de l'exécuteur refait).
   return rows.map((row) => {
-    const aside = asideOf(row.name, prepareMark(instances.find((i) => i.name === row.name)?.config))?.state;
-    return aside === undefined ? row : { ...row, aside };
+    const inst = instances.find((i) => i.name === row.name);
+    const mark = prepareMark(inst?.config);
+    const aside = asideOf(row.name, mark)?.state;
+    const shown = aside === undefined ? row : { ...row, aside };
+    if (row.redo !== undefined || mark === null || mark === "unreadable" || mark.state !== "redo") return shown;
+    // À refaire : libre, la file le prend tout de suite ; qu'il tienne du travail ou non, il ne reçoit rien (assign le refuse).
+    if (inst !== undefined && row.mission === null && ciBusy(inst.config[CI_KEY], Date.now()) === null && !pauseMarked(inst.config)) opts.onRedoFree?.();
+    return opts.marks ? { ...shown, redo: "marked" as const } : shown;
   });
 }
 

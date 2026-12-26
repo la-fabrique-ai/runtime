@@ -27,6 +27,7 @@ import {
   priorLosses,
 } from "./loss-rule.ts";
 import type { LostKind } from "../../../../shared/src/ticket/lost.ts";
+import { setLossAside } from "./executor-lost.ts";
 import {
   codeOf,
   Failed,
@@ -114,7 +115,8 @@ export function watchSessions(
     // En pause : voulu par l'humain, rien à signaler ; sa mission attend sa reprise.
     if (ex.session === "paused") continue;
     // Libre mais `unknown` : il ne reçoit aucune mission, l'humain doit le savoir.
-    if (!m && ex.session === "unknown") {
+    // T-184 : un exécuteur en reconstruction se lit `unknown` à dessein (aucune mission) : l'hôte le dit déjà, rien à signaler ici.
+    if (!m && ex.session === "unknown" && ex.redo === undefined) {
       say(report, "executor-down", `${ex.name}: free but its state is unknown (container stopped, hc unreachable, ` +
         "or a clone with uncommitted changes): it gets no mission; see forge team status");
     }
@@ -216,6 +218,9 @@ export async function retryErrored(
     }
     // Un ticket qui attend l'humain garde sa mission tenue : rien ne se relance sous une question.
     if (waiting.has(m.ticket)) continue;
+    // T-184 : sur un exécuteur que l'hôte tient « à refaire », une session morte n'est pas relancée (les attentes de 2, 5 et 10 minutes ne servent à rien
+    // sur une machine qui sera détruite) : `watchUnreturned` libère la mission tout de suite.
+    if (ex.redo === "marked") continue;
     const run = errors.get(key) ?? { since: null, retries: 0 };
     errors.set(key, run);
     run.since ??= t;
@@ -268,7 +273,10 @@ export async function watchUnreturned(
     const run = errors.get(key);
     // Une session occupée sans rien consommer, avertie sans effet (T-109) : retirée par le même chemin.
     const stall = ex.session === "working" && idle.get(key)?.out ? idle.get(key)! : null;
-    const errored = stall !== null || (ex.session === "error" && run?.since != null &&
+    // T-184 : la session est arrêtée sur une erreur (ce que l'orchestrateur observe, jamais ce qu'un agent déclare) sur un exécuteur que l'hôte tient
+    // « à refaire » : libérée tout de suite, sans relance. Une session qui travaille (ou n'importe quel autre état) n'est jamais ici : `error` seul.
+    const redoDead = ex.redo === "marked" && ex.session === "error";
+    const errored = stall !== null || redoDead || (ex.session === "error" && run?.since != null &&
       (qa ? t - run.since >= ERROR_RETRY_DELAYS_MS[0]! : run.retries >= MAX_ERROR_RETRIES));
     if (!errored && ex.session !== "done" && ex.session !== "idle") {
       u.since = null;
@@ -292,7 +300,7 @@ export async function watchUnreturned(
       if (u.nudgedAt !== null) report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
       continue;
     }
-    const sinceMs = stall ? stall.movedAt : errored ? run!.since! : Math.min(u.since!, u.nudgedAt!);
+    const sinceMs = stall ? stall.movedAt : redoDead ? (run?.since ?? t) : errored ? run!.since! : Math.min(u.since!, u.nudgedAt!);
     // Le retrait refusé ou resté sans réponse MAX_RELEASE_FAILURES fois de suite : la mission reste tenue,
     // forge ne le retente plus (la copie du travail n'aboutit pas : une main doit le lire), et le dit.
     if (u.failures >= MAX_RELEASE_FAILURES) {
@@ -310,10 +318,13 @@ export async function watchUnreturned(
     // Sans suite : la mission est retirée à cet exécuteur ; la sous-tâche est redonnée une fois.
     const since = new Date(sinceMs).toISOString();
     // La première panne de la mission : relancée seule ; la deuxième : mise de côté (holdLostTwice, plus bas dans le tour).
-    const prior = await priorLosses(tickets, report, m.ticket, qa ? "qa" : m.subtask);
+    // T-184 : une mission lâchée parce que sa machine est à refaire n'est pas une panne de la mission : elle n'est pas comptée (plus bas).
+    const prior = redoDead ? 0 : await priorLosses(tickets, report, m.ticket, qa ? "qa" : m.subtask);
     if (prior === null) continue;
     const first = prior < LOSSES_ALLOWED;
-    const facts = stall
+    const facts = redoDead
+      ? `the agent's session on ${ex.name} stopped on an error and the host holds ${ex.name} to be redone (it is destroyed and rebuilt): no relaunch on it`
+      : stall
       ? `the agent's session on ${ex.name} consumed nothing since ${since} and the line forge typed to it got no answer`
       : errored
       ? `the agent's session on ${ex.name} stopped on an error (since ${since}) and ${qa ? "a QA is not relaunched" : `${run!.retries} of ${MAX_ERROR_RETRIES} relaunches did not bring it back`}`
@@ -344,13 +355,18 @@ export async function watchUnreturned(
     }
     ex.mission = null;
     await noteLost(tickets, report, m.ticket, qa ? "qa" : m.subtask, stall ? "idle" : errored ? "error" : "unreturned", ex.name);
+    // T-184 : la perte est mise de côté aussitôt, par le moyen de T-183 (`lost-aside`) : elle ne compte contre la sous-tâche ni contre l'exécuteur
+    // (déjà à refaire : une perte de plus ne le ferait pas écarter pour l'humain après sa refonte).
+    if (redoDead) await setRedoLossAside(tickets, report);
     errors.delete(key);
     idle.delete(key);
     u.failures = 0;
     u.since = null;
     u.nudgedAt = null;
     holding.delete(key);
-    if (first) {
+    if (redoDead) {
+      say(report, "executor-aside", `${m.ticket}: ${label}: its session on ${ex.name} died on an error and the host holds ${ex.name} to be redone: the mission was released without a relaunch and does not count as a loss; ${ex.name} is rebuilt as soon as it is free`);
+    } else if (first) {
       report.problems.push(stall
         ? idleReleased(m.ticket, qa ? null : m.subtask, label, ex.name, facts)
         : setAside(m.ticket, qa ? null : m.subtask, label, ex.name, facts));
@@ -398,3 +414,12 @@ const setAside = (ticket: string, subtask: string | null, label: string, executo
   ticket, subtask, code: "agent-silent", retryAt: null,
   text: `${ticket}: ${label} on ${executor}: ${facts}; the mission was released and it is given again once`,
 });
+
+// T-184 : la perte que `noteLost` vient d'écrire pour une mission lâchée sur un exécuteur à refaire : mise de côté (`lost-aside`, T-183) et
+// marquée comptée, pour que ni la règle des sous-tâches ni celle des exécuteurs ne la lisent.
+async function setRedoLossAside(tickets: Connector, report: TickReport): Promise<void> {
+  const l = report.executorLosses.at(-1);
+  if (l === undefined) return;
+  l.counted = true;
+  await setLossAside(tickets, report, l);
+}

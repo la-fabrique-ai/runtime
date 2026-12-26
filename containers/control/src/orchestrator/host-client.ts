@@ -1,3 +1,4 @@
+import { isRedoState, REBUILD_CAPABILITY } from "../../../../shared/src/container-api/rebuild.ts";
 import { ASIDE_STATES, type AsideAction, type AsideEffect, type AsideReason, type AsideState } from "../../../../shared/src/container-api/aside.ts";
 import { connect } from "node:net";
 import { parseResearchQuestions, type ResearchQuestion } from "../../../../shared/src/ticket/research-questions.ts";
@@ -257,12 +258,13 @@ function parseExecutors(v: unknown): ExecutorStatus[] {
   if (!Array.isArray(v)) throw new Error("executors n'est pas un tableau");
   return v.map((e) => {
     if (
-      !exact(e, ["name", "mission", "session"], ["aside"]) || !isStr(e.name) || !isStr(e.session) || !SESSIONS.includes(e.session) ||
-      (e.aside !== undefined && !(isStr(e.aside) && (ASIDE_STATES as readonly string[]).includes(e.aside)))
+      !exact(e, ["name", "mission", "session"], ["aside", "redo"]) || !isStr(e.name) || !isStr(e.session) || !SESSIONS.includes(e.session) ||
+      (e.aside !== undefined && !(isStr(e.aside) && (ASIDE_STATES as readonly string[]).includes(e.aside))) ||
+      (e.redo !== undefined && !isRedoState(e.redo))
     ) {
       throw new Error("exécuteur invalide");
     }
-    return { name: e.name, mission: parseHeld(e.mission), session: e.session as SessionState, ...(e.aside === undefined ? {} : { aside: e.aside as AsideState }) };
+    return { name: e.name, mission: parseHeld(e.mission), session: e.session as SessionState, ...(e.aside === undefined ? {} : { aside: e.aside as AsideState }), ...(e.redo === undefined ? {} : { redo: e.redo }) };
   });
 }
 
@@ -596,7 +598,9 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
   };
   let announced: readonly string[] = [];
   return {
-    status: () => run({ op: "status" }, (r) => {
+    // T-184 : `marks` (le champ `redo` de chaque exécuteur) n'est demandé qu'à un hôte qui a annoncé REBUILD_CAPABILITY à une lecture d'avant ; la
+    // première lecture, et celle d'un hôte plus ancien, n'en portent pas : l'hôte plus ancien refuserait un champ qu'il ne connaît pas.
+    status: () => run(announced.includes(REBUILD_CAPABILITY) ? { op: "status", marks: true } : { op: "status" }, (r) => {
       const rows = parseExecutors(r.executors);
       // Les capacités : une liste de noms courts, bornée ; une autre forme n'annonce rien.
       announced = Array.isArray(r.capabilities) ? r.capabilities.filter((c): c is string => isStr(c) && c.length <= 64).slice(0, 200) : [];

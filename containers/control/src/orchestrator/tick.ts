@@ -284,6 +284,9 @@ export class Failed extends Set<string> {
   // Les exécuteurs dont le contrôle de sortie a échoué ce tour-ci (T-183) : la mission va au suivant, sans refus de la sous-tâche ; la perte
   // est celle de l'exécuteur (executor-lost.ts).
   readonly exited = new Set<string>();
+  // Les exécuteurs que l'hôte a refusés parce qu'ils ne sont pas prêts, à refaire ou en reconstruction (T-184) : la mission va au suivant, sans refus de
+  // la sous-tâche, sans délai et sans problème : ce n'est la faute de personne, et ce refus ne se compte nulle part.
+  readonly notReady = new Set<string>();
   private readonly prep: Map<string, PrepareFault>;
   private readonly clock: () => number;
   constructor(prep: Map<string, PrepareFault>, clock: () => number) {
@@ -1077,7 +1080,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   }
   const ciHeld = ciHeldExecutors(ciBusy, t);
-  const free = executors.filter((e) => e.mission === null && !ciHeld.has(e.name) && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name)) && !aside(e.name) && !skipped.has(e.name) && !health.held(e.name)).map((e) => e.name).sort();
+  const free = executors.filter((e) => e.mission === null && !ciHeld.has(e.name) && e.session !== "unknown" && e.session !== "paused" && e.redo === undefined && !failed.has(unansweredBy(e.name)) && !aside(e.name) && !skipped.has(e.name) && !health.held(e.name)).map((e) => e.name).sort();
   // La consolidation du carnet (T-128.3), à la demande de l'humain : le premier exécuteur libre, devant tous les rangs.
   const consolidate = (): Promise<boolean> =>
     startConsolidation({ tickets, host, notebook: d.notebook!, control: d.consolidation!, store: d.briefs ?? null, free, failed, report, now: t, retryMs: RETRY_AFTER_REFUSAL_MS });
@@ -1210,7 +1213,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
           break;
         }
         // Le clone de cet exécuteur n'a pas pu être préparé : la mission va au suivant, et lui reste de côté ce tour-ci.
-        if (failed.prepared.has(to) || failed.readRefused.has(to) || failed.exited.has(to)) continue;
+        if (failed.prepared.has(to) || failed.readRefused.has(to) || failed.exited.has(to) || failed.notReady.has(to)) continue;
         // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
         if (failed.has(id)) {
           refused(id, to, !failed.has(unansweredBy(to)));
@@ -1283,7 +1286,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
           report.qa.push({ ticket: q.ticket.id, verdict: "started" });
           break;
         }
-        if (failed.prepared.has(to) || failed.readRefused.has(to)) continue;
+        if (failed.prepared.has(to) || failed.readRefused.has(to) || failed.notReady.has(to)) continue;
         refused(key, to, !failed.has(unansweredBy(to)));
         break;
       }

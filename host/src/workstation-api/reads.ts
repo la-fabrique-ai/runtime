@@ -20,6 +20,8 @@ import { listInstances, type Instance } from "../services/incus/incus.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
 import { prepareMark, readPrepareOutput } from "../services/project/prepare-state.ts";
 import { asideOf } from "../services/project/executor-aside.ts";
+import { rebuildView } from "../services/project/rebuild-state.ts";
+import { ciBusy, CI_KEY } from "../container-api/ci-run.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { originsOf, repairOf } from "../../../shared/src/ticket/fix-origin.ts";
@@ -129,7 +131,14 @@ export async function memberStatuses(
     const held = m.kind === "executor" ? heldMission(inst) : null;
     if (held === "unreadable") warn2(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
     const paused = m.kind === "executor" && pausedFor(inst?.config, held !== null && held !== "unreadable", inst?.status === "Running");
-    const session = paused ? "paused" : inst?.status !== "Running" ? "none" : opts.marks ? "unknown" : await sessionState(ctx, m.name);
+    // T-184 : un exécuteur en reconstruction (retiré, ou en création) n'est jamais « libre » : sa session se lit `unknown`, et `rebuild` dit pourquoi.
+    const prepared0 = m.kind === "executor" ? prepareMark(inst?.config) : null;
+    const redoAt = prepared0 !== null && prepared0 !== "unreadable" && prepared0.state === "redo" ? prepared0.at : null;
+    const free = held === null && inst !== undefined && !paused && ciBusy(inst.config[CI_KEY], Date.now()) === null;
+    const rebuild = m.kind === "executor"
+      ? rebuildView(m.name, inst, free, redoAt, projectMembers(p).filter((o) => o.kind === "executor").map((o) => ({ name: o.name, inst: instances.get(o.name) })))
+      : null;
+    const session = paused ? "paused" : rebuild?.state === "rebuilding" ? "unknown" : inst?.status !== "Running" ? "none" : opts.marks ? "unknown" : await sessionState(ctx, m.name);
     // L'agent attend à son écran (l'écran de confiance de Claude Code, une
     // question) : la mission n'avance plus sans l'humain.
     if (m.kind === "executor" && held !== null && held !== "unreadable" && session === "blocked") {
@@ -161,6 +170,12 @@ export async function memberStatuses(
     const pause = m.kind === "executor" ? pauseOf(inst?.config) : null;
     if (pause !== null) row.pause = pause;
     if (waits !== undefined) row.restart = waits;
+    if (rebuild !== null) {
+      row.rebuild = rebuild;
+      text = rebuild.state === "rebuilding"
+        ? `${text}; rebuilding${rebuild.since === null ? "" : ` since ${rebuild.since}`}${rebuild.step === null ? "" : `, ${rebuild.step}`}: it gets no mission`
+        : `${text}; to be redone, ${rebuild.behind === null ? "its turn" : `waits its turn behind ${rebuild.behind}`}`;
+    }
     // La préparation par le script du projet (T-169) : l'état de cet exécuteur, et la fin de la sortie quand il est hors service.
     const prepared = m.kind === "executor" ? prepareMark(inst?.config) : null;
     if (prepared !== null) {

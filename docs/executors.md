@@ -427,6 +427,40 @@ during a mission.** « Free » is read and the removal is done under the mission
 « free » branch of `forge team apply` did not take the lock; this one does.) What is lost: what was only in the instance (an
 installed tool, a file outside `/workspace`); the work in `/workspace` stays. Sending the folder is the human's agreement.
 
+**Redone at once, one at a time, and nothing is given to it meanwhile (T-184).** The host used to see a freed marked executor only at its
+timer (60 s), and the timer skipped its turn while the previous one had not finished: a turn that redoes an executor lasts about four
+minutes, so the next marked executor waited for it (the six minutes of 26 December). Now:
+
+- **The queue.** Any executor the host holds « to redo », whatever the reason (a changed script, or the rule of T-183), is redone as soon
+  as it is free: the orchestrator's `release` of its mission, the `aside` verb and every read of the state by the orchestrator (the
+  one after a `done`, `ask` or `no-object` sees it free: an agent never asks the queue itself) ask the queue (`prepare-redo.ts`, `redoWhenFree`); the timer is only the safety net and no longer waits for it. The queue
+  redoes **one executor at a time**, like the creation (`creating` in `provision.ts`): the memory rule of the host (`vmFit`) counts the
+  place of each VM, and removing the next one before the previous is back would lose two places at once. A call during a pass joins it: an
+  executor freed while another is redone enters the same queue, and the state of the team says *waits its turn behind agent-executor-2*.
+  The removal itself is unchanged and not weakened: it is decided under the missions lock on the instance read again (`holdsWork`), never
+  during a mission, a CI check or a pause.
+- **A session that died on a marked executor is not relaunched.** When the orchestrator sees (never an agent's word) a session stopped on
+  an error on an executor the host holds « to redo », it releases the mission at once, with its commits copied, without the relaunches at
+  2, 5 and 10 minutes: they would only wait for a machine that is going to be destroyed. The mission goes to another executor and the loss
+  is set aside by the means of T-183 (`[forge lost-aside]`): it counts neither against the sub-task nor against the executor. A session that
+  works is never cut for this.
+- **Nothing is given to a machine without its launcher.** From its removal to the end of its preparation (token, instructions and clones
+  included) an executor is « rebuilding »: the host refuses `assign` with the code `executor-not-ready` (also for an executor marked to
+  redo), and the orchestrator does not offer it. Such a refusal neither sets the sub-task aside for five minutes nor writes a problem: the
+  mission goes to the next executor in the same turn. The order of the preparation does not change (the script before the token, the
+  instructions and the clones).
+- **Where the rebuild is kept.** The only state shared between the processes of the host is the instance, and it does not exist between the
+  removal and the creation: a file of the host per executor (`executor-rebuild/<executor>.json`, 0700/0600: the step and the start) says it,
+  written at the removal, moved on at each step of the creation (`removed`, `created`, `packages`, `script`, `clones`, `token`) and
+  deleted when the preparation ends. The clue of the creation in progress is also the instance's own key. If the host restarts in the
+  middle, the file stays and reads « rebuilding » while the instance is missing or half created (the timer or the convergence resumes
+  it); once the instance is whole the stale file is ignored and deleted.
+- **How the orchestrator knows.** Not by a field every reader gets (its reading of an executor is strict, so an older orchestrator would
+  fail on it): the orchestrator asks for it (`marks` in its `status` request) only once the host announced the capability
+  `executors.rebuild-state` in a previous answer, and gets `redo: "marked" | "rebuilding"` on each executor. A host without the
+  capability knows no `marks`, an older orchestrator never asks: both behave as before, except that the host now reads a rebuilding executor
+  `unknown` (never « free ») whoever asks.
+
 **The missions know.** The « Où tu es » section of an executor's instructions gains one line: prepared by the project's script,
 its fingerprint and its date. The Pilot's instructions do not change (the Pilot is not marked to restart).
 
