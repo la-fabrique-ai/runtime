@@ -7,7 +7,7 @@
 - **What it may import:** `shared/` and `node:*`, no exception (`tests/import-rule.test.ts`).
 - **Critical files to review:**
   - `src/services/relay/`, `src/commands/team/relay-key.ts`, `src/commands/team/relay-ready.ts`, `src/services/relay/contributor.ts`, `src/commands/team/contributor.ts` — the relay container, the GitHub App's key and the readiness service pushed into it, the per-repository setting and the removal of the key (contributor mode).
-  - `src/container-api/` — the whole folder.
+  - `src/container-api/` — the whole folder. Includes `captures.ts` (T-181): the images a QA deposits, judged by their content, weight and size, kept outside git under a name the host draws.
   - `src/services/git/replay.ts`, `src/services/git/replay-check.ts` — the replay of a branch by the host and the check of a replacement mission.
   - `src/workstation-api/control.ts`, `src/workstation-api/orchestrator-socket.ts`, `src/commands/team/converge.ts` — reaching the orchestrator by its sockets (and when the `incus exec` fallback is closed), and converging it.
   - `src/services/egress/` — the whole folder (strict mode).

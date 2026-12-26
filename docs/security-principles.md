@@ -291,6 +291,15 @@ is said in the report.
 
 ## What is accepted, on purpose
 
+- **A capture can show a secret** (T-181). A QA deposits images with its dossier; the "no secret" check of a text cannot
+  read an image. What holds it: the QA takes captures on sample data or on the preview (test variables only), its
+  instructions say so; the host judges each image itself (PNG or JPEG by content, at most 12 per folder, 1 MiB each,
+  8 MiB per ticket, 4096 px a side, never decoded, resized or read for its metadata) and keeps it outside git, under a name
+  it draws, in a folder only the host reads; the human sees every image in the console before delivering; and nothing is
+  published but by `forge ship`, run by the human, which names what leaves and lets them deliver without it. What stays: a
+  capture that shows a real secret is caught only by the human's eye. A caption is an agent's text, cleaned and bounded by the
+  host (no link, image, mention or code), never a file name; the host follows no path an agent gives (the bytes come in the
+  request; `forge-team` refuses a link or a path outside the folder before sending).
 - An agent can send out what it can read (its code and its token) to any
   name the proxy's list lets through: with the closed list only a listed
   name, with the default list every public name on ports 80 and 443.
