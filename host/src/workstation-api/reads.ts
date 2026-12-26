@@ -170,6 +170,12 @@ export async function memberStatuses(
     const pause = m.kind === "executor" ? pauseOf(inst?.config) : null;
     if (pause !== null) row.pause = pause;
     if (waits !== undefined) row.restart = waits;
+    // T-189 : le passage de CI de l'exécuteur (sa marque, lue par ciBusy) : il le dit, au lieu de « free ».
+    const pass = m.kind === "executor" && rebuild === null ? ciBusy(inst?.config[CI_KEY], Date.now()) : null;
+    if (pass !== null) {
+      row.ci = pass;
+      text = held === null ? `CI check of ${printableText(pass.branch)}` : `${text}; CI check of ${printableText(pass.branch)}`;
+    }
     if (rebuild !== null) {
       row.rebuild = rebuild;
       text = rebuild.state === "rebuilding"

@@ -248,6 +248,10 @@ export type ProjectMemberStatus = {
   // cours quand elle est connue : retiré, créé, paquets, script, clones, jeton), ou `queued` (marqué à refaire, libre, il attend son tour derrière `behind`,
   // un autre exécuteur qui se refait, null quand c'est son tour). Un exécuteur qui porte ce champ ne reçoit aucune mission : sa `session` se lit `unknown`,
   // jamais « libre ». Absent sinon, et d'un hôte plus ancien : un poste qui ne le connaît pas lit ce que l'hôte disait avant.
+  // Le passage de CI (T-189, capacité `executors.ci-state`) : l'exécuteur lance la commande de CI du dépôt, sans agent, sur cette branche : il ne reçoit aucune
+  // mission (un exécuteur libre qui y est prend `session: "none"` et ce champ ; il n'est pas « libre »). Absent sinon, et d'un hôte plus ancien : un poste qui
+  // ne le connaît pas lit ce que l'hôte disait avant.
+  ci?: { repository: string; branch: string };
   rebuild?: { state: "rebuilding"; step: "removed" | "created" | "packages" | "script" | "clones" | "token" | null; since: string | null } | { state: "queued"; behind: string | null; since: string | null };
 };
 // Qui a mis l'exécuteur en pause : `human` (jamais relancée seule) ou `preview` (relancée par l'hôte quand le preview n'existe plus).

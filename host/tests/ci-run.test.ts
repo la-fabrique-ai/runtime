@@ -231,8 +231,10 @@ test("an executor that runs a check is not handed a mission; it is free again af
   await hasStarted;
   assert.notEqual(keys(E1)[CI_KEY], undefined);
   const spec = { kind: "dev", ticket: "T-1", subtask: "T-1.2", repository: "web", branch: "agent/T-1.2", base: "origin/main", instruction: "x", files: { spec: null, answers: null, split: null }, briefs: [] };
-  const refusedAssign = await call(CONTROL, { op: "assign", to: E1, mission: spec }) as { ok: boolean; error: string };
+  const refusedAssign = await call(CONTROL, { op: "assign", to: E1, mission: spec }) as { ok: boolean; error: string; code?: string };
   assert.equal(refusedAssign.ok, false);
+  // T-189 : le code que l'orchestrateur reconnaît (la mission va à un autre, sans problème) ; la phrase dit toujours le passage.
+  assert.equal(refusedAssign.code, "executor-not-ready");
   assert.match(refusedAssign.error, /runs a CI check/);
   // Un second lancement du même commit n'en ouvre pas un autre.
   assert.deepEqual((await run({ to: E2 }) as unknown as { ci: CiState }).ci, { state: "running" });
