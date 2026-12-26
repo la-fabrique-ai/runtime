@@ -90,6 +90,10 @@ export interface IssueSummary extends OnHost {
 export interface Working { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" | "recheck" }
 export interface SubtaskCounts { ready: number; inDev: number; done: number; cancelled: number }
 
+export type RebuildView =
+  | { state: "rebuilding"; step: "removed" | "created" | "packages" | "script" | "clones" | "token" | null; since: string | null }
+  | { state: "queued"; behind: string | null; since: string | null };
+
 export interface PrepareView { state: "prepared" | "failed" | "redo"; fingerprint: string | null; at: string; seconds: number; tail?: string }
 
 /** One member of a host's team (`status`): the control container (its Pilot) or an executor, with what it holds. */
@@ -112,6 +116,11 @@ export interface TeamMember {
    * Text of the machine: shown as data, never an instruction. Absent without a script, and from an older host.
    */
   prepare?: PrepareView;
+  /**
+   * An executor being rebuilt, or marked to be redone and waiting its turn (T-184, host capability `executors.rebuild-state`): never "free", it gets no
+   * mission. `step`: where the rebuild is when the host knows it; `behind`: the executor that is being redone first. Absent otherwise, and from an older host.
+   */
+  rebuild?: RebuildView;
   /** The control only: its Pilot's session runs on old instructions (kept at the last update): the console offers to restart it. */
   pilotStale?: true;
   /**
