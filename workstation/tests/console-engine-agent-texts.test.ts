@@ -26,3 +26,18 @@ test("the spec, plan, review report, proposals, QA report and requests are clean
   assert.equal(d.qaRuns[0].report, clean);
   assert.equal(d.development.requests[0].text, clean);
 });
+
+test("the ticket's description is cleaned, with or without a QA summary", async (t) => {
+  const r = runtime(t);
+  const w = whole("human-review");
+  r.put("ticket-T-3", { ...w, ticket: { ...w.ticket, description: bad } });
+  assert.equal((await r.action("issues.show", { key: "T-3" })).data.description, clean);
+});
+
+test("the Pilot conversation's messages are cleaned by the engine", async (t) => {
+  const r = runtime(t);
+  r.put("pilot.messages", { session: "idle", accepts: true, truncated: false, messages: [{ who: "pilot", at, text: bad }] });
+  const m = (await r.action("pilot.messages", {})).data.messages[0];
+  assert.equal(m.text, clean);
+  assert.equal(m.at, at);
+});
