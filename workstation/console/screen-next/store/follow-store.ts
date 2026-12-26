@@ -1,6 +1,7 @@
 // What « Suivi » does on the spot: approve the version shown, answer a question, comment, retry, start, and which reports are open. No Herdr here. Every
 // gesture goes through the ticket store's one-at-a-time writer, for the ticket and the version the screen shows: the ticket is read again first and a
 // gesture the host no longer offers, or a version that is no longer the one named, sends nothing and the screen has the new reading.
+import { threadText } from "../../../../shared/src/safe-text/thread-text.ts";
 import type { IssueDetail } from "../../engine/contract.ts";
 import type { HeadQuestion } from "../ticket/head-block.ts";
 import { WORDS } from "../words.ts";
@@ -68,6 +69,6 @@ export class FollowStore {
     const gesture = `c${this.now().toString(36)}${(counter++).toString(36)}`;
     return this.t.runGesture("comment", (fresh) => fresh.mission?.gestures?.comment === true
       ? { action: "tickets.comment", payload: { host: this.t.open!.host, issueKey: this.t.open!.key, text: typed, gesture },
-        happened: (d) => (d.mission?.comments ?? []).some((c) => c.text === typed), done: WORDS.follow.comment.sent } : "changed");
+        happened: (d) => (d.mission?.comments ?? []).some((c) => c.text === threadText(typed)), done: WORDS.follow.comment.sent } : "changed");
   }
 }
