@@ -44,6 +44,13 @@ export async function shippedCommand(ctx: Context, a: string | undefined, opts: 
     return { op: "shipped", id, ...payload };
   });
   // Gardé seulement quand le canal a accepté la livraison : ce que l'hôte retient est ce que l'humain a livré.
-  if (code === 0) recordShippedTips(tips, new Date());
+  // Une écriture qui échoue ne défait pas une livraison que le canal a acceptée : elle se dit, la livraison reste faite.
+  if (code === 0) {
+    try {
+      recordShippedTips(tips, new Date());
+    } catch (e) {
+      ctx.err(`the delivery is recorded, but the host could not keep its signed tips: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   return code;
 }

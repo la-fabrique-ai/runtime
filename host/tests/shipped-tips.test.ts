@@ -3,7 +3,7 @@
 // l'écrit, ne le change ni ne le lit (règle 1 : une voie d'entrée, un test).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cmdTeam } from "../src/commands/team/index.ts";
@@ -120,4 +120,17 @@ test("only the two commands of the human reach the file of the tips", () => {
 
 test("the host announces the capability that goes with the field and the read", async () => {
   assert.ok((await declaredCapabilities()).includes("git.shipped-tip"));
+});
+
+test("a file of tips the host cannot read does not undo a delivery the channel accepted: it is said, the exit is 0", async () => {
+  const saved = existsSync(shippedTipsPath()) ? readFileSync(shippedTipsPath(), "utf8") : null;
+  mkdirSync(dirname(shippedTipsPath()), { recursive: true });
+  writeFileSync(shippedTipsPath(), "not json");
+  try {
+    const s = shipped({ prs, tips: [{ branch: "agent/T-1.1", tip: A }] });
+    assert.equal(await s.run(), 0);
+    assert.ok(s.ctx.err_lines.some((l) => l.includes("could not keep")), s.ctx.err_lines.join("\n"));
+  } finally {
+    if (saved === null) rmSync(shippedTipsPath(), { force: true }); else writeFileSync(shippedTipsPath(), saved);
+  }
 });
