@@ -266,7 +266,7 @@ export const WORDS = {
     ].filter((x): x is string => x !== null).join(" · "),
     commit: (c: string) => `au commit ${c.slice(0, 7)}`,
     sensitivity: { high: "Sensibilité élevée", normal: "Sensibilité moyenne", low: "Sensibilité faible" } as Record<string, string>, sensitivityOther: (w: string) => `Sensibilité ${w}`,
-    tourButton: "Ouvrir la visite guidée", tourOff: "La visite guidée n’est pas encore ouverte dans cette console : le compte rendu de relecture est dans l’onglet « Revue » quand il existe.",
+    tourButton: "Ouvrir la visite guidée", tourOff: "Ce ticket n’a ni visite guidée ni compte rendu de relecture : l’onglet « Revue » n’existe pas encore.",
     tourOpen: "Ouvre l’onglet « Revue ».",
     summary: "RÉSUMÉ", writtenByQa: "écrit par la QA",
     tests: "À ESSAYER PAR VOUS", testsCount: (done: number, total: number) => `${done} sur ${total} coché${done > 1 ? "s" : ""} · pour vous seul`, expected: (text: string) => `Attendu : ${text}`,
