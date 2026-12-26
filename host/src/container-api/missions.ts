@@ -79,6 +79,7 @@ import { controlTour, TourUncheckedError, type TourGit } from "./qa-tour.ts";
 import type { TourState } from "../../../shared/src/container-api/qa-tour-state.ts";
 import type { QaTour } from "../../../shared/src/container-api/qa-tour.ts";
 import { parseVerified } from "./qa-verified.ts";
+import { capturesRoot, commitCaptures, storeCapture, type Stored } from "./captures.ts";
 import { allDefects, BASE_CONTAINS_MAX, DEFECT_REASONS, INSTRUCTION_MAX, type DefectReason } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { commitWorkInProgress, WipError } from "./stop-commit.ts";
@@ -106,7 +107,9 @@ export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secret
   // T-161.2 : le lancement de la session du Pilote absente (ses clones d'abord) pour la ligne de demande ; les tests le remplacent.
   startPilot?: () => Promise<void>;
   // T-154 : le contrôle de la fin d'une mission de replacement (replay-check.ts) ; les tests de l'enchaînement le remplacent.
-  replacementCheck?: typeof checkReplacement };
+  replacementCheck?: typeof checkReplacement;
+  // T-181 : le dossier des captures des QA (captures.ts) ; les tests en donnent un jetable.
+  captures?: string };
 // `code` (T-126, optionnel : un orchestrateur plus ancien ne lit que `error`) : un refus que l'orchestrateur reconnaît
 // sans lire la phrase. `base-not-merged` : le replacement est refusé parce que la branche du dessous n'est pas encore
 // prouvée fusionnée dans `origin/<b>` ; il attend le tour suivant, aucun agent n'y peut rien.
@@ -168,7 +171,9 @@ export type MissionRequest =
   | { op: "events"; after: number }
   // `qa` : le compte rendu structuré d'une QA, lu ici tel quel ; il se valide
   // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
-  | { op: "done"; report: string | null; qa: unknown; notebook?: unknown; noCommit?: boolean; questions?: ResearchQuestion[] }
+  | { op: "done"; report: string | null; qa: unknown; notebook?: unknown; noCommit?: boolean; questions?: ResearchQuestion[]; captures?: unknown }
+  // T-181 : une image que la QA dépose avec son dossier (base64, une par requête : le canal porte 2 Mio), jugée par l'hôte seul (captures.ts).
+  | { op: "capture"; data: unknown; label: unknown; fresh: boolean }
   // `type` (T-133, facultatif) : le type de la question, une valeur de la liste fermée ; absent, sans type.
   | { op: "ask"; text: string; recommended: string | null; type?: QuestionType }
   // T-48 : la mission tenue n'a rien à changer ; `text` en dit la raison. Un exécuteur ne
@@ -242,11 +247,11 @@ export type MissionVerb = MissionRequest["op"];
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
   control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "split", "compare", "ci-run", "ci-result", "ci-setting", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell"],
-  executor: ["done", "status", "ask", "no-object", "interim"],
+  executor: ["done", "capture", "status", "ask", "no-object", "interim"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
+  status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions", "captures"], capture: ["data", "label", "fresh"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
 };
@@ -726,7 +731,12 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
         }
         questions.forEach((q, i) => researchTexts(q).forEach((t) => checkText(t, INSTRUCTION_MAX, `questions[${i}]`, secrets)));
       }
-      return { op: "done", report, qa: json.qa ?? null, ...(json.notebook === undefined ? {} : { notebook: json.notebook }), ...(json.noCommit === true ? { noCommit: true } : {}), ...(questions === undefined ? {} : { questions }) };
+      return { op: "done", report, qa: json.qa ?? null, ...(json.notebook === undefined ? {} : { notebook: json.notebook }), ...(json.noCommit === true ? { noCommit: true } : {}), ...(questions === undefined ? {} : { questions }), ...(json.captures === undefined ? {} : { captures: json.captures }) };
+    }
+    case "capture": {
+      // Le contenu d'une image ne se juge pas ici : l'hôte le juge à la réception (captures.ts), et un refus n'est jamais celui d'un verdict.
+      if (json.fresh !== undefined && typeof json.fresh !== "boolean") throw new ForgeError("capture: fresh must be a boolean");
+      return { op: "capture", data: json.data, label: json.label, fresh: json.fresh === true };
     }
     case "ask": {
       const text = json.text;
@@ -1512,6 +1522,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "interim": {
       const r = req;
       return exclusive(() => withMissionLock(() => interimReport(d, caller, r), { target: caller.name }));
+    }
+    case "capture": {
+      const r = req;
+      return exclusive(() => withMissionLock(() => receiveCapture(d, caller, r), { target: caller.name }));
     }
     case "done":
     case "ask":
@@ -3028,9 +3042,26 @@ function events(d: ApiDeps, after: number): Outcome {
 // sont lus comme `status` les lit (tous, pas seulement celui de la mission) :
 // un done accepté sur un clone sale libérerait un exécuteur que `status` dit
 // ensuite `unknown`, et qui ne recevrait plus de mission.
+// T-181 : une image que la QA tenue dépose avec son dossier. Jugée par l'hôte seul (captures.ts) ; un refus est une réponse, jamais
+// une erreur de la mission : le verdict ne dépend d'aucune image. Rien n'est journalisé de l'image (ni ses octets, ni son étiquette).
+async function receiveCapture(d: ApiDeps, caller: ProjectMember, req: { op: "capture"; data: unknown; label: unknown; fresh: boolean }): Promise<Outcome> {
+  const m = readHeld(await configRead(d.ctx, caller.name, MISSION_KEY, { timeoutMs: INCUS_MS }));
+  if (m === null) throw new ForgeError(`${caller.name} holds no mission: there is nothing to attach an image to`);
+  if (m === "unreadable") throw new ForgeError(`${caller.name}'s mission key is unreadable: ask for it to be released`);
+  if (m.kind !== "qa") throw new ForgeError("capture: images go with a QA mission only (a development mission names its captures in its report, as paths)");
+  let stored: Stored;
+  try {
+    stored = storeCapture(d.captures ?? capturesRoot(), m.ticket, req);
+  } catch (e) {
+    d.ctx.err(`forge api: ${caller.name}: capture not kept: ${e instanceof Error ? e.message : String(e)}`);
+    stored = { ok: false, reason: "the host could not keep the image" };
+  }
+  return { quiet: true, reply: () => stored.ok ? { ok: true, capture: stored.id } : { ok: false, error: `image refused: ${stored.reason}` } };
+}
+
 async function handBack(
   d: ApiDeps, caller: ProjectMember,
-  req: { op: "done"; report: string | null; qa: unknown; notebook?: unknown; noCommit?: boolean; questions?: ResearchQuestion[] } | { op: "ask"; text: string; recommended: string | null; type?: QuestionType } | { op: "no-object"; text: string },
+  req: { op: "done"; report: string | null; qa: unknown; notebook?: unknown; noCommit?: boolean; questions?: ResearchQuestion[]; captures?: unknown } | { op: "ask"; text: string; recommended: string | null; type?: QuestionType } | { op: "no-object"; text: string },
 ): Promise<Outcome> {
   const { ctx } = d;
   const again = req.op === "done" ? "report done again" : req.op === "ask" ? "ask again" : "return it again";
@@ -3112,6 +3143,9 @@ async function handBack(
   if (readsOnly(m.kind)) {
     // Une QA ou un examen ne commite rien : ni son done ni son ask ne copient quoi que ce soit.
     const entry = d.journal.append(entryFields(caller, req, "ok", null, m, qa, consolidation), d.now());
+    // T-181 : le dossier d'images du tour, gardé après le verdict et sans pouvoir le changer : un échec se dit, il ne se tait pas
+    // (le dossier garde alors la raison), et ne refuse rien.
+    if (req.op === "done" && m.kind === "qa") keepCaptures(d, caller, m.ticket, req.captures);
     return { entry, reply: (id) => ({ ok: true, id }) };
   }
   if (req.op === "no-object") {
@@ -3168,6 +3202,14 @@ async function handBack(
   }
   const entry = d.journal.append(entryFields(caller, req, "ok", null, m, undefined, undefined, replacement), d.now());
   return { entry, reply: (id) => ({ ok: true, id }) };
+}
+
+function keepCaptures(d: ApiDeps, caller: ProjectMember, ticket: string, field: unknown): void {
+  try {
+    commitCaptures(d.captures ?? capturesRoot(), ticket, field, d.now());
+  } catch (e) {
+    d.ctx.err(`forge api: ${caller.name}: the images of ${ticket} were not kept: ${e instanceof Error ? e.message : String(e)}`);
+  }
 }
 
 // T-154 : la fin d'une mission de replacement. Le rendu de l'agent est copié sous une réf d'attente du miroir d'équipe,

@@ -21,6 +21,8 @@ import { handleMission, type ApiDeps, type ApiReply } from "./missions.ts";
 import { REQUEST_MAX } from "./limits.ts";
 import { readSecret } from "./secrets.ts";
 import { retryWaitingExecutors, WAITING_RETRY_MS } from "./restarts.ts";
+import { capturesRoot, sweepCaptures } from "./captures.ts";
+import { readControl } from "../workstation-api/control.ts";
 
 // Une socket Unix tient en 107 octets (sun_path de Linux, moins le zéro final).
 const SOCKET_PATH_MAX = 107;
@@ -39,7 +41,7 @@ const VM_RETRY_MS = 5_000;
 
 // Pour les tests : `lineTimeoutMs`, qui n'attendent pas 10 s ; `vmEndpoint`, une
 // adresse de la boucle locale à la place de celle du bridge ; `vmRetryMs`.
-export type ServeDeps = ApiDeps & { waitingRetryMs?: number; lineTimeoutMs?: number; vmEndpoint?: Endpoint; vmRetryMs?: number };
+export type ServeDeps = ApiDeps & { captureSweepMs?: number; finishedTickets?: () => Promise<Set<string>>; waitingRetryMs?: number; lineTimeoutMs?: number; vmEndpoint?: Endpoint; vmRetryMs?: number };
 export type Endpoint = { host: string; port: number };
 
 export function hostSocketPath(container: string): string {
@@ -189,6 +191,13 @@ function listener(d: ServeDeps, caller: Listener, track: (s: Socket) => void, pe
   return server;
 }
 
+// Le balayage des images des tickets finis : toutes les heures.
+const CAPTURE_SWEEP_MS = 3_600_000;
+async function finishedTickets(ctx: ApiDeps["ctx"]): Promise<Set<string>> {
+  const r = await readControl(ctx, { op: "tickets", status: ["done", "cancelled"] }) as { tickets: { id: string }[] };
+  return new Set(r.tickets.map((t) => t.id));
+}
+
 // Résout quand chaque socket est fermée (le signal), leurs fichiers retirés.
 export async function serveApi(d: ServeDeps, signal: AbortSignal): Promise<void> {
   const dir = apiRuntimeDir();
@@ -271,8 +280,22 @@ export async function serveApi(d: ServeDeps, signal: AbortSignal): Promise<void>
     retrying = true;
     void retryWaitingExecutors(d).finally(() => { retrying = false; });
   }, d.waitingRetryMs ?? WAITING_RETRY_MS);
+  // T-181 : les images d'un ticket terminé ou annulé s'effacent après leur délai (captures.ts) ; l'état du ticket vient de l'orchestrateur,
+  // et s'il ne répond pas, rien n'est effacé ce tour-ci.
+  const sweeping = setInterval(() => {
+    void (async () => {
+      try {
+        const finished = await (d.finishedTickets ?? (() => finishedTickets(d.ctx)))();
+        const erased = sweepCaptures(d.captures ?? capturesRoot(), finished, d.now());
+        if (erased.length > 0) d.ctx.out(`forge api: erased the images of ${erased.join(", ")} (the ticket is over)`);
+      } catch (e) {
+        d.ctx.err(`forge api: the images of the finished tickets were not swept: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    })();
+  }, d.captureSweepMs ?? CAPTURE_SWEEP_MS);
   if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
   clearInterval(alive);
   clearInterval(waiting);
+  clearInterval(sweeping);
   await close();
 }
