@@ -90,7 +90,7 @@ export function ticketPage(view: TicketView) {
     .child(ticketTabs(page.tabs, page.tab, view.onTab))
     .children(page.panel === null ? [] : [gesturePanel(page.panel, view.panelField, view.panel)])
     .child(body(view))
-    .children(page.review !== null && page.frame === "ready" ? [reviewFoot(page.review, view.review.fixes, view.review)] : [])
+    .children(page.review !== null && page.frame === "ready" ? [reviewFoot(page.review, view.review.fixes, view.widths.sideBeside, view.review)] : [])
     .children(menus);
   return h_flex().id("ticket-page").flex_1().min_h_0().child(main).children(page.pilot.open ? [pilotPanel(page.pilot.panel, view.pilotField, view.pilotPanel)] : []);
 }

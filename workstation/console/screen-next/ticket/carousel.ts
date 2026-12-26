@@ -4,15 +4,15 @@
 export const PILL_GAP = 8;
 const ARROW_PX = 34;
 const COUNT_PX = 64;
-const PAD_PX = 28;
-const CHAR_PX = 7.2;
+const PAD_PX = 26;
+const CHAR_PX = 6.3;
 /** A title longer than this is cut in its pill (the whole title is in the banner below). */
 export const PILL_TITLE_MAX = 24;
 
 /** What a pill takes: its number, its title as shown (cut at `PILL_TITLE_MAX`), the dot, the tick. */
 export function pillWidth(title: string, tick: boolean): number {
   const shown = Math.min(PILL_TITLE_MAX, [...title].length);
-  return Math.round(PAD_PX + 14 + shown * CHAR_PX + 14 + (tick ? 16 : 0));
+  return Math.round(PAD_PX + 14 + shown * CHAR_PX + 12 + (tick ? 16 : 0));
 }
 
 export type Carousel = {

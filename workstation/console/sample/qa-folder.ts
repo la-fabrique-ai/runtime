@@ -42,6 +42,8 @@ export const T2_FOLDER = {
 
 export const T10_FOLDER = {
   held: true, lastQa: "ko", heldReason: "two-kos",
+  // A review report with nothing to say: the « Revue » tab exists, and (no walkthrough, no clone set on this machine) shows its two other states.
+  reviewReport: { id: "c9", at: "2026-01-02T08:30:00Z", text: ["[forge review] T-10", "", "## Needs your attention", "", "Nothing.", ""].join("\n") },
   qa: [
     { verdict: "ko", event: 21, outcome: "fixes", at: "2026-01-02T07:10:00Z", subtask: null, ran: [], defects: [{ subtask: "T-10.1", text: "The cart empties when the page is reloaded." }], fixes: ["T-10.3"] },
     { verdict: "ko", event: 24, outcome: "held for the human", at: "2026-01-02T08:20:00Z", subtask: null, ran: [], defects: [{ subtask: "T-10.2", text: "The total ignores the discount.", security: true }], fixes: [] },
