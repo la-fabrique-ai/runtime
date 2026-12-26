@@ -1,3 +1,4 @@
+import { ExecutorHealth } from "./orchestrator/executor-lost.ts";
 // Le processus de l'orchestrateur : un tour toutes les `--poll-seconds`
 // secondes, jusqu'à SIGTERM ou SIGINT. Il tourne dans un container et
 // n'importe que node:* et ses dossiers (tests/import-rule.test.ts).
@@ -166,6 +167,8 @@ async function main(): Promise<number> {
     const mergeChecked = new Map<string, number>();
     const ciBusy = new Map<string, { executor: string; until: number }>();
     const prep = new Map<string, PrepareFault>();
+    // T-183 : le compte des pertes de chaque exécuteur et son écartement ; en mémoire, un redémarrage repart de zéro (l'écartement vient plus tard).
+    const health = new ExecutorHealth();
     // Le canal local, à côté de la boucle (sans --channel, aucun : les tests de la partie 1).
     let channel: Promise<void> = Promise.resolve();
     if (args.channel !== null) {
@@ -224,7 +227,7 @@ async function main(): Promise<number> {
           console.log(`[orchestrator] notebook: conversion of pending proposals will be retried: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
-      const r = await tick({ tickets, host, cursor, notebook, consolidation, refusals, why, silent, working, unreturned, errors, idle, qaStopping, settled, mergeChecked, ciBusy, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
+      const r = await tick({ tickets, host, cursor, notebook, consolidation, refusals, why, silent, working, unreturned, errors, idle, qaStopping, settled, mergeChecked, ciBusy, prep, health, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
       lastMirrorWaits = new Map(r.mirrorWaits.map((w) => [w.ticket, w.text]));
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);

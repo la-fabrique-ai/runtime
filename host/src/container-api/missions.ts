@@ -35,7 +35,10 @@ import { closedListFor } from "../services/egress/effective-list.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
 import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MAX, instanceCall, listInstancesOrFail, writeForgeFile, waitAgent } from "../services/incus/incus.ts";
 import { RESTART_KEY } from "../services/incus/containers.ts";
-import { prepareRefusal } from "../services/project/prepare-state.ts";
+import { prepareMark, prepareRefusal } from "../services/project/prepare-state.ts";
+import { ASIDE_ACTIONS, ASIDE_CAPABILITY, ASIDE_REASONS, isAsideAction, isAsideReason, type AsideAction, type AsideReason } from "../../../shared/src/container-api/aside.ts";
+import { asideOf, dropRedone } from "../services/project/executor-aside.ts";
+import { requireExit, setAside } from "./executor-aside.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
   Arrived, ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, Overlap, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
@@ -109,7 +112,9 @@ export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secret
   // T-154 : le contrôle de la fin d'une mission de replacement (replay-check.ts) ; les tests de l'enchaînement le remplacent.
   replacementCheck?: typeof checkReplacement;
   // T-181 : le dossier des captures des QA (captures.ts) ; les tests en donnent un jetable.
-  captures?: string };
+  captures?: string;
+  // T-183 : refaire sans attendre le minuteur un exécuteur que `aside` vient de marquer ; les tests le remplacent.
+  redoNow?: () => Promise<void> };
 // `code` (T-126, optionnel : un orchestrateur plus ancien ne lit que `error`) : un refus que l'orchestrateur reconnaît
 // sans lire la phrase. `base-not-merged` : le replacement est refusé parce que la branche du dessous n'est pas encore
 // prouvée fusionnée dans `origin/<b>` ; il attend le tour suivant, aucun agent n'y peut rien.
@@ -232,6 +237,9 @@ export type MissionRequest =
   // à l'instant `since` (le début d'un passage) : des totaux par modèle, jamais la
   // transcription (les passages d'agents du Studio, lot 2 des métriques).
   | { op: "usage"; executor: string; since: string }
+  // T-183 : écarter un exécuteur qui perd ses missions : le refaire (`redo`) ou l'écarter pour l'humain (`human`). Un verbe du contrôle seul
+  // (l'orchestrateur) ; la raison est un code de la liste fermée, jamais un texte (executor-aside.ts).
+  | { op: "aside"; to: string; action: AsideAction; reason: AsideReason }
   // Une ligne que forge écrit (jamais le texte d'un agent) tapée dans une session : celle d'un
   // exécuteur dont la QA s'arrête (`qa-stopped`), ou celle du Pilote, que forge réveille sur ce
   // qu'il a fait seul (`fixes-created`). Le texte vient de l'hôte ; la requête ne porte que des ids.
@@ -246,14 +254,14 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "split", "compare", "ci-run", "ci-result", "ci-setting", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell"],
+  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "split", "compare", "ci-run", "ci-result", "ci-setting", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell", "aside"],
   executor: ["done", "capture", "status", "ask", "no-object", "interim"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions", "captures"], capture: ["data", "label", "fresh"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
-  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
+  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], aside: ["to", "action", "reason"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa", "recheck", "consolidate"] as const;
@@ -683,6 +691,12 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
         throw new ForgeError("usage: since must be an ISO 8601 instant");
       }
       return { op: "usage", executor, since };
+    }
+    case "aside": {
+      const { action, reason } = json;
+      if (!isAsideAction(action)) throw new ForgeError(`aside: action must be one of ${ASIDE_ACTIONS.join(", ")}`);
+      if (!isAsideReason(reason)) throw new ForgeError(`aside: reason must be one of ${ASIDE_REASONS.join(", ")}`);
+      return { op: "aside", to: to(), action, reason };
     }
     case "tell": {
       const { to: target, what, ticket, subtasks } = json;
@@ -1264,7 +1278,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       {
         // Un arrêt marqué que ce processus ne suit pas (l'hôte a redémarré) reprend ici, au tour de l'orchestrateur.
         const rows = await status(d.ctx, p, (name, mark) => beginStop(d, name, mark, false));
-        return { reply: () => ({ ok: true, executors: rows }), quiet: true };
+        // `capabilities` (T-183) : ce que l'hôte annonce à l'orchestrateur ; absent d'un hôte plus ancien.
+        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY] }), quiet: true };
       }
     case "events":
       return events(d, req.after);
@@ -1320,6 +1335,21 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // Journalisé comme les verbes qui agissent : il tape une ligne dans une session. Une ligne
       // qui n'a rien tapé n'est pas `ok` au journal : `refused`, avec la raison ; la réponse reste ok.
       return { reply: () => ({ ok: true, told, ...(queued ? { queued } : {}) }), ...(told || queued ? {} : { skipped: why }) };
+    }
+    case "aside": {
+      requireExecutor(req.to);
+      const effect = await exclusive(() => setAside(bounded(d.ctx), req.to, req.action, req.reason, d.now));
+      // Un exécuteur libre est refait tout de suite, hors de la file et du verrou (qui durent : la recréation) ; sinon l'hôte le refait
+      // dès qu'il est libre, par le minuteur (restarts.ts). Un échec ici ne défait pas la marque : le minuteur la reprend.
+      if (effect === "marked") {
+        // Importé ici : prepare-redo.ts importe ce fichier.
+        const redo = d.redoNow ?? (async () => {
+          const { redoWhenFree } = await import("../services/project/prepare-redo.ts");
+          await redoWhenFree(d.ctx, d.cfg, d.hostMemory === undefined ? {} : { hostMemory: d.hostMemory });
+        });
+        void redo().catch((e: unknown) => d.ctx.err(`WARNING: redoing ${req.to} failed (${printableText(e instanceof ForgeError ? e.message : "internal error").slice(0, 200)}): the host tries again`));
+      }
+      return { reply: () => ({ ok: true, effect }), note: `${req.to} set aside (${req.action}, ${req.reason}): ${effect}` };
     }
     case "usage": {
       requireExecutor(req.executor);
@@ -1531,7 +1561,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "ask":
     case "no-object": {
       const r = req;
-      return exclusive(() => withMissionLock(() => handBack({ ...d, ctx: bounded(d.ctx) }, caller, r), { target: caller.name }));
+      const out = await exclusive(() => withMissionLock(() => handBack({ ...d, ctx: bounded(d.ctx) }, caller, r), { target: caller.name }));
+      // T-183 : une mission qui finit normalement (rendue, sans objet, rendue avec une question) efface « refait » : l'exécuteur a fait ses preuves.
+      dropRedone(caller.name);
+      return out;
     }
   }
 }
@@ -1648,6 +1681,9 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   // le délai de l'orchestrateur ; au-delà, un refus, rien d'écrit, et le tick
   // suivant réessaie pendant que la VM finit de démarrer.
   if (target.type === "virtual-machine") await waitAgent(ctx, to, { timeoutMs: vmStartMs, delayMs: Math.min(2000, vmStartMs / 4) });
+  // T-183 : avant une mission neuve, un contrôle court de sortie, dans l'exécuteur, sans session ni secret ; un échec refuse l'assign, que
+  // l'orchestrateur compte comme une perte de l'exécuteur (jamais de la sous-tâche, qui n'a pas démarré).
+  if (mine === null) await requireExit(ctx, to);
   // Un verrou git orphelin est levé avant de préparer ; un échec de préparation
   // porte la phrase que l'orchestrateur reconnaît (prepare-messages.ts) : la
   // mission va à un autre exécuteur.
@@ -2761,7 +2797,7 @@ export async function bottomRewritten(ctx: Context, repository: string, noted: s
 async function status(ctx: Context, p: ProjectConfig, onStopping?: (name: string, mark: Stopping) => void): Promise<ExecutorStatus[]> {
   const instances = await listInstancesOrFail(ctx, { timeoutMs: LIST_MS });
   const changing = missionChangeTarget();
-  return Promise.all(executors(p).map(async (m): Promise<ExecutorStatus> => {
+  const rows = await Promise.all(executors(p).map(async (m): Promise<ExecutorStatus> => {
     const inst = instances.find((i) => i.name === m.name);
     const mission = readHeld(inst?.config[MISSION_KEY]);
     if (mission === "unreadable") {
@@ -2781,6 +2817,11 @@ async function status(ctx: Context, p: ProjectConfig, onStopping?: (name: string
     if (pausedFor(inst?.config, mission !== null, running)) return { name: m.name, mission, session: "paused" };
     return { name: m.name, mission, session: await executorSession(ctx, p, m.name, running, mission !== null) };
   }));
+  // T-183 : l'exécuteur écarté parce qu'il perd ses missions, tel que l'hôte le garde (sa marque, ou le fichier de l'exécuteur refait).
+  return rows.map((row) => {
+    const aside = asideOf(row.name, prepareMark(instances.find((i) => i.name === row.name)?.config))?.state;
+    return aside === undefined ? row : { ...row, aside };
+  });
 }
 
 // Pour chaque branche, sur l'hôte et sans toucher un container : elle doit être

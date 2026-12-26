@@ -35,7 +35,12 @@ export const PREPARE_FINGERPRINT = /^[0-9a-f]{64}$/;
 //   était en pause : plus aucune attribution, refait dès qu'il est libre.
 // `fingerprint` : celle que cet exécuteur a jouée (ou tenté) ; null d'un exécuteur d'avant le script.
 export type PrepareState = "prepared" | "failed" | "redo";
-export type PrepareMark = { state: PrepareState; fingerprint: string | null; at: string; seconds: number };
+// `why` (T-183, optionnel) : ce qui a marqué l'exécuteur quand ce n'est pas le script : `ordered` (`redo` : l'orchestrateur a demandé de
+// le refaire, la raison étant qu'il perdait ses missions, pas l'empreinte) ou `lost` (`failed` : écarté pour l'humain après avoir perdu
+// ses missions, jamais un échec du script). Absent : la marque est celle du script.
+export const PREPARE_WHY = ["ordered", "lost"] as const;
+export type PrepareWhy = (typeof PREPARE_WHY)[number];
+export type PrepareMark = { state: PrepareState; fingerprint: string | null; at: string; seconds: number; why?: PrepareWhy };
 
 export function parsePrepareMark(raw: string | undefined): PrepareMark | "unreadable" | null {
   if (raw === undefined || raw === "") return null;
@@ -43,7 +48,8 @@ export function parsePrepareMark(raw: string | undefined): PrepareMark | "unread
     const v = JSON.parse(raw) as Record<string, unknown>;
     if ((v.state !== "prepared" && v.state !== "failed" && v.state !== "redo") || typeof v.at !== "string" || typeof v.seconds !== "number" || !Number.isFinite(v.seconds)) return "unreadable";
     if (v.fingerprint !== null && !(typeof v.fingerprint === "string" && PREPARE_FINGERPRINT.test(v.fingerprint))) return "unreadable";
-    return { state: v.state, fingerprint: v.fingerprint, at: v.at, seconds: v.seconds };
+    if (v.why !== undefined && !(PREPARE_WHY as readonly unknown[]).includes(v.why)) return "unreadable";
+    return { state: v.state, fingerprint: v.fingerprint, at: v.at, seconds: v.seconds, ...(v.why === undefined ? {} : { why: v.why as PrepareWhy }) };
   } catch {
     return "unreadable";
   }

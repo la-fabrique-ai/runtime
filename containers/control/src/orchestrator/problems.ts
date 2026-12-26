@@ -13,6 +13,7 @@ export const PROBLEM_CODES = [
   "repository-refresh", // le miroir d'un dépôt à clé de déploiement ne se rafraîchit pas : la clé
   "executor-failing", // la préparation du clone d'un exécuteur échoue pour plusieurs missions de suite : il est mis de côté ; lire le motif, régler le clone
   "executor-down", // un exécuteur libre dont l'état est inconnu : forge team up
+  "executor-aside", // un exécuteur qui perd ses missions est écarté (T-183) : refait par l'hôte, écarté pour l'humain, ou « tous perdent » (rien n'est refait) ; voir forge team status
   "session-blocked", // l'agent attend une réponse à son écran : hc read
   "session-silent", // une session muette depuis des minutes : lire son écran
   "session-stalled", // une session working depuis plus de 90 minutes sur la même sous-tâche : arrêtée puis relancée une fois (T-138), la seconde est `mission-lost-twice` ; n'est plus « à vous » à elle seule

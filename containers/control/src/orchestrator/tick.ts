@@ -67,6 +67,12 @@ import {
   holdLostTwice,
 } from "./loss-rule.ts";
 import {
+  ExecutorHealth,
+  settleExecutors,
+  watchExit,
+  type ExecutorLoss,
+} from "./executor-lost.ts";
+import {
   alignShipped,
   closeMergedTickets,
   replaceFrom,
@@ -127,6 +133,9 @@ export type TickReport = {
   closedRuns: { run: Run; lost: boolean }[];
   // Les exécuteurs dont la session tenue est perdue, vus à la photographie du tour.
   lost: string[];
+  // Les pertes que ce tour a observées sur un exécuteur (executor-lost.ts) : une session arrêtée sur une erreur ou perdue, un contrôle
+  // de sortie refusé par l'hôte ; réglées avant la règle des sous-tâches.
+  executorLosses: ExecutorLoss[];
 };
 
 // `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
@@ -272,6 +281,9 @@ export class Failed extends Set<string> {
   // Les exécuteurs dont un refus de lecture a coupé la préparation ce tour-ci : la mission va au suivant,
   // sans refus de la sous-tâche ni problème écrit (le refus n'est ni compté, ni daté).
   readonly readRefused = new Set<string>();
+  // Les exécuteurs dont le contrôle de sortie a échoué ce tour-ci (T-183) : la mission va au suivant, sans refus de la sous-tâche ; la perte
+  // est celle de l'exécuteur (executor-lost.ts).
+  readonly exited = new Set<string>();
   private readonly prep: Map<string, PrepareFault>;
   private readonly clock: () => number;
   constructor(prep: Map<string, PrepareFault>, clock: () => number) {
@@ -443,6 +455,8 @@ type TickDeps = {
   working?: Map<string, number>; unreturned?: Map<string, Unreturned>; errors?: Map<string, ErrorRun>; idle?: Map<string, IdleRun>;
   // Les préparations de clone échouées de chaque exécuteur (PrepareFault).
   prep?: Map<string, PrepareFault>;
+  // T-183 : le compte des pertes de chaque exécuteur et son écartement (en mémoire : un redémarrage repart de zéro, l'écartement vient plus tard).
+  health?: ExecutorHealth;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
   why?: Map<string, Problem>;
   // La squad mise en pause dans le Studio (Squad IA V2) : aucun nouveau ticket ne démarre ;
@@ -654,7 +668,9 @@ async function retainedByWaits(
 }
 
 export async function tick(d: TickDeps): Promise<TickReport> {
-  const report: TickReport = { completed: [], closedWithoutObject: [], replaced: [], assigned: [], recovered: [], problems: [], mirrorWaits: [], qa: [], closedRuns: [], lost: [] };
+  const report: TickReport = { completed: [], closedWithoutObject: [], replaced: [], assigned: [], recovered: [], problems: [], mirrorWaits: [], qa: [], closedRuns: [], lost: [], executorLosses: [] };
+  // T-183 : l'état du compte des pertes vit d'un tour à l'autre ; les pertes que la distribution a vues après le règlement sont comptées ici.
+  d = { ...d, health: d.health ?? new ExecutorHealth() };
   try {
     await run(d, report);
   } catch (e) {
@@ -662,6 +678,7 @@ export async function tick(d: TickDeps): Promise<TickReport> {
     // panne : le tour s'arrête là, la boucle (Task 5) relancera le suivant.
     say(report, codeOf(e), describe(e));
   }
+  d.health!.take(report);
   // Les lignes au Pilote (T-161.2) : après le tour, à part de lui (un tour en échec ne retient pas la file) ; la règle est celle du
   // geste de l'humain, qui l'appelle aussi tout de suite. Une panne de l'hôte ou de la base est reprise au tour suivant.
   const at = (d.now ?? Date.now)();
@@ -681,7 +698,11 @@ const PILOT_PASS_EVERY_MS = 10_000;
 const lastPilotPass = new WeakMap<object, number>();
 
 async function run(d: TickDeps, report: TickReport): Promise<void> {
-  const { tickets, host, cursor } = d;
+  const { tickets, cursor } = d;
+  const now = d.now ?? Date.now;
+  // T-183 : un contrôle de sortie que l'hôte refuse à l'assign, sous tous les genres de mission, est une perte de l'exécuteur.
+  const host = watchExit(d.host, report, now);
+  const health = d.health ?? new ExecutorHealth();
   const refusals = d.refusals ?? new Map<string, number>();
   const why = d.why ?? new Map<string, Problem>();
   const silent = d.silent ?? new Map<string, number>();
@@ -693,7 +714,6 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const settled = d.settled ?? new Set<string>();
   const prep = d.prep ?? new Map<string, PrepareFault>();
   const ciBusy: CiBusy = d.ciBusy ?? new Map();
-  const now = d.now ?? Date.now;
 
   // 0. Les miroirs des dépôts qui ont une clé de déploiement (décision 51) :
   // l'hôte décide s'il est temps ; un échec est un problème, le tour continue.
@@ -752,6 +772,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report, refusals, why);
         else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report, refusals, why, d.notebook);
         else await onDone(tickets, host, ev, report, refusals, why);
+        // T-183 : une mission qui finit normalement (rendue, sans objet, rendue avec une question) remet le compte de son exécuteur à zéro ;
+        // l'arrêt demandé (`stopped`) n'y change rien.
+        if (ev.kind !== "stopped") health.finished(ev.executor, now());
       } catch (e) {
         if (!local(e)) throw e;
         // Une ConnectorError ne distingue pas « introuvable » d'une panne
@@ -904,6 +927,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   await stopStalled(tickets, host, executors, picture, waiting, working, now(), report);
   await watchIdle(host, executors, waiting, idle, now(), report);
   await watchUnreturned(tickets, host, executors, picture, waiting, unreturned, errors, idle, now(), report);
+  // T-183 : les pertes que ce tour a vues sont réglées par exécuteur d'abord : celles d'un exécuteur écarté sont mises de côté sur leurs
+  // tickets, et ne comptent pas contre leurs sous-tâches quand la règle ci-dessous les lit.
+  await settleExecutors(tickets, host, health, executors, report, now());
   // Une mission perdue deux fois (le compte est celui du ticket) est mise de côté avant la distribution : « à vous ».
   await holdLostTwice(tickets, picture, refusals, why, report);
   // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
@@ -1051,7 +1077,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   }
   const ciHeld = ciHeldExecutors(ciBusy, t);
-  const free = executors.filter((e) => e.mission === null && !ciHeld.has(e.name) && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name)) && !aside(e.name) && !skipped.has(e.name)).map((e) => e.name).sort();
+  const free = executors.filter((e) => e.mission === null && !ciHeld.has(e.name) && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name)) && !aside(e.name) && !skipped.has(e.name) && !health.held(e.name)).map((e) => e.name).sort();
   // La consolidation du carnet (T-128.3), à la demande de l'humain : le premier exécuteur libre, devant tous les rangs.
   const consolidate = (): Promise<boolean> =>
     startConsolidation({ tickets, host, notebook: d.notebook!, control: d.consolidation!, store: d.briefs ?? null, free, failed, report, now: t, retryMs: RETRY_AFTER_REFUSAL_MS });
@@ -1172,15 +1198,19 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       }
       if (free.length === 0) return;
       for (;;) {
-        const to = free.shift();
+        // Une mission que cet exécuteur vient de perdre va de préférence à un autre (T-183).
+        const avoid = health.lastLost(id);
+        const at = free.findIndex((n) => n !== avoid);
+        const [to] = free.splice(at < 0 ? 0 : at, 1);
         if (to === undefined) break;
         if (await launch(tickets, host, to, c, false, failed, report, d.briefs ?? null)) {
           report.assigned.push({ subtask: id, executor: to });
+          health.forget(id);
           assignedNow.add(id);
           break;
         }
         // Le clone de cet exécuteur n'a pas pu être préparé : la mission va au suivant, et lui reste de côté ce tour-ci.
-        if (failed.prepared.has(to) || failed.readRefused.has(to)) continue;
+        if (failed.prepared.has(to) || failed.readRefused.has(to) || failed.exited.has(to)) continue;
         // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
         if (failed.has(id)) {
           refused(id, to, !failed.has(unansweredBy(to)));

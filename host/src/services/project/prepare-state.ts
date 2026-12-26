@@ -28,6 +28,14 @@ export function prepareRefusal(name: string, config: Record<string, string> | un
   if (mark === null) return null;
   if (mark === "unreadable") return `${name} has an unreadable ${PREPARE_KEY}: forge team remove ${name}, then forge team converge`;
   if (mark.state === "prepared") return null;
+  // T-183 : écarté parce qu'il perdait ses missions, jamais un échec du script : la voie du retour est la même.
+  if (mark.state === "failed" && mark.why === "lost") {
+    return `${name} is set aside for the human: it lost the first mission it was given after being redone. ` +
+      `Look at the machine, then bring it back: forge team remove ${name}, then forge team converge`;
+  }
+  if (mark.state === "redo" && mark.why === "ordered") {
+    return `${name} waits to be redone: it lost two missions in a row. The host redoes it as soon as it is free, and it takes no new mission until then`;
+  }
   if (mark.state === "failed") {
     return `${name} is out of service: the project's preparation script failed on it (forge team status shows the end of its output). ` +
       `Fix the script (forge project), or retry the same script: forge team remove ${name}, then forge team converge`;

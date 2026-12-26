@@ -106,6 +106,11 @@ function setup(rules: ExecRule[] = []): void {
       own.calls.push(argv);
       return { code: 0, stdout: JSON.stringify(myLocks[container] ?? []), stderr: "" };
     }
+    // Le contrôle de sortie avant une mission neuve (T-183) : l'exécuteur atteint le fournisseur.
+    if (argv.includes("api.anthropic.com") && argv.includes("-e")) {
+      own.calls.push(argv);
+      return { code: 0, stdout: '{"ok":true}\n', stderr: "" };
+    }
     const hc = argv.indexOf("hc");
     if (hc > 0 && argv[0] === "incus") {
       const container = argv[argv.indexOf("exec") + 1];
@@ -645,7 +650,7 @@ test("release unsets the key and stops the session", async () => {
 test("status: none only with hc up and no mission; held without terminal is lost; stopped or hc down is unknown", async () => {
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Stopped", config: { [MISSION_KEY]: JSON.stringify(held()) } });
   let r = await call(CONTROL, { op: "status" });
-  assert.deepEqual(r, { ok: true, executors: [
+  assert.deepEqual(r, { ok: true, capabilities: ["executors.set-aside"], executors: [
     { name: E1, mission: null, session: "none" },
     { name: E2, mission: held(), session: "unknown" },
   ] });
@@ -662,7 +667,7 @@ test("status: a free executor whose clone has tracked changes, or whose git stat
   sessions[E2] = "working";
   setup([{ match: "/workspace/api -c core.fsmonitor=false", stdout: " M a.ts\n" }]);
   let r = await call(CONTROL, { op: "status" });
-  assert.deepEqual(r, { ok: true, executors: [
+  assert.deepEqual(r, { ok: true, capabilities: ["executors.set-aside"], executors: [
     { name: E1, mission: null, session: "unknown" },
     { name: E2, mission: held(), session: "working" },
   ] });

@@ -53,7 +53,7 @@ beforeEach(() => {
   fake = FakeIncus.withRuntime();
   for (const name of [CONTROL, E1]) fake.addInstance("agent-forge", name, { status: "Running" });
   forgetCloneStates(E1);
-  ctx = fakeContext({ incus: fake, rules: [{ match: "index.lock", stdout: "[]" }, { match: "comm=", stdout: "bash\n" }, { match: "symbolic-ref --short HEAD", stdout: "main\n" }, { match: "rev-parse --verify --quiet refs/heads/main", stdout: `${"a".repeat(40)}\n` }] });
+  ctx = fakeContext({ incus: fake, rules: [{ match: "index.lock", stdout: "[]" }, { match: "comm=", stdout: "bash\n" }, { match: "api.anthropic.com", stdout: "{\"ok\":true}\n" }, { match: "symbolic-ref --short HEAD", stdout: "main\n" }, { match: "rev-parse --verify --quiet refs/heads/main", stdout: `${"a".repeat(40)}\n` }] });
   d = { ctx, cfg, journal: Journal.open(join(home, "api", "journal.jsonl")), secrets: [SECRET], now: () => new Date("2026-12-22T10:00:00Z"), hostMemory: 2 ** 40 };
 });
 afterEach(() => {

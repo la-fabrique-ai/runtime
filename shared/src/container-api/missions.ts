@@ -1,6 +1,7 @@
 // Le contrat des missions entre un container et l'hôte (design des sous-projets, §5) : les types que
 // l'orchestrateur envoie et reçoit par l'API de l'hôte, et que l'hôte lit aussi. Le client, socketHost,
 // est dans host.ts ; le format sur le fil y est décrit.
+import type { AsideState } from "./aside.ts";
 import type { QaDossier } from "./qa-dossier.ts";
 import type { QaTour } from "./qa-tour.ts";
 import type { TourState } from "./qa-tour-state.ts";
@@ -67,7 +68,9 @@ export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs" |
 // container arrêté et sa mission gardée ; seul forge team resume le reprend.
 export type SessionState = "none" | "idle" | "working" | "done" | "blocked" | "exited" | "lost" | "unknown" | "paused" | "error";
 
-export type ExecutorStatus = { name: string; mission: HeldMission | null; session: SessionState };
+// `aside` (T-183, optionnel) : l'exécuteur écarté parce qu'il perd ses missions (aside.ts), tel que l'hôte le garde ; absent sinon, et d'un hôte
+// plus ancien.
+export type ExecutorStatus = { name: string; mission: HeldMission | null; session: SessionState; aside?: AsideState };
 
 // Pourquoi un défaut retient le ticket (T-143), une liste fermée de trois que l'hôte applique au `done` :
 // `unmet` : le ticket le demande et le code ne le fait pas ; `introduced` : le changement le casse ou l'introduit ;

@@ -2,6 +2,7 @@
 // « not in the config ») est supprimé, après un oui. Jamais un membre de la config, jamais le contrôle, jamais un
 // exécuteur qui tient une mission (ni une mission illisible). Son workspace est un dossier de l'hôte : il reste, et un
 // exécuteur du même nom le reprend.
+import { dropRedone } from "../../services/project/executor-aside.ts";
 import { join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
@@ -48,6 +49,8 @@ export async function removeCommand(ctx: Context, p: ProjectConfig, name: string
   await mustSucceed("incus delete", deleteInstance(ctx, name));
   // Son secret de VM : une instance recréée sous ce nom en reçoit un neuf.
   removeSecret(name);
+  // Ce que l'hôte gardait d'un exécuteur refait parce qu'il perdait ses missions (T-183) : l'instance neuve repart sans.
+  dropRedone(name);
   ctx.out(`Removed ${shown}. Its workspace stays in ${workspace}: an executor of that name takes it up again.`);
   return 0;
 }
