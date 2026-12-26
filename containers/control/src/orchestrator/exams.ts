@@ -2,6 +2,7 @@ import type {
   Connector,
 } from "../tickets/connector.ts";
 import { ciQaSection } from "./ci-mission.ts";
+import { isNotReadyRefusal } from "../../../../shared/src/container-api/rebuild.ts";
 import {
   ConnectorError,
 } from "../../../../shared/src/ticket/model.ts";
@@ -443,6 +444,7 @@ export async function launchQa(
     if (e instanceof HostTimeout) failed.add(unansweredBy(to));
     if (e instanceof HostError && isReadRefusal(e.message)) failed.readRefusal(to); // voir l'assign d'une sous-tâche
     else if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
+    else if (e instanceof HostError && isNotReadyRefusal(e.code)) failed.notReady.add(to); // T-184 : l'exécuteur n'est pas prêt, la QA va au suivant, sans problème
     else say(report, refusalCode(e), `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
     return false;
   }

@@ -210,7 +210,7 @@ export function watchExit(host: HostApi, report: TickReport, now: () => number):
 const canAside = (host: HostApi): boolean => host.aside !== undefined && (host.capabilities?.() ?? []).includes(ASIDE_CAPABILITY);
 
 // Une perte mise de côté sur son ticket : la même ligne, avec `lost-aside`. Une base qui refuse l'écriture est dite : la perte compte alors encore.
-async function setLossAside(tickets: Connector, report: TickReport, l: ExecutorLoss): Promise<void> {
+export async function setLossAside(tickets: Connector, report: TickReport, l: ExecutorLoss): Promise<void> {
   if (l.aside || !l.noted || l.ticket === null || l.mission === null || l.kind === "exit-check") return;
   try {
     await tickets.addComment({

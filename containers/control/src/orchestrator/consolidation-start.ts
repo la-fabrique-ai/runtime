@@ -8,6 +8,7 @@
 // précédente, et plus du tout après deux échecs de suite. Une seule consolidation tourne à la fois.
 import { chmodSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, openSync, readSync, closeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isNotReadyRefusal } from "../../../../shared/src/container-api/rebuild.ts";
 import { CONSOLIDATE_SUBTASK, INSTRUCTION_MAX, type MissionSpec } from "../../../../shared/src/container-api/missions.ts";
 import { TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 import type { ConsolidationBlock } from "../../../../shared/src/ticket/subjects.ts";
@@ -256,6 +257,11 @@ export async function startConsolidation(a: {
       }
       if (e instanceof HostError && isPrepareFailure(e.message)) {
         a.failed.fault(to, e.message);
+        continue;
+      }
+      // T-184 : l'exécuteur n'est pas prêt (à refaire, en reconstruction) : la consolidation passe au suivant, sans problème.
+      if (e instanceof HostError && isNotReadyRefusal(e.code)) {
+        a.failed.notReady.add(to);
         continue;
       }
       say(report, "host-error", `notebook consolidation: assign to ${to}: ${describe(e)}`);
