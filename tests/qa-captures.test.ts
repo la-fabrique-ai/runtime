@@ -140,7 +140,9 @@ test("the images of a finished or cancelled ticket are erased after their delay,
   sweepCaptures(root, new Set(["T-1"]), new Date(t0.getTime() + 7 * day));
   assert.deepEqual(sweepCaptures(root, new Set(["T-1"]), new Date(t0.getTime() + 13 * day)), []);
   assert.deepEqual(sweepCaptures(root, new Set(["T-1"]), new Date(t0.getTime() + 14 * day)), ["T-1"]);
-  assert.deepEqual(readdirSync(root), ["T-2"]);
+  // Only a stone is left of it (the reading says « erased with its ticket »), and a later sweep leaves it alone.
+  assert.deepEqual(readdirSync(join(root, "T-1")), ["erased"]);
+  assert.deepEqual(sweepCaptures(root, new Set(["T-1"]), new Date(t0.getTime() + 30 * day)), []);
   // A corrupted mark does not keep the images for ever.
   writeFileSync(join(root, "T-2", "finished-since"), "garbage\n");
   assert.deepEqual(sweepCaptures(root, new Set(["T-2"]), t0), ["T-2"]);

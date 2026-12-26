@@ -560,6 +560,19 @@ A ticket held back by another is not shown as « en file » (that word is for a 
 
 **A held ticket's Test tab.** For a ticket held for the human after failed QA rounds, the top of the Test tab (above the passes in order) says what the last round reproaches: a `DERNIER TOUR` block with its defects, each with its sub-task and the commit the QA tested (`commit non noté` for an older verdict, security defects first), then the defects of the earlier rounds of the count apart, each marked only with `un correctif a été livré : T-x.y` when a fix created for it is done (never « corrigé »). A defect the last round repeats word for word is listed only at the head. The banner `Retenu` is unchanged. The engine copies the optional `lastRound` field of `ticket.read` (cleaned and bounded there) and the screen recomputes nothing; from a host that does not send the field, the block says `non lu` and the page keeps today's display.
 
+
+### The QA's captures
+
+The old console shows the images a QA deposited with its dossier (T-181) in the **Test** tab of the ticket, under the last round when there is one: a `CAPTURES DE LA QA` block with a thumbnail per capture, its caption and, in small, the sub-task it shows, its size in pixels and its weight; a click puts the whole image in place of its thumbnail (a second click puts it back). It is the old console's Test tab and not the new one's `QA` tab because the new console's tab was not merged when this was built; its `Captures` block is a later slice, on the same engine fields. The images are a datum of the host, not a path an agent gave:
+
+- the engine reads the optional `captures` field of `ticket.read` ([reading](reading.md#the-qas-captures-captures-of-ticketread-and-captureread)) and, when the host announces `ticket.captures`, fetches each missing image with `capture.read` (at most 20 seconds a reading, one image at a time; what is left comes with the next reading) and checks it again (the identifier asked for, the weight it says, the signature of a PNG or a JPEG);
+- it keeps them in its **cache**, `captures/<host>/<ticket>/<identifier>.<png|jpg>` under the Herdr App's folder (`image()` of the screen resolves there, and nowhere else). The cache writes only there, from the verified identifier, refuses a link in place of a folder, keeps at most 12 images a ticket, 48 and 32 MiB in all (the oldest go first), keeps only the last round's images of a ticket, and erases a ticket's images when it is finished or cancelled (and those of a ticket the list no longer shows);
+- it cleans the captions and the QA's note (control and invisible characters, length), and the screen shows them as text;
+- without images the block says why, in the host's words: the change touches no interface, the QA's executor cannot take a capture, the capture failed, or the QA said nothing; the images the host refused are listed with the reason, and a host that does not announce the capability, or a field that cannot be read, is said as such. A capture shows, it does not prove: it may also show a secret, so look at it before shipping ([the remaining risk](security-principles.md)).
+
+The sample engine of the test console serves two invented captures for `T-2` through the same function and cache (`sample/captures.ts`).
+
+
 The board counts finished sub-tasks from their runtime status. Validation
 lists pull requests for implementations. Each fix names the implementation
 it corrects.

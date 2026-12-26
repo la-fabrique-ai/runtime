@@ -22,6 +22,7 @@ const launch = () => import("./launch.ts");
 const executors = () => import("./executors.ts");
 const actions = () => import("./actions.ts");
 const briefs = () => import("./briefs.ts");
+const captures = () => import("./captures.ts");
 const contributor = () => import("./contributor.ts");
 const expiresAt = async (deadline: number) =>
   (await import("../services/sessions/pilot-deadline.ts")).hostUptimeMs() + (deadline - Date.now()) - 5_000;
@@ -33,8 +34,10 @@ export const HANDLERS: Handlers = {
   "tickets.list": async (ctx, p, params) => (await reads()).readTickets(ctx, p, params),
   "ticket.read": async (ctx, p, params) => {
     const data = await (await reads()).readTicket(ctx, p, params);
-    return { ...data, actions: (await actions()).actionsOf(data) };
+    // T-181.2 : le champ facultatif des captures du dernier dossier de la QA (capacité `ticket.captures`), ajouté sans rien changer du reste.
+    return { ...data, actions: (await actions()).actionsOf(data), captures: (await captures()).capturesFieldOf(params.id) };
   },
+  "capture.read": async (_ctx, _p, params) => (await captures()).readCapture(params),
   "ticket.revision": async (ctx, _p, params) => (await reads()).readRevision(ctx, params),
   "brief.read": async (_ctx, p, params) => (await reads()).readBrief(p, params),
   "briefs.list": async (_ctx, p) => (await reads()).readBriefSets(p),

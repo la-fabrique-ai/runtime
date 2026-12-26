@@ -299,7 +299,11 @@ is said in the report.
   published but by `forge ship`, run by the human, which names what leaves and lets them deliver without it. What stays: a
   capture that shows a real secret is caught only by the human's eye. A caption is an agent's text, cleaned and bounded by the
   host (no link, image, mention or code), never a file name; the host follows no path an agent gives (the bytes come in the
-  request; `forge-team` refuses a link or a path outside the folder before sending).
+  request; `forge-team` refuses a link or a path outside the folder before sending). The images leave the host by one verb,
+  `capture.read`, on the human's channel only (no executor, control, orchestrator or Pilot op reads or lists them), by an
+  identifier of a closed form that only picks a file the host named; the console checks again what it receives (the id asked
+  for, the weight, the signature) and keeps it in a cache that writes only in its own folder, from that identifier, bounded
+  and erased with the ticket.
 - An agent can send out what it can read (its code and its token) to any
   name the proxy's list lets through: with the closed list only a listed
   name, with the default list every public name on ports 80 and 443.

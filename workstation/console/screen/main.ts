@@ -4,6 +4,8 @@
 // runtime's mockups (etats/04 to 08): Pilot talks with the operator in its own
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
+// T-181.2: `image` by the namespace, so that a test double of "gpui-kit" without it still loads this file (it is called only when a capture is drawn).
+import * as kit from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
@@ -93,6 +95,37 @@ export function lastRoundBlock(detail: Pick<MissionDetail, "delivery" | "lastRou
   return { state: "shown",
     last: [{ kind: "title", text: `DERNIER TOUR · ${commit(last.commit)}` }, ...defects(last, "Aucun défaut n’est nommé dans ce tour.")],
     earlier: earlier.flatMap((e) => [{ kind: "title" as const, text: `TOURS D’AVANT · ${commit(e.commit)}` }, ...defects(e, "Rien qui ne soit répété au dernier tour.")]) };
+}
+
+/**
+ * T-181.2: the QA's captures as the Test tab draws them. The engine gives the cache's files and the cleaned texts; this reads its
+ * field and recomputes nothing. `image` is a file this machine's cache wrote under the name of the host's identifier, never a path
+ * an agent gave; a capture whose file is not there yet is a placeholder, not a hole. Without images the page says why, in the host's
+ * closed words: never a silence.
+ */
+export type CaptureThumb = { id: string; caption: string; small: string; image: string | null; width: number; height: number };
+export type CapturesBlock = { state: "shown"; thumbs: CaptureThumb[]; notes: string[] } | { state: "none"; text: string; notes: string[] };
+const NO_CAPTURE: Record<string, string> = {
+  "no-interface": "Le changement ne touche pas d’interface : la QA n’a pas pris de capture.",
+  "no-tool": "L’exécuteur de la QA n’a pas de quoi prendre une capture.",
+  "failed": "La QA a essayé d’en prendre : la prise a échoué.",
+  "not-given": "La QA n’a rien dit des captures : aucune n’est jointe à son dossier.",
+};
+const kilo = (bytes: number): string => (bytes < 1_048_576 ? `${Math.max(1, Math.round(bytes / 1024))} Ko` : `${(bytes / 1_048_576).toFixed(1).replace(".", ",")} Mo`);
+
+export function capturesBlock(detail: Pick<MissionDetail, "captures">): CapturesBlock | null {
+  const c = detail.captures;
+  if (c === undefined) return null;
+  if (c.state === "unread") {
+    return { state: "none", notes: [], text: c.why === "old-host" ? "L’hôte ne sait pas encore donner les captures de la QA : lancez forge update --host." : "Les captures de la QA n’ont pas pu être lues sur l’hôte." };
+  }
+  const notes = c.refused.map((r) => `Image refusée : ${r.label} — ${r.reason}`);
+  if (c.state === "none") return { state: "none", text: NO_CAPTURE[c.reason] ?? NO_CAPTURE["not-given"]!, notes: [...(c.note ? [`Note de la QA : ${c.note}`] : []), ...notes] };
+  return {
+    state: "shown", notes: [...(c.missing > 0 ? [`${c.missing} image${c.missing > 1 ? "s" : ""} pas encore reçue${c.missing > 1 ? "s" : ""} de l’hôte : elles viennent à la prochaine lecture.`] : []), ...notes],
+    thumbs: c.items.map((i) => ({ id: i.id, caption: i.caption || "(sans légende)", image: i.image, width: i.width, height: i.height,
+      small: [i.subtask ?? "transversale", `${i.width}×${i.height}`, kilo(i.bytes)].join(" · ") })),
+  };
 }
 
 /** "1er", "2e". */
@@ -3816,6 +3849,8 @@ export default class Console extends View {
   askedExplicit = false;
   /** The operator stepped away from a request's conversation to see the board and the report; back with "Répondre". */
   away = false;
+  /** The capture of the QA shown whole in the Test tab (T-181.2): its identifier, or none. */
+  zoomedCapture = "";
   /** The question the operator chose to look at; none: the first one still open. */
   viewing = "";
   /** Pilot's field, in the copies that draw it: several lines. */
@@ -11266,11 +11301,40 @@ export default class Console extends View {
         : row.kind === "note" ? div().px(10).py(4).text_size(13).text_color("#9AA2AD").child(row.text)
         : this.line(row.security ? "!" : "✗", row.text, row.small ?? "", row.security ? "fixed" : "todo"));
     };
+    // T-181.2: the QA's captures, a thumbnail each with its caption, the whole image on a click (a second click puts it back).
+    const capturesRows = (): NativeElement[] => {
+      const block = capturesBlock(detail);
+      if (block === null) return [];
+      const note = (text: string) => div().px(10).py(2).text_size(12.5).text_color("#9AA2AD").child(text);
+      if (block.state === "none") return [this.label("CAPTURES DE LA QA"), div().px(10).py(4).text_size(13).text_color("#9AA2AD").child(block.text), ...block.notes.map(note)];
+      const fit = (t: CaptureThumb, wide: number, high: number) => {
+        const ratio = t.width > 0 && t.height > 0 ? t.height / t.width : 0.6;
+        const w = ratio * wide > high ? Math.round(high / ratio) : wide;
+        return { w, h: Math.round(w * ratio) };
+      };
+      const picture = (t: CaptureThumb, wide: number, high: number) => {
+        const size = fit(t, wide, high);
+        return t.image === null
+          ? v_flex().w(size.w).h(size.h).flex_none().items_center().justify_center().rounded(6).border_1().border_dashed().border_color("#4A515B").text_size(11.5).text_color("#6F7883").child("pas encore reçue")
+          : kit.image(t.image).w(size.w).h(size.h).flex_none().rounded(6);
+      };
+      const zoomed = block.thumbs.find((t) => t.id === this.zoomedCapture);
+      const thumb = (t: CaptureThumb) => v_flex().id(`capture-${t.id}`).w(188).gap(4).cursor_pointer()
+        .on_click((_event, cx) => { this.zoomedCapture = this.zoomedCapture === t.id ? "" : t.id; cx.notify(); })
+        .child(picture(t, 188, 120)).child(div().text_size(12).text_color("#C0C6CF").child(t.caption));
+      return [this.label("CAPTURES DE LA QA"),
+        ...(zoomed === undefined ? [] : [v_flex().id("capture-whole").px(10).gap(6).cursor_pointer()
+          .on_click((_event, cx) => { this.zoomedCapture = ""; cx.notify(); })
+          .child(picture(zoomed, 400, 300)).child(div().text_size(12.5).text_color("#C0C6CF").child(zoomed.caption)).child(div().text_size(12).text_color("#6F7883").child(zoomed.small))]),
+        h_flex().px(10).gap(10).flex_wrap().children(block.thumbs.filter((t) => t.id !== zoomed?.id).map(thumb)),
+        ...block.notes.map(note)];
+    };
     const testColumn = () => this.column("TEST", "test-side", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(qa.state === "waiting" ? "Le test attend votre réponse" : qa.state === "running" ? `${ordinal(qa.pass)} passage en cours`
         : qa.state === "ok" ? "Test réussi" : qa.state === "ko" ? "Test en échec" : "Pas encore de test"),
       div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child("Le runtime teste le haut de la pile, passage après passage."),
       ...lastRoundRows(),
+      ...capturesRows(),
       ...runs.flatMap((pass, index) => [
         this.label(`${ordinal(index + 1).toUpperCase()} PASSAGE · ${pass.verdict === "ok" ? "RÉUSSI" : pass.verdict === "ko" ? "ÉCHEC" : "VERDICT ATTENDU"} · ${hour(pass.at)}`),
         ...(pass.report ? verbatim("CE QUE LA QA A ÉCRIT", pass.report) : []),
