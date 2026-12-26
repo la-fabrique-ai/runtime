@@ -3812,6 +3812,9 @@ export default class Console extends View {
   autoPreviewed = new Set<string>();
   /** A preview gesture held for the operator's yes: another delivery's preview runs on the same host, and starting this one ends it. */
   previewHeld: { id: string; host: string; kind: "main"; argv: string[] } | { id: string; host: string; kind: "voir"; detail: MissionDetail } | null = null;
+  /** The stop of the running preview, held for the operator's yes, and a stop's failure until the preview ends. */
+  previewStopHeld: { id: string; host: string; address: string; label: string } | null = null;
+  previewStopError: { text: string; host: string } | null = null;
   /** The host of the ticket on screen, as its list gave it; none with a single host. */
   requestedHost: string | undefined = undefined;
   /** The agent's request the operator chose to look at; none: the first one still open. */
@@ -10696,19 +10699,58 @@ export default class Console extends View {
 
   /**
    * The chip of the preview that runs now on the project's host, drawn in the page's header next to « Lancer main »:
-   * one preview at a time per host, so one chip says which ticket (or main) holds it. A click reopens its terminal.
-   * Undefined on every other scope and while no preview lives. Only the previews this console started are known here.
+   * one preview at a time per host, so one chip says which ticket (or main) holds it. A click on the chip reopens its
+   * terminal; « Arrêter» asks first, then ends it. Undefined on every other scope and while no preview lives. Only the
+   * previews this console started are known here.
    */
   previewLiveChip(): NativeElement | undefined {
     const host = this.hostOnScreen();
     if (this.scope !== "project" || host === undefined) return undefined;
     const live = this.livePreviewOn(host);
     if (live === null) return undefined;
-    return h_flex().id("preview-live").flex_none().h(32).px(14).items_center().gap(8).rounded(8).border_1().border_color("#262A33").bg("#20242D")
-      .text_size(13).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((s) => s.bg("#262B36"))
-      .on_click((_e, _cx) => this.showTerminal(live.address, live.title ?? `Aperçu · ${live.label}`))
-      .child(div().flex_none().w(8).h(8).rounded_full().bg("#4DD4AE"))
-      .child(`Aperçu en cours : ${live.label}`);
+    return h_flex().flex_none().items_center().gap(10)
+      .child(h_flex().id("preview-live").flex_none().h(32).px(14).items_center().gap(8).rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(13).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((s) => s.bg("#262B36"))
+        .on_click((_e, _cx) => this.showTerminal(live.address, live.title ?? `Aperçu · ${live.label}`))
+        .child(div().flex_none().w(8).h(8).rounded_full().bg("#4DD4AE"))
+        .child(`Aperçu en cours : ${live.label}`))
+      .child(h_flex().id("preview-stop").flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#6B5218").bg("#2A2112")
+        .text_size(13).font_semibold().text_color("#F1C25B").cursor_pointer().hover((s) => s.bg("#54461F"))
+        .on_click((_e, cx) => this.previewStopAsk(live, host, cx))
+        .child("Arrêter"));
+  }
+
+  /** The stop of the running preview, held for the operator's yes: the question banner asks before anything is ended. */
+  previewStopAsk(live: { id: string; address: string; label: string }, host: string, cx: Context) {
+    this.previewHeld = null;
+    this.previewStopError = null;
+    this.previewStopHeld = { id: live.id, host, address: live.address, label: live.label };
+    cx.notify();
+  }
+
+  /**
+   * The yes of the stop question: end the preview's terminal and wait for its process, then forget it. The host's run
+   * stops its container and releases the lock on its way out (marked stopping, waited for by the next run).
+   */
+  previewStopYes(cx: Context) {
+    const stop = this.previewStopHeld;
+    this.previewStopHeld = null;
+    if (stop === null) return;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const ended = await this.endTerminal(stop.address);
+      if (!ended || !(await this.waitTerminalEnded(stop.address))) {
+        this.previewStopError = { text: `L’aperçu de ${stop.label} ne s’est pas arrêté : fermez sa fenêtre, puis réessayez.`, host: stop.host };
+        cx.notify();
+        return;
+      }
+      const delivery = this.deliveries.get(stop.id);
+      if (delivery !== undefined && delivery.terminals.preview === stop.address) {
+        delivery.terminals.preview = undefined;
+        delivery.previewTitle = undefined;
+      }
+      cx.notify();
+    });
   }
 
   /** Waits until that terminal has left Herdr's live list (its process exited, this Mac's preview lock released); false when the bound passes. */
@@ -10746,6 +10788,8 @@ export default class Console extends View {
     if (gesture === "preview" && !replace) {
       const other = this.livePreviewOther(id, detail.host ?? "");
       if (other !== null) {
+        this.previewStopHeld = null;
+        this.previewStopError = null;
         this.previewHeld = { id, host: detail.host ?? "", kind: "voir", detail };
         cx.notify();
         return;
@@ -10797,6 +10841,8 @@ export default class Console extends View {
     if (!replace) {
       const other = this.livePreviewOther(id, host);
       if (other !== null) {
+        this.previewStopHeld = null;
+        this.previewStopError = null;
         this.previewHeld = { id, host, kind: "main", argv };
         cx.notify();
         return;
@@ -10833,16 +10879,34 @@ export default class Console extends View {
    * starts nothing.
    */
   previewHeldBanner(): NativeElement[] {
-    const held = this.previewHeld;
-    if (held === null) return [];
-    const other = this.livePreviewOther(held.id, held.host);
-    if (other === null) { this.previewHeld = null; return []; }
-    const label = held.kind === "main" ? "main" : held.detail.issueKey;
     const button = (id: string, text: string, warn: boolean, act: (cx: Context) => void) =>
       h_flex().id(id).flex_none().h(28).px(12).items_center().rounded(8).border_1()
         .border_color(warn ? "#6B5218" : "#262A33").bg(warn ? "#54461F" : "#20242D").text_size(13).font_semibold()
         .text_color(warn ? "#F1C25B" : "#C0C6CF").cursor_pointer().hover((s) => s.bg("#262B36"))
         .on_click((_e, cx) => act(cx)).child(text);
+    // The stop of the running preview, held for the operator's yes: drawn only while that preview still lives; ended
+    // by itself, the question drops. Yes ends its terminal and waits for its process; No ends nothing.
+    const stop = this.previewStopHeld;
+    if (stop !== null) {
+      const live = this.livePreviewOn(stop.host);
+      if (live === null || live.address !== stop.address) this.previewStopHeld = null;
+      else return [h_flex().id("preview-stop-held").flex_none().items_center().gap(10).px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112")
+        .child(div().text_size(13.5).text_color("#F1C25B").child(`Arrêter l’aperçu de ${stop.label} ?`))
+        .child(button("preview-stop-yes", "Oui", true, (cx) => this.previewStopYes(cx)))
+        .child(button("preview-stop-no", "Non", false, (cx) => { this.previewStopHeld = null; cx.notify(); }))];
+    }
+    // A stop that failed says so until the preview ends by itself or another stop is asked.
+    const failed = this.previewStopError;
+    if (failed !== null) {
+      if (this.livePreviewOn(failed.host) === null) this.previewStopError = null;
+      else return [h_flex().id("preview-stop-error").flex_none().items_center().gap(10).px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112")
+        .child(div().text_size(13.5).text_color("#F1C25B").child(failed.text))];
+    }
+    const held = this.previewHeld;
+    if (held === null) return [];
+    const other = this.livePreviewOther(held.id, held.host);
+    if (other === null) { this.previewHeld = null; return []; }
+    const label = held.kind === "main" ? "main" : held.detail.issueKey;
     return [h_flex().id("preview-held").flex_none().items_center().gap(10).px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112")
       .child(div().text_size(13.5).text_color("#F1C25B").child(`Une preview tourne déjà (${other.label}). L’arrêter et lancer ${label} ?`))
       .child(button("preview-held-yes", "Oui", true, (cx) => this.previewHeldYes(cx)))

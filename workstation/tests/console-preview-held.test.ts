@@ -43,7 +43,7 @@ function drawing() {
 // A screen with only what these tests touch: the deliveries, the held gesture, and Herdr's terminal list.
 function screen(live: { address: string; state: string }[] = []) {
   const one: any = Object.create(Console.prototype);
-  Object.assign(one, { deliveries: new Map(), previewHeld: null });
+  Object.assign(one, { deliveries: new Map(), previewHeld: null, previewStopHeld: null, previewStopError: null });
   H.terminals = () => live;
   let pending: Promise<unknown> | null = null;
   const cx = { notify() {}, spawn(fn: (cx: unknown) => unknown) { pending = Promise.resolve(fn(cx)); return pending; } };
@@ -192,4 +192,80 @@ test("the project page's header chip shows the running preview and reopens its t
   everywhere.hostOnScreen = () => "h1";
   everywhere.deliveries.set("h1/T-24", { host: "h1", terminals: { preview: "a1" } });
   assert.equal(everywhere.previewLiveChip(), undefined);
+});
+
+test("the chip's Arrêter asks first, and a no stops nothing", () => {
+  const { one, cx } = screen([{ address: "a1", state: "live" }]);
+  one.scope = "project";
+  one.hostOnScreen = () => "h1";
+  one.deliveries.set("h1/T-24", { host: "h1", previewTitle: "Voir · T-24 · h1", terminals: { preview: "a1" } });
+  let ended: string[] = [];
+  one.endTerminal = async (address: string) => { ended.push(address); return true; };
+  const found = drawing();
+  one.previewLiveChip();
+  const stop = found.find((d) => d.id === "preview-stop");
+  assert.equal(stop?.label, "Arrêter");
+  stop!.click!(cx);
+  assert.deepEqual(one.previewStopHeld, { id: "h1/T-24", host: "h1", address: "a1", label: "T-24" });
+  // The question banner names the preview; a no ends nothing.
+  const asked = drawing();
+  const banner = one.previewHeldBanner();
+  assert.equal(banner.length, 1);
+  assert.ok(asked.find((d) => d.label === "Arrêter l’aperçu de T-24 ?"), "the question names the running preview");
+  const no = asked.find((d) => d.id === "preview-stop-no");
+  no!.click!(cx);
+  assert.equal(one.previewStopHeld, null);
+  assert.deepEqual(ended, []); // nothing was ended
+});
+
+test("a yes to the stop ends the preview's terminal, waits for its process, and forgets it", async () => {
+  const { one, cx, flush } = screen([{ address: "a1", state: "live" }]);
+  one.scope = "project";
+  one.hostOnScreen = () => "h1";
+  one.deliveries.set("h1/T-24", { host: "h1", previewTitle: "Voir · T-24 · h1", terminals: { preview: "a1" } });
+  const ended: string[] = [];
+  one.endTerminal = async (address: string) => { ended.push(address); return true; };
+  let waited: string | null = null;
+  one.waitTerminalEnded = async (address: string) => { waited = address; return true; };
+  one.previewStopHeld = { id: "h1/T-24", host: "h1", address: "a1", label: "T-24" };
+  one.previewStopYes(cx);
+  await flush();
+  assert.deepEqual(ended, ["a1"]);
+  assert.equal(waited, "a1");
+  const delivery = one.deliveries.get("h1/T-24");
+  assert.equal(delivery.terminals.preview, undefined); // forgotten
+  assert.equal(delivery.previewTitle, undefined);
+  assert.equal(one.previewStopError, null);
+  assert.equal(one.previewLiveChip(), undefined); // the chip is gone
+});
+
+test("the stop question drops when the preview ended by itself", () => {
+  const live = [{ address: "a1", state: "live" }];
+  const { one } = screen(live);
+  one.deliveries.set("h1/T-24", { host: "h1", terminals: { preview: "a1" } });
+  one.previewStopHeld = { id: "h1/T-24", host: "h1", address: "a1", label: "T-24" };
+  live[0]!.state = "ended";
+  drawing();
+  assert.deepEqual(one.previewHeldBanner(), []);
+  assert.equal(one.previewStopHeld, null);
+});
+
+test("a stop that will not end says so, keeps the preview, and the chip stays", async () => {
+  const { one, cx, flush } = screen([{ address: "a1", state: "live" }]);
+  one.scope = "project";
+  one.hostOnScreen = () => "h1";
+  one.deliveries.set("h1/T-24", { host: "h1", terminals: { preview: "a1" } });
+  one.endTerminal = async () => true;
+  one.waitTerminalEnded = async () => false; // the process stays live past the bound
+  one.previewStopHeld = { id: "h1/T-24", host: "h1", address: "a1", label: "T-24" };
+  one.previewStopYes(cx);
+  await flush();
+  assert.match(one.previewStopError?.text ?? "", /ne s’est pas arrêté/);
+  assert.equal(one.deliveries.get("h1/T-24").terminals.preview, "a1"); // kept
+  const found = drawing();
+  const banner = one.previewHeldBanner();
+  assert.equal(banner.length, 1);
+  assert.ok(found.find((d) => d.label?.includes("ne s’est pas arrêté")), "the failure is shown");
+  one.previewLiveChip();
+  assert.ok(found.find((d) => d.id === "preview-live"), "the chip stays while the preview lives");
 });
