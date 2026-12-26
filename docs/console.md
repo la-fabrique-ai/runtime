@@ -342,8 +342,27 @@ The menu's « Tickets » opens the project's whole list, **done and cancelled ti
 - **States.** Reading: six grey lines and the pills in their width. A list that cannot be read says so; a later failed read keeps the list, marked old. Three
   empty lists: no ticket in the project, no result for the filter (« Retirer le filtre »), no result for the search (« Effacer la recherche »; reachable with
   the search).
-- **Not yet wired** (the next pieces of the ticket): the search field is drawn **dimmed, takes no text and says so on hover**; « Nouveau ticket » is drawn
-  dimmed and says so on hover. « Pilote » opens the Pilot's panel here too.
+- **Not yet wired** (the next piece of the ticket): « Nouveau ticket » is drawn dimmed and says so on hover. « Pilote » opens the Pilot's panel here too.
+- **The search** (T-178.2). A field at the top of the list; typing asks the engine after **150 ms of silence** (not at each key). The engine's new action
+  `issues.search` (`text`, optional `filter` and `brief`; `host`) answers with the tickets found **in the order of relevance**, each with the passages found
+  (to mark them), the number of tickets the project has, and **the count of each filter** (the filter itself is not applied to the counts). Nothing is added to the
+  host, the connector or the protocol: the engine answers from the list it read for the page (`tickets.list`, every status), or reads it once when it has none
+  or an old one (over 20 s); a connector that can search could answer in its place without the screen changing.
+  - **Fields.** The search looks in **three fields only**: the ticket's number, its title (the heaviest) and the name of the brief it comes from. These are the only
+    fields given to the library, a closed list in `engine/ticket-search.ts`: never the spec, the plan, the reports, the description, the comments or the sub-tasks'
+    names. A number typed (« 38 », « T-38 ») puts that ticket first.
+  - **Tolerant.** « exprot csv » finds « Export CSV des commandes », « facture » finds « factures »; accents, case and the order of the words do not matter. The
+    ranking is **Fuse.js** (a dependency of the workstation project, exact version in `workstation/package.json`, Apache-2.0, no dependency of its own, no install
+    script), with a threshold of 0.35 and the title weighing 3, the number 2 and the brief 1; several words match any of them, the tickets holding more of them first.
+    The settings are judged on those cases (`tests/console-search-engine.test.ts`).
+  - **The text typed is data.** It is cut at 80 characters, handed to the library as a plain pattern, never evaluated, never a path or an option, never in a
+    regular expression, the library's extended syntax is off (« ! ^ ' | » are letters), and it is written to no log. The passages marked are text, never markup.
+  - **On screen.** While the answer is not there the list stays; an answer that arrives after a more recent request is dropped; the sort reads « Pertinence »;
+    under the filters the phrase says « 5 tickets sur 41 ressemblent à « exprot csv » »; the filter and the search combine (a filter chosen asks again at once);
+    « Effacer » (or an emptied field) gives back the list as it was, in its order. A title is cut at the start instead of the end when a passage would fall in the
+    cut part (the room is an estimate of the width, Herdr measures no text for us). A search with no result says so, with « Effacer la recherche ».
+  - **Time.** The engine's search of 400 tickets takes about 16 ms (65 ms for 2000), plus about 6 to 20 ms for the round trip between the screen and the engine,
+    measured on the sample engine; the brief's budget is 300 ms. The round trip on a real host (`workstation/console/measure.sh`) needs an SSH alias and was not run.
 - **Titles are data.** The filter, the pills, the colours and the order come from the host's closed words and numbers, never from a title or a brief's name
   (`tests/console-next-tickets-boundary.test.ts`).
 

@@ -1,3 +1,5 @@
+import type { FilterId } from "../../../shared/src/console-engine/ticket-category.ts";
+import type { SearchReply } from "./ticket-search.ts";
 import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import type { SubtaskKind, SubtaskStatus } from "../../../shared/src/ticket/model.ts";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
@@ -663,6 +665,8 @@ export interface Payloads {
   "briefs.entries": OnHost & { set: string; files?: { path: string; bytes: number; text: boolean }[]; tickets?: BriefTicket[]; unread?: number };
   /** `all`: every status the host keeps, the done and the cancelled included (the new console's « Tickets » page); without it, the tickets that are neither done nor cancelled. */
   "issues.list": OnHost & { all?: boolean };
+  /** T-178: the fuzzy search of the page « Tickets », over the number, the title and the brief's name of every ticket (never another field). `text` is the human's data: bounded (80 characters), never interpreted. `filter` and `brief` narrow the tickets found; the counts ignore the filter. */
+  "issues.search": OnHost & { text: string; filter?: FilterId; brief?: string | null };
   "issues.show": OnHost & { key: string };
   /** The host's notebook (T-113): what the QAs and the human's review deposited, read as it is, never acted on. */
   "notebook.read": OnHost;
@@ -817,6 +821,7 @@ export interface Results {
   /** `pending`: the observations waiting; `running`: a consolidation is under way; `already`: the same request was already waiting for an executor. */
   "notebook.consolidate": { host: string; pending: number; running: boolean; already: boolean };
   "issues.list": IssueSummary[];
+  "issues.search": SearchReply;
   "issues.show": IssueDetail;
   "agents.read": AgentsView;
   /** The settings after the change, without the models. */

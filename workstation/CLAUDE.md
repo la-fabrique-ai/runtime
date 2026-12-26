@@ -3,7 +3,7 @@
 Ce projet : le CLI `forge` et la console Herdr App, sur la machine de l'humain. Les règles communes (git, sécurité, documentation) sont dans le `CLAUDE.md` de la racine.
 
 - **Lis d'abord [README.md](README.md)** : ce que le projet fait, où il tourne, à qui il fait confiance, ce qui traverse sa frontière, ses fichiers critiques.
-- **Ce que tu peux importer** : `shared/` (et `node:*`), et `@clack/prompts`, la seule dépendance déclarée, par `src/ui/clack-prompt.ts` seulement : une question passe par `ctx.prompt`. Jamais `host/` ni `containers/` : l'hôte s'atteint par le protocole (`forge-host rpc`), jamais par un import. `tests/import-rule.test.ts` le vérifie.
+- **Ce que tu peux importer** : `shared/` (et `node:*`), et `@clack/prompts`, par `src/ui/clack-prompt.ts` seulement : une question passe par `ctx.prompt` ; `fuse.js` (la recherche de la console) n'est importé que par `console/engine/ticket-search.ts`, jamais par un écran. Jamais `host/` ni `containers/` : l'hôte s'atteint par le protocole (`forge-host rpc`), jamais par un import. `tests/import-rule.test.ts` le vérifie.
 - **Les tests** : `pnpm run test:unit` dans ce dossier ; `pnpm run check` à la racine (il vérifie aussi la console).
 - **L'écran de la console** (`console/screen/`) : lis [console/CLAUDE.md](console/CLAUDE.md) avant d'y toucher (manuel de Herdr App, interdits, découpage, `pnpm run check:module`, ce que le compte rendu dit).
 - **Un fichier critique** (la liste du README) : dis dans ton compte rendu que tu l'as changé ; il demande une revue humaine.

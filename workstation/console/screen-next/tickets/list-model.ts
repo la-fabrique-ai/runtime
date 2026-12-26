@@ -2,10 +2,11 @@
 // count of each filter, the header's three numbers and the state of the page (reading, unreadable, ready, one of the three empty lists). A title or a brief's name is data:
 // the filter and the order are decided by the host's closed words, by numbers and by dates only (tests/console-next-tickets-boundary.test.ts).
 import type { IssueSummary } from "../../engine/contract.ts";
+import type { SearchReply } from "../../engine/ticket-search.ts";
 import { keepOrder } from "../state/stable-order.ts";
 import type { Loadable } from "../state/loadable.ts";
 import { FILTERS, isOpen, matches, type Category, type FilterId } from "./category.ts";
-import { rowOf, setsOf, type TicketRow } from "./row.ts";
+import { rowId, rowOf, setsOf, type TicketRow } from "./row.ts";
 
 /** The two lists that open under a button of the controls. */
 export type MenuKind = "sort" | "brief";
@@ -15,6 +16,8 @@ export const SORTS: readonly SortId[] = ["recent", "oldest", "priority"];
 export const PAGE_SIZE = 20;
 
 export type View = { filter: FilterId; sort: SortId; brief: string | null; search: string; limit: number };
+/** The longest search the page sends (the engine bounds it too). */
+export const SEARCH_MAX = 80;
 export const START: View = { filter: "all", sort: "recent", brief: null, search: "", limit: PAGE_SIZE };
 /** The order shown: the ids in their order, for the view (filter, sort, brief, search) they were ordered for. */
 export type Shown = { key: string; ids: string[] };
@@ -39,6 +42,8 @@ export type TicketsModel = {
   more: number;
   empty: "project" | "filter" | "search" | null;
   order: Shown;
+  /** A search's answer is on screen: what its phrase says (« 5 tickets sur 41 ressemblent à « … » »). Null without a search or before its first answer. */
+  phrase: { found: number; total: number; text: string } | null;
 };
 
 /** What decides the order shown: the rows keep their places while this does not change. */
@@ -60,9 +65,13 @@ export function ordered(rows: TicketRow[], sort: SortId): TicketRow[] {
   }
 }
 
-export function ticketsModel(list: Loadable<IssueSummary[]> | undefined, view: View, shown: Shown, now: number): TicketsModel {
+/**
+ * `answer`: the engine's last answer to a search (the tickets found, best first, the passages and the count of each filter), or null. While a search is typed and
+ * its answer is not there, the list stays as it was: the answer of an earlier text stays on screen until the new one comes.
+ */
+export function ticketsModel(list: Loadable<IssueSummary[]> | undefined, view: View, shown: Shown, now: number, answer: SearchReply | null = null): TicketsModel {
   const none = (phase: "reading" | "failed", error: string | null): TicketsModel => ({
-    phase, error, stale: null, summary: null, filters: FILTERS.map((id) => ({ id, count: null })), view, briefs: [], rows: [], total: 0, more: 0, empty: null, order: NOTHING_SHOWN,
+    phase, error, stale: null, summary: null, filters: FILTERS.map((id) => ({ id, count: null })), view, briefs: [], rows: [], total: 0, more: 0, empty: null, order: NOTHING_SHOWN, phrase: null,
   });
   if (list === undefined || list.phase === "loading") return none("reading", null);
   if (list.phase === "failed") return none("failed", list.error);
@@ -74,18 +83,28 @@ export function ticketsModel(list: Loadable<IssueSummary[]> | undefined, view: V
   const inBrief = all.filter((x) => brief === null || (setsOf(x.issue) ?? []).includes(brief)).map((x) => x.row);
   const filtered = inBrief.filter((row) => matches(view.filter, row.category));
   const sorted = ordered(filtered, view.sort);
-  const key = viewKey({ ...view, brief });
+  // The order of the plain list does not depend on the text searched: clearing the search gives back the list as it was.
+  const key = viewKey({ ...view, brief, search: "" });
   const ids = keepOrder(shown.key === key ? shown.ids : [], sorted.map((row) => row.id));
   const byId = new Map(sorted.map((row) => [row.id, row]));
   const inOrder = ids.map((id) => byId.get(id)!);
-  const visible = inOrder.slice(0, view.limit);
-  const count = (id: FilterId): number => inBrief.filter((row) => matches(id, row.category)).length;
+  const searched = view.search !== "" && answer !== null;
+  const byKey = new Map(all.map((x) => [x.row.id, x.row]));
+  // A search's rows are the engine's, in its order (the relevance), with the passages; a hit no longer in the list is left out.
+  const found = !searched ? [] : answer.hits.flatMap((hit) => {
+    const row = byKey.get(rowId(hit.host ?? "", hit.key));
+    return row === undefined ? [] : [{ ...row, found: { number: hit.number, title: hit.title, brief: hit.brief } }];
+  });
+  const listed = searched ? found : inOrder;
+  const visible = listed.slice(0, view.limit);
+  const count = (id: FilterId): number => (searched ? answer.counts[id] ?? 0 : inBrief.filter((row) => matches(id, row.category)).length);
   return {
     phase: "ready", error: null, stale: list.stale ? list.error ?? "" : null,
     summary: { open: rows.filter((r) => isOpen(r.category)).length, done: rows.filter((r) => r.category === "done").length, cancelled: rows.filter((r) => r.category === "cancelled").length },
     filters: FILTERS.map((id) => ({ id, count: count(id) })),
-    view: { ...view, brief }, briefs, rows: visible, total: inOrder.length, more: Math.min(PAGE_SIZE, inOrder.length - visible.length),
-    empty: rows.length === 0 ? "project" : inOrder.length === 0 ? (view.search !== "" ? "search" : "filter") : null,
-    order: { key, ids },
+    view: { ...view, brief }, briefs, rows: visible, total: listed.length, more: Math.min(PAGE_SIZE, listed.length - visible.length),
+    empty: rows.length === 0 ? "project" : listed.length === 0 ? (searched && answer.counts.all === 0 ? "search" : "filter") : null,
+    order: searched ? shown : { key, ids },
+    phrase: searched ? { found: found.length, total: answer.total, text: answer.text } : null,
   };
 }

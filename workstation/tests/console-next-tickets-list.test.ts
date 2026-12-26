@@ -76,7 +76,9 @@ test("« Afficher … de plus » shows the next rows under the others and moves 
 test("the three empty lists: a project with no ticket, a filter with no result, a search with no result", () => {
   assert.equal(model([]).empty, "project");
   assert.equal(model(SET, { ...START, filter: "cancelled", brief: "other" }).empty, "filter");
-  assert.equal(model(SET, { ...START, filter: "cancelled", brief: "other", search: "x" }).empty, "search");
+  // a search with no result needs the engine's answer (tests/console-next-tickets-search.test.ts); until it comes the list stays as it is
+  const none = { text: "x", total: 9, counts: { all: 0, you: 0, running: 0, waiting: 0, done: 0, cancelled: 0 }, hits: [] };
+  assert.equal(ticketsModel(arrived(SET), { ...START, search: "x" }, NOTHING_SHOWN, T0, none).empty, "search");
   assert.equal(model(SET).empty, null);
 });
 

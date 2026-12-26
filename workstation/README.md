@@ -4,7 +4,7 @@
 - **Where it runs:** on the human's machine (macOS or Linux), in the repository's checkout, as the
   human.
 - **What it may import:** `shared/`, `node:*` and `@clack/prompts`, imported by `src/ui/clack-prompt.ts`
-  alone (`tests/import-rule.test.ts`); and `rolldown`, which assembles the new console's screen, imported by
+  alone (`tests/import-rule.test.ts`); `fuse.js`, the fuzzy search of the console's page « Tickets », imported by `console/engine/ticket-search.ts` alone (the screen imports no package); and `rolldown`, which assembles the new console's screen, imported by
   `console/assemble-screen.ts` alone (run by `console/install.ts` in a process of its own).
 - **Critical files to review:**
   - `src/commands/project/contributor-journey.ts` — the guided contributor-mode path of `forge project` (protocol verbs `contributor.*`; resumes at the first step not done; asks before erasing the key).

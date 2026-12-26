@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import type { FocusHandle } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import type { TextareaState } from "gpui-base";
+import type { InputState, TextareaState } from "gpui-base";
 import type { FilterId } from "../tickets/category.ts";
 import { SORTS, type MenuKind, type SortId, type TicketsModel } from "../tickets/list-model.ts";
 import type { TicketRow } from "../tickets/row.ts";
@@ -15,7 +15,7 @@ import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { listMenu } from "./list-menu.ts";
 import { pilotPanel, type PilotPanelHandlers } from "./pilot-panel.ts";
-import { skeletonTicketRow, ticketRow } from "./tickets-row.ts";
+import { skeletonTicketRow, ticketRow, titleBudget } from "./tickets-row.ts";
 import { ticketsControls } from "./tickets-controls.ts";
 
 export type TicketsHandlers = {
@@ -29,6 +29,8 @@ export type TicketsView = {
   menu: { open: MenuKind | null; index: number; focus: FocusHandle | null };
   handlers: TicketsHandlers;
   pilot: { model: PilotPanelModel; field: TextareaState | null; handlers: PilotPanelHandlers } | null;
+  /** The search field (null before the app gave it), and the message of a search that failed. */
+  search: { field: InputState | null; error: string | null };
 };
 
 const SKELETON_ROWS = 6;
@@ -65,14 +67,15 @@ export function ticketsPage(view: TicketsView) {
   const folds = !view.widths.sideBeside;
   const notes = [
     ...(model.phase === "failed" ? [note(`${WORDS.tickets.unreadable} ${model.error ?? ""}`)] : []),
+    ...(view.search.error !== null ? [note(`${WORDS.tickets.searchFailed} ${view.search.error}`)] : []),
     ...(model.stale !== null ? [note(`${WORDS.tickets.stale} ${model.stale}`)] : []),
   ];
   const more = model.more > 0 ? [h_flex().flex_none().justify_center().pt(8).child(button("tickets-more", WORDS.tickets.more(model.more), {}, handlers.onMore))] : [];
-  const rows = model.phase === "reading" ? Array.from({ length: SKELETON_ROWS }, (_, i) => skeletonTicketRow(folds, i)) : model.rows.map((row) => ticketRow(row, folds, handlers.onOpen));
+  const rows = model.phase === "reading" ? Array.from({ length: SKELETON_ROWS }, (_, i) => skeletonTicketRow(folds, i)) : model.rows.map((row) => ticketRow(row, folds, handlers.onOpen, titleBudget(view.widths, view.pilot !== null)));
   const body = v_flex().id("tickets-list").flex_1().min_h_0().overflow_y_scrollbar().px(24).pb(24).gap(8)
     .children(notes).children(rows).children(emptyList(model, handlers)).children(more);
   const main = v_flex().id("tickets-main").flex_1().min_w_0().h_full().relative()
-    .child(ticketsControls(model, view.menu.open, { onFilter: handlers.onFilter, onMenu: handlers.onMenu }, view.widths.sideBeside))
+    .child(ticketsControls(model, view.menu.open, { onFilter: handlers.onFilter, onMenu: handlers.onMenu, onClearSearch: handlers.onClearSearch }, view.widths.sideBeside, view.search.field))
     .child(body)
     .children(menus(view));
   return h_flex().id("tickets-page").flex_1().min_h_0().child(main).children(view.pilot === null ? [] : [pilotPanel(view.pilot.model, view.pilot.field, view.pilot.handlers)]);

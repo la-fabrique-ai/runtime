@@ -64,6 +64,7 @@ export default class NextConsole extends View {
   private zonesOf: string | null = null;
   private pilotPanelField: TextareaState | null = null;
   private menuFocus: FocusHandle | null = null;
+  private searchField: InputState | null = null;
 
   init(_props: unknown, cx: Pick<Context, "timer" | "notify" | "focus_handle" | "open_url">) {
     if (checking()) return; // `herdr-app check` runs init() for real: nothing starts then (and no field initialiser has an effect either)
@@ -84,7 +85,8 @@ export default class NextConsole extends View {
     const brief = new BriefDeposit(read, write, () => pickFolder({ prompt: WORDS.brief.button }), () => shellStore.host, say(BRIEF_NOTICE), notify);
     const ticket = new TicketStore(shellStore, read, write, () => Date.now(), notify, { ticket: shared(TICKET), tabs: shared(TABS), pilot: shared(PILOT_PANEL) },
       (kept) => { setShared(TICKET, kept.ticket); setShared(TABS, kept.tabs); setShared(PILOT_PANEL, kept.pilot); }, (text, tone) => you.notice(TICKET_NOTICE_ID, text, tone));
-    const tickets = new TicketsStore(shellStore, read, () => Date.now(), notify, shared(PAGE) === "tickets", (active) => { setShared(PAGE, active ? "tickets" : "you"); });
+    const tickets = new TicketsStore(shellStore, read, () => Date.now(), notify, shared(PAGE) === "tickets", (active) => { setShared(PAGE, active ? "tickets" : "you"); },
+      (ms, fn) => { const task = cx.timer.after(ms, fn); return () => task.cancel(); });
     this.panelField = TextareaState.new({ placeholder: WORDS.ticket.panel.changePlaceholder, rows: 3 });
     this.reasonField = TextareaState.new({ placeholder: WORDS.follow.subtasks.cancelReason, rows: 3 });
     this.answerField = TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 });
@@ -96,6 +98,9 @@ export default class NextConsole extends View {
     this.pilotField = InputState.new({ placeholder: WORDS.pilotBox.placeholder });
     this.pilotField.on("change", () => { const host = shellStore.host; if (host !== null) pilot.draftChanged(host, this.pilotField?.value() ?? ""); cx.notify(); });
     this.nameField = InputState.new({ placeholder: WORDS.brief.nameField });
+    // The text of the search is the human's data: it goes to the store, which bounds it and sends it to the engine after a short silence, and to nothing else.
+    this.searchField = InputState.new({ placeholder: WORDS.tickets.search });
+    this.searchField.on("change", () => { tickets.typeSearch(this.searchField?.value() ?? ""); cx.notify(); });
     const watch = () => {
       void link.codeStatus().then((verdict) => {
         if (verdict !== null && verdict !== "current") shellStore.setMessage(CODE_OLDER, WORDS.codeOlder, "warning");
@@ -284,10 +289,11 @@ export default class NextConsole extends View {
       model, widths: widthsFor(this.width ?? viewportWidth()), menu: { open: t.menu, index: t.menuIndex, focus: this.menuFocus },
       handlers: {
         onOpen: (row) => s.ticket.openTicket(row.host, row.key), onFilter: (id) => t.setFilter(id), onSort: (id) => t.setSort(id), onBrief: (name) => t.setBrief(name),
-        onMore: () => t.showMore(), onClearFilter: () => t.clearFilter(), onClearSearch: () => t.clearSearch(), onNew: () => {},
+        onMore: () => t.showMore(), onClearFilter: () => t.clearFilter(), onClearSearch: () => { this.searchField?.set_value(""); t.clearSearch(); }, onNew: () => {},
         onPilot: () => { s.ticket.togglePilot(); if (s.ticket.pilot.open) this.readChat(s.chat); },
         onMenu: open, onMenuClose: () => t.closeMenu(), onMenuKey: this.onTicketsKey,
       },
+      search: { field: this.searchField, error: t.searchError },
       pilot: !pilotOpen ? null : {
         model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending),
         field: this.pilotPanelField,
