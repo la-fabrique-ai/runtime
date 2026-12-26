@@ -1,37 +1,39 @@
-// « QA »: the last verdict (from the pass's own field), what ran as the host gives it (quotes), the defects of the last round, the sensitivity, and what the
-// tab does not have.
+// « QA », the QA's folder, laid out as the mock-up: the verdict across the page; below it two columns at 1440 px (the summary, what to try yourself, what to look at closely
+// and the pull-request texts on the left; the QA's rounds, the delivery notes, the gap with the frame and the captures on the right) and one column under 1200 px, so nothing
+// overlaps at 960 px. A block the QA wrote nothing for is not drawn. While the detail is read, shapes hold the places.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
+import type { ShellWidths } from "../state/widths.ts";
 import type { QaModel } from "../ticket/tab-qa.ts";
-import { COLORS, TONES } from "../theme.ts";
+import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
-import { quote } from "./follow-head.ts";
-import { documentShape } from "./document-view.ts";
+import { attentionBlock, frameGapBlock, lastRoundBlock, notesBlock, proposalsBlock, roundsBlock, summaryBlock, testsBlock, verdictHead, type QaHandlers } from "./qa-blocks.ts";
+import { capturesBlock } from "./qa-captures.ts";
+import { shape } from "./skeleton.ts";
 
-const card = (id: string) => v_flex().id(id).flex_none().p(16).gap(8).rounded(12).border_1().border_color(COLORS.line).bg(COLORS.card);
-const label = (text: string) => div().text_size(11).font_semibold().text_color(COLORS.faint).child(text.toUpperCase());
+export type { QaHandlers };
 
-export function qaTab(m: QaModel) {
-  const q = WORDS.qa;
-  if (m.reading) return documentShape();
-  const tone = m.verdict === "ok" ? TONES.review : m.verdict === "ko" ? TONES.alert : TONES.neutral;
-  const title = m.verdict === "ok" ? q.ok : m.verdict === "ko" ? q.ko : m.verdict === "report" ? q.report : m.running ? q.running : q.none;
-  const head = card("qa-verdict").border_color(m.verdict === "none" ? COLORS.line : tone.fg)
-    .child(h_flex().gap(8).items_center().child(div().text_size(15).font_semibold().text_color(m.verdict === "none" ? COLORS.text : tone.fg).child(title))
-      .children(m.at === null ? [] : [div().text_size(12).text_color(COLORS.faint).child(q.at(m.at))]))
-    .children(m.verdict !== "none" && m.running ? [div().text_size(12.5).text_color(COLORS.muted).child(q.running)] : [])
-    .children(m.commit === null ? [] : [div().text_size(12).text_color(COLORS.faint).child(q.commit(m.commit))])
-    .children(m.sensitivity === null ? [] : [div().text_size(12.5).text_color(COLORS.muted).child(q.sensitivity(m.sensitivity))]);
-  const ran = m.report === null && m.note === null ? [] : [card("qa-ran").child(label(q.ran)).children(m.report === null ? [] : [quote(m.report)])
-    .children(m.note === null ? [] : [label(q.note), quote(m.note)])];
-  const defects = m.defects.length === 0 ? [] : [card("qa-defects").child(label(q.defects))
-    .children(m.defects.map((d, i) => v_flex().id(`qa-defect-${i}`).gap(2)
-      .child(h_flex().gap(6).children([...(d.subtask === null ? [] : [div().text_size(12).text_color(COLORS.faint).child(d.subtask)]), ...(d.security === true ? [div().text_size(12).text_color(TONES.alert.fg).child(q.security)] : [])]))
-      .child(quote(d.text))))
-    .children(m.omitted > 0 ? [div().text_size(12).text_color(COLORS.faint).child(q.defectsMore(m.omitted))] : [])];
-  const dossier = m.summary === null ? [] : [card("qa-summary").child(label(q.summary)).child(quote(m.summary))];
-  const earlier = m.earlier.length === 0 ? [] : [card("qa-earlier").child(label(q.earlier))
-    .children(m.earlier.map((e, i) => div().id(`qa-earlier-${i}`).text_size(12.5).text_color(COLORS.muted).child(`${e.verdict === "ok" ? q.ok : e.verdict === "ko" ? q.ko : q.report} · ${q.at(e.at)}`)))];
-  return v_flex().id("qa-tab").flex_none().gap(12).w_full().max_w(760).child(head).children(ran).children(dossier).children(defects).children(earlier)
-    .child(div().text_size(12).text_color(COLORS.faint).child(q.missing));
+export function qaTab(m: QaModel, widths: ShellWidths, handlers: QaHandlers) {
+  if (m.reading) return v_flex().id("qa-tab").flex_none().w_full().gap(12).child(shape(900, 64)).child(shape(640, 110)).child(shape(640, 150));
+  const left = [
+    ...(m.summary === null ? [] : [summaryBlock(m.summary)]),
+    ...(m.tests === null ? [] : [testsBlock(m, handlers.onTest)]),
+    ...(m.attention.length === 0 ? [] : [attentionBlock(m.attention)]),
+    ...(m.proposals.length === 0 ? [] : [proposalsBlock(m, handlers.onProposal)]),
+  ];
+  const right = [
+    ...(m.lastRound === null ? [] : [lastRoundBlock(m.lastRound)]),
+    ...(m.rounds.length === 0 ? [] : [roundsBlock(m.rounds)]),
+    ...(m.notes.length === 0 ? [] : [notesBlock(m.notes)]),
+    ...(m.frameGap === null ? [] : [frameGapBlock(m.frameGap)]),
+    ...(m.captures === null ? [] : [capturesBlock(m.captures)]),
+  ];
+  // With nothing on the left (a held ticket whose QA wrote no dossier) the blocks of the right take the page's width.
+  const columns = widths.sideBeside && left.length > 0
+    ? h_flex().id("qa-columns").w_full().gap(14).items_start()
+      .child(v_flex().id("qa-left").flex_1().min_w_0().gap(14).children(left)).child(v_flex().id("qa-right").w(380).flex_none().gap(14).children(right))
+    : v_flex().id("qa-columns").w_full().gap(14).children(left).children(right);
+  return v_flex().id("qa-tab").flex_none().w_full().gap(14).child(verdictHead(m.head, handlers.onTour)).child(columns)
+    .children(m.hasFolder ? [] : [div().text_size(12).text_color(COLORS.faint).child(WORDS.qa.noFolder)])
+    .child(div().text_size(12).text_color(COLORS.faint).child(WORDS.qa.missing));
 }

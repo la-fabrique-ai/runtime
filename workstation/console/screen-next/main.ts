@@ -14,7 +14,7 @@ import { railModel } from "./model/rail-model.ts";
 import { whileModel } from "./model/while-model.ts";
 import { shell } from "./shell/shell.ts";
 import { viewportWidth } from "./shell/viewport.ts";
-import { HOST, OPEN_OLD, PILOT_PANEL, TABS, TICKET } from "./shared-keys.ts";
+import { HOST, OPEN_OLD, PILOT_PANEL, QA_CHECKS, TABS, TICKET } from "./shared-keys.ts";
 import { widthsFor, widthsKey } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
 import { PilotWriter } from "./store/pilot-writer.ts";
@@ -22,6 +22,7 @@ import { ShellStore } from "./store/shell-store.ts";
 import { DocStore } from "./store/doc-store.ts";
 import { FollowStore } from "./store/follow-store.ts";
 import { PilotChat } from "./store/pilot-chat.ts";
+import { QaStore } from "./store/qa-store.ts";
 import { TicketStore } from "./store/ticket-store.ts";
 import { listKey } from "./state/list-keys.ts";
 import { ticketPageModel } from "./ticket/page-model.ts";
@@ -42,7 +43,7 @@ const CODE_OLDER = "code-older";
 const PILOT_NOTICE = "pilot-line";
 const BRIEF_NOTICE = "brief";
 
-type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat };
+type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat; qa: QaStore };
 const PANEL_SLOT = "panel";
 const TICKET_NOTICE_ID = "ticket-gesture";
 
@@ -88,7 +89,7 @@ export default class NextConsole extends View {
     this.menuFocus = cx.focus_handle();
     this.pilotPanelField = TextareaState.new({ placeholder: WORDS.ticket.pilotPanel.placeholder, rows: 3 });
     this.pilotPanelField.on("change", () => { const host = panelHost(ticket.open, shellStore.host); if (host !== null) pilot.draftChanged(host, this.pilotPanelField?.value() ?? "", PANEL_SLOT); cx.notify(); });
-    this.stores = { shell: shellStore, you, pilot, brief, ticket, follow: new FollowStore(ticket, () => Date.now()), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify) };
+    this.stores = { shell: shellStore, you, pilot, brief, ticket, follow: new FollowStore(ticket, () => Date.now()), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify) };
     this.pilotField = InputState.new({ placeholder: WORDS.pilotBox.placeholder });
     this.pilotField.on("change", () => { const host = shellStore.host; if (host !== null) pilot.draftChanged(host, this.pilotField?.value() ?? ""); cx.notify(); });
     this.nameField = InputState.new({ placeholder: WORDS.brief.nameField });
@@ -207,7 +208,7 @@ export default class NextConsole extends View {
   private readChat(chat: PilotChat): void { const host = panelHost(this.stores?.ticket.open ?? null, this.stores?.shell.host ?? null); if (host !== null) void chat.read(host); }
 
   /** The page of the open ticket: the model's data and the handlers that send a click or a key to the ticket's store. */
-  private ticketView(page: ReturnType<typeof ticketPageModel>, t: TicketStore, f: FollowStore, docs: DocStore, chat: PilotChat): TicketView {
+  private ticketView(page: ReturnType<typeof ticketPageModel>, t: TicketStore, f: FollowStore, docs: DocStore, chat: PilotChat, qa: QaStore): TicketView {
     const field = page.panel?.kind === "cancel-subtask" ? this.reasonField : this.panelField;
     const doc = page.doc;
     const file = page.tab === "spec" ? "spec" : "split";
@@ -218,6 +219,7 @@ export default class NextConsole extends View {
         onClose: () => t.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT),
         onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTerminal: () => switchToOld({ page: "pilot" }),
       },
+      qa: { onTest: (ticket, dossier, index) => qa.toggle(ticket, dossier, index), onProposal: (id) => qa.togglePr(id), onTour: () => t.setTab("review") },
       doc: {
         onVersion: (n) => void docs.select(file, n),
         onGesture: (g) => {
@@ -268,8 +270,8 @@ export default class NextConsole extends View {
       header: headerModel(store, now),
       page: pageModel(store, you, ticket),
       ticket: ticket.open === null ? null : this.ticketView(ticketPageModel(ticket, now, {
-        reads: s.docs, conversation: s.chat.of(panelHost(ticket.open, host)), chatFailed: s.chat.failed, consent: pilot.consent !== null && pilot.consent.host === (panelHost(ticket.open, host)) && pilot.consent.slot === PANEL_SLOT, sending: pilot.sending,
-      }), ticket, s.follow, s.docs, s.chat),
+        reads: s.docs, qa: s.qa, conversation: s.chat.of(panelHost(ticket.open, host)), chatFailed: s.chat.failed, consent: pilot.consent !== null && pilot.consent.host === (panelHost(ticket.open, host)) && pilot.consent.slot === PANEL_SLOT, sending: pilot.sending,
+      }), ticket, s.follow, s.docs, s.chat, s.qa),
       you: {
         whileModel: whileModel(store, you),
         widths: widthsFor(this.width ?? viewportWidth()),
