@@ -595,6 +595,15 @@ unchanged (no field was added): the failing lines are part of `output`. Only the
 whose runner prints its failures otherwise keeps the end alone, as before. The files of the host API this touches are
 `host/src/container-api/ci-run.ts` and `shared/src/container-api/ci.ts`.
 
+An agent that is given the command in its mission (a development, a fix, a replacement) runs it in the foreground, with its
+input closed and `timeout` (at most 600 seconds, the cut of one foreground call), and does not end its turn before the
+result. Forge cannot tell a session that waits for a command it put in the background from one that has nothing more to
+do: both are a session whose turn is over, which `watchUnreturned` reminds after 2 minutes and releases after 10
+(`agent-silent`). A session inside a foreground call stays `working`, and `watchIdle` only warns once its token
+consumption has not moved for 30 minutes. No signal for the first case exists, so forge does not change: the missions
+and the executors' instructions say not to put the command in the background. A command that does not fit in one
+foreground call is said in the report ("time exceeded"), and the host runs it anyway before the QA.
+
 Results are kept on the host (`ci-results.json` in the API data folder, readable by the forge user only), keyed by
 repository, commit and setting (command and time): the result of a base stays as long as the base keeps its commit, and
 a new commit or a changed setting runs again. A file an executor can write is never where a result lives, so an executor

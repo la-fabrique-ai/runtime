@@ -871,19 +871,30 @@ said); a host that does not say whether there is a setting (no capability `proje
 never "none". The review report of a ticket of such a repository says it first, under "Needs your attention", and
 `forge ship` says it before it asks anything. [Tickets](tickets.md#every-branch-passes-alone-t-174) has the rule.
 
-This repository's own CI is the `cli` jobs of `.github/workflows/ci.yml`: the tests of each project, then the type check
-(`pnpm run check`). `pnpm test` alone would be red in a fresh working tree, which has no dependencies installed. A
-command that does in one line what GitHub's CI does for the tests and the types, and installs what it needs, is:
+This repository's own CI is the jobs of `.github/workflows/ci.yml`: the tests of each project (one job per project, in
+parallel), then the type check (`pnpm run check`). `pnpm test` alone would be red in a fresh working tree, which has no
+dependencies installed, and it runs the five test families one after the other (about 25 minutes in an executor). A
+command that does in one line what GitHub's CI does for the tests and the types, with the families and the type check in
+parallel, and installs what it needs, is:
 
 ```
-corepack enable pnpm && pnpm install --frozen-lockfile && pnpm test && pnpm run check
+pnpm install --frozen-lockfile && printf '%s\n' workstation host containers/control root shared check | FORGE_TEST_BUDGET=600 xargs -P 6 -I{} sh -c 'if [ {} = check ]; then pnpm run check; else bash tests/lib/run-family.sh --project {} unit contract bash; fi'
 ```
 
-with `timeoutSeconds` as large as the suite needs (7200 at most). It does not cover what the other jobs of the CI do:
-the lint and the unit tests of Ansible, the scan of secrets over the commits being added, and CodeQL. The bash and
-contract tests need `jq` and `herdr` in the executor. A maintainer who wants forge to run it on the stacks of this
-repository answers it at "the CI command" (the setting lives in the host's configuration, never in the repository). See
-[Tickets](tickets.md#the-ci-command-branch-by-branch-before-the-qa-t-127) for what forge does with it.
+It exits non-zero when any of the six fails, and each failure names its family (`FAILED (n)` at the end of its steps).
+Measured twice in an executor of 7 processors and 8 GB (an install already done): 499 and 509 seconds, at most 3.9 GB of
+memory in use. Declare `timeoutSeconds` 900 (15 minutes): the double of a run leaves room for a slower machine, and
+the first install of the dependencies is added to it. `FORGE_TEST_BUDGET=600` is there because six jobs share the
+processors: under that load some tests of `workstation` (`console-engine.test.ts`) passed the 90 seconds of the default
+budget in a first measure, which turned the command red for the machine's load, not for a test. `corepack enable pnpm` is not
+needed where `pnpm` is already on the `PATH` (the executors have it); add `corepack enable pnpm && ` in front on a
+machine that has not. The bash and contract tests need `jq` and `herdr` in the executor (the one measured had `jq`, not `herdr`,
+and the command was green). The command does not cover what the other jobs of the CI do:
+the lint and the unit tests of Ansible, the scan of secrets over the commits being added, and CodeQL. A maintainer who
+wants forge to run it on the stacks of this repository answers it at "the CI command" (the setting lives in the host's
+configuration, never in the repository). A time over 600 seconds is for forge's own run: an agent runs the command in
+the foreground, which a call cuts at 10 minutes, so it says "time exceeded" in its report when the command does not end
+in that time. See [Tickets](tickets.md#the-ci-command-branch-by-branch-before-the-qa-t-127) for what forge does with it.
 
 ### Contributor mode
 

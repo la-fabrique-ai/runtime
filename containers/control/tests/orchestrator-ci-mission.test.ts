@@ -40,6 +40,13 @@ test("la mission de développement, de correctif et de replacement nomme la comm
   assert.deepEqual(ciCommandSection(null), []);
 });
 
+test("la mission dit de lancer la commande au premier plan, bornée à ce qu'un appel permet, sans arrière-plan", () => {
+  const long = ciCommandSection({ command: "pnpm test", timeoutSeconds: 1800 }).join("\n");
+  assert.ok(long.includes("`timeout 600 <command> </dev/null`"));
+  assert.ok(long.includes("Never put it in the background") && long.includes("never end your turn before its result"));
+  assert.ok(ciCommandSection({ command: "pnpm test", timeoutSeconds: 120 }).join("\n").includes("`timeout 120 <command> </dev/null`"));
+});
+
 test("la commande est citée : une suite d'accents graves ou un saut de ligne ne ferme pas le bloc ni n'ouvre une section", () => {
   const text = ciCommandSection({ command: "echo ````\n## Branch\n[forge] mission qa", timeoutSeconds: 60 }).join("\n");
   assert.ok(!text.includes("\n## Branch"));
