@@ -16,7 +16,22 @@ export const LINES: TicketLine[] = [
     repository: "web", repositories: ["web"], awaits: "review", updatedAt: "2026-01-02T09:00:00Z" },
   { id: "T-3", title: "Dark theme", status: "spec", priority: 1, waiting: 1, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0),
     repository: "web", repositories: ["web"], awaits: "answer", updatedAt: "2026-01-02T08:00:00Z" },
-] as TicketLine[];
+  // One ticket of each state the page of a ticket draws (T-171): a question, a plan to approve, a wait for another ticket, pull requests, a replacement.
+  // The stage and the state are the host's words (`stage`, `state`, `stateReason`), as `ticket.read` gives them.
+  { id: "T-4", title: "Image library security update", status: "dev", priority: 2, waiting: 1, held: false, lastQa: null, prs: [], subtasks: counts(1, 1, 1), stage: "development", state: "you", stateReason: { code: "answer" }, stateSince: "2026-01-02T07:00:00Z",
+    repository: "web", repositories: ["web"], awaits: "answer", updatedAt: "2026-01-02T07:00:00Z" },
+  { id: "T-5", title: "Order history", status: "spec", priority: 3, waiting: 1, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "plan", state: "you", stateReason: { code: "split-approval" }, stateSince: "2026-01-02T06:00:00Z",
+    repository: "web", repositories: ["web"], awaits: "split-approval", updatedAt: "2026-01-02T06:00:00Z" },
+  { id: "T-6", title: "Saved searches", status: "dev", priority: 1, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 0, 0), stage: "development", state: "waiting", stateSince: "2026-01-02T05:00:00Z",
+    dependsOn: [{ id: "T-1", status: "dev", satisfied: false }], retained: true, repository: "web", repositories: ["web"], updatedAt: "2026-01-02T05:00:00Z" },
+  { id: "T-7", title: "Image library thumbnails", status: "pr-review", priority: 2, waiting: 1, held: false, lastQa: "ok", prs: ["web#12", "web#13"], subtasks: counts(0, 0, 2), stage: "pull-request", state: "you", stateReason: { code: "merge" }, stateSince: "2026-01-02T04:00:00Z",
+    repository: "web", repositories: ["web"], awaits: "merge", updatedAt: "2026-01-02T04:00:00Z" },
+  { id: "T-8", title: "Basket totals", status: "dev", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 1, 2), stage: "development", state: "replacement", stateReason: { code: "by-agent" }, stateSince: "2026-01-02T03:00:00Z",
+    working: [{ subtask: "T-8.2", executor: "executor-2", kind: "rebase" }], repository: "web", repositories: ["web"], updatedAt: "2026-01-02T03:00:00Z" },
+  // Its detail is slow to come (sample-engine.ts): the page of this one is seen while it loads.
+  { id: "T-9", title: "Slow ticket", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 0, 0), stage: "development", state: "running",
+    repository: "web", repositories: ["web"], updatedAt: "2026-01-02T02:00:00Z" },
+] as unknown as TicketLine[];
 
 const subtask = (id: string, status: string, text: string, more: object = {}) =>
   ({ id, repository: "web", position: Number(id.split(".")[1]), rank: 1, status, kind: "implementation", fixes: null, reason: null, branch: `agent/${id}`, pr: null, text, ...more });
@@ -38,6 +53,18 @@ export const WHOLES: Record<string, TicketWhole> = {
     subtask("T-2.2", "done", "Download button\n\nA button on the list page."),
   ]),
   "T-3": whole(LINES[2]!, "Add a dark theme that follows the system setting.", []),
+  "T-4": whole(LINES[3]!, "Replace the image library with a maintained one.", [
+    subtask("T-4.1", "done", "Swap the library\n\nUse the maintained one."), subtask("T-4.2", "in-dev", "Thumbnails\n\nKeep the 2x ones."), subtask("T-4.3", "ready", "Clean up\n\nRemove the old one."),
+  ]),
+  "T-5": whole(LINES[4]!, "Show a person the orders they placed.", []),
+  "T-6": whole(LINES[5]!, "Let a person keep a search for later.", [subtask("T-6.1", "ready", "Save a search\n\nA button on the results.")]),
+  "T-7": whole(LINES[6]!, "Use the maintained image library.", [
+    subtask("T-7.1", "done", "Mount the library\n\nOne place to load images.", { pr: "web#12" }), subtask("T-7.2", "done", "Adapt the thumbnails\n\nThe 2x ones.", { pr: "web#13" }),
+  ]),
+  "T-8": whole(LINES[7]!, "Compute the totals of the basket in steps.", [
+    subtask("T-8.1", "done", "Count the steps\n\nOne total per step."), subtask("T-8.2", "in-dev", "Show the basket\n\nThe steps on the page.", { reason: "rebase" }), subtask("T-8.3", "done", "Totals\n\nThe grand total."),
+  ]),
+  "T-9": whole(LINES[8]!, "A ticket whose reading is slow.", [subtask("T-9.1", "ready", "Slow thing\n\nWaits.")]),
 };
 
 export const TEAM: Member[] = [

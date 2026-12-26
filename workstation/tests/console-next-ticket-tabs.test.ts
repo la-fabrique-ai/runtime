@@ -57,7 +57,7 @@ test("« Suivi » at the pull-request stage has the head block and the stack, an
   const rs = issue("T-43", null, null, { ticketStage: "development", ticketState: "replacement", working: [{ subtask: "T-43.2", executor: "exec-3", kind: "rebase" }] }) as any;
   const stack = followModel(rs, repl as any, 0).stack!;
   assert.deepEqual(stack.rows.map((r) => [r.id, r.state, r.by, r.executor]), [["T-43.1", "done", "program", null], ["T-43.2", "current", null, "exec-3"], ["T-43.3", "next", null, null]]);
-  assert.doesNotMatch(JSON.stringify(stack), /conflict.*files|commits de|T-43\.R/i.source ? /T-43\.R/ : /x/, "no replacement sub-task invented");
+  assert.doesNotMatch(JSON.stringify(stack), /T-43\.R/, "no replacement sub-task invented");
   assert.match(WORDS.stack.replMissing, /conflit/, "what the host does not give is said");
 });
 
