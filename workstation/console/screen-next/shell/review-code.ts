@@ -7,20 +7,19 @@ import { h_flex, v_flex } from "gpui-base";
 import type { DiffLine } from "../../../../shared/src/console-engine/code-diff.ts";
 import type { Cell, SplitRow } from "../ticket/diff-columns.ts";
 import type { CodeBlock, FileCard } from "../ticket/review-model.ts";
-import { COLORS, TONES } from "../theme.ts";
+import { COLORS, MONO, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { icon } from "./icon.ts";
 
 const r = WORDS.review;
 export type CodeHandlers = { onFile(key: string, open: boolean): void; onMore(key: string): void };
 const ADD_BG = "#12301F", DEL_BG = "#3A1B1E", CODE_BG = "#0F1218";
-const MONO = "monospace";
 
 const bgOf = (kind: Cell["kind"] | DiffLine["kind"]): `#${string}` => (kind === "add" ? ADD_BG : kind === "del" ? DEL_BG : "#00000000");
 const markOf = (kind: Cell["kind"] | DiffLine["kind"]): string => (kind === "add" ? "+" : kind === "del" ? "−" : " ");
 const markColor = (kind: Cell["kind"] | DiffLine["kind"]): `#${string}` => (kind === "add" ? TONES.merge.fg : kind === "del" ? TONES.alert.fg : COLORS.faint);
 
-const number = (n: number | null) => div().flex_none().w(40).text_size(12).font_family(MONO).text_color(COLORS.faint).child(n === null ? "" : String(n));
+const number = (n: number | null) => div().flex_none().w(30).text_size(12).font_family(MONO).text_color(COLORS.faint).child(n === null ? "" : String(n));
 const text = (t: string, tail: boolean) => v_flex().flex_1().min_w_0().child(div().text_size(12.5).font_family(MONO).text_color(COLORS.text).child(t === "" ? " " : t))
   .children(tail ? [div().text_size(11).text_color(COLORS.faint).child(r.noEol)] : []);
 
