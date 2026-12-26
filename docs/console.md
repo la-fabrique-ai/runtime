@@ -296,7 +296,7 @@ the size of what is coming hold the places.
 - **QA** is the QA's folder (T-180.1), as the mock-up draws it: at the head the **verdict** (from the pass's `verdict` field, never from a text; « QA
   réussie au 2ᵉ tour »: the pass count is the host's), how many sub-tasks and files (the files are the walkthrough's, counted once) on how many
   repositories, the commit of the walkthrough, the **sensitivity** (the host's own word, `sensitivity`) and « Ouvrir la visite guidée » (it opens the
-  « Revue » tab when the host gives a review report, and is off with its reason otherwise: the walkthrough itself is a later piece). Under it, **blocks that
+  « Revue » tab, which exists when the host gives a walkthrough or a review report, and is off with its reason otherwise). Under it, **blocks that
   exist only when the QA wrote them** (`Nothing.` counts as not written): the **summary**; **À essayer par vous** (each test with what to do and what to
   expect, and a box); **À regarder de près** (the points of « Needs your attention » of the review report); **the QA's rounds** (each pass of the host:
   its verdict, its defects, the fixes created for them; a defect is marked « corrigé » only when the held ticket's last round says its fix is delivered);

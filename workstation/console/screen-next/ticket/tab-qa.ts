@@ -95,7 +95,7 @@ export function qaModel(summary: IssueSummary | undefined, detail: IssueDetail |
       commit: folder?.commit ?? round?.commit ?? null,
       sensitivity: summary?.sensitivity ?? detail?.sensitivity ?? null,
       tour: folder?.tour == null ? null : { steps: folder.tour.steps, complete: folder.tour.complete },
-      review: mission?.reviewReport !== undefined,
+      review: mission?.reviewReport !== undefined || folder?.visit != null,
     },
     summary: clip(detail?.qaSummary),
     tests: viewTests,
