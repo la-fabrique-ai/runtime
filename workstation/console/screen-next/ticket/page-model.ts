@@ -10,6 +10,7 @@ import type { PlusEntry } from "./plus.ts";
 import { pilotPanelModel, type PilotPanelModel } from "./pilot-model.ts";
 import { stepsOf, STAGE_ORDER, type StepView } from "./stages.ts";
 import { docModel, type DocModel, type DocReads } from "./tab-documents.ts";
+import { decideModel, type DecideModel } from "./decide-model.ts";
 import { NO_REVIEW_READS, reviewModel, type ReviewModel, type ReviewReads } from "./review-model.ts";
 import { qaModel, type QaModel } from "./tab-qa.ts";
 import { NO_QA_READS, type QaReads } from "./qa-checks.ts";
@@ -38,6 +39,8 @@ export type TicketPageModel = {
   qa: QaModel | null;
   /** « Revue »: the walkthrough and the code. */
   review: ReviewModel | null;
+  /** What « Revue » offers to decide with (T-180.4): only what the host offers now. */
+  decide: DecideModel;
   questions: QuestionsModel | null;
   /** « Suivi »: the head block, the sub-tasks, the journal. */
   follow: FollowModel;
@@ -73,6 +76,7 @@ export function ticketPageModel(store: TicketStore, now: number = Date.now(), au
     pilot: { open: store.pilot.open, ticket: store.pilot.ticket, panel: pilotPanelModel(store.pilot.ticket, aux.conversation, aux.chatFailed, aux.consent, aux.sending) },
     doc: store.tab === "need" || store.tab === "spec" || store.tab === "plan" ? docModel(store.tab, detail, aux.reads) : null,
     review: store.tab === "review" ? reviewModel(detail, `${open.host}/${open.key}`, aux.review ?? NO_REVIEW_READS, aux.width ?? 1440, widthsFor(aux.width ?? 1440), store.pilot.open) : null,
+    decide: decideModel(detail, loaded.phase === "ready" ? (loaded.stale ? "stale" : "ready") : loaded.phase === "failed" ? "failed" : "loading", open.key, open.host),
     qa: store.tab === "qa" ? qaModel(summary, detail, aux.qa ?? NO_QA_READS, `${open.host}/${open.key}`) : null,
     questions: store.tab === "questions" ? questionsModel(detail) : null,
     follow: followModel(summary, detail, now, list),

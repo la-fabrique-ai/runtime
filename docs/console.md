@@ -329,12 +329,35 @@ the size of what is coming hold the places.
   fetched this team) says so, with a button to the project's setting, and the QA's folder stays readable. **Without a walkthrough** the tab opens on the
   ticket's files, one block per sub-task, and says so. The step **« Divers »** is the one forge makes for what no step covers; an incomplete walkthrough is
   said at the head and blocks neither the reading nor the delivery. The foot is always in view: the previous step, « Marquer comme vue, étape suivante »,
-  « N étapes vues sur M », and on the right « Demander des correctifs » (the same gesture as the header's) and « Livrer… » (off until the next piece wires it:
-  it will open a terminal on `forge ship`). **The steps seen** are kept on this machine, in the key `next.tourSeen`, by ticket and by the commit of the
+  « N étapes vues sur M », and on the right the decisions of [Reading and delivering](#reading-and-delivering-in-the-new-console) below. **The steps seen** are kept on this machine, in the key `next.tourSeen`, by ticket and by the commit of the
   walkthrough (the walkthrough's own state on the host holds no per-step mark): a walkthrough redone at another commit starts them again and says so. They go to
   no host, decide no gesture, and are no proof of a review. The step in hand, the files opened and the slide of the row are kept across refreshes of the ticket.
   The steps come from `mission.qaFolder.visit` (`engine/qa-folder.ts`, from the `tour` of `ticket.read`: no field, verb or capability is added); every text is
   cleaned there and drawn as data. The full review report is no longer drawn here (its « Needs your attention » points are in « QA »).
+- **Reading and delivering in the new console** (T-180.4). A switch **« Visite / Fichiers »** sits at the top of « Revue » (« Visite » is off, with its reason,
+  when the ticket has no walkthrough: the tab then opens on « Fichiers » and says so). **« Fichiers »** lists every file the ticket changes (the same
+  `code.read`, with no step's file list), **by repository then by sub-task**, each with the numbers of the steps that name it (« hors visite » when none); a
+  **filter by name** keeps the files whose path contains the typed text (case ignored; it is plain text: no pattern is ever built from it, and it is kept by
+  ticket on this machine only for the session); a click opens the diff of the file in the same code view (split or unified, same width, loading and bounds), a
+  second click closes it. A file that is binary, generated, too big or over a bound is **named, never cut in silence**; a list longer than 200 files of a
+  sub-task says how many are not listed. The steps seen and the boxes ticked of « QA » decide none of the gestures below.
+  - **« Livrer… »** opens **a terminal on `forge ship <ticket> --host <host>`** (the `deliveryCommands.ship` the engine writes) and nothing more: the console
+    neither signs nor pushes, and passes `forge ship` only the ticket's key and the host's alias, **never a text an agent wrote** (title, description, branch
+    name). The terminal is where the human reads and changes the text of each pull request and where the key signs. The button says so before the click, and
+    is on only for a ticket the human reviews (`human-review`), with a current page, when the host gave the command; it is off, with the reason, otherwise. A
+    `ship` terminal that is alive comes back; a second one never starts beside it.
+  - **« Demander des correctifs »** is the gesture the host offers today: the Pilot's conversation (the panel opens on the ticket; the free text, its
+    confirmation and the text kept when the host refuses are the Pilot panel's). The host has no verb of its own for it. After it, the ticket goes back to
+    development when the Pilot deposits the fixes, and the page shows it at its next reading.
+  - **« Relancer… »** (after three refusals) and **« Accepter malgré le refus… »** are shown **only on a held ticket and only when the host's `offered` lists
+    them** (the engine copies the two words it knows into `heldOffers`; any other word is dropped). The host has no protocol verb for them: they are the commands
+    `forge ticket <id> relaunch` and `forge ticket <id> accept`, so each opens a terminal on its command (the argv is written by the engine, like `ship`'s).
+    « Accepter » first asks **on the page, naming the defects** that would be accepted (security ones first and apart; the host's own reading of the last round),
+    and a **no does nothing**; a yes only opens the terminal, where `forge ticket accept` names them again and asks for the final yes. « Relancer » reads
+    the instruction typed in the terminal.
+  No label, gesture or colour comes from a text of an agent: they come from the host's fields.
+  *Not here*: « Voir tourner » keeps the place the page gives it (header and « Plus », opening the old console where the run is done). A real host and a real
+  terminal were not exercised from the checkout that wrote this.
 - **The pull-request stage** (« Suivi », under the head block): the stack **from the base upward**, each pull request with what the engine knows (its
   state, the branch it goes into, its number; « Diff » and « GitHub » only where the host gave a link, and only an `https` link opens). « Ce qui est venu
   de GitHub » shows **only the `[github …]` notes of peers**, as quotes, and is **not shown without any**. **Not shown, no host data**: the CI, the
