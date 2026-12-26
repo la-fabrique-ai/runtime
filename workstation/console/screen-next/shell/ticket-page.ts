@@ -9,6 +9,7 @@ import type { TicketPageModel } from "../ticket/page-model.ts";
 import type { Tab } from "../ticket/tabs.ts";
 import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
+import { followPage, type FollowView } from "./follow-page.ts";
 import { gesturePanel, type PanelHandlers } from "./gesture-panel.ts";
 import { listMenu } from "./list-menu.ts";
 import { pilotPanel } from "./pilot-panel.ts";
@@ -23,6 +24,8 @@ export type TicketView = {
   header: TicketHeaderHandlers;
   panel: PanelHandlers;
   panelField: TextareaState | null;
+  /** « Suivi »: what its page needs besides the model (the fields, the handlers). */
+  follow: Omit<FollowView, "model" | "widths" | "busy">;
   menuFocus: FocusHandle | null;
   onTab(tab: Tab): void;
   onPlusChoose(id: string): void;
@@ -45,7 +48,8 @@ function body(view: TicketView) {
   const reading = page.frame === "reading" || (page.detail === "loading" && page.frame === "ready");
   return v_flex().id("ticket-body").flex_1().min_h_0().overflow_y_scrollbar().p(24).gap(12)
     .children(notes)
-    .children(reading ? [shape(640, 90), shape(640, 56), shape(640, 56)] : [div().text_size(13).text_color(COLORS.faint).child(WORDS.ticket.empty)]);
+    .children(page.tab === "follow" && page.frame !== "missing" ? [followPage({ ...view.follow, model: page.follow, widths: view.widths, busy: page.busy })]
+      : reading ? [shape(640, 90), shape(640, 56), shape(640, 56)] : [div().text_size(13).text_color(COLORS.faint).child(WORDS.ticket.empty)]);
 }
 
 export function ticketPage(view: TicketView) {

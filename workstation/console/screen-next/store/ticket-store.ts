@@ -11,13 +11,18 @@ import { WORDS } from "../words.ts";
 import type { Reader, ShellStore } from "./shell-store.ts";
 import { rowId } from "../you/rows.ts";
 
+/** What a panel asks first: a line of « Plus », or the cancel of one sub-task. */
+export type GestureKind = PlusKind | "cancel-subtask";
+export type Built = { action: string; payload: Record<string, unknown>; happened: (detail: IssueDetail) => boolean; done: string };
 export const TICKET_NOTICE = "ticket-gesture";
 const DETAIL_EVERY_MS = 6_000;
 
 export type Choice = { id: string; label: string };
 /** A gesture that asks first: what it says, what it lets choose, whether it takes a text, and where it stands. */
 export type Panel = {
-  kind: PlusKind;
+  kind: GestureKind;
+  /** The sub-task a « cancel-subtask » panel is about. */
+  subtask?: string;
   title: string;
   lines: string[];
   choices: Choice[];
@@ -49,10 +54,10 @@ export class TicketStore {
   panel: Panel | null = null;
   pilot: { open: boolean; host: string | null; ticket: string | null };
   /** The gesture under way (a priority too): the buttons wait for its issue. */
-  busy: PlusKind | "priority" | null = null;
+  busy: string | null = null;
   private details = new Map<string, { loadable: Loadable<IssueDetail>; at: number }>();
   private reading = new Map<string, Promise<void>>();
-  private writes = new Writes();
+  readonly writes = new Writes();
   /** What a panel read from the host before its gesture (the effect of « faire passer »): kept for the confirmation. */
   private passRead: { host: string; key: string } | null = null;
 
@@ -60,9 +65,9 @@ export class TicketStore {
   private read: Reader;
   private write: Reader;
   private now: () => number;
-  private changed: () => void;
+  readonly changed: () => void;
   private keep: Keep;
-  private notice: (text: string, tone: "info" | "warning") => void;
+  readonly notice: (text: string, tone: "info" | "warning") => void;
 
   constructor(shell: ShellStore, read: Reader, write: Reader, now: () => number, changed: () => void, kept: unknown, keep: Keep, notice: (text: string, tone: "info" | "warning") => void) {
     this.shell = shell; this.read = read; this.write = write; this.now = now; this.changed = changed; this.keep = keep; this.notice = notice;
@@ -156,7 +161,7 @@ export class TicketStore {
     this.changed();
   }
 
-  private async reread(host: string, key: string): Promise<IssueDetail | null> {
+  async reread(host: string, key: string): Promise<IssueDetail | null> {
     const reply = await this.read("issues.show", { host, key });
     if (!("data" in reply)) return null;
     this.details.set(rowId(host, key), { loadable: arrived(reply.data as IssueDetail), at: this.now() });
@@ -189,7 +194,7 @@ export class TicketStore {
   // ---- the gestures ---------------------------------------------------------------------------------------------------------------
 
   /** A line of the « Plus » menu was chosen: a gesture with nothing to ask goes now; the others open their panel. */
-  choose(kind: PlusKind): void {
+  choose(kind: PlusKind, preferred?: "spec" | "split"): void {
     const o = this.open, summary = this.summary(), d = this.detail();
     this.closeMenus();
     if (o === null || summary === undefined || d.phase !== "ready") return this.changed();
@@ -217,7 +222,7 @@ export class TicketStore {
       case "change": {
         const offered = d.value.mission?.gestures?.change ?? {};
         const choices = (["spec", "split"] as const).flatMap((file) => offered[file] === undefined ? [] : [{ id: file, label: m.version(file, offered[file]!) }]);
-        this.panel = { ...base, title: m.changeTitle, lines: [m.changeWhich], choices, chosen: choices[0]?.id ?? null, text: true, yes: m.changeSend, versions: { ...offered } };
+        this.panel = { ...base, title: m.changeTitle, lines: [m.changeWhich], choices, chosen: choices.find((c) => c.id === preferred)?.id ?? choices[0]?.id ?? null, text: true, yes: m.changeSend, versions: { ...offered } };
         break;
       }
       case "brief": this.panel = { ...base, title: m.briefTitle, lines: [m.briefLine], yes: m.briefYes }; break;
@@ -242,6 +247,7 @@ export class TicketStore {
     if (panel === null || panel.phase !== "asking") return;
     if (panel.kind === "wait" && panel.chosen === null) return;
     if (panel.kind === "change" && (panel.chosen === null || text.trim() === "")) return;
+    if (panel.kind === "cancel-subtask" && text.trim() === "") return;
     this.panel = { ...panel, phase: "sending" };
     this.changed();
     await this.send(panel.kind, { chosen: panel.chosen, text });
@@ -289,7 +295,7 @@ export class TicketStore {
   }
 
   /** The payload and the engine action of a gesture; null: nothing to send (a version that changed, a choice missing). */
-  private async prepare(kind: PlusKind, detail: IssueDetail, more: { chosen?: string | null; text?: string }): Promise<{ action: string; payload: Record<string, unknown> } | "changed" | null> {
+  private async prepare(kind: GestureKind, detail: IssueDetail, more: { chosen?: string | null; text?: string }): Promise<{ action: string; payload: Record<string, unknown>; subtask?: string } | "changed" | null> {
     const o = this.open!;
     const base = { host: o.host, issueKey: o.key };
     const g = detail.mission?.gestures;
@@ -298,6 +304,12 @@ export class TicketStore {
       case "resume": return g?.resume === true ? { action: "tickets.resume", payload: base } : "changed";
       case "cancel": return g?.cancel === true ? { action: "tickets.cancel", payload: base } : "changed";
       case "pass": return g?.pass?.on === true ? { action: "tickets.pass", payload: { ...base, on: true, confirm: true } } : "changed";
+      case "cancel-subtask": {
+        const sub = this.panel?.subtask, offered = (g?.cancelSubtasks ?? []).find((c) => c.subtask === sub);
+        const reason = (more.text ?? "").trim();
+        if (sub === undefined || offered === undefined) return "changed";
+        return reason === "" ? null : { action: "tickets.cancelSubtask", payload: { ...base, subtask: sub, reason, ...(offered.confirm === true ? { confirm: true } : {}) }, subtask: sub };
+      }
       case "replace": return g?.replace === true ? { action: "tickets.replace", payload: base } : "changed";
       case "withdraw": return g?.withdrawChange === true ? { action: "tickets.withdrawChange", payload: base } : "changed";
       case "brief": return g?.decideBrief === true ? { action: "tickets.decideBrief", payload: { ...base, decision: "continue" } } : "changed";
@@ -317,8 +329,53 @@ export class TicketStore {
     }
   }
 
+  /** « Annuler la sous-tâche »: the panel names what the host says is lost (the sub-tasks stacked on it, its pull request, its partial work) and asks for the reason; « Non » sends nothing. */
+  askCancelSubtask(subtask: string): void {
+    const g = this.detail().phase === "ready" ? (this.detail() as { value: IssueDetail }).value.mission?.gestures : undefined;
+    const offered = (g?.cancelSubtasks ?? []).find((c) => c.subtask === subtask);
+    if (offered === undefined) return;
+    const f = WORDS.follow.subtasks;
+    const lines = [f.cancelTitle(subtask), f.cancelLine, ...(offered.stacked && offered.stacked.length > 0 ? [f.cancelStacked(offered.stacked)] : []), ...(offered.pr !== undefined ? [f.cancelPr(offered.pr)] : []),
+      ...(offered.partial && offered.partial.length > 0 ? [f.cancelPartial(offered.partial)] : []), ...(offered.confirm === true ? [f.cancelConfirm] : []), f.cancelReason];
+    this.closeMenus();
+    this.panel = { kind: "cancel-subtask", subtask, title: f.cancelTitle(subtask), lines: lines.slice(1), choices: [], chosen: null, text: true, yes: f.cancelYes, phase: "asking", versions: {} };
+    this.changed();
+  }
+
+  /**
+   * One gesture of the page, for the ticket and the version it shows: the ticket is read again first and `build` decides from what the host offers now
+   * (`"changed"`: it no longer does, nothing is sent and the screen has the new reading; null: nothing to send). One at a time; an unknown outcome is read
+   * back first. Returns whether it was done.
+   */
+  async runGesture(kind: string, build: (fresh: IssueDetail) => Built | "changed" | null, changedWord: string = WORDS.gesture.changed): Promise<boolean> {
+    const o = this.open;
+    if (o === null) return false;
+    if (this.busy !== null) { this.notice(WORDS.gesture.busy, "warning"); return false; }
+    this.busy = kind;
+    this.changed();
+    try {
+      const fresh = await this.reread(o.host, o.key).catch(() => null);
+      if (fresh === null) { this.notice(WORDS.gesture.unreadable, "warning"); return false; }
+      const built = build(fresh);
+      if (built === null) return false;
+      if (built === "changed") { this.notice(changedWord, "warning"); return false; }
+      const outcome = await this.writes.send({
+        send: () => this.write(built.action, built.payload),
+        settle: async () => { const again = await this.reread(o.host, o.key).catch(() => null); return again === null ? null : built.happened(again); },
+      });
+      this.say(outcome, built.done);
+      if (outcome.kind === "done" || outcome.kind === "settled") { await this.reread(o.host, o.key).catch(() => null); void this.shell.refresh(); }
+      // A refusal (a version that changed under the screen) reads the ticket again, so the page says what it is now.
+      else if (outcome.kind === "refused") await this.reread(o.host, o.key).catch(() => null);
+      return outcome.kind === "done" || (outcome.kind === "settled" && outcome.happened);
+    } finally {
+      this.busy = null;
+      this.changed();
+    }
+  }
+
   /** One gesture, for the ticket and the version shown: the ticket is read again first; a gesture the host no longer offers sends nothing. One at a time; an unknown outcome is read back first. */
-  async send(kind: PlusKind, more: { chosen?: string | null; text?: string }): Promise<void> {
+  async send(kind: GestureKind, more: { chosen?: string | null; text?: string }): Promise<void> {
     const o = this.open;
     if (o === null) return;
     if (this.busy !== null) return this.notice(WORDS.gesture.busy, "warning");
@@ -333,10 +390,10 @@ export class TicketStore {
       if (prepared === "changed") { this.panel = null; return this.notice(kind === "change" ? m.staleVersion : WORDS.gesture.changed, "warning"); }
       const outcome = await this.writes.send({
         send: () => this.write(prepared.action, prepared.payload),
-        settle: async () => { const again = await this.reread(o.host, o.key).catch(() => null); return again === null ? null : happened(kind, again, more); },
+        settle: async () => { const again = await this.reread(o.host, o.key).catch(() => null); return again === null ? null : happened(kind, this.panel?.subtask ?? prepared.subtask, again, more); },
       });
       this.panel = null;
-      this.say(outcome, m.doneWords[kind === "approve-spec" || kind === "approve-plan" || kind === "approve-launch" ? "option" : kind] ?? "");
+      this.say(outcome, m.doneWords[kind === "cancel-subtask" ? "cancelSubtask" : kind === "approve-spec" || kind === "approve-plan" || kind === "approve-launch" ? "option" : kind] ?? "");
       if (outcome.kind === "done" || outcome.kind === "settled") { await this.reread(o.host, o.key).catch(() => null); void this.shell.refresh(); }
     } finally {
       this.busy = null;
@@ -346,7 +403,7 @@ export class TicketStore {
 }
 
 /** Whether a gesture happened, from the ticket read back: the offer it used is gone, or its mark is there. */
-export function happened(kind: PlusKind, detail: IssueDetail, more: { chosen?: string | null }): boolean {
+export function happened(kind: GestureKind, subtask: string | undefined, detail: IssueDetail, more: { chosen?: string | null }): boolean {
   const g = detail.mission?.gestures ?? {};
   switch (kind) {
     case "pause": return detail.ticketState === "paused" || g.resume === true;
@@ -361,5 +418,6 @@ export function happened(kind: PlusKind, detail: IssueDetail, more: { chosen?: s
     case "withdraw": return g.withdrawChange !== true;
     case "brief": return g.decideBrief !== true;
     case "replace": return g.replace !== true;
+    case "cancel-subtask": return !(g.cancelSubtasks ?? []).some((c) => c.subtask === subtask);
   }
 }

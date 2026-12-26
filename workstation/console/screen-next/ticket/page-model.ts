@@ -3,6 +3,7 @@
 // fails keeps what was shown. No Herdr in it.
 import type { IssueDetail, IssueSummary } from "../../engine/contract.ts";
 import type { TicketStore, Panel } from "../store/ticket-store.ts";
+import { followModel, type FollowModel } from "./follow-model.ts";
 import { headerOf, type HeaderView } from "./header.ts";
 import type { PlusEntry } from "./plus.ts";
 import { stepsOf, STAGE_ORDER, type StepView } from "./stages.ts";
@@ -24,12 +25,14 @@ export type TicketPageModel = {
   priority: { open: boolean; index: number };
   panel: Panel | null;
   pilot: { open: boolean; ticket: string | null };
+  /** « Suivi »: the head block, the sub-tasks, the journal. */
+  follow: FollowModel;
   busy: string | null;
 };
 
 const frameSteps = (): StepView[] => STAGE_ORDER.map((id) => ({ id, label: WORDS.ticket.steps[id] ?? id, status: "todo" as const, note: null }));
 
-export function ticketPageModel(store: TicketStore): TicketPageModel {
+export function ticketPageModel(store: TicketStore, now: number = Date.now()): TicketPageModel {
   const open = store.open!;
   const summary: IssueSummary | undefined = store.summary();
   const list = store.list();
@@ -50,6 +53,7 @@ export function ticketPageModel(store: TicketStore): TicketPageModel {
     priority: { open: store.priorityOpen, index: store.priorityIndex },
     panel: store.panel,
     pilot: { open: store.pilot.open, ticket: store.pilot.ticket },
+    follow: followModel(summary, detail, now),
     busy: store.busy,
   };
 }

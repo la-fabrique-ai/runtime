@@ -29,8 +29,9 @@ export function stepsOf(summary: IssueSummary, detail: IssueDetail | undefined):
   const replacing = at >= 0 && isReplacing(summary, detail);
   const steps: StepView[] = STAGE_ORDER.map((id, index) => {
     const status: StepStatus = at < 0 ? "todo" : index < at ? "done" : index === at && !replacing ? "current" : index === at ? "done" : "todo";
-    const version = id === "spec" ? versions?.spec?.version : id === "plan" ? versions?.plan?.version : undefined;
-    let note: string | null = version !== undefined && status !== "todo" ? WORDS.ticket.stepVersion(version) : null;
+    const last = id === "spec" ? versions?.spec : id === "plan" ? versions?.plan : undefined;
+    // A version approved by the option of the ticket says so where it stands (the host's `approval`, never a text).
+    let note: string | null = last !== undefined && status !== "todo" ? `${WORDS.ticket.stepVersion(last.version)}${last.approval?.kind === "automatic" ? ` · ${WORDS.follow.approval.short}` : ""}` : null;
     if (id === "development" && (status === "current" || (status === "done" && replacing)) && total > 0 && summary.ticketState !== "waiting") note = WORDS.ticket.stepOf(counts!.done, total);
     if (status === "current" && summary.ticketState === "waiting" && unsatisfied(summary) > 0) note = WORDS.ticket.stepWaits(unsatisfied(summary));
     return { id, label: WORDS.ticket.steps[id] ?? id, status, note };

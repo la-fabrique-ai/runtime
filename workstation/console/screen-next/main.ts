@@ -19,10 +19,12 @@ import { widthsFor, widthsKey } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
 import { PilotWriter } from "./store/pilot-writer.ts";
 import { ShellStore } from "./store/shell-store.ts";
+import { FollowStore } from "./store/follow-store.ts";
 import { TicketStore } from "./store/ticket-store.ts";
 import { listKey } from "./state/list-keys.ts";
 import { ticketPageModel } from "./ticket/page-model.ts";
 import type { TicketView } from "./shell/ticket-page.ts";
+import type { HeadGesture } from "./ticket/head-block.ts";
 import { YouStore } from "./store/you-store.ts";
 import { parseOldTarget } from "./switch/old-target.ts";
 import { switchToOld } from "./switch/to-old.ts";
@@ -37,7 +39,7 @@ const CODE_OLDER = "code-older";
 const PILOT_NOTICE = "pilot-line";
 const BRIEF_NOTICE = "brief";
 
-type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore };
+type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; follow: FollowStore };
 const TICKET_NOTICE_ID = "ticket-gesture";
 
 export default class NextConsole extends View {
@@ -48,6 +50,9 @@ export default class NextConsole extends View {
   private pilotField: InputState | null = null;
   private nameField: InputState | null = null;
   private panelField: TextareaState | null = null;
+  private reasonField: TextareaState | null = null;
+  private answerField: TextareaState | null = null;
+  private commentField: TextareaState | null = null;
   private menuFocus: FocusHandle | null = null;
 
   init(_props: unknown, cx: Pick<Context, "timer" | "notify" | "focus_handle">) {
@@ -70,8 +75,11 @@ export default class NextConsole extends View {
     const ticket = new TicketStore(shellStore, read, write, () => Date.now(), notify, { ticket: shared(TICKET), tabs: shared(TABS), pilot: shared(PILOT_PANEL) },
       (kept) => { setShared(TICKET, kept.ticket); setShared(TABS, kept.tabs); setShared(PILOT_PANEL, kept.pilot); }, (text, tone) => you.notice(TICKET_NOTICE_ID, text, tone));
     this.panelField = TextareaState.new({ placeholder: WORDS.ticket.panel.changePlaceholder, rows: 3 });
+    this.reasonField = TextareaState.new({ placeholder: WORDS.follow.subtasks.cancelReason, rows: 3 });
+    this.answerField = TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 });
+    this.commentField = TextareaState.new({ placeholder: WORDS.follow.comment.placeholder, rows: 3 });
     this.menuFocus = cx.focus_handle();
-    this.stores = { shell: shellStore, you, pilot, brief, ticket };
+    this.stores = { shell: shellStore, you, pilot, brief, ticket, follow: new FollowStore(ticket, () => Date.now()) };
     this.pilotField = InputState.new({ placeholder: WORDS.pilotBox.placeholder });
     this.pilotField.on("change", () => { const host = shellStore.host; if (host !== null) pilot.draftChanged(host, this.pilotField?.value() ?? ""); cx.notify(); });
     this.nameField = InputState.new({ placeholder: WORDS.brief.nameField });
@@ -157,17 +165,43 @@ export default class NextConsole extends View {
     });
   };
 
+  /** A gesture of the block at the head of « Suivi »: what is done here goes through the stores; reading and talking only move the page. */
+  private onHeadGesture = (gesture: HeadGesture, page: ReturnType<typeof ticketPageModel>): void => {
+    const s = this.stores;
+    if (s === null) return;
+    const { ticket: t, follow: f } = s;
+    switch (gesture.id) {
+      case "answer": { const q = page.follow.head?.question; if (q) void f.answer(q, this.answerField?.value() ?? "").then((done) => { if (done) this.answerField?.set_value(""); }); return; }
+      case "talk": return t.setPilot(true, t.open?.key ?? null);
+      case "read": if (gesture.tab !== undefined) t.setTab(gesture.tab); return;
+      case "approve": if (gesture.file !== undefined && gesture.revision !== undefined) void f.approve(gesture.file, gesture.revision); return;
+      case "change": return t.choose("change", gesture.file);
+      case "start": void f.start(); return;
+      case "resume": return t.choose("resume");
+      case "retry": void f.retry(); return;
+      case "withdraw": return t.choose("withdraw");
+      case "brief": return t.choose("brief");
+    }
+  };
+
   /** The page of the open ticket: the model's data and the handlers that send a click or a key to the ticket's store. */
-  private ticketView(page: ReturnType<typeof ticketPageModel>, t: TicketStore): TicketView {
+  private ticketView(page: ReturnType<typeof ticketPageModel>, t: TicketStore, f: FollowStore): TicketView {
+    const field = page.panel?.kind === "cancel-subtask" ? this.reasonField : this.panelField;
     return {
-      page, widths: widthsFor(this.width ?? viewportWidth()), panelField: this.panelField, menuFocus: this.menuFocus,
+      page, widths: widthsFor(this.width ?? viewportWidth()), panelField: field, menuFocus: this.menuFocus,
+      follow: {
+        now: Date.now(), answerField: this.answerField, commentField: this.commentField,
+        head: { onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => this.answerField?.set_value(text) },
+        subtasks: { onReport: (id) => f.toggleReport(id), onCancel: (id) => t.askCancelSubtask(id), reportOpen: (id) => f.reportOpen(id) },
+        onComment: () => void f.comment(this.commentField?.value() ?? "").then((done) => { if (done) this.commentField?.set_value(""); }),
+      },
       header: {
         onPriority: () => { t.togglePriority(page.header?.priority ?? null); this.menuFocus?.focus(); },
         onPilot: () => t.togglePilot(), onPlus: () => { t.togglePlus(); this.menuFocus?.focus(); },
         onWatch: this.inOld, onFixes: () => t.askFixes(), onOldConsole: this.inOld, onBack: () => t.close(),
       },
       panel: {
-        onYes: () => void t.yes(this.panelField?.value() ?? "").then(() => { this.panelField?.set_value(""); }), onNo: () => { t.no(); this.panelField?.set_value(""); },
+        onYes: () => void t.yes(field?.value() ?? "").then(() => { field?.set_value(""); }), onNo: () => { t.no(); field?.set_value(""); },
         onPick: (id) => t.pick(id),
       },
       onTab: (tab) => t.setTab(tab),
@@ -190,7 +224,7 @@ export default class NextConsole extends View {
       menu: menuModel(store, ticket.open !== null ? "ticket" : "you", ticket.lastOf(host)),
       header: headerModel(store, now),
       page: pageModel(store, you, ticket),
-      ticket: ticket.open === null ? null : this.ticketView(ticketPageModel(ticket), ticket),
+      ticket: ticket.open === null ? null : this.ticketView(ticketPageModel(ticket, now), ticket, s.follow),
       you: {
         whileModel: whileModel(store, you),
         widths: widthsFor(this.width ?? viewportWidth()),

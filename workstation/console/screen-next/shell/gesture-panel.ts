@@ -12,7 +12,7 @@ import { button } from "./button.ts";
 export type PanelHandlers = { onYes(): void; onNo(): void; onPick(id: string): void };
 
 export function gesturePanel(panel: Panel, field: TextareaState | null, handlers: PanelHandlers) {
-  const danger = panel.kind === "cancel";
+  const danger = panel.kind === "cancel" || panel.kind === "cancel-subtask";
   const sending = panel.phase !== "asking";
   const choices = panel.choices.map((c) => h_flex().id(`panel-choice-${c.id}`).h(30).px(10).gap(8).items_center().rounded(6).cursor_pointer()
     .bg(panel.chosen === c.id ? COLORS.accentSoft : "#00000000").hover((style) => style.bg(COLORS.card)).on_click(() => handlers.onPick(c.id))
