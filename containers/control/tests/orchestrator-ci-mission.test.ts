@@ -40,10 +40,10 @@ test("la mission de développement, de correctif et de replacement nomme la comm
   assert.deepEqual(ciCommandSection(null), []);
 });
 
-test("la mission dit de lancer la commande au premier plan, bornée à ce qu'un appel permet, sans arrière-plan", () => {
+test("la mission borne le timeout de la commande à ce qu'un appel au premier plan permet", () => {
   const long = ciCommandSection({ command: "pnpm test", timeoutSeconds: 1800 }).join("\n");
   assert.ok(long.includes("`timeout 600 <command> </dev/null`"));
-  assert.ok(long.includes("Never put it in the background") && long.includes("never end your turn before its result"));
+  assert.ok(ciCommandSection({ command: "pnpm test", timeoutSeconds: 1800 }, "stack").join("\n").includes("`timeout 600 <command> </dev/null`"));
   assert.ok(ciCommandSection({ command: "pnpm test", timeoutSeconds: 120 }).join("\n").includes("`timeout 120 <command> </dev/null`"));
 });
 

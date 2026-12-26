@@ -46,7 +46,8 @@ export function ciCommandSection(setting: CiCommand | null | undefined, scope: "
       ...quoted(setting.command),
       "Before forge-team done, run it on the TOP of each branch of the stack that stands on the moved base (the state of each pull request), never on the commits in between. " +
         "To run it on another branch than yours, read it detached: `git switch --detach team/agent/<sub-task>` (after `git fetch team`), then come back to your branch with `git switch agent/<your sub-task>`; never write there. " +
-        `Run it with its input closed and \`timeout ${setting.timeoutSeconds}\` (or less): \`timeout ${setting.timeoutSeconds} <command> </dev/null\`. ` +
+        `Run it in the foreground, with its input closed and a time limit (at most ${FOREGROUND_LIMIT_SECONDS} seconds, the cut of a foreground call): \`timeout ${Math.min(setting.timeoutSeconds, FOREGROUND_LIMIT_SECONDS)} <command> </dev/null\`. ` +
+        "Never put it in the background and never end your turn before its result: forge sees a session that ended its turn as silent. " +
         `The total time you spend running it in this mission is at most ${CI_MISSION_BUDGET_MINUTES} minutes. Past that budget, or after a run that exceeds its time, stop running it ` +
         "and say in your report, branch by branch, \"not run\" or \"time exceeded\", with what you checked instead. Order: the branches the conflict or the moved files touch and the top first, then the others from the bottom up. " +
         "A branch not run is neither a failure nor a block: a gap, said. A branch that fails because of your resolution is fixed in the replayed commit of this mission; " +

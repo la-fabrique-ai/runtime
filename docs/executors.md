@@ -599,8 +599,8 @@ An agent that is given the command in its mission (a development, a fix, a repla
 input closed and `timeout` (at most 600 seconds, the cut of one foreground call), and does not end its turn before the
 result. Forge cannot tell a session that waits for a command it put in the background from one that has nothing more to
 do: both are a session whose turn is over, which `watchUnreturned` reminds after 2 minutes and releases after 10
-(`agent-silent`). A session inside a foreground call stays `working`, and `watchIdle` only warns once its token
-consumption has not moved for 30 minutes. No signal for the first case exists, so forge does not change: the missions
+(`agent-silent`). A session inside a foreground call stays `working`, and `watchIdle` warns it only once its token
+consumption has not moved for 30 minutes (and releases it 15 minutes later). No signal for the first case exists, so forge does not change: the missions
 and the executors' instructions say not to put the command in the background. A command that does not fit in one
 foreground call is said in the report ("time exceeded"), and the host runs it anyway before the QA.
 
