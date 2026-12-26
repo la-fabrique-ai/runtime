@@ -3,7 +3,7 @@ import type { OldPage } from "../switch/old-target.ts";
 import type { ShellStore } from "../store/shell-store.ts";
 import { countOf, type CountView } from "./rail-model.ts";
 
-export type PageKey = "you" | "ticket";
+export type PageKey = "you" | "tickets" | "ticket";
 export type MenuIcon = "inbox" | "list" | "activity" | "book" | "document" | "compass" | "sliders";
 
 /** `here`: a page of the new console. `old`: the page does not exist here yet; the entry opens that page of the old console and says so with a sign. */
@@ -13,7 +13,7 @@ export type MenuEntry =
 
 const ENTRIES: { key: string; icon: MenuIcon; opens: { kind: "here"; page: PageKey } | { kind: "old"; page: OldPage } }[] = [
   { key: "you", icon: "inbox", opens: { kind: "here", page: "you" } },
-  { key: "tickets", icon: "list", opens: { kind: "old", page: "issues" } },
+  { key: "tickets", icon: "list", opens: { kind: "here", page: "tickets" } },
   { key: "team", icon: "activity", opens: { kind: "old", page: "team" } },
   { key: "notebook", icon: "book", opens: { kind: "old", page: "notebook" } },
   { key: "briefs", icon: "document", opens: { kind: "old", page: "briefs" } },
@@ -34,7 +34,7 @@ function notebookCount(store: ShellStore, host: string | null): CountView | null
 export function menuModel(store: ShellStore, page: PageKey, lastTicket: string | null = null): MenuModel {
   const host = store.host;
   const project = store.projects.phase === "ready" ? store.projects.value.find((p) => p.host === host)?.name ?? null : null;
-  // The ticket last opened on this host (T-171): a line under « Tickets », which keeps opening the old console's list; it opens the page of that ticket.
+  // The ticket last opened on this host (T-171): a line under « Tickets » that opens the page of that ticket.
   const ticketEntry: MenuEntry[] = lastTicket === null ? [] : [{ key: "ticket", icon: "list", count: null, opens: { kind: "here", page: "ticket" }, selected: page === "ticket", label: lastTicket }];
   const entries = ENTRIES.map((entry): MenuEntry => {
       const count = entry.key === "you" ? (host === null ? null : countOf(store, host)) : entry.key === "notebook" ? notebookCount(store, host) : null;

@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { CommandError, type Action, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
-import { OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
+import { OPTION_NAMES, TICKET_STATUSES } from "../../../shared/src/ticket/model.ts";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
@@ -309,10 +309,11 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "briefs.entries": async ({ set, files, tickets: cited, unread }) => ({ data: await briefEntriesRead(forge, set, files && cited ? { files, tickets: cited, unread: unread ?? 0 } : undefined) }),
       "notebook.read": async () => ({ data: await readNotebookEntries(forge) }),
       "notebook.consolidate": async () => ({ data: await consolidateNotebook(forge) }),
-      "issues.list": async () => {
-        const list = await tickets(forge);
-        // The captures kept for a ticket that is not in the list (finished or cancelled) go with it.
-        try { capturesCache().prune(new Set(list.tickets.map((t) => t.id))); } catch { /* the list does not depend on the cache */ }
+      "issues.list": async ({ all }) => {
+        // `all`: every status, the done and the cancelled too (a page that lists the whole project); the host's `statuses` parameter says it.
+        const list = await tickets(forge, all === true ? [...TICKET_STATUSES] : undefined);
+        // The captures kept for a ticket that is not in the list (finished or cancelled) go with it: only a list without those says which they are.
+        if (all !== true) try { capturesCache().prune(new Set(list.tickets.map((t) => t.id))); } catch { /* the list does not depend on the cache */ }
         const notes = readSyncNotes(host);
         // The effective priority (T-79), by the hand-out's own calculation, ; the list keeps the host's order (the screen orders it by sprint and rank).
         const effective = shownEffective(list.tickets);

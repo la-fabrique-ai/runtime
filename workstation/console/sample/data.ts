@@ -31,6 +31,15 @@ export const LINES: TicketLine[] = [
   // Its detail is slow to come (sample-engine.ts): the page of this one is seen while it loads.
   { id: "T-9", title: "Slow ticket", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 0, 0), stage: "development", state: "running",
     repository: "web", repositories: ["web"], updatedAt: "2026-01-02T02:00:00Z" },
+  // The tickets of the whole project (the new console's « Tickets » page): one of each kind of line the list draws: a brief, a long title that is cut, the done and the cancelled.
+  { id: "T-10", title: "Export a report as a file the person keeps, with the columns they chose, the dates in their own format and a name that says what it holds", status: "dev", priority: 4, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 1, 2), stage: "development", state: "running",
+    briefs: ["exports/brief.md"], repository: "web", repositories: ["web"], updatedAt: "2026-01-02T01:00:00Z" },
+  { id: "T-11", title: "Catalogue sorting", status: "done", priority: 2, waiting: 0, held: false, lastQa: "ok", prs: ["web#9", "web#10"], subtasks: counts(0, 0, 2), stage: "done", state: null,
+    briefs: ["catalogue/brief.md"], repository: "web", repositories: ["web"], updatedAt: "2025-12-23T10:00:00Z" },
+  { id: "T-12", title: "Address book", status: "cancelled", priority: 1, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "cancelled", state: null,
+    repository: "web", repositories: ["web"], updatedAt: "2025-12-20T10:00:00Z" },
+  ...Array.from({ length: 24 }, (_, i) => ({ id: `T-${13 + i}`, title: `Archived ticket ${13 + i}`, status: "done", priority: 2, waiting: 0, held: false, lastQa: "ok", prs: [`web#${20 + i}`], subtasks: counts(0, 0, 1), stage: "done", state: null,
+    ...(i % 3 === 0 ? { briefs: ["catalogue/brief.md"] } : {}), repository: "web", repositories: ["web"], updatedAt: `2025-12-${String(19 - Math.floor(i / 2)).padStart(2, "0")}T10:00:00Z` })),
 ] as unknown as TicketLine[];
 
 const subtask = (id: string, status: string, text: string, more: object = {}) =>

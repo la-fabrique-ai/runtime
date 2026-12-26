@@ -43,16 +43,17 @@ async function mission(key: string) {
   return shown === undefined ? detail : { ...detail, captures: shown };
 }
 
-const issues = () => LINES.map((line) => ({ ...issueOf(line), host: HOST }));
+/** Like the host's list: the done and the cancelled only when every status is asked for (`all`). */
+const issues = (all = false) => LINES.filter((line) => all || (line.status !== "done" && line.status !== "cancelled")).map((line) => ({ ...issueOf(line), host: HOST }));
 
 /** One action, as `engine.sh <action> <json>` prints it: the sample's answer, or the fixed refusal. */
 export async function command(action: string, json = "{}"): Promise<Reply<Action>> {
-  let payload: { key?: string; issueKey?: string } = {};
+  let payload: { key?: string; issueKey?: string; all?: boolean } = {};
   try { payload = JSON.parse(json) ?? {}; } catch { /* a read that needs none */ }
   switch (action) {
     case "projects.list": return { data: [{ host: HOST, name: PROJECT, reachable: true, connection: "connected" }] };
-    case "issues.list": return { data: issues(), problems: [] };
-    case "missions.list": return { data: LINES.flatMap((line) => { const i = issueOf(line); return i.missionStage ? [{ issueKey: i.key, title: i.title, stage: i.missionStage, host: HOST, phase: i.phase }] : []; }), problems: [] } as Reply<Action>;
+    case "issues.list": return { data: issues(payload.all === true), problems: [] };
+    case "missions.list": return { data: LINES.filter((line) => line.status !== "done" && line.status !== "cancelled").flatMap((line) => { const i = issueOf(line); return i.missionStage ? [{ issueKey: i.key, title: i.title, stage: i.missionStage, host: HOST, phase: i.phase }] : []; }), problems: [] } as Reply<Action>;
     case "issues.show": {
       // The detail of « T-9 » comes late, so the page of a ticket can be seen while it loads.
       if (payload.key === "T-9") await new Promise((done) => setTimeout(done, 60_000));

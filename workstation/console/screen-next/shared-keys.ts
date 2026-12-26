@@ -9,3 +9,5 @@ export const HOST = `${KEY_PREFIX}host`;
 export const TICKET = `${KEY_PREFIX}ticket`;
 export const TABS = `${KEY_PREFIX}tabs`;
 export const PILOT_PANEL = `${KEY_PREFIX}pilotPanel`;
+/** The page shown when the console starts: `"tickets"` for the page « Tickets », else « À vous » (a value that is not one of them is ignored). */
+export const PAGE = `${KEY_PREFIX}page`;

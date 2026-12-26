@@ -84,7 +84,7 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
   return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
 }
 
-export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "stage" | "state" | "stateReason" | "stateSince" | "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "paused">>, opened = false): IssueSummary {
+export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "stage" | "state" | "stateReason" | "stateSince" | "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "paused" | "updatedAt" | "prs">>, opened = false): IssueSummary {
   const host = hostStageOf(line);
   const origin = briefsOf((line as { briefs?: unknown }).briefs);
   const sensitivity = sensitivityOf((line as { sensitivity?: unknown }).sensitivity);
@@ -101,6 +101,9 @@ export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "prob
     ...(line.dependsOn?.length ? { dependsOn: line.dependsOn.map((x) => ({ key: x.id, status: STATUS[x.status] ?? x.status, satisfied: x.satisfied })), retained: line.retained === true, ...(line.startsFrom ? { startsFrom: line.startsFrom.ticket } : {}) } : {}),
     ...(typeof line.priority === "number" ? { priority: line.priority } : {}),
     ...(origin !== undefined ? { briefs: origin } : {}), ...(sensitivity !== undefined ? { sensitivity } : {}),
+    // What the host's list says of a ticket's age and pull requests, kept as the host gives it: a bad date is no date, a missing list no count.
+    ...(typeof line.updatedAt === "string" && !Number.isNaN(Date.parse(line.updatedAt)) ? { updatedAt: line.updatedAt } : {}),
+    ...(Array.isArray(line.prs) ? { pullRequests: line.prs.length } : {}),
     // forge's time is the one of its own `awaits`: kept only when that is the reason given here (a held ticket's is its verdict's).
     ...(waits ? { waits, ...(waits === said && host.stateSince ? { waitingSince: host.stateSince } : line.waitingSince && (waits === line.awaits || waits === "held") ? { waitingSince: line.waitingSince } : {}) } : {}) };
 }
