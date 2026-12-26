@@ -9,11 +9,13 @@ import { headerOf, type HeaderView } from "./header.ts";
 import type { PlusEntry } from "./plus.ts";
 import { pilotPanelModel, type PilotPanelModel } from "./pilot-model.ts";
 import { stepsOf, STAGE_ORDER, type StepView } from "./stages.ts";
-import { docModel, reviewModel, type DocModel, type DocReads } from "./tab-documents.ts";
+import { docModel, type DocModel, type DocReads } from "./tab-documents.ts";
+import { NO_REVIEW_READS, reviewModel, type ReviewModel, type ReviewReads } from "./review-model.ts";
 import { qaModel, type QaModel } from "./tab-qa.ts";
 import { NO_QA_READS, type QaReads } from "./qa-checks.ts";
 import { questionsModel, type QuestionsModel } from "./tab-questions.ts";
 import { tabsOf, type Tab, type TabView } from "./tabs.ts";
+import { widthsFor } from "../state/widths.ts";
 import { WORDS } from "../words.ts";
 
 export type TicketPageModel = {
@@ -34,6 +36,8 @@ export type TicketPageModel = {
   /** The body of the tab that is not « Suivi »: only the one shown is built. */
   doc: DocModel | null;
   qa: QaModel | null;
+  /** « Revue »: the walkthrough and the code. */
+  review: ReviewModel | null;
   questions: QuestionsModel | null;
   /** « Suivi »: the head block, the sub-tasks, the journal. */
   follow: FollowModel;
@@ -43,7 +47,7 @@ export type TicketPageModel = {
 const frameSteps = (): StepView[] => STAGE_ORDER.map((id) => ({ id, label: WORDS.ticket.steps[id] ?? id, status: "todo" as const, note: null }));
 
 /** What the page reads besides the ticket store: the older versions, and the Pilot's conversation with its writing state. */
-export type PageAux = { reads: DocReads; conversation: Conversation | null; chatFailed: boolean; consent: boolean; sending: boolean; qa?: QaReads };
+export type PageAux = { reads: DocReads; conversation: Conversation | null; chatFailed: boolean; consent: boolean; sending: boolean; qa?: QaReads; review?: ReviewReads; width?: number };
 const NO_AUX: PageAux = { reads: { selected: () => null, revision: () => undefined }, conversation: null, chatFailed: false, consent: false, sending: false };
 
 export function ticketPageModel(store: TicketStore, now: number = Date.now(), aux: PageAux = NO_AUX): TicketPageModel {
@@ -67,7 +71,8 @@ export function ticketPageModel(store: TicketStore, now: number = Date.now(), au
     priority: { open: store.priorityOpen, index: store.priorityIndex },
     panel: store.panel,
     pilot: { open: store.pilot.open, ticket: store.pilot.ticket, panel: pilotPanelModel(store.pilot.ticket, aux.conversation, aux.chatFailed, aux.consent, aux.sending) },
-    doc: store.tab === "need" || store.tab === "spec" || store.tab === "plan" ? docModel(store.tab, detail, aux.reads) : store.tab === "review" ? reviewModel(detail) : null,
+    doc: store.tab === "need" || store.tab === "spec" || store.tab === "plan" ? docModel(store.tab, detail, aux.reads) : null,
+    review: store.tab === "review" ? reviewModel(detail, `${open.host}/${open.key}`, aux.review ?? NO_REVIEW_READS, aux.width ?? 1440, widthsFor(aux.width ?? 1440), store.pilot.open) : null,
     qa: store.tab === "qa" ? qaModel(summary, detail, aux.qa ?? NO_QA_READS, `${open.host}/${open.key}`) : null,
     questions: store.tab === "questions" ? questionsModel(detail) : null,
     follow: followModel(summary, detail, now, list),

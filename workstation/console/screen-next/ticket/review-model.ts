@@ -1,0 +1,186 @@
+// « Revue », the walkthrough as data (no Herdr): the row of steps (a carousel, one line), the banner of the step in hand, the code of the step (the files of each sub-task it touches, as the
+// engine read them in this machine's clone), the foot. What is shown is what was read: the steps are the QA's walkthrough as the host gives it (`qaFolder.visit`), the code is the engine's
+// reading (`code.fetch`, `code.read`), the sensitivity is the host's own word. Nothing a text says decides a label, a colour or a gesture. Without a walkthrough the tab opens on the
+// ticket's files, one block per sub-task, and says so. A state that is not the plain reading (no clone, a ticket that moved since the QA, an incomplete walkthrough, steps started again) is a
+// note at the head, never a silence.
+import type { CodeFetchReply, CodeReadReply, DiffLine, FileView } from "../../../../shared/src/console-engine/code-diff.ts";
+import type { IssueDetail, VisitStepView } from "../../engine/contract.ts";
+import type { Loadable } from "../state/loadable.ts";
+import type { ShellWidths } from "../state/widths.ts";
+import type { Want } from "../store/review-store.ts";
+import { carousel, pillWidth, type Carousel } from "./carousel.ts";
+import { splitRows, type SplitRow } from "./diff-columns.ts";
+
+/** What the model reads of the store. */
+export type ReviewReads = {
+  seenSteps(ticket: string, commit: string): ReadonlySet<number>;
+  seenReset(ticket: string, commit: string): boolean;
+  step(ticket: string): number;
+  slide(ticket: string): number | null;
+  bannerOpen(): boolean;
+  mode(): "split" | "unified" | null;
+  fetched(ticket: string): { phase: "fetching" } | { phase: "done"; replies: Map<string, Loadable<CodeFetchReply>> } | null;
+  readOf(ticket: string, key: string): Loadable<CodeReadReply> | undefined;
+  fileOpen(ticket: string, key: string, fallback: boolean): boolean;
+  linesDrawn(ticket: string, key: string): number;
+  movedAccepted(ticket: string): boolean;
+};
+export const NO_REVIEW_READS: ReviewReads = {
+  seenSteps: () => new Set(), seenReset: () => false, step: () => 0, slide: () => null, bannerOpen: () => true, mode: () => null, fetched: () => null,
+  readOf: () => undefined, fileOpen: (_t, _k, fallback) => fallback, linesDrawn: () => 300, movedAccepted: () => false,
+};
+
+export type Pill = { index: number; n: number; title: string; sensitivity: "high" | "normal" | "low" | null; seen: boolean; current: boolean; generated: boolean };
+export type Banner = { n: number; title: string; generated: boolean; sensitivity: "high" | "normal" | "low" | null; subtasks: string[]; files: number; text: string; reason: string; open: boolean };
+/** A note at the head of the tab. */
+export type Note =
+  | { kind: "incomplete" }
+  | { kind: "reset" }
+  | { kind: "no-visit" }
+  | { kind: "moved" }
+  | { kind: "fetch-failed"; why: string }
+  | { kind: "omitted-steps"; n: number };
+/** Why no code is drawn for a repository: no clone set (the project's setting says where), the clone never fetched this team, or the ticket moved and the human has not asked for what is there. */
+export type Blocked = { kind: "no-clone"; why: "not-set" | "not-a-clone"; repository: string } | { kind: "no-remote"; repository: string } | { kind: "moved" } | { kind: "unreadable"; error: string };
+
+export type FileCard = {
+  key: string; path: string; oldPath: string | null; status: FileView["status"]; added: number | null; removed: number | null; state: FileView["state"];
+  open: boolean;
+  /** The lines drawn (`unified`) or the rows (`split`), the first `drawn` of them; `more`: how many are not drawn yet (a button draws more, never a silent cut). */
+  rows: { unified: DiffLine[] | null; split: SplitRow[] | null };
+  total: number;
+  more: number;
+  /** A line was cut at the engine's bound. */
+  cut: boolean;
+};
+export type CodeBlock = {
+  subtask: string; title: string | null;
+  state: "loading" | "ready" | "blocked" | "failed";
+  files: FileCard[];
+  /** The engine's own words about the reading, as codes: a named bound reached, the branch not in the clone. */
+  hit: string[];
+  missing: string | null;
+  error: string | null;
+};
+export type ReviewModel = {
+  reading: boolean;
+  /** The branches are being fetched into this machine's clone. */
+  fetching: boolean;
+  ticket: string;
+  notes: Note[];
+  /** `tour`: the QA's walkthrough; `files`: no walkthrough, the ticket's files by sub-task. */
+  mode: "tour" | "files";
+  pills: Pill[];
+  row: Carousel;
+  current: number;
+  banner: Banner | null;
+  blocked: Blocked | null;
+  blocks: CodeBlock[];
+  /** `split` (« côte à côte ») or `unified`: the human's choice, else split on a wide window and unified on a narrow one. */
+  view: "split" | "unified";
+  foot: { canPrev: boolean; canNext: boolean; canMark: boolean; seen: number; total: number; atLast: boolean; busy: boolean };
+  /** What the engine must be asked now; main.ts hands it to the store. */
+  wants: { fetch: string[] | null; reads: Want[] };
+  commit: string | null;
+};
+
+const unwrap = <T>(l: Loadable<T> | undefined): T | undefined => (l?.phase === "ready" ? l.value : undefined);
+const SPLIT_FROM_PX = 1000;
+
+/** The pixels a pill row may take: the window less the rail, the menu, the Pilot's panel when open and the page's margins. */
+export const rowRoom = (width: number, widths: ShellWidths, pilotOpen: boolean): number => Math.max(300, width - widths.railPx - widths.menuPx - (pilotOpen ? 340 : 0) - 48);
+
+export function reviewModel(detail: IssueDetail | undefined, key: string, reads: ReviewReads, width: number, widths: ShellWidths, pilotOpen: boolean): ReviewModel {
+  const mission = detail?.mission;
+  const visit = mission?.qaFolder?.visit ?? null;
+  const lines = mission?.subtaskLines ?? [];
+  const live = lines.filter((l) => l.status !== "cancelled" && l.kind !== "fix");
+  const done = live.filter((l) => l.status === "done");
+  const view = reads.mode() ?? (width >= SPLIT_FROM_PX && widths.sideBeside ? "split" : "unified");
+  const empty: ReviewModel = {
+    reading: detail === undefined, fetching: false, ticket: key, notes: [], mode: "tour", pills: [], row: carousel([], 0, 0, null), current: 0, banner: null, blocked: null, blocks: [], view,
+    foot: { canPrev: false, canNext: false, canMark: false, seen: 0, total: 0, atLast: false, busy: true }, wants: { fetch: null, reads: [] }, commit: null,
+  };
+  if (detail === undefined) return empty;
+  const steps: VisitStepView[] = visit?.steps ?? [];
+  const mode: "tour" | "files" = steps.length > 0 ? "tour" : "files";
+  const commit = visit?.commit ?? null;
+  const seen = commit === null ? new Set<number>() : reads.seenSteps(key, commit);
+  const current = Math.min(reads.step(key), Math.max(steps.length - 1, 0));
+  const pills: Pill[] = steps.map((s, i) => ({ index: i, n: i + 1, title: s.generated ? "" : s.title, sensitivity: s.sensitivity, seen: seen.has(i), current: i === current, generated: s.generated }));
+  const row = carousel(pills.map((p) => pillWidth(p.generated ? "Divers" : p.title, p.seen)), rowRoom(width, widths, pilotOpen), current, reads.slide(key));
+
+  const notes: Note[] = [];
+  if (mode === "files") notes.push({ kind: "no-visit" });
+  if (visit !== null && !visit.complete) notes.push({ kind: "incomplete" });
+  if (commit !== null && reads.seenReset(key, commit)) notes.push({ kind: "reset" });
+  if (visit !== null && visit.omittedSteps > 0) notes.push({ kind: "omitted-steps", n: visit.omittedSteps });
+
+  // The sub-tasks the step reads (a fix shares the branch of the sub-task it fixes: its commits are read there): those the host computed for it (and that exist), else every finished sub-task of the ticket. Without a walkthrough, all of them, one block each.
+  const step = steps[current];
+  const ids = new Set(done.map((l) => l.id));
+  const named = (step?.subtasks ?? []).filter((id) => ids.has(id));
+  const shown = mode === "files" ? done : done.filter((l) => (named.length > 0 ? named.includes(l.id) : true));
+  const repositories = [...new Set(done.map((l) => l.repository))];
+  const fetched = reads.fetched(key);
+  const fetching = repositories.length > 0 && (fetched === null || fetched.phase === "fetching");
+  const replies = fetched?.phase === "done" ? fetched.replies : new Map<string, Loadable<CodeFetchReply>>();
+  let blocked: Blocked | null = null;
+  let moved = false;
+  for (const repository of repositories) {
+    const reply = replies.get(repository);
+    if (reply === undefined) continue;
+    if (reply.phase === "failed") { blocked ??= { kind: "unreadable", error: reply.error }; continue; }
+    if (reply.phase !== "ready") continue;
+    const v = reply.value;
+    if (v.state === "no-clone") blocked ??= { kind: "no-clone", why: v.why, repository };
+    else if (v.state === "no-remote") blocked ??= { kind: "no-remote", repository };
+    else {
+      if (v.fetchError !== null) notes.push({ kind: "fetch-failed", why: v.fetchError });
+      if (v.atTour === false) moved = true;
+    }
+  }
+  if (moved && !reads.movedAccepted(key) && blocked === null) blocked = { kind: "moved" };
+  if (moved) notes.push({ kind: "moved" });
+
+  const files = steps.length === 0 || (step?.files.length ?? 0) === 0 ? undefined : step!.files;
+  const wants: Want[] = [];
+  const blocks: CodeBlock[] = shown.map((line) => {
+    const readKey = `${line.id}|${files === undefined ? "*" : files.join("\n")}`;
+    const title = shown.length === 1 && mode === "tour" ? null : `${line.id} · ${line.title}`;
+    if (blocked !== null || fetching) return { subtask: line.id, title, state: blocked !== null ? "blocked" : "loading", files: [], hit: [], missing: null, error: null } as CodeBlock;
+    const loaded = reads.readOf(key, readKey);
+    if (loaded === undefined) wants.push({ key: readKey, repository: line.repository, subtask: line.id, files });
+    const reply = unwrap(loaded);
+    if (loaded?.phase === "failed") return { subtask: line.id, title, state: "failed", files: [], hit: [], missing: null, error: loaded.error } as CodeBlock;
+    if (reply === undefined) return { subtask: line.id, title, state: "loading", files: [], hit: [], missing: null, error: null } as CodeBlock;
+    if (reply.state !== "read") return { subtask: line.id, title, state: reply.state === "not-fetched" ? "ready" : "blocked", files: [], hit: [], missing: reply.state === "not-fetched" ? reply.missing : null, error: null } as CodeBlock;
+    const cards = reply.files.map((f, i): FileCard => {
+      const fileKey = `${key}|${readKey}|${f.path}`;
+      const open = reads.fileOpen(key, fileKey, i === 0);
+      const drawn = reads.linesDrawn(key, fileKey);
+      const total = f.state === "shown" ? (view === "split" ? splitRows(f.lines).length : f.lines.length) : 0;
+      const slice = open && f.state === "shown";
+      return {
+        key: fileKey, path: f.path, oldPath: f.oldPath, status: f.status, added: f.added, removed: f.removed, state: f.state, open,
+        rows: { unified: slice && view === "unified" ? f.lines.slice(0, drawn) : null, split: slice && view === "split" ? splitRows(f.lines).slice(0, drawn) : null },
+        total, more: slice ? Math.max(0, total - drawn) : 0, cut: f.lines.some((l) => l.cut === true),
+      };
+    });
+    return { subtask: line.id, title, state: "ready", files: cards, hit: reply.hit, missing: null, error: null } as CodeBlock;
+  });
+
+  const busy = fetching || blocks.some((b) => b.state === "loading");
+  const total = steps.length;
+  return {
+    reading: false, fetching, ticket: key, notes, mode, pills, row, current,
+    banner: step === undefined ? null : {
+      n: current + 1, title: step.generated ? "" : step.title, generated: step.generated, sensitivity: step.sensitivity, subtasks: step.subtasks, files: step.files.length,
+      text: step.text, reason: step.reason, open: reads.bannerOpen(),
+    },
+    blocked, blocks, view,
+    foot: { canPrev: current > 0 && !busy, canNext: current < total - 1, canMark: mode === "tour" && !busy, seen: seen.size, total, atLast: current >= total - 1, busy },
+    wants: { fetch: fetched === null && repositories.length > 0 ? repositories : null, reads: wants },
+    commit,
+  };
+}

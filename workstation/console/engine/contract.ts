@@ -391,7 +391,13 @@ export type QaFolderView = {
   passes: { event: number; verdict: "ok" | "ko"; at: string; defects: { subtask: string | null; text: string }[]; omitted: number; fixes: string[] }[];
   /** How many passes the host counts (more than `passes` holds when it was bounded). */
   passCount: number;
+  /** T-180.3: the walkthrough itself, for the « Revue » tab (its steps, cleaned and bounded); null without one. */
+  visit: VisitView | null;
 };
+
+/** One step of the walkthrough: the QA's texts (cleaned: data, never a label or a colour), the sensitivity in the host's closed list (null: a word outside it), the files it names and the sub-tasks the host computed for it. `generated`: the step forge made for what no step covered (« Divers »). */
+export type VisitStepView = { title: string; text: string; reason: string; sensitivity: "high" | "normal" | "low" | null; files: string[]; subtasks: string[]; generated: boolean };
+export type VisitView = { commit: string; complete: boolean; steps: VisitStepView[]; omittedSteps: number };
 
 /**
  * One capture of the last QA folder (T-181.2). `image`: the file this machine's cache keeps it in (named after the identifier the host

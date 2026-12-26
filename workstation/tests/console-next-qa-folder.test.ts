@@ -13,7 +13,7 @@ import { detail, issue, make } from "./console-next-fixture.ts";
 const folder = (more: Record<string, unknown> = {}) => ({
   commit: "c0ffee1", testsCommit: null, tests: null, notes: null, frameGap: null, subtasks: 3, repositories: 2, tour: { steps: 2, files: 14, complete: true },
   passes: [{ event: 1, verdict: "ko", at: "a", defects: [{ subtask: "T-1.1", text: "broken" }], omitted: 0, fixes: ["T-1.4"] }, { event: 2, verdict: "ok", at: "b", defects: [], omitted: 0, fixes: [] }],
-  passCount: 2, ...more,
+  passCount: 2, visit: null, ...more,
 });
 const ok = (mission: Record<string, unknown> = {}, qaFolder: unknown = folder()) =>
   detail("T-1", { qaRuns: [{ at: "b", verdict: "ok" }], qaFolder, ...mission });

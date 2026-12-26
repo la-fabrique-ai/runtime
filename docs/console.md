@@ -296,7 +296,7 @@ the size of what is coming hold the places.
 - **QA** is the QA's folder (T-180.1), as the mock-up draws it: at the head the **verdict** (from the pass's `verdict` field, never from a text; « QA
   réussie au 2ᵉ tour »: the pass count is the host's), how many sub-tasks and files (the files are the walkthrough's, counted once) on how many
   repositories, the commit of the walkthrough, the **sensitivity** (the host's own word, `sensitivity`) and « Ouvrir la visite guidée » (it opens the
-  « Revue » tab when the host gives a review report, and is off with its reason otherwise: the walkthrough itself is a later piece). Under it, **blocks that
+  « Revue » tab, which exists when the host gives a walkthrough or a review report, and is off with its reason otherwise). Under it, **blocks that
   exist only when the QA wrote them** (`Nothing.` counts as not written): the **summary**; **À essayer par vous** (each test with what to do and what to
   expect, and a box); **À regarder de près** (the points of « Needs your attention » of the review report); **the QA's rounds** (each pass of the host:
   its verdict, its defects, the fixes created for them; a defect is marked « corrigé » only when the held ticket's last round says its fix is delivered);
@@ -310,7 +310,31 @@ the size of what is coming hold the places.
   security pass (the reading of the ticket does not carry it).
 - **Questions** lists every question and answer, the Pilot's and the executors', open ones first (the open one is also at the head of « Suivi »). The
   date, author, type and step of a question are **not given by the host** and not shown.
-- **Revue** exists only when the host gives a review report (`reviewReport`), drawn as a document. The reading of the code is a later piece.
+- **Revue** (T-180.3) exists when the host gives a walkthrough (`tour`) or a review report. It is **the walkthrough, code first**: at the head the notes
+  (an incomplete walkthrough, steps started again, a ticket that moved since the QA, a fetch that did not go through); then **the steps in a carousel on
+  ONE line**: a pill per step (its number, its title, a dot in the colour of the host's sensitivity, a tick once seen). When the pills do not fit the width
+  the row **slides inside a window and never wraps**: the step in hand at the centre with the one before and the one after in view, an arrow at each end
+  that slides the row without changing the step (off when there is nothing more on that side), « 3 sur 7 », and changing the step (a pill, or the foot)
+  centres the row again. **No step is ever put in a menu, a « … » or a second line**, at 1440 px as at 960 px. The widths of the pills are estimated
+  (`ticket/carousel.ts`); the window clips what an estimate gets wrong. Under the steps, the **banner** of the step in hand (title, sensitivity, sub-tasks,
+  number of files; what the step does; why this sensitivity), foldable to its first line, the choice kept from one step to the next. Then **the code over the
+  full width**: the files of the step one under the other, each foldable (the first is open), with its path and its added and removed lines. **« Côte à côte »**
+  is two halves of the same row, so the two sides scroll together and a long line makes both halves as tall; **« Unifié »** is one column (the default under
+  1200 px). A long line folds; the page never scrolls sideways. Only open files are drawn and 300 lines of each at a time: « Afficher N lignes de plus » says
+  what is hidden and draws it on a click (Herdr offers virtual lists, `list` and `uniform_list`, but they own their scrolling in a box of fixed height, which
+  does not go inside a page that scrolls; paging the rows of the open files keeps the page light without a second scroll area). Opening the tab
+  **fetches the branches first** (`code.fetch`, said while it runs, the places held by grey shapes) and then asks one `code.read` per sub-task of the step in hand,
+  with the step's files only; the diff shown is that of the QA's commit: if the top of the stack is not there (`atTour: false`) the tab says so at its head
+  and shows nothing under the QA's notes until « Relire ce qui est là » is pressed. A project with **no clone set** on this machine (or a clone that never
+  fetched this team) says so, with a button to the project's setting, and the QA's folder stays readable. **Without a walkthrough** the tab opens on the
+  ticket's files, one block per sub-task, and says so. The step **« Divers »** is the one forge makes for what no step covers; an incomplete walkthrough is
+  said at the head and blocks neither the reading nor the delivery. The foot is always in view: the previous step, « Marquer comme vue, étape suivante »,
+  « N étapes vues sur M », and on the right « Demander des correctifs » (the same gesture as the header's) and « Livrer… » (off until the next piece wires it:
+  it will open a terminal on `forge ship`). **The steps seen** are kept on this machine, in the key `next.tourSeen`, by ticket and by the commit of the
+  walkthrough (the walkthrough's own state on the host holds no per-step mark): a walkthrough redone at another commit starts them again and says so. They go to
+  no host, decide no gesture, and are no proof of a review. The step in hand, the files opened and the slide of the row are kept across refreshes of the ticket.
+  The steps come from `mission.qaFolder.visit` (`engine/qa-folder.ts`, from the `tour` of `ticket.read`: no field, verb or capability is added); every text is
+  cleaned there and drawn as data. The full review report is no longer drawn here (its « Needs your attention » points are in « QA »).
 - **The pull-request stage** (« Suivi », under the head block): the stack **from the base upward**, each pull request with what the engine knows (its
   state, the branch it goes into, its number; « Diff » and « GitHub » only where the host gave a link, and only an `https` link opens). « Ce qui est venu
   de GitHub » shows **only the `[github …]` notes of peers**, as quotes, and is **not shown without any**. **Not shown, no host data**: the CI, the
@@ -1115,7 +1139,7 @@ console of its own, never the person's:
 
 The states are the ones `shared.json` fixes before the app starts, so no click
 is needed (`sample/states.ts`): `issues` (the Issues page, the three sample
-tickets) and `start` (the page the real console opens on, waiting for a Pilot
+tickets), `next` (the new console on « À vous ») and `start` (the page the real console opens on, waiting for a Pilot
 terminal the test console does not have). A state that needs a gesture (a ticket
 open, another page of the side menu, a dialog) cannot be reached: `herdr-app do`
 has no command that clicks inside a mod. Without `herdr-app` or without a display
