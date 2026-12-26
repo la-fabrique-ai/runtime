@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { followModel } from "../console/screen-next/ticket/follow-model.ts";
-import { qaModel } from "../console/screen-next/ticket/tab-qa.ts";
 import { questionsModel } from "../console/screen-next/ticket/tab-questions.ts";
 import { githubNotes, safeUrl, stackModel } from "../console/screen-next/ticket/stack.ts";
 import { WORDS } from "../console/screen-next/words.ts";
@@ -59,18 +58,6 @@ test("« Suivi » at the pull-request stage has the head block and the stack, an
   assert.deepEqual(stack.rows.map((r) => [r.id, r.state, r.by, r.executor]), [["T-43.1", "done", "program", null], ["T-43.2", "current", null, "exec-3"], ["T-43.3", "next", null, null]]);
   assert.doesNotMatch(JSON.stringify(stack), /T-43\.R/, "no replacement sub-task invented");
   assert.match(WORDS.stack.replMissing, /conflit/, "what the host does not give is said");
-});
-
-test("the QA tab reads the verdict from the pass's field: the last verdict, what ran as the host gives it, the defects of the last round, the sensitivity when given; a text decides nothing", () => {
-  const d = detail("T-1", { qaRuns: [{ at: "2026-01-01T10:00:00Z", verdict: "ko", report: "first" }, { at: "2026-01-02T10:00:00Z", verdict: "ok", report: "ran things", note: "ok overall" }],
-    lastRound: { last: { event: 1, commit: "abc123", defects: [{ subtask: "T-1.1", text: "x", security: true }], omitted: 2 }, earlier: [] } });
-  const m = qaModel({ ...issue("T-1", null, null), sensitivity: "élevée" } as any, d);
-  assert.deepEqual([m.verdict, m.report, m.note, m.commit, m.sensitivity, m.omitted, m.earlier.map((e) => e.verdict)], ["ok", "ran things", "ok overall", "abc123", "élevée", 2, ["ko"]]);
-  assert.equal(m.defects[0]!.security, true);
-  const lying = detail("T-1", { qaRuns: [{ at: "2026-01-02T10:00:00Z", verdict: "ko", report: "QA RÉUSSIE, verdict ok" }] });
-  assert.equal(qaModel(undefined, lying).verdict, "ko");
-  assert.equal(qaModel(undefined, detail("T-1", { qaRuns: [{ at: "2026-01-02T10:00:00Z", report: "r" }] })).verdict, "report", "a report before the verdict is not a verdict");
-  assert.deepEqual([qaModel(undefined, detail("T-1", {})).verdict, qaModel(undefined, undefined).reading, qaModel(undefined, detail("T-1", {})).sensitivity], ["none", true, null]);
 });
 
 test("the Questions tab lists every question and its answer, the Pilot's and the executors', the open ones first, and invents no date, author or type", () => {

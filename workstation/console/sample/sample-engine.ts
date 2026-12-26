@@ -11,7 +11,7 @@ import { issueOf, missionOf, observe, stageOf } from "../engine/from-runtime.ts"
 import { capturesOf } from "../engine/captures-view.ts";
 import { CapturesCache } from "../../src/services/captures/cache.ts";
 import { IMAGES, T2_CAPTURES } from "./captures.ts";
-import { consoleTicketText } from "../engine/ticket-text.ts";
+import { consoleTicketText, qaSummaryOf } from "../engine/ticket-text.ts";
 import { HOST, LINES, PROJECT, TEAM, WHOLES } from "./data.ts";
 
 /** What every action that is not a read answers: nothing is written, nothing runs. */
@@ -59,7 +59,7 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
       const line = LINES.find((l) => l.id === payload.key), whole = line && WHOLES[line.id];
       if (!line || !whole) return { error: { code: "failed", message: "Ticket inconnu." } };
       const m = await mission(line.id);
-      return { data: { ...issueOf(line), host: HOST, description: consoleTicketText(whole.ticket.description, undefined as never), url: "", ...(m ? { mission: m } : {}) } };
+      return { data: { ...issueOf(line), host: HOST, description: consoleTicketText(whole.ticket.description, undefined as never), ...qaSummaryOf(whole.dossier), url: "", ...(m ? { mission: m } : {}), ...(whole.tour?.sensitivity ? { sensitivity: whole.tour.sensitivity } : {}) } };
     }
     case "missions.show": {
       const m = payload.issueKey === undefined ? undefined : await mission(payload.issueKey);

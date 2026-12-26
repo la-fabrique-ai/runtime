@@ -2,6 +2,7 @@
 // No name of a person, no address, no host: a key (T-1), a repository (web) and plain words. Shapes are those the real engine
 // reads from the host (src/services/host/reading.ts), so the pure functions of engine/from-runtime.ts turn them into what the screen reads.
 import type { Member, TicketLine, TicketWhole } from "../engine/forge.ts";
+import { T10_FOLDER, T2_FOLDER } from "./qa-folder.ts";
 
 /** The alias the sample engine answers for: not a host, nothing is dialled. */
 export const HOST = "sample";
@@ -31,6 +32,9 @@ export const LINES: TicketLine[] = [
   // Its detail is slow to come (sample-engine.ts): the page of this one is seen while it loads.
   { id: "T-9", title: "Slow ticket", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 0, 0), stage: "development", state: "running",
     repository: "web", repositories: ["web"], updatedAt: "2026-01-02T02:00:00Z" },
+  // Held after two refusals of the QA (T-180.1): the « QA » tab shows the last round.
+  { id: "T-10", title: "Discount codes", status: "human-review", priority: 2, waiting: 1, held: true, lastQa: "ko", prs: [], subtasks: counts(0, 0, 2), stage: "review", state: "you", stateReason: { code: "held" }, stateSince: "2026-01-02T01:00:00Z",
+    repository: "web", repositories: ["web"], awaits: "review", updatedAt: "2026-01-02T01:00:00Z" },
 ] as unknown as TicketLine[];
 
 const subtask = (id: string, status: string, text: string, more: object = {}) =>
@@ -66,6 +70,9 @@ export const WHOLES: Record<string, TicketWhole> = {
   ]),
   "T-9": whole(LINES[8]!, "A ticket whose reading is slow.", [subtask("T-9.1", "ready", "Slow thing\n\nWaits.")]),
 };
+
+Object.assign(WHOLES["T-2"]!, T2_FOLDER);
+WHOLES["T-10"] = Object.assign(whole(LINES[9]!, "Let a person enter a discount code.", [subtask("T-10.1", "done", "Code field\n\nA field in the basket."), subtask("T-10.2", "done", "Apply the code\n\nThe total takes it.")]), T10_FOLDER);
 
 export const TEAM: Member[] = [
   { name: "control", kind: "control", present: true, mission: null, session: "idle", orchestrator: "active" },
