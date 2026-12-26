@@ -1231,6 +1231,18 @@ case.
   conflict stays a conflict and goes to an agent. The fetch of the base is
   bounded (30 s) and its failure says so; the branch then goes to an agent like
   any replacement the program cannot do.
+- **A defect found in a merged sub-task** (T-176). When the QA, a review of yours or a red CI blames a sub-task whose pull
+  request is merged, forge does not write on that branch: the fix is created on the **top of the stack** (the highest live
+  implementation sub-task of the repository that is not merged; a finished sub-task that is not merged is still live), and its
+  mission says where the defect comes from (the merged sub-task, the text of the defect quoted as data) and that the code to
+  correct is already in the base. When every implementation sub-task of the stack is merged, the defect becomes a **new
+  implementation sub-task on the base**, with its own branch and its own pull request. `forge ticket` shows, under the fix,
+  `repairs <merged sub-task>, whose pull request is merged: placed on <branch>`. A ticket stopped before by that refusal (a
+  `ready` fix of a merged sub-task) starts again on its own at the next turn: forge cancels that fix with a note and creates
+  its replacement the same way, with the same text; nothing is asked of you, and **Cancel sub-task** by hand is no longer the
+  way out. A fix already under way (`in-dev`) is not touched. A fix of a cancelled sub-task still becomes a new implementation
+  sub-task with a note, as before, and a fix of something that is not an implementation sub-task is still refused
+  (`ticket-invalid`).
 - **A merged pull request leaves the stack.** Once you merge the bottom pull
   request of a ticket, the sub-task above becomes the bottom, on the
   repository's base. When every pull request of the ticket is merged, it is
