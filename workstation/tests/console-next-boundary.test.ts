@@ -17,7 +17,7 @@ const STAND_IN = (names: string[]) => "const H = globalThis.__next;"
   + "export class View {}";
 const PACKAGES: Record<string, string[]> = {
   herdr: ["appHome", "checking", "exec", "pickFolder", "props", "readTextFile", "run", "setShared", "shared", "writeTextFile"],
-  "gpui-kit": ["div", "svg"],
+  "gpui-kit": ["div", "image", "svg"],
   "gpui-base": ["Input", "InputState", "Textarea", "TextareaState", "h_flex", "v_flex"],
 };
 registerHooks({

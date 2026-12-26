@@ -2,6 +2,7 @@
 // No name of a person, no address, no host: a key (T-1), a repository (web) and plain words. Shapes are those the real engine
 // reads from the host (src/services/host/reading.ts), so the pure functions of engine/from-runtime.ts turn them into what the screen reads.
 import type { Member, TicketLine, TicketWhole } from "../engine/forge.ts";
+import { T10_FOLDER, T2_FOLDER } from "./qa-folder.ts";
 
 /** The alias the sample engine answers for: not a host, nothing is dialled. */
 export const HOST = "sample";
@@ -40,6 +41,9 @@ export const LINES: TicketLine[] = [
     repository: "web", repositories: ["web"], updatedAt: "2025-12-20T10:00:00Z" },
   ...Array.from({ length: 24 }, (_, i) => ({ id: `T-${13 + i}`, title: `Archived ticket ${13 + i}`, status: "done", priority: 2, waiting: 0, held: false, lastQa: "ok", prs: [`web#${20 + i}`], subtasks: counts(0, 0, 1), stage: "done", state: null,
     ...(i % 3 === 0 ? { briefs: ["catalogue/brief.md"] } : {}), repository: "web", repositories: ["web"], updatedAt: `2025-12-${String(19 - Math.floor(i / 2)).padStart(2, "0")}T10:00:00Z` })),
+  // Held after two refusals of the QA (T-180.1): the « QA » tab shows the last round.
+  { id: "T-40", title: "Discount codes", status: "human-review", priority: 2, waiting: 1, held: true, lastQa: "ko", prs: [], subtasks: counts(0, 0, 2), stage: "review", state: "you", stateReason: { code: "held" }, stateSince: "2026-01-02T01:00:00Z",
+    repository: "web", repositories: ["web"], awaits: "review", updatedAt: "2026-01-02T01:00:00Z" },
 ] as unknown as TicketLine[];
 
 const subtask = (id: string, status: string, text: string, more: object = {}) =>
@@ -75,6 +79,9 @@ export const WHOLES: Record<string, TicketWhole> = {
   ]),
   "T-9": whole(LINES[8]!, "A ticket whose reading is slow.", [subtask("T-9.1", "ready", "Slow thing\n\nWaits.")]),
 };
+
+Object.assign(WHOLES["T-2"]!, T2_FOLDER);
+WHOLES["T-40"] = Object.assign(whole(LINES.find((l) => l.id === "T-40")!, "Let a person enter a discount code.", [subtask("T-40.1", "done", "Code field\n\nA field in the basket."), subtask("T-40.2", "done", "Apply the code\n\nThe total takes it.")]), T10_FOLDER);
 
 export const TEAM: Member[] = [
   { name: "control", kind: "control", present: true, mission: null, session: "idle", orchestrator: "active" },
