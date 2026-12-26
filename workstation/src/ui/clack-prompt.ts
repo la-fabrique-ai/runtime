@@ -43,6 +43,12 @@ export function createClackPrompt(input: MaybeTTY = process.stdin): Prompt {
       await dropPasted();
       return value === null || value.trim() === "" ? null : value.trim();
     },
+    async askRaw(label) {
+      if (!input.isTTY) return null;
+      const value = answered<string>(await text({ message: label, output }));
+      await dropPasted();
+      return value === null ? null : value.trim();
+    },
     // L'éditeur de l'humain sur un fichier temporaire (mode 600, dossier neuf) : le texte entier, sans collage.
     async edit(label, initial) {
       const editor = process.env.VISUAL || process.env.EDITOR;

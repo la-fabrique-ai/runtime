@@ -111,7 +111,15 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
       err_lines.push(`${label}> `);
       if (!tty) return null;
       const a = answers.shift();
-      return typeof a === "string" ? a : null;
+      // Like the real ask: an empty answer is null, the same as a cancel.
+      return typeof a === "string" && a.trim() !== "" ? a : null;
+    },
+    // Like the real askRaw: an empty answer is "", only no terminal or no scripted answer is a cancel.
+    async askRaw(label) {
+      err_lines.push(`${label}> `);
+      if (!tty) return null;
+      const a = answers.shift();
+      return typeof a === "string" ? a.trim() : null;
     },
     // "unchanged": an editor that hands the file back as it was (code without -w).
     ...(opts.editor ? { async edit(label: string, initial?: string) {
