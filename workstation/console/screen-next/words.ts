@@ -191,7 +191,8 @@ export const WORDS = {
       option: (what: string, by: string) => `Option « approuver seul ${what} » posée par ${by}`, chain: (by: string) => `Option « enchaîner » posée par ${by}`,
       paused: (by: string) => `Ticket mis en pause par ${by}`, change: (what: string, version: number, by: string) => `Changement demandé sur ${what} v${version} par ${by}`, pass: (by: string) => `Départ avancé par ${by}`,
       qaOk: "QA réussie", qaKo: "QA refusée", qaReport: "Rapport de QA reçu", report: (id: string) => `Compte rendu de ${id}`, comment: (who: string) => `${who} a commenté`,
-      who: { you: "vous", team: "équipe", forge: "forge" } as Record<string, string>,
+      who: { you: "vous", team: "équipe", forge: "forge" } as Record<string, string>, ago: (who: string, age: string) => `${who} · il y a ${age}`,
+      of: { spec: "la spec", split: "le plan", brief: "le brief" } as Record<string, string>,
     },
     comment: {
       title: "Commenter", note: "Lu par l’agent à sa prochaine mission : rien ne s’arrête.", placeholder: "Votre commentaire…", send: "Envoyer", sending: "Envoi…", empty: "Écrivez d’abord un commentaire.",

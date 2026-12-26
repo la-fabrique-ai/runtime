@@ -20,7 +20,7 @@ function entry(line: JournalLine, now: number, i: number) {
     .child(v_flex().flex_1().min_w_0().gap(2)
       .child(div().text_size(13).text_color(COLORS.text).child(line.text))
       .children(line.quoted === null ? [] : [quote(line.quoted)])
-      .child(div().text_size(11.5).text_color(COLORS.faint).child(`${WORDS.follow.journal.who[line.who]} · il y a ${ageWords(Math.max(0, now - line.at))}`)));
+      .child(div().text_size(11.5).text_color(COLORS.faint).child(WORDS.follow.journal.ago(WORDS.follow.journal.who[line.who]!, ageWords(Math.max(0, now - line.at))))));
 }
 
 export function followSide(journal: JournalLine[] | null, replacement: boolean, comment: { show: boolean; field: TextareaState | null; busy: boolean; onSend(): void }, now: number, below: boolean) {

@@ -335,10 +335,10 @@ export class TicketStore {
     const offered = (g?.cancelSubtasks ?? []).find((c) => c.subtask === subtask);
     if (offered === undefined) return;
     const f = WORDS.follow.subtasks;
-    const lines = [f.cancelTitle(subtask), f.cancelLine, ...(offered.stacked && offered.stacked.length > 0 ? [f.cancelStacked(offered.stacked)] : []), ...(offered.pr !== undefined ? [f.cancelPr(offered.pr)] : []),
+    const lines = [f.cancelLine, ...(offered.stacked && offered.stacked.length > 0 ? [f.cancelStacked(offered.stacked)] : []), ...(offered.pr !== undefined ? [f.cancelPr(offered.pr)] : []),
       ...(offered.partial && offered.partial.length > 0 ? [f.cancelPartial(offered.partial)] : []), ...(offered.confirm === true ? [f.cancelConfirm] : []), f.cancelReason];
     this.closeMenus();
-    this.panel = { kind: "cancel-subtask", subtask, title: f.cancelTitle(subtask), lines: lines.slice(1), choices: [], chosen: null, text: true, yes: f.cancelYes, phase: "asking", versions: {} };
+    this.panel = { kind: "cancel-subtask", subtask, title: f.cancelTitle(subtask), lines, choices: [], chosen: null, text: true, yes: f.cancelYes, phase: "asking", versions: {} };
     this.changed();
   }
 

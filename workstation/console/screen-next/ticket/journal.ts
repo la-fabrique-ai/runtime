@@ -3,7 +3,7 @@
 // readable date is not written. What it cannot say (a priority changed, the moment of the launch, an answer, a replacement) is said once under the list.
 import type { IssueDetail } from "../../engine/contract.ts";
 import { WORDS } from "../words.ts";
-import { approvalWords } from "./approval.ts";
+import { approvalWords, versionName } from "./approval.ts";
 
 export type JournalLine = { at: number; who: "you" | "team" | "forge"; text: string; /** A text an agent or a peer wrote: shown apart, as data. */ quoted: string | null };
 export const JOURNAL_MAX = 40;
@@ -27,14 +27,14 @@ export function journalOf(detail: IssueDetail | undefined): JournalLine[] {
   for (const file of ["spec", "plan"] as const) {
     const v = m.versions?.[file];
     if (v === undefined) continue;
-    const what = file === "spec" ? "Spec" : "Plan";
-    add(v.writtenAt, "team", j.written(`${what} v${v.version}`));
-    if (v.approval !== undefined) add(v.approval.at, v.approval.kind === "automatic" ? "forge" : "you", j.approved(`${what} v${v.version}`, approvalWords(v.approval)!));
+    const what = versionName(file === "spec" ? "spec" : "split", v.version)!;
+    add(v.writtenAt, "team", j.written(what));
+    if (v.approval !== undefined) add(v.approval.at, v.approval.kind === "automatic" ? "forge" : "you", j.approved(what, approvalWords(v.approval)!));
   }
   for (const o of m.options ?? []) add(o.at, "you", j.option(WORDS.ticket.options[o.option === "approve-spec" ? "spec" : o.option === "approve-plan" ? "split" : "launch"]!, o.by));
   if (m.chain !== undefined) add(m.chain.at, "you", j.chain(m.chain.by));
   if (m.marks?.parked) add(m.marks.parked.at, "you", j.paused(m.marks.parked.by));
-  if (m.marks?.changing) add(m.marks.changing.at, "you", j.change(m.marks.changing.file === "spec" ? "la spec" : m.marks.changing.file === "split" ? "le plan" : "le brief", m.marks.changing.revision, m.marks.changing.by));
+  if (m.marks?.changing) add(m.marks.changing.at, "you", j.change(j.of[m.marks.changing.file] ?? j.of.brief!, m.marks.changing.revision, m.marks.changing.by));
   if (m.marks?.pass) add(m.marks.pass.at, "you", j.pass(m.marks.pass.by));
   for (const q of m.qaRuns ?? []) add(q.at, "team", q.verdict === "ok" ? j.qaOk : q.verdict === "ko" ? j.qaKo : j.qaReport);
   for (const s of m.subtaskLines ?? []) if (s.report !== undefined) add(s.report.at, "team", j.report(s.id));
