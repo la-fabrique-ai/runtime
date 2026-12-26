@@ -17,6 +17,7 @@ import { listMenu } from "./list-menu.ts";
 import { pilotPanel, type PilotPanelHandlers } from "./pilot-panel.ts";
 import { skeletonTicketRow, ticketRow, titleBudget } from "./tickets-row.ts";
 import { ticketsControls } from "./tickets-controls.ts";
+import { newTicketForm, type NewTicketView } from "./new-ticket-form.ts";
 
 export type TicketsHandlers = {
   onOpen(row: TicketRow): void; onFilter(id: FilterId): void; onSort(id: SortId): void; onBrief(name: string | null): void;
@@ -31,6 +32,8 @@ export type TicketsView = {
   pilot: { model: PilotPanelModel; field: TextareaState | null; handlers: PilotPanelHandlers } | null;
   /** The search field (null before the app gave it), and the message of a search that failed. */
   search: { field: InputState | null; error: string | null };
+  /** « Nouveau ticket »: the small form, opened by the header's button. */
+  form: NewTicketView;
 };
 
 const SKELETON_ROWS = 6;
@@ -40,7 +43,7 @@ function emptyList(model: TicketsModel, handlers: TicketsHandlers) {
   const kind = model.empty;
   if (kind === null) return [];
   const words = WORDS.tickets.empty[kind];
-  const gesture = kind === "project" ? button("tickets-empty-new", words.gesture, { primary: true, disabled: true, title: WORDS.tickets.newTicketSoon }, handlers.onNew)
+  const gesture = kind === "project" ? button("tickets-empty-new", words.gesture, { primary: true, title: WORDS.tickets.newTicketTitle }, handlers.onNew)
     : button("tickets-empty-clear", words.gesture, {}, kind === "filter" ? handlers.onClearFilter : handlers.onClearSearch);
   return [v_flex().flex_none().items_start().pt(20).gap(6)
     .child(div().text_size(15).font_semibold().text_color(COLORS.text).child(words.title))
@@ -76,6 +79,7 @@ export function ticketsPage(view: TicketsView) {
     .children(notes).children(rows).children(emptyList(model, handlers)).children(more);
   const main = v_flex().id("tickets-main").flex_1().min_w_0().h_full().relative()
     .child(ticketsControls(model, view.menu.open, { onFilter: handlers.onFilter, onMenu: handlers.onMenu, onClearSearch: handlers.onClearSearch }, view.widths.sideBeside, view.search.field))
+    .children(newTicketForm(view.form))
     .child(body)
     .children(menus(view));
   return h_flex().id("tickets-page").flex_1().min_h_0().child(main).children(view.pilot === null ? [] : [pilotPanel(view.pilot.model, view.pilot.field, view.pilot.handlers)]);

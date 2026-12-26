@@ -17,6 +17,7 @@ import { viewportWidth } from "./shell/viewport.ts";
 import { HOST, OPEN_OLD, PAGE, PILOT_PANEL, TABS, TICKET } from "./shared-keys.ts";
 import { widthsFor, widthsKey } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
+import { NewTicketStore } from "./store/new-ticket-store.ts";
 import { PilotWriter } from "./store/pilot-writer.ts";
 import { ShellStore } from "./store/shell-store.ts";
 import { DocStore } from "./store/doc-store.ts";
@@ -45,7 +46,7 @@ const CODE_OLDER = "code-older";
 const PILOT_NOTICE = "pilot-line";
 const BRIEF_NOTICE = "brief";
 
-type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; tickets: TicketsStore; follow: FollowStore; docs: DocStore; chat: PilotChat };
+type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; tickets: TicketsStore; newTicket: NewTicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat };
 const PANEL_SLOT = "panel";
 const TICKET_NOTICE_ID = "ticket-gesture";
 
@@ -65,6 +66,8 @@ export default class NextConsole extends View {
   private pilotPanelField: TextareaState | null = null;
   private menuFocus: FocusHandle | null = null;
   private searchField: InputState | null = null;
+  private newTitleField: InputState | null = null;
+  private newNeedField: TextareaState | null = null;
 
   init(_props: unknown, cx: Pick<Context, "timer" | "notify" | "focus_handle" | "open_url">) {
     if (checking()) return; // `herdr-app check` runs init() for real: nothing starts then (and no field initialiser has an effect either)
@@ -87,6 +90,10 @@ export default class NextConsole extends View {
       (kept) => { setShared(TICKET, kept.ticket); setShared(TABS, kept.tabs); setShared(PILOT_PANEL, kept.pilot); }, (text, tone) => you.notice(TICKET_NOTICE_ID, text, tone));
     const tickets = new TicketsStore(shellStore, read, () => Date.now(), notify, shared(PAGE) === "tickets", (active) => { setShared(PAGE, active ? "tickets" : "you"); },
       (ms, fn) => { const task = cx.timer.after(ms, fn); return () => task.cancel(); });
+    // « Nouveau ticket »: created through the engine's `tickets.new` only; the page of the created ticket opens, and the list is read again.
+    const newTicket = new NewTicketStore(write, () => shellStore.host, () => Date.now(), (host, key) => { ticket.openTicket(host, key); }, notify);
+    this.newTitleField = InputState.new({ placeholder: WORDS.newTicket.titlePlaceholder });
+    this.newNeedField = TextareaState.new({ placeholder: WORDS.newTicket.needPlaceholder, rows: 2 });
     this.panelField = TextareaState.new({ placeholder: WORDS.ticket.panel.changePlaceholder, rows: 3 });
     this.reasonField = TextareaState.new({ placeholder: WORDS.follow.subtasks.cancelReason, rows: 3 });
     this.answerField = TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 });
@@ -94,7 +101,7 @@ export default class NextConsole extends View {
     this.menuFocus = cx.focus_handle();
     this.pilotPanelField = TextareaState.new({ placeholder: WORDS.ticket.pilotPanel.placeholder, rows: 3 });
     this.pilotPanelField.on("change", () => { const host = panelHost(ticket.open, shellStore.host); if (host !== null) pilot.draftChanged(host, this.pilotPanelField?.value() ?? "", PANEL_SLOT); cx.notify(); });
-    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, follow: new FollowStore(ticket, () => Date.now()), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify) };
+    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, newTicket, follow: new FollowStore(ticket, () => Date.now()), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify) };
     this.pilotField = InputState.new({ placeholder: WORDS.pilotBox.placeholder });
     this.pilotField.on("change", () => { const host = shellStore.host; if (host !== null) pilot.draftChanged(host, this.pilotField?.value() ?? ""); cx.notify(); });
     this.nameField = InputState.new({ placeholder: WORDS.brief.nameField });
@@ -275,6 +282,19 @@ export default class NextConsole extends View {
     this.cx?.notify();
   };
 
+  /** « Créer le ticket »: the typed title and need go to the store, which bounds them and sends them; the fields are emptied once the ticket is created. */
+  private createTicket(): void {
+    const n = this.stores?.newTicket;
+    if (n === undefined) return;
+    void n.submit(this.newTitleField?.value() ?? "", this.newNeedField?.value() ?? "").then((created) => {
+      if (created) { this.newTitleField?.set_value(""); this.newNeedField?.set_value(""); }
+    });
+  }
+
+  private cancelNewTicket(): void {
+    if (this.stores?.newTicket.close()) { this.newTitleField?.set_value(""); this.newNeedField?.set_value(""); }
+  }
+
   /** The page « Tickets »: the model's data and the handlers that send a click to its store (a row opens the ticket's page, from which « Retour » comes back here). */
   private ticketsView(model: Extract<ReturnType<typeof pageModel>, { state: "tickets" }>["model"], s: Stores): TicketsView {
     const t = s.tickets, host = s.shell.host;
@@ -289,11 +309,12 @@ export default class NextConsole extends View {
       model, widths: widthsFor(this.width ?? viewportWidth()), menu: { open: t.menu, index: t.menuIndex, focus: this.menuFocus },
       handlers: {
         onOpen: (row) => s.ticket.openTicket(row.host, row.key), onFilter: (id) => t.setFilter(id), onSort: (id) => t.setSort(id), onBrief: (name) => t.setBrief(name),
-        onMore: () => t.showMore(), onClearFilter: () => t.clearFilter(), onClearSearch: () => { this.searchField?.set_value(""); t.clearSearch(); }, onNew: () => {},
+        onMore: () => t.showMore(), onClearFilter: () => t.clearFilter(), onClearSearch: () => { this.searchField?.set_value(""); t.clearSearch(); }, onNew: () => s.newTicket.open(),
         onPilot: () => { s.ticket.togglePilot(); if (s.ticket.pilot.open) this.readChat(s.chat); },
         onMenu: open, onMenuClose: () => t.closeMenu(), onMenuKey: this.onTicketsKey,
       },
       search: { field: this.searchField, error: t.searchError },
+      form: { state: s.newTicket.state, titleField: this.newTitleField, needField: this.newNeedField, onCreate: () => this.createTicket(), onCancel: () => this.cancelNewTicket() },
       pilot: !pilotOpen ? null : {
         model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending),
         field: this.pilotPanelField,

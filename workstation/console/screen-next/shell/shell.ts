@@ -45,8 +45,7 @@ function headerGestures(view: ShellView) {
   if (view.page.state === "tickets" && t !== null) {
     return [
       button("tickets-pilot", WORDS.tickets.pilot, { primary: t.pilot !== null, title: WORDS.tickets.pilotTitle }, t.handlers.onPilot),
-      // Creating a ticket is the next piece of this ticket: the button is drawn, dimmed, and says so on hover; it never looks pressed and broken.
-      button("tickets-new", WORDS.tickets.newTicket, { primary: true, disabled: true, title: WORDS.tickets.newTicketSoon }, t.handlers.onNew),
+      button("tickets-new", WORDS.tickets.newTicket, { primary: true, title: WORDS.tickets.newTicketTitle }, t.handlers.onNew),
     ];
   }
   return [button("brief-deposit", view.briefBusy ? WORDS.brief.picking : WORDS.brief.button, { disabled: view.briefBusy }, view.onBrief)];

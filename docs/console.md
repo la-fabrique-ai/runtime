@@ -342,7 +342,18 @@ The menu's « Tickets » opens the project's whole list, **done and cancelled ti
 - **States.** Reading: six grey lines and the pills in their width. A list that cannot be read says so; a later failed read keeps the list, marked old. Three
   empty lists: no ticket in the project, no result for the filter (« Retirer le filtre »), no result for the search (« Effacer la recherche »; reachable with
   the search).
-- **Not yet wired** (the next piece of the ticket): « Nouveau ticket » is drawn dimmed and says so on hover. « Pilote » opens the Pilot's panel here too.
+- « Pilote » opens the Pilot's panel here too.
+- **« Nouveau ticket »** (T-178.3). The button in the header (and « Nouveau ticket » of the empty project) opens a small form under the controls, in the page's own
+  flow: a **title** and **two lines of need**, « Créer le ticket » and « Annuler ». It creates a ticket **without a brief** through the host's `ticket.new`, by the
+  engine and the protocol only, on the human's channel: the screen asks the engine's action `tickets.new` (`title`, `text`, `gesture`; an id made for this send), the
+  engine sends the verb once with those three fields and nothing else (no repository, no base, no brief), and answers the new ticket's key; the page of that ticket
+  then opens (« Retour » comes back to the list). No file is written and no command is run. The old console has no such gesture (only `forge guide`'s new-ticket
+  does, which the form follows: a title and a text); the bounds are the verb's (`shared/src/workstation-api/verbs.ts`): a title of 1 to 200 characters, a need of 1 to
+  65 536, a gesture id of `A-Z a-z 0-9 . _ -`, checked by the screen and again by the engine. **An empty title, or an empty need, sends nothing** (the form says so).
+  **A refusal of the host is shown as it said it, under the fields, and the typed text stays**; so does an outcome the host did not confirm, and pressing
+  « Créer le ticket » again sends the **same gesture**, to which the host answers « already » instead of creating a second ticket (another text is another gesture). A
+  project that declares several repositories is refused by the host, which says so: the form shows that sentence; it offers no repository field. The text typed is
+  the human's data: it is written in no log and in no notice of the console. Nothing is added to the host's protocol, the connector or the commands.
 - **The search** (T-178.2). A field at the top of the list; typing asks the engine after **150 ms of silence** (not at each key). The engine's new action
   `issues.search` (`text`, optional `filter` and `brief`; `host`) answers with the tickets found **in the order of relevance**, each with the passages found
   (to mark them), the number of tickets the project has, and **the count of each filter** (the filter itself is not applied to the counts). Nothing is added to the

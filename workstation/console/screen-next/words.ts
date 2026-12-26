@@ -9,11 +9,19 @@ export const WORDS = {
   inOld: "ouvre l’ancienne console",
   menu: { you: "À vous", tickets: "Tickets", team: "Équipe", notebook: "Carnet", briefs: "Briefs", pilot: "Pilote", project: "Projet" },
   pageTitle: { you: "À vous", tickets: "Tickets" },
+  // « Nouveau ticket »: the small form of the page « Tickets ». The host's refusals are shown as the host said them.
+  newTicket: {
+    heading: "Nouveau ticket", hint: "Sans brief : un titre et, en deux lignes, ce que le ticket doit apporter.",
+    titlePlaceholder: "Titre du ticket", needPlaceholder: "Le besoin, en deux lignes", create: "Créer le ticket", creating: "Création…", cancel: "Annuler",
+    noHost: "Aucun projet n’est choisi : rien n’a été envoyé.", titleEmpty: "Le titre est vide : rien n’a été envoyé.", needEmpty: "Le besoin est vide : rien n’a été envoyé.",
+    titleLong: (max: number) => `Le titre dépasse ${max} caractères : rien n’a été envoyé.`, needLong: "Le besoin est trop long : rien n’a été envoyé.",
+    unknown: "L’hôte n’a pas dit si le ticket est créé. Regardez la liste avant de recommencer ; « Créer le ticket » renvoie le même geste, qui ne crée jamais un second ticket.",
+  },
   // The page « Tickets »: the project's whole list. What a line says comes from the host's closed codes and from numbers; a title or a brief's name is data.
   tickets: {
     summary: (open: number, done: number, cancelled: number) => `${open} ouvert${open > 1 ? "s" : ""} · ${done} terminé${done > 1 ? "s" : ""} · ${cancelled} annulé${cancelled > 1 ? "s" : ""}`,
     pilot: "Pilote", pilotTitle: "Ouvre ou ferme le panneau du Pilote",
-    newTicket: "Nouveau ticket", newTicketSoon: "Pas encore ici : la création d’un ticket arrive avec la prochaine tranche. Elle se fait en attendant dans l’ancienne console.",
+    newTicket: "Nouveau ticket", newTicketTitle: "Crée un ticket sans brief",
     search: "Chercher : un numéro, un titre, un brief…", clearSearch: "Effacer", clearSearchTitle: "Efface la recherche et rend la liste d’avant", relevance: "Pertinence",
     searchFailed: "La recherche n’a pas pu être faite : la liste affichée est celle d’avant.",
     sort: "Tri", sorts: { recent: "Les plus récents", oldest: "Les plus anciens", priority: "Par priorité" } as Record<string, string>,

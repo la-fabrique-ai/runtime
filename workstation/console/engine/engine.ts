@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { CommandError, type Action, type IssueSummary, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
-import { OPTION_NAMES, TICKET_STATUSES } from "../../../shared/src/ticket/model.ts";
+import { OPTION_NAMES, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../shared/src/ticket/model.ts";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
@@ -417,6 +417,22 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         if (typeof text !== "string" || text.trim() === "" || new TextEncoder().encode(text).length > 65_536) throw new CommandError("Commentaire vide ou trop long.");
         if (typeof said !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(said)) throw new CommandError("Geste invalide.");
         return ticketGesture(issueKey, "ticket.comment", { text, gesture: said }, (raw) => raw.comments.some((c) => c.gesture === said));
+      },
+      // « Nouveau ticket » de la nouvelle console (T-178) : `ticket.new` sans dépôt ni base ni brief, les bornes du verbe (le titre de TICKET_TITLE_MAX, le besoin de 65 536
+      // caractères, le geste), jamais de commande ni de fichier. Le titre et le besoin sont la donnée de l'humain : jamais écrits dans un journal ni dans un message d'erreur.
+      // Un refus de l'hôte garde sa phrase ; une issue inconnue se dit telle quelle : le même geste renvoyé répond `already`, sans second ticket.
+      "tickets.new": async ({ title, text, gesture: said }) => {
+        if (typeof title !== "string" || title.trim() === "" || title.length > TICKET_TITLE_MAX) throw new CommandError("Titre vide ou trop long.");
+        if (typeof text !== "string" || text.trim() === "" || text.length > 65_536) throw new CommandError("Besoin vide ou trop long.");
+        if (typeof said !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(said)) throw new CommandError("Geste invalide.");
+        try {
+          const { data, warnings } = await gesture(forge, "ticket.new", { title: title.trim(), text, gesture: said });
+          return { data: { issueKey: data.ticket, already: data.already }, ...(warnings.length > 0 ? { warnings } : {}) };
+        } catch (error) {
+          const code = protocolCode(error), told = hostMessage(error);
+          if ((code === "refused" || code === "usage") && told) throw new CommandError(told);
+          throw error;
+        }
       },
       // Enchaîner, faire passer, fermer un ticket fusionné (T-160) : deux temps, la lecture sans `confirm`, puis le geste avec. Le moteur ne lance jamais
       // la commande forge pour eux, ne relance pas le Pilote (pas de `gesture`) et ne relit rien : la réponse de l'hôte (`ticket`, `confirmed`) est la donnée.
