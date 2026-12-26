@@ -687,7 +687,9 @@ async function askCi(ctx: Context, host: LaptopHost, p: Project): Promise<Projec
   const was = p.repositories[name].ci ?? null;
   if (was !== null) ctx.out(`${name}: ${printable(was.command)} (${was.timeoutSeconds} seconds)`);
   for (;;) {
-    const command = await ctx.prompt.ask(`The command ${name}'s CI runs, such as pnpm test (empty: none)`);
+    // An empty answer removes the setting, a cancel changes nothing: ask() gives null for both, askRaw() tells them apart.
+    const question = `The command ${name}'s CI runs, such as pnpm test (empty: none)`;
+    const command = await (ctx.prompt.askRaw ?? ctx.prompt.ask).call(ctx.prompt, question);
     if (command === null) return null;
     let ci: CiSetting | null = null;
     if (command.trim() !== "") {

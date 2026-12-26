@@ -35,6 +35,9 @@ export type Prompt = {
   // `initial` : le numéro sur lequel la sélection s'ouvre (la valeur en place) ; une réponse vide le prend.
   pick(label: string, items: string[], initial?: number): Promise<number | null>;
   ask(label: string): Promise<string | null>;
+  // Comme `ask`, mais une réponse vide rend "" : null reste l'annulation (Ctrl-C) ou l'absence de terminal.
+  // Absente : `ask`, où la réponse vide et l'annulation se confondent.
+  askRaw?(label: string): Promise<string | null>;
   askSecret(label: string): Promise<string | null>;
   // Oui ou non : null sans terminal, ou quand la question est abandonnée (Ctrl-C).
   confirm(label: string): Promise<boolean | null>;
