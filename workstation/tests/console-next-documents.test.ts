@@ -24,7 +24,8 @@ test("a text becomes headings, lists, a table, code and quotes; marks are gone, 
 
 test("a document is bounded, and an empty text is no block", () => {
   assert.deepEqual(parseDocument(""), []);
-  assert.ok(parseDocument(Array.from({ length: 5_000 }, (_, i) => `line ${i}\n`).join("\n")).length <= 600);
+  const blocks = parseDocument(Array.from({ length: 5_000 }, (_, i) => `line ${i}\n`).join("\n"));
+  assert.ok(blocks.length <= 601, "the blocks drawn, and the block that says the cut");
 });
 
 test("the spec is the host's current version: named only when the host numbers it, with how it was approved", () => {

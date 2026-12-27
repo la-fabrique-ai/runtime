@@ -14,6 +14,7 @@ function block(b: Block, i: number) {
     case "heading": return div().id(`doc-${i}`).pt(b.level === 1 ? 6 : 4).text_size(HEADING[b.level]).font_semibold().text_color(COLORS.text).child(b.text);
     case "paragraph": return div().id(`doc-${i}`).text_size(13.5).text_color(COLORS.text).child(b.text);
     case "rule": return div().id(`doc-${i}`).h(1).w_full().bg(COLORS.line);
+    case "cut": return div().id(`doc-${i}`).p(8).rounded(6).bg(COLORS.page).border_1().border_color(COLORS.line).text_size(12.5).text_color(COLORS.muted).child(b.text);
     case "quote": return div().id(`doc-${i}`).pl(10).border_l_2().border_color(COLORS.line).text_size(13).text_color(COLORS.muted).child(b.text);
     case "code": return div().id(`doc-${i}`).p(10).rounded(8).bg(COLORS.page).border_1().border_color(COLORS.lineSoft).text_size(12).font_family("monospace").text_color(COLORS.text).child(b.text);
     case "list": return v_flex().id(`doc-${i}`).gap(3).children(b.items.map((item, j) =>

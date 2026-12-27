@@ -103,6 +103,13 @@ function saveSnapshot(path: string, value: unknown): void {
   renameSync(tmp, path);
 }
 
+/** The most of an older version the engine hands the screen; past it, a last line of text says what is not there (the contract has no field for it). */
+const MAX_VERSION = 262_144;
+function boundedVersion(text: string): string {
+  if (text.length <= MAX_VERSION) return text;
+  return `${text.slice(0, MAX_VERSION)}\n\nTexte coupé : ${text.length - MAX_VERSION} caractères de cette version ne sont pas montrés. Le texte entier se lit par « forge ticket <id> --spec » (ou « --split » pour le plan), ou dans l’ancienne console.`;
+}
+
 export async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<A>> {
   try {
     // What this machine keeps: the settings (which host, which forge) and what it has seen.
@@ -418,7 +425,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const { data } = await call(forge.host, "ticket.revision", { id: id(issueKey), file, revision });
         const v = data as unknown as { text: string | null; note?: unknown; at?: unknown };
         const line = (x: unknown, max: number) => stripHidden(String(x ?? "").replace(/\s+/g, " ")).trim().slice(0, max);
-        return { data: { issueKey: id(issueKey), file, revision, text: typeof v.text === "string" ? printableText(v.text.replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, 262_144) : null, note: line(v.note, 8_192), at: line(v.at, 40) } };
+        return { data: { issueKey: id(issueKey), file, revision, text: typeof v.text === "string" ? boundedVersion(printableText(v.text.replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim()) : null, note: line(v.note, 8_192), at: line(v.at, 40) } };
       },
       // La pause, la reprise et le commentaire (T-151), les gestes de l'humain, offerts par l'hôte à tout ticket ouvert. Un refus garde la
       // phrase de l'hôte ; une issue inconnue relit le ticket une fois : la marque de pause, ou le commentaire de ce geste, y est ou non.

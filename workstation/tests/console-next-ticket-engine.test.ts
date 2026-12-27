@@ -71,8 +71,12 @@ test("tickets.withdrawChange, tickets.decideBrief and tickets.revision send the 
   assert.ok((await r.action("tickets.decideBrief", { issueKey: "T-3", decision: "cancel" })).error);
   const old = (await r.action("tickets.revision", { issueKey: "T-3", file: "spec", revision: 1 })).data;
   assert.deepEqual([old.text, old.note, old.revision], ["# Avant[2J", "la note", 1]);
+  // An older version past the engine's bound is cut, and the text itself says so (no field of the contract does).
+  r.put("ticket.revision", { ticket: "T-3", file: "spec", revision: 1, text: `${"x".repeat(262_144)}FIN`, note: "", at });
+  const big = (await r.action("tickets.revision", { issueKey: "T-3", file: "spec", revision: 1 })).data;
+  assert.ok(big.text.startsWith("x") && !big.text.includes("FIN") && big.text.includes("--spec") && big.text.includes("3"));
   assert.ok((await r.action("tickets.revision", { issueKey: "T-3", file: "brief", revision: 1 })).error);
   assert.ok((await r.action("tickets.revision", { issueKey: "T-3", file: "spec", revision: 0 })).error);
-  assert.deepEqual(r.calls().map((c) => c.verb).filter((v) => v.startsWith("ticket.")), ["ticket.withdraw-change", "ticket.decide-brief", "ticket.revision"]);
+  assert.deepEqual([...new Set(r.calls().map((c) => c.verb).filter((v) => v.startsWith("ticket.")))], ["ticket.withdraw-change", "ticket.decide-brief", "ticket.revision"]);
   assert.deepEqual(r.calls().find((c) => c.verb === "ticket.decide-brief")!.params, { id: "T-3", decision: "continue" });
 });
