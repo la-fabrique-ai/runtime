@@ -20,7 +20,7 @@ test("the plan's own path, a sub-task's text written on one line, is whole", () 
   const plan = { found: [], testMinutes: 0, validationMinutes: 0, advice: "", team: ["claude"], launched: true, tickets: [{ id: "T-1.1", key: "T-1.1", status: "ready", kind: "implementation", title: "T", change, how: "", covers: [], after: [], minutes: 0, sensitive: false, parallel: { dev: 1, step: 1 } }] };
   assert.ok(text(parseDocument(planSource(plan as any))).includes(END));
   const m = docModel("plan", detail("T-1", { plan: plan as any }), { selected: () => null, revision: () => undefined });
-  assert.ok(text(m.blocks).includes(END));
+  assert.ok(text(m.blocks ?? []).includes(END));
 });
 
 test("a link in the middle of a long line keeps its words and loses its address", () => {
