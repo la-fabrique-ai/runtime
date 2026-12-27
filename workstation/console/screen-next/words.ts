@@ -8,7 +8,18 @@ export const WORDS = {
   toOld: "Ancienne console",
   inOld: "ouvre l’ancienne console",
   menu: { you: "À vous", tickets: "Tickets", team: "Équipe", notebook: "Carnet", briefs: "Briefs", pilot: "Pilote", project: "Projet" },
-  pageTitle: { you: "À vous", tickets: "Tickets", briefs: "Briefs" },
+  pageTitle: { you: "À vous", tickets: "Tickets", briefs: "Briefs", pilot: "Pilote" },
+  // The page « Pilote »: the header says what the Pilot does now; the body is its terminal (or says there is no session); the column holds its queue and its session.
+  pilotPage: {
+    state: { reading: "lecture…", none: "aucune session", free: "libre", working: "travaille", blocked: "bloqué", unknown: "état inconnu" } as Record<string, string>,
+    workingOn: (key: string, title: string, on: string | null) => `${["travaille sur", key, title].join(" ")}${on === null ? "" : ` · ${on}`}`,
+    on: { questions: "questions à poser", spec: "spec à écrire", split: "découpage à proposer" } as Record<string, string>,
+    newSession: "Nouvelle session", start: "Démarrer le Pilote", restartNow: "Relancer maintenant",
+    noSession: "Aucune session du Pilote ne tourne", noSessionNote: "Démarrez-la : le terminal du Pilote apparaît ici.",
+    terminalPlace: "Le terminal du Pilote", noTerminal: "La session existe, mais Herdr n’en montre aucun terminal vivant.",
+    stale: "Les consignes du Pilote ont changé avec la mise à jour.", staleNote: "Cette session suit encore les anciennes. Elle sera relancée seule dès qu’il sera au repos.",
+    queue: "Sa file", session: "Session", queueUnavailable: "La file n’est pas disponible sur cet hôte.",
+  },
   // « Nouveau ticket »: the small form of the page « Tickets ». The host's refusals are shown as the host said them.
   newTicket: {
     heading: "Nouveau ticket", hint: "Sans brief : un titre et, en deux lignes, ce que le ticket doit apporter.",

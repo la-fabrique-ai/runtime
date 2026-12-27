@@ -521,6 +521,32 @@ What a brief became (`shared/src/console-engine/brief-summary.ts`): one category
 
 The search is Fuse.js, in `console/engine/briefs-search.ts` beside the page « Tickets »'s, over three closed fields (name, title, numbers and titles of the tickets), the text typed a plain pattern.
 
+### The page « Pilote » in the new console (T-200)
+
+The menu's « Pilote » opens a page of the new console (`screen-next/pilot/`, `shell/pilot-page.ts`, `store/pilot-page-store.ts`); it no longer leads to the old
+console. The page is the one shown at start when the shared key `next.page` is `pilot`. Nothing is added to the host, the connector or the protocol.
+
+- **What it reads.** The host's word on the session, from `pilot.messages` (`none`, `idle`, `working`, `done`, `blocked`, `exited`, `lost`, `unknown`),
+  read by the screen every 5 s while the page is shown; the live state of Herdr's `terminals()` (`state`: live or finished) and `agents()` (`status`: working,
+  blocked, done, idle), which the screen sees without any subscription (`events.subscribe` is not used: the engine holds no connection to Herdr Core); the
+  control's line of `team.list` (`pilotStale`, `pilotRestart`), read every 6 s while the page is shown; and the project's list of tickets already read for
+  « À vous ». The model that combines them is pure (`pilot/page-model.ts`) and tested as a state machine.
+- **The state.** The host alone says whether a session exists: `none`, `lost` and `exited` are « aucune session ». When one exists, a live terminal sharpens
+  the word (its agent working or blocked: « travaille », « bloqué »); a terminal Herdr lists as finished is no session. A word of a newer host is shown as
+  « état inconnu », never guessed.
+- **The header** has a dot and one line: « libre », « travaille », « bloqué », « aucune session ». For « travaille » the line names the ticket the host marks as
+  worked on, else the ticket in front of the queue, with what it awaits (questions, spec or split), when the list says it. The button is « Nouvelle session », or
+  « Démarrer le Pilote » when no session runs. The header, the body and the column hold their place with grey shapes until their reading arrives.
+- **The banner** (a session that follows old instructions: `pilotStale` or a restart owed in `pilotRestart.pending`) says so and carries « Relancer
+  maintenant ». It is up only for a session that exists.
+- **The queue** is read in the host's list of tickets: the lines whose `pilot.queued` is true, in the order of `pilot.rank` (computed by the orchestrator, never
+  recomputed here). A list none of whose lines carries `pilot` says the queue is not available; the rest of the page goes on.
+- **The terminal's address.** The terminal named `agent` of the machine `<host>-control` that Herdr lists as live (`pilot/terminal-address.ts`). The name of
+  the machine comes from the host's alias alone, the same rule as the engine's `machineName`, so no mission is read to find it; the old console's
+  `pilotAddress` is in its own folder and is not imported.
+- **Not in this piece yet:** the terminal's window, « Nouvelle session », « Démarrer le Pilote » and « Relancer maintenant » acting, the queue's lines, the
+  session's column (since when, which tool, instructions up to date) and the column over the page at 960 px. The buttons are drawn and cannot be pressed yet.
+
 ### The target left for the old console
 
 Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`{host, page}`: `pilot`, `issues`,
