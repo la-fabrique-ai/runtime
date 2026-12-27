@@ -31,7 +31,7 @@ test("the frame is there from the first drawing: the ten steps and the tabs, wit
 
 test("a read that fails keeps what was shown, marked old; a ticket the list does not hold is said missing, with the frame still there", async () => {
   let fail = false;
-  const s = setup({ "issues.show": () => (fail ? refused("failed", "down") : gestures({ pause: true })) });
+  const s = setup({ "issues.show": (p: any) => (p.key === "T-99" ? refused("ticket_not_found", "inconnu") : fail ? refused("failed", "down") : gestures({ pause: true })) });
   await s.shell.refresh();
   s.ticket.openTicket("a", "T-41");
   await s.ticket.readDetail(true);
@@ -40,6 +40,7 @@ test("a read that fails keeps what was shown, marked old; a ticket the list does
   const old = ticketPageModel(s.ticket);
   assert.deepEqual([old.detail, old.header?.key, old.plus.entries.length], ["stale", "T-41", 1]);
   s.ticket.openTicket("a", "T-99");
+  await s.ticket.readDetail(true);
   const missing = ticketPageModel(s.ticket);
   assert.deepEqual([missing.frame, missing.steps.length, missing.tabs.length], ["missing", 10, 6]);
 });
