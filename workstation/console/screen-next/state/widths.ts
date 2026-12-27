@@ -5,9 +5,9 @@ export const HALF = 960;
 /** From this width the page's right column sits beside the list; under it, it goes below, and a row's gestures go below its text. */
 export const SIDE_BESIDE_FROM = 1200;
 
-/** The Pilot's panel is 340 px. From this width the page keeps about 740 px or more beside it; under it the panel goes over the page, at its right. */
 /** The Pilot's panel: its width. */
 export const PILOT_PANEL_PX = 340;
+/** From this width the page keeps about 740 px or more beside the panel; under it the panel goes over the page, at its right. */
 export const PANEL_BESIDE_FROM = 1360;
 
 export type ShellWidths = {
