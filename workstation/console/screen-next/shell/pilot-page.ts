@@ -9,7 +9,7 @@ import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { shape } from "./skeleton.ts";
 import { pageWithPanel } from "./page-with-panel.ts";
-import { PILOT_BANNER_PX } from "../pilot/terminal-window.ts";
+import { PILOT_BANNER_PX, PILOT_HEADER_PX } from "../pilot/terminal-window.ts";
 import { pilotColumn } from "./pilot-column.ts";
 import type { SessionColumn } from "../pilot/session-column.ts";
 
@@ -42,7 +42,7 @@ export function pilotHeader(model: PilotPageModel, actions: Actions, narrow: { o
   const action = model.button === null ? shape(120, 30)
     : actions.confirming ? h_flex().gap(8).child(button("pilot-cut-yes", W.cutYes, { primary: true }, () => actions.onCut(true))).child(button("pilot-cut-no", W.cutNo, {}, () => actions.onCut(false)))
     : button("pilot-session", actions.busy ? W.working : model.button === "start" ? W.start : W.newSession, { primary: model.button === "start", disabled: actions.busy }, actions.onSession);
-  return h_flex().flex_none().h(76).px(24).py(16).gap(16).items_start().justify_between().border_b_1().border_color(COLORS.lineSoft)
+  return h_flex().flex_none().h(PILOT_HEADER_PX).px(24).py(16).gap(16).items_start().justify_between().border_b_1().border_color(COLORS.lineSoft)
     .child(v_flex().flex_1().min_w_0().gap(6)
       .child(div().h(26).text_size(20).font_semibold().text_color(COLORS.text).child(WORDS.pageTitle.pilot))
       .child(h_flex().h(18).items_center().gap(8)

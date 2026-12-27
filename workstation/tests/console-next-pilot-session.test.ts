@@ -71,3 +71,13 @@ test("one gesture at a time, and a refusal of the host is kept to be told", asyn
   assert.equal(store.failed, "log in first");
   assert.equal(store.busy, false);
 });
+
+test("a yes never goes to another host than the one the question was asked for", async () => {
+  const { store, sent } = setup();
+  store.ask("a", true);
+  assert.equal(store.confirmingFor("b"), false, "the question is not shown on another host");
+  void store.yes("b");
+  await flush();
+  assert.equal(sent.length, 0);
+  assert.equal(store.confirming, false);
+});

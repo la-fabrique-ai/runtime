@@ -30,6 +30,9 @@ export class PilotWindow {
     });
   }
 
+  /** The page is shown but the terminal is gone: the next one (or this address coming back) gets its window. */
+  forget(): void { this.opened = null; }
+
   /** The page is left: the window goes, the terminal keeps running. */
   leave(): void {
     if (this.id !== null) { try { closeOverlay(this.id); } catch { /* already closed by the human */ } }

@@ -7,6 +7,8 @@ import type { Reader } from "./shell-store.ts";
 export class PilotSessionStore {
   /** The question « couper le tour en cours et la conversation ? » waits for the human. */
   confirming = false;
+  /** The host the question was asked for: a yes never goes to another one. */
+  private askedFor: string | null = null;
   /** A gesture is on its way to the host (a start can take minutes). */
   busy = false;
   /** What the host refused, as it said it; cleared by the next gesture. */
@@ -17,10 +19,13 @@ export class PilotSessionStore {
 
   constructor(write: Reader, changed: () => void, after: () => void) { this.write = write; this.changed = changed; this.after = after; }
 
+  /** Whether the question is up for this host (a question asked on another host is not shown, nor answered, here). */
+  confirmingFor(host: string | null): boolean { return this.confirming && host !== null && host === this.askedFor; }
+
   /** « Nouvelle session » or « Relancer maintenant »: `working` is whether the Pilot has a turn in progress (working or blocked). */
   ask(host: string, working: boolean): void {
     if (this.busy) return;
-    if (working) { this.failed = null; this.confirming = true; this.changed(); return; }
+    if (working) { this.failed = null; this.confirming = true; this.askedFor = host; this.changed(); return; }
     void this.run(host, false);
   }
 
@@ -30,7 +35,9 @@ export class PilotSessionStore {
   /** The human said yes to the cut. */
   yes(host: string): Promise<void> {
     if (!this.confirming || this.busy) return Promise.resolve();
+    const asked = this.askedFor;
     this.confirming = false;
+    if (asked !== host) { this.changed(); return Promise.resolve(); }
     return this.run(host, true);
   }
 
@@ -47,7 +54,7 @@ export class PilotSessionStore {
     try {
       const reply = await this.write("agents.restartPilot", { host, ...(cut ? { cut: true } : {}) });
       if ("error" in reply) this.failed = reply.error.message;
-      else if (!cut && (reply.data as { working?: unknown } | null)?.working === true) this.confirming = true;
+      else if (!cut && (reply.data as { working?: unknown } | null)?.working === true) { this.confirming = true; this.askedFor = host; }
     } catch { this.failed = ""; } finally {
       this.busy = false;
     }

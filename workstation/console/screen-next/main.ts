@@ -180,7 +180,7 @@ export default class NextConsole extends View {
     const host = s.shell.host;
     const shown = s.pilotPage.active && s.ticket.open === null && !s.tickets.active;
     const address = shown ? pilotAddressOf(host) : null;
-    if (address === null || host === null) { if (!shown) this.pilotWindow.leave(); return; }
+    if (address === null || host === null) { if (!shown) this.pilotWindow.leave(); else this.pilotWindow.forget(); return; }
     this.pilotWindow.enter(address, WORDS.pilotPage.windowTitle(host), () => this.terminalPlaceNow());
   }
 
@@ -196,7 +196,7 @@ export default class NextConsole extends View {
     const host = s.shell.host, session = s.pilotSession;
     const ask = (): void => { if (host !== null) session.ask(host, model.state === "working" || model.state === "blocked"); };
     return {
-      confirming: session.confirming, busy: session.busy, failed: session.failed,
+      confirming: session.confirmingFor(host), busy: session.busy, failed: session.failed,
       onSession: () => { if (host === null) return; if (model.button === "start") void session.start(host); else ask(); },
       onRestartNow: ask,
       onCut: (yes) => { if (yes && host !== null) void session.yes(host); else session.no(); },
