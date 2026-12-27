@@ -14,8 +14,10 @@ import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { listMenu } from "./list-menu.ts";
+import { pageWithPanel } from "./page-with-panel.ts";
 import { pilotPanel, type PilotPanelHandlers } from "./pilot-panel.ts";
-import { skeletonTicketRow, ticketRow, titleBudget } from "./tickets-row.ts";
+import { titleBudget } from "../state/title-budget.ts";
+import { skeletonTicketRow, ticketRow } from "./tickets-row.ts";
 import { ticketsControls } from "./tickets-controls.ts";
 import { newTicketForm, type NewTicketView } from "./new-ticket-form.ts";
 
@@ -82,5 +84,5 @@ export function ticketsPage(view: TicketsView) {
     .children(newTicketForm(view.form))
     .child(body)
     .children(menus(view));
-  return h_flex().id("tickets-page").flex_1().min_h_0().child(main).children(view.pilot === null ? [] : [pilotPanel(view.pilot.model, view.pilot.field, view.pilot.handlers)]);
+  return pageWithPanel("tickets-page", main, view.pilot === null ? null : pilotPanel(view.pilot.model, view.pilot.field, view.pilot.handlers), view.widths.panelOver);
 }

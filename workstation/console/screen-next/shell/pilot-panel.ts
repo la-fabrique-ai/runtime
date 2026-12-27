@@ -5,12 +5,12 @@ import { div } from "gpui-kit";
 import { Textarea, type TextareaState } from "gpui-base";
 import { h_flex, v_flex } from "gpui-base";
 import type { PilotPanelModel } from "../ticket/pilot-model.ts";
+import { PILOT_PANEL_PX } from "../state/widths.ts";
 import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { shape } from "./skeleton.ts";
 
-export const PILOT_PANEL_PX = 340;
 export type PilotPanelHandlers = { onClose(): void; onSend(): void; onConsent(): void; onKeep(): void; onTerminal(): void };
 
 function message(m: PilotPanelModel["messages"][number], i: number) {

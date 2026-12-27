@@ -5,13 +5,12 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { secondLine, type TicketRow } from "../tickets/row.ts";
 import { hasMarks, partsOf, type Part } from "../tickets/marks.ts";
-import type { ShellWidths } from "../state/widths.ts";
+import { PILL_PX } from "../state/title-budget.ts";
 import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { icon } from "./icon.ts";
 import { shape } from "./skeleton.ts";
 
-export const PILL_PX = 104;
 /** A row's height, the same for every row of a width: two lines of text, or three when the second may fold (under 1200 px). */
 export const rowHeight = (folds: boolean): number => (folds ? 80 : 62);
 
@@ -24,15 +23,6 @@ const pills = (row: TicketRow) => [
   row.stage === null ? emptyPill() : pill(row.stage, COLORS.muted, COLORS.line, "#00000000"),
   row.state === null ? emptyPill() : pill(row.state.text, TONES[row.state.tone].fg, `${TONES[row.state.tone].fg}66`, TONES[row.state.tone].bg),
 ];
-
-/**
- * About how many characters of a title a row shows before its pills, for the width the window has (an estimate: Herdr measures no text for us). Used only to decide
- * whether a passage the search found would fall in the cut part, so the title is cut at the start instead.
- */
-export function titleBudget(widths: ShellWidths, pilotOpen: boolean): number {
-  const page = widths.sideBeside ? 1000 : 640;
-  return Math.max(20, Math.floor((page - (pilotOpen ? 340 : 0) - 2 * PILL_PX - 130) / 7.4));
-}
 
 const MARK = COLORS.warning;
 const spans = (parts: Part[], color: `#${string}`) => parts.map((part, i) => div().flex_none().whitespace_nowrap().text_color(part.mark ? MARK : color).child(part.text));
