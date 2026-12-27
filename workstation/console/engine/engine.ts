@@ -66,9 +66,43 @@ export function ciOf(raw: unknown): TeamMember["ci"] | undefined {
   if (typeof c !== "object" || c === null || typeof c.repository !== "string" || typeof c.branch !== "string") return undefined;
   return { repository: printable(c.repository).slice(0, 80), branch: printable(c.branch).slice(0, 120) };
 }
-const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart, prepare, ci }) => ({ name, kind, present, session,
+// What the host says of an executor set aside, being rebuilt, paused or stopped (T-183, T-184, T-30, T-132): closed words and short dates, checked field by field;
+// a word this console does not know is left out, never passed on or guessed (a newer host's word reads as no state).
+const date = (v: unknown): string | null => (typeof v === "string" ? printable(v).slice(0, 40) : null);
+export function asideOf(raw: unknown): TeamMember["aside"] | undefined {
+  const a = raw as { state?: unknown; reason?: unknown; since?: unknown } | null | undefined;
+  if (typeof a !== "object" || a === null) return undefined;
+  if (a.state !== "redo" && a.state !== "redone" && a.state !== "human") return undefined;
+  if (a.reason !== "lost-twice" && a.reason !== "lost-after-redo") return undefined;
+  const since = date(a.since);
+  return since === null ? undefined : { state: a.state, reason: a.reason, since };
+}
+const STEPS = ["removed", "created", "packages", "script", "clones", "token"] as const;
+export function rebuildOf(raw: unknown): TeamMember["rebuild"] | undefined {
+  const r = raw as { state?: unknown; step?: unknown; behind?: unknown; since?: unknown } | null | undefined;
+  if (typeof r !== "object" || r === null) return undefined;
+  const since = date(r.since);
+  if (r.state === "rebuilding") return { state: "rebuilding", step: STEPS.find((s) => s === r.step) ?? null, since };
+  if (r.state === "queued") return { state: "queued", behind: typeof r.behind === "string" ? printable(r.behind).slice(0, 80) : null, since };
+  return undefined;
+}
+export function pauseOf(raw: unknown): TeamMember["pause"] | undefined {
+  const p = raw as { state?: unknown; by?: unknown; since?: unknown } | null | undefined;
+  if (typeof p !== "object" || p === null || (p.state !== "pausing" && p.state !== "paused") || (p.by !== "human" && p.by !== "preview")) return undefined;
+  const since = date(p.since);
+  return since === null ? undefined : { state: p.state, by: p.by, since };
+}
+export function stoppingOf(raw: unknown): TeamMember["stopping"] | undefined {
+  const since = date((raw as { since?: unknown } | null | undefined)?.since);
+  return since === null ? undefined : { since };
+}
+const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart, prepare, ci, aside, rebuild, pause, stopping }) => ({ name, kind, present, session,
   ...(prepareOf(prepare) ? { prepare: prepareOf(prepare) } : {}),
   ...(ciOf(ci) ? { ci: ciOf(ci) } : {}),
+  ...(asideOf(aside) ? { aside: asideOf(aside) } : {}),
+  ...(rebuildOf(rebuild) ? { rebuild: rebuildOf(rebuild) } : {}),
+  ...(pauseOf(pause) ? { pause: pauseOf(pause) } : {}),
+  ...(stoppingOf(stopping) ? { stopping: stoppingOf(stopping) } : {}),
   mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null,
   ...(orchestrator ? { orchestrator } : {}), ...(vm ? { vm } : {}), ...(restart ? { restart } : {}) }));
 
