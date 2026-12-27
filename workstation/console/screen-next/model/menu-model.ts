@@ -27,7 +27,7 @@ export type MenuModel = { project: string | null; entries: MenuEntry[] };
 function notebookCount(store: ShellStore, host: string | null): CountView | null {
   if (host === null) return null;
   const read = store.notebook.get(host);
-  if (read?.phase === "ready") return read.value === null || read.value === 0 ? null : { kind: "n", n: read.value };
+  if (read?.phase === "ready") return read.value === null || read.value === 0 ? null : { kind: "n", n: read.value, unknown: 0 };
   return read?.phase === "failed" ? null : { kind: "loading" };
 }
 

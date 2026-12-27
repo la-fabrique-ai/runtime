@@ -49,7 +49,7 @@ export type TicketsModel = {
 /** What decides the order shown: the rows keep their places while this does not change. */
 export const viewKey = (view: View): string => JSON.stringify([view.filter, view.sort, view.brief, view.search]);
 
-const GROUP: Record<Category, number> = { you: 0, running: 1, waiting: 2, other: 3, done: 4, cancelled: 4 };
+const GROUP: Record<Category, number> = { you: 0, running: 1, waiting: 2, unknown: 3, other: 3, done: 4, cancelled: 4 };
 const PRIORITY_RANK = (level: number): number => (level >= 1 && level <= 4 ? level - 1 : 4);
 const when = (row: TicketRow): number => row.changedAt ?? -Infinity;
 

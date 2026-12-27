@@ -8,6 +8,7 @@ import { arrived, missed, valueOf, type Loadable } from "../state/loadable.ts";
 import { isTab, type Tab } from "../ticket/tabs.ts";
 import { waitsOf } from "../ticket/waits.ts";
 import { plusEntries, type PlusEntry, type PlusKind } from "../ticket/plus.ts";
+import { stageOf, stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import { WORDS } from "../words.ts";
 import type { Reader, ShellStore } from "./shell-store.ts";
 import { rowId } from "../you/rows.ts";
@@ -241,7 +242,7 @@ export class TicketStore {
         break;
       }
       case "wait": {
-        const others = this.list().filter((i) => i.key !== o.key && !["done", "cancelled"].includes(i.ticketStage ?? ""));
+        const others = this.list().filter((i) => i.key !== o.key && !["done", "cancelled"].includes(stageOf(i) ?? ""));
         this.panel = { ...base, title: m.waitTitle, lines: others.length === 0 ? [m.waitNone] : [], choices: others.slice(0, 40).map((i) => ({ id: i.key, label: `${i.key} · ${i.title}` })), yes: m.waitSend };
         break;
       }
@@ -475,9 +476,9 @@ export class TicketStore {
 export function happened(kind: GestureKind, subtask: string | undefined, detail: IssueDetail, more: { chosen?: string | null }): boolean {
   const g = detail.mission?.gestures ?? {};
   switch (kind) {
-    case "pause": return detail.ticketState === "paused" || g.resume === true;
-    case "resume": return g.pause === true || detail.ticketState !== "paused";
-    case "cancel": return detail.ticketStage === "cancelled";
+    case "pause": return stateOf(detail).state === "paused" || g.resume === true;
+    case "resume": return g.pause === true || stateOf(detail).state !== "paused";
+    case "cancel": return stageOf(detail) === "cancelled";
     case "pass": return g.pass?.on === false;
     case "wait": return (detail.dependsOn ?? []).some((d) => d.key === more.chosen);
     case "unwait": return !(detail.dependsOn ?? []).some((d) => d.key === more.chosen);

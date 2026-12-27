@@ -14,7 +14,9 @@ export function pastille(count: CountView, size = 18) {
   const base = div().flex_none().min_w(size).h(size).px(5).rounded_full().flex().items_center().justify_center().text_size(11).font_semibold();
   if (count.kind === "loading") return base.bg(COLORS.shape).text_color(COLORS.faint).child("…");
   if (count.kind === "unreadable") return base.bg(COLORS.shape).text_color(COLORS.warning).child("!");
-  return count.n > 0 ? base.bg(COLORS.alert).text_color("#FFFFFF").child(String(count.n)) : base.bg("#00000000").text_color("#00000000").child("");
+  // Tickets of unknown state are not zero: « n+ » (at least n wait) on the alert colour, a grey « ? » when none is known to wait.
+  if (count.n > 0) return base.bg(COLORS.alert).text_color("#FFFFFF").child(count.unknown > 0 ? `${count.n}+` : String(count.n));
+  return count.unknown > 0 ? base.bg(COLORS.shape).text_color(COLORS.faint).child("?") : base.bg("#00000000").text_color("#00000000").child("");
 }
 
 function hostItem(item: RailItem, handlers: RailHandlers, narrow: boolean) {

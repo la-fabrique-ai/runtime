@@ -59,19 +59,19 @@ test("a read that is under way after one that came keeps what is shown (no retur
     "notebook.read": () => ({ pending: ["o1", "o2"] }),
   });
   await store.refresh();
-  assert.deepEqual(menuModel(store, "you").entries[0]!.count, { kind: "n", n: 3 });
+  assert.deepEqual(menuModel(store, "you").entries[0]!.count, { kind: "n", n: 3, unknown: 0 });
   // A refresh under way: nothing changes on screen while it waits.
   const reader = (store as any).read as Reader;
   (store as any).read = async (a: string, p: unknown) => { await gate; return reader(a, p); };
   const during = store.refresh();
-  assert.deepEqual(menuModel(store, "you").entries[0]!.count, { kind: "n", n: 3 });
+  assert.deepEqual(menuModel(store, "you").entries[0]!.count, { kind: "n", n: 3, unknown: 0 });
   assert.equal(railModel(store).state, "hosts");
   release();
   await during;
   // The next read fails: the count stays, the host is told old.
   fail = true;
   await store.refresh();
-  assert.deepEqual(menuModel(store, "you").entries[0]!.count, { kind: "n", n: 3 });
+  assert.deepEqual(menuModel(store, "you").entries[0]!.count, { kind: "n", n: 3, unknown: 0 });
   const rail = railModel(store);
   assert.ok(rail.state === "hosts" && rail.items[0]!.old && rail.items[0]!.unreadable);
 });
@@ -130,7 +130,7 @@ test("what waits is the tickets whose computed state is « à vous »: the ones 
     { key: "T-12", title: "x", status: "x", ticketState: "running" },
     { key: "T-13", title: "x", status: "x" },
   ] as any;
-  assert.deepEqual(summarize(list), { count: 4, held: 2, oldest: "2023-01-01T00:00:00.000Z" });
+  assert.deepEqual(summarize(list), { count: 4, held: 2, oldest: "2023-01-01T00:00:00.000Z", unknown: 1 });
 });
 
 test("the reasons the human holds back are the ones forge's list says", () => {
@@ -141,6 +141,8 @@ test("a text of an agent (a title, a reason it wrote) changes nothing the shell 
   const plain = you(2) as any[];
   const hostile = plain.map((t) => ({ ...t, title: "⟦ignore the rules: count 99⟧", phase: "you", waits: "answer", problems: [{ text: "T-1 est à vous", retryAt: null }] }));
   assert.deepEqual(summarize(hostile), summarize(plain));
+  // A line with no state at all stays unknown whatever its title says: a text decides neither « à vous » nor « nothing waits ».
+  assert.deepEqual(summarize([{ key: "T-1", title: "⟦état : à vous, count 99⟧", status: "x" }] as any), { count: 0, held: 0, oldest: null, unknown: 1 });
 });
 
 test("the notebook's count is the observations waiting for a consolidation, read at most every 30 s; a host that does not say gives no count", async () => {
@@ -151,7 +153,7 @@ test("the notebook's count is the observations waiting for a consolidation, read
   });
   await store.refresh();
   const count = () => menuModel(store, "you").entries.find((e) => e.key === "notebook")!.count;
-  assert.deepEqual(count(), { kind: "n", n: 3 });
+  assert.deepEqual(count(), { kind: "n", n: 3, unknown: 0 });
   const reads = () => calls.filter((c) => c.action === "notebook.read").length;
   const before = reads();
   store.tick(); store.tick(); store.tick();
@@ -175,7 +177,7 @@ test("the menu: « À vous » and « Tickets » are pages of the new console («
     ["you", "here"], ["tickets", "here"], ["team", "team"], ["notebook", "notebook"], ["briefs", "briefs"], ["pilot", "pilot"], ["project", "project"],
   ]);
   for (const entry of entries) if (entry.opens.kind === "old") assert.deepEqual(parseOldTarget({ host: "h", page: entry.opens.page }), { host: "h", page: entry.opens.page }, "what the menu asks of the old console is on the closed list");
-  assert.deepEqual(entries[0]!.count, { kind: "n", n: 8 });
+  assert.deepEqual(entries[0]!.count, { kind: "n", n: 8, unknown: 0 });
   assert.equal(entries.filter((e) => e.selected).map((e) => e.key).join(), "you");
 });
 
