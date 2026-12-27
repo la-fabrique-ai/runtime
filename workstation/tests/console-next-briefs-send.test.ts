@@ -113,22 +113,23 @@ test("an unknown outcome stays with the first brief when the order of the ticked
   let mode: "ok" | "unreadable" | "known" = "ok";
   const local = () => {
     if (mode === "unreadable") return { host: "a", status: "unreachable" };
-    return { ...LOCAL, entries: mode === "known" ? LOCAL.entries.slice(1) : LOCAL.entries };
+    const entries = [entry("b.md", "new"), entry("a.md", "new")];
+    return { ...LOCAL, entries: mode === "known" ? entries.slice(1) : entries };
   };
   const p = page({ "briefs.push": () => refused("outcome_unknown") }, local);
   p.s.open(); await settle(); p.s.model();
-  await p.s.sendSelection(); // one.md: unknown
-  assert.deepEqual(p.s.sent.map((r) => r.name), ["one.md", "two.md"]);
-  p.s.toggle("one.md"); p.s.toggle("one.md"); // now the order is two.md, one.md
+  await p.s.sendSelection(); // b.md: unknown
+  assert.deepEqual(p.s.sent.map((r) => r.name), ["b.md", "a.md"]);
+  p.s.setSort("name"); // the order shown is now a.md, b.md
   p.s.model();
   mode = "unreadable";
-  await p.s.sendSelection(); // two.md goes first: one.md's attempt is read back, and cannot be
-  assert.deepEqual(pushed(p), ["one.md"], "nothing new is sent while the doubt stands");
-  assert.equal(p.s.sent.find((r) => r.name === "two.md")?.ok, false);
-  mode = "known"; // the host did get one.md
+  await p.s.sendSelection(); // a.md goes first: b.md's attempt is read back, and cannot be
+  assert.deepEqual(pushed(p), ["b.md"], "nothing new is sent while the doubt stands");
+  assert.equal(p.s.sent.find((r) => r.name === "a.md")?.ok, false);
+  mode = "known"; // the host did get b.md
   await p.s.sendSelection();
-  const one = p.s.sent.find((r) => r.name === "one.md");
+  const one = p.s.sent.find((r) => r.name === "b.md");
   assert.equal(one?.ok, true, "the brief that was in doubt is the one told as sent");
-  assert.equal(p.s.sent.find((r) => r.name === "two.md")?.ok, false, "the other was not sent");
-  assert.deepEqual(pushed(p), ["one.md"]);
+  assert.equal(p.s.sent.find((r) => r.name === "a.md")?.ok, false, "the other was not sent");
+  assert.deepEqual(pushed(p), ["b.md"]);
 });
