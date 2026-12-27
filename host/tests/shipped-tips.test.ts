@@ -52,13 +52,6 @@ test("a delivery the channel accepts leaves the last signed tip of each branch, 
   assert.deepEqual(Object.entries(answer.tips).map(([b, v]) => [b, v.tip]), [["agent/T-1.1", B], ["agent/T-1.2", B]]);
 });
 
-test("a delivery the channel refuses keeps nothing", async () => {
-  const before = existsSync(shippedTipsPath()) ? readFileSync(shippedTipsPath(), "utf8") : null;
-  const s = shipped({ prs, tips: [{ branch: "agent/T-1.1", tip: "c".repeat(40) }] }, channel({ ok: false, error: "T-1 is dev: only a reviewed ticket is shipped" }, 1));
-  assert.equal(await s.run(), 1);
-  assert.equal(existsSync(shippedTipsPath()) ? readFileSync(shippedTipsPath(), "utf8") : null, before);
-});
-
 test("a tip that is badly formed, off agent/, of a branch the delivery does not name, or twice: refused before the channel, nothing kept", async () => {
   const before = existsSync(shippedTipsPath()) ? readFileSync(shippedTipsPath(), "utf8") : null;
   const bad: unknown[] = [

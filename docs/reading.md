@@ -961,11 +961,18 @@ Capability `project.prepare` of `hello`. A host without it knows none of what fo
   it; capability `git.shipped-tip` of `hello`): the host keeps, for each `agent/<sub-task>`, one 40-digit commit id and the moment it
   was told, in a file of its own data folder (mode 600). Only the human's SSH commands touch it: `forge-host team shipped <ticket>`
   takes, besides `{prs, alignments?}`, a field `tips: [{branch, tip}]` (each branch one of the delivery's pull requests, `tip` the signed
-  tip `forge ship` pushed; a malformed or foreign entry refuses the whole delivery before the channel, and the tips are written only
-  once the channel accepted the delivery), and `forge-host team shipped-tips` reads a JSON array of `agent/<sub-task>` branches on its
+  tip `forge ship` pushed; a malformed or foreign entry refuses the whole delivery before the channel), and `forge-host team shipped-tips` reads a JSON array of `agent/<sub-task>` branches on its
   standard input and answers one line `{"tips": {"<branch>": {"tip", "at"}}}` with the branches it knows. `forge ship` sends the field and
   asks the read only to a host that names the capability (asked through `hello`, never guessed); an older host, a host that does not
   answer and an answer of another form (anything but that shape and 40 lowercase hexadecimal digits) are the same as no answer.
+  Since T-198 (capability `git.shipped-tip-on-refusal` of `hello`) the tips are kept **whether the channel accepts or refuses
+  the delivery** (or does not answer): GitHub carries what was pushed either way. The payload may be `{tips}` alone (no `prs`, or
+  an empty list; no `alignments`): the channel is then not called, and each branch must be an `agent/<sub-task>` of the ticket
+  in the command. When the payload carries `tips`, the command answers one more line on its standard output, `{"marked": true|false,
+  "tips": <n>}`: `marked` says whether the channel accepted the delivery (false on a refusal, on no pull requests and on a
+  channel that did not answer; the exit code stays 1 or 2 as before), `tips` how many tips the host kept (0 when the write failed,
+  which is said on the error output). A tip is still one per branch, replaced by each call. A host without the capability keeps
+  tips only for an accepted delivery and answers nothing more; a workstation without it sends as before.
 - **The admission of a mission** (`assign`, a CI check) refuses an executor `failed` or `redo`, with the reason, as it refuses one
   that waits for a restart.
 
