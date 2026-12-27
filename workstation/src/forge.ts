@@ -83,7 +83,7 @@ type LaptopOptions = {
   // forge call.
   by?: string; paramsFile?: string;
   // forge briefs push (T-133): the options of the tickets that come from the briefs sent.
-  approveSpec?: boolean; approvePlan?: boolean; launch?: boolean; chain?: boolean;
+  approveSpec?: boolean; approvePlan?: boolean; launch?: boolean; chain?: boolean; expect?: string;
 };
 type CommandArgs = { json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; smallModel?: string; appId?: string; branch?: string; captures?: boolean; noCaptures?: boolean };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
@@ -154,7 +154,7 @@ async function dispatch(
     case "connect": return cmdConnect(ctx, positionals.slice(1), { host: laptop.host });
     case "add": return cmdAdd(ctx, positionals.slice(1), { host: laptop.host });
     case "agents": return cmdAgents(ctx, positionals.slice(1), { host: laptop.host, json: args.json, model: args.model, effort: args.effort, smallModel: args.smallModel });
-    case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: args.json, brief: laptop.brief, force, approveSpec: laptop.approveSpec, approvePlan: laptop.approvePlan, launch: laptop.launch, chain: laptop.chain });
+    case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: args.json, brief: laptop.brief, force, approveSpec: laptop.approveSpec, approvePlan: laptop.approvePlan, launch: laptop.launch, chain: laptop.chain, expect: laptop.expect });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: args.json, watch: laptop.watch });
     case "ticket": {
       // forge ticket <id> prs (lot 5), or one ticket whole.
@@ -271,7 +271,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       pid: { type: "string" }, "rss-kib": { type: "string" }, count: { type: "string" }, "limit-kib": { type: "string" }, "peak-kib": { type: "string" }, fresh: { type: "boolean" }, "bypass-permissions": { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
       "bounded-pilot": { type: "boolean" }, captures: { type: "boolean" }, "no-captures": { type: "boolean" },
-      "approve-spec": { type: "boolean" }, "approve-plan": { type: "boolean" }, launch: { type: "boolean" }, chain: { type: "boolean" },
+      "approve-spec": { type: "boolean" }, "approve-plan": { type: "boolean" }, launch: { type: "boolean" }, chain: { type: "boolean" }, expect: { type: "string" },
       "ask-again": { type: "boolean" }, reinstall: { type: "boolean" }, fingerprint: { type: "boolean" }, yes: { type: "boolean" }, main: { type: "boolean" },
       agent: { type: "string" },
       by: { type: "string" },
@@ -327,6 +327,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   }
   if (values.brief !== undefined && cmd !== "pilot" && cmd !== "briefs") throw new ForgeError("--brief only goes with pilot and briefs push: forge pilot --brief <set>/<path>, forge briefs push --brief <brief>");
   if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
+  if (values.expect !== undefined && !(cmd === "briefs" && positionals[1] === "set-columns")) throw new ForgeError("--expect only goes with briefs set-columns");
   if ((values["approve-spec"] || values["approve-plan"] || values.launch || values.chain) && !(cmd === "briefs" && positionals[1] === "push")) {
     throw new ForgeError("--approve-spec, --approve-plan, --launch and --chain only go with briefs push: forge briefs push --approve-spec --approve-plan --launch --chain");
   }
@@ -364,7 +365,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent, main: values.main === true,
     by: values.by, paramsFile: values["params-file"],
-    approveSpec: values["approve-spec"] === true, approvePlan: values["approve-plan"] === true, launch: values.launch === true, chain: values.chain === true,
+    approveSpec: values["approve-spec"] === true, approvePlan: values["approve-plan"] === true, launch: values.launch === true, chain: values.chain === true, expect: values.expect,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
     { json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, smallModel: values["small-model"], appId: values["app-id"], branch: values.branch, captures: values.captures, noCaptures: values["no-captures"] },

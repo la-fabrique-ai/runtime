@@ -67,12 +67,15 @@ export async function briefsPush(ctx: Context, p: ProjectConfig, set: string | u
   let received: Pushed;
   try {
     writeFileSync(archive, await read(), { mode: 0o600, flag: "wx" });
-    received = readable(() => pushEntries(store, set, archive, seen, force));
+    received = readable(() => pushEntries(store, set, archive, seen, force, p.briefs.studio?.set ?? p.tickets.studio?.briefs?.set ?? null));
   } finally {
     rmSync(archive, { force: true });
   }
   // Les options des briefs envoyés (T-133), une fois le jeu en place : un envoi donne celles de ses briefs, sans option il les décoche.
-  writeBriefOptions(store, set, Object.keys(seen), given);
+  // Un brief dont l'hôte tenait des colonnes que l'envoi n'avait pas n'en a aucune : elles ne valent que pour ce que l'humain a envoyé.
+  const unseen = received.unseen ?? [];
+  writeBriefOptions(store, set, Object.keys(seen).filter((n) => !unseen.includes(n)), given);
+  writeBriefOptions(store, set, unseen, null);
   if (received.change === null) {
     ctx.out(JSON.stringify(received));
     return 0;

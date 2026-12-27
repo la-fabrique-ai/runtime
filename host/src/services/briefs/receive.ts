@@ -13,15 +13,20 @@ import { createHash } from "node:crypto";
 import { recordChange } from "./changes.ts";
 import { bumpVersions, entryOf, readVersions, withBriefsLock } from "./versions.ts";
 import { briefFile } from "../../../../shared/src/ticket/brief-links.ts";
-import { bodyOf, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
+import { bodyOf, sameColumnsIn, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
+import { splitColumns } from "../../../../shared/src/ticket/studio-columns.ts";
 
 // Le corps d'un fichier de l'hôte qui porte un en-tête du Studio (des lignes `studio-` bornées, sans caractère
 // caché : studioHeaderOf), tel que la synchro du Studio l'écrit ; null pour tout autre fichier. Cet en-tête est un
 // reflet du Studio, que personne n'écrit : un dépôt ne se juge pas sur lui (spec
 // docs/superpowers/specs/2026-12-25-studio-exchange-format-design.md).
-function studioBody(store: string, storePath: string): string | null {
+// Des colonnes (une base du Studio) sont un texte libre, que le Pilote a pu écrire dans n'importe quel jeu : elles ne
+// sont un reflet que dans le jeu du Studio, où la passe suivante remet les vraies, et sans marque (celle d'un
+// texte que personne n'a rapporté) : c'est `mirrored`. Ailleurs, le fichier se juge entier.
+function studioBody(store: string, storePath: string, mirrored: boolean): string | null {
   const held = briefFile(store, storePath);
-  return held === null ? null : studioHeaderOf(readFileSync(held.file, "utf8"))?.body ?? null;
+  const read = held === null ? null : studioHeaderOf(readFileSync(held.file, "utf8"));
+  return read === null || (!mirrored && splitColumns(read.fields).columns.length > 0) ? null : read.body;
 }
 
 // `change` : le changement que le dépôt a enregistré dans les briefs d'un
@@ -76,7 +81,10 @@ function restoreAside(store: string, set: string): void {
 export type PushedEntry = { version: number; outcome: "pushed" | "same" };
 // `recreated` : les briefs reçus que l'hôte avait supprimés (leur numéro reste, sans fichier) et que ce dépôt
 // recrée ; absent quand il n'y en a aucun (un poste plus ancien l'ignore).
-export type Pushed = Received & { entries: Record<string, PushedEntry>; recreated?: string[] };
+export type Pushed = Received & { entries: Record<string, PushedEntry>; recreated?: string[]; unseen?: string[] };
+
+// `unseen` : les briefs où l'hôte tenait des colonnes que l'envoi n'avait pas, que le texte ait changé ou non : l'humain ne les a
+// peut-être pas lues, aucune option de l'envoi ne vaut pour eux.
 
 // La version qu'un poste dit avoir vue de chaque brief qu'il pousse : un numéro, ou null (il n'en a jamais vu).
 export type Seen = Record<string, number | null>;
@@ -91,7 +99,8 @@ export type Seen = Record<string, number | null>;
 // rapportés ne refusent plus, et leurs marques sont levées (ce contenu n'est plus à rapporter). Le numéro, lui,
 // refuse toujours : écraser une version, c'est la dire vue (`seen` = le numéro que l'hôte tient), et si l'hôte a
 // changé entre-temps, le dépôt est refusé de nouveau.
-export function pushEntries(store: string, set: string, archive: string, seen: Seen, force = false): Pushed {
+// `studioSet` : le jeu que l'hôte tient avec le Studio, d'après sa config.
+export function pushEntries(store: string, set: string, archive: string, seen: Seen, force = false, studioSet: string | null = null): Pushed {
   if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set)} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
   dropLeftovers(store, archive);
   const staging = join(store, `.staging-${set}-${randomUUID()}`);
@@ -119,11 +128,17 @@ export function pushEntries(store: string, set: string, archive: string, seen: S
       // Un fichier reçu dont le corps est celui du fichier de l'hôte, quand celui-ci porte un en-tête du Studio, n'a
       // pas changé : seul l'en-tête diffère (le poste n'a pas encore rapporté celui que la synchro a écrit). Le
       // fichier de l'hôte prend sa place dans ce qui est reçu : rien n'est enregistré, aucun numéro ne monte.
+      const marked = readPilotMarks(store, set);
+      const unseen = new Set<string>();
       for (const f of after) {
         const host = hostFiles.find((h) => h.path === f.path);
         if (host === undefined || host.hash === f.hash) continue;
-        const body = studioBody(store, `${set}/${f.path}`);
-        if (body === null || bodyOf(readFileSync(join(staging, f.path), "utf8")) !== body) continue;
+        const body = studioBody(store, `${set}/${f.path}`, set === studioSet && !Object.hasOwn(marked, f.path));
+        if (body === null) continue;
+        const received = readFileSync(join(staging, f.path), "utf8");
+        // Même quand le texte envoyé a changé : la synchro remettra les colonnes de l'hôte, que cet envoi n'avait pas.
+        if (!sameColumnsIn(received, readFileSync(join(current, f.path), "utf8"))) unseen.add(entryOf(f.path));
+        if (bodyOf(received) !== body) continue;
         copyFileSync(join(current, f.path), join(staging, f.path));
         Object.assign(f, { hash: host.hash, bytes: host.bytes });
       }
@@ -169,7 +184,7 @@ export function pushEntries(store: string, set: string, archive: string, seen: S
       // Un brief que l'hôte avait supprimé (un numéro, plus de fichier) et qu'un dépôt recrée : accepté, mais dit.
       const recreated = changedNames.filter((n) => (versions[n] ?? 0) > 0 && !hostFiles.some((f) => entryOf(f.path) === n));
       return {
-        ...d, ...(recreated.length > 0 ? { recreated } : {}), change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) },
+        ...d, ...(recreated.length > 0 ? { recreated } : {}), ...(unseen.size > 0 ? { unseen: [...unseen] } : {}), change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) },
         entries: Object.fromEntries(names.map((n) => [n, changedNames.includes(n)
           ? { version: bumped[n]!, outcome: "pushed" as const } : { version: versions[n] ?? 0, outcome: "same" as const }])),
       };

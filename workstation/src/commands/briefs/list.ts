@@ -29,7 +29,7 @@ export async function listCommand(ctx: Context, opts: BriefsOptions): Promise<nu
     const theirs = await hostBriefs(ctx, host, folder.set);
     const stands = standings(folder.folder, await filesOf(ctx, folder.folder), readRecord(folder.folder, host.name, folder.set), theirs);
     if (stands.length > 0) ctx.out(`${folder.set} (${printable(folder.folder)}):`);
-    for (const s of stands) ctx.out(`  ${printable(s.name)}  ${STATE_TEXT[s.state]}  (${versionsText(s)})`);
+    for (const s of stands) ctx.out(`  ${printable(s.name)}  ${STATE_TEXT[s.state]}  (${versionsText(s)})${s.refreshed === undefined ? "" : `, ${s.refreshed.length} other ${s.refreshed.length === 1 ? "file has" : "files have"} newer column values on the host: forge briefs pull`}`);
     if (theirs === null) ctx.out(`${host.name} does not give the version of its briefs: update it (forge update)`);
   }
   return 0;

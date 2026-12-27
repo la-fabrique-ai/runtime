@@ -1547,7 +1547,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       const r = syncBriefOnHost(briefsDir(p), req.set, req.path, req.text, req.expect);
       // Le Pilote apprend qu'un brief est arrivé du Studio, après la réponse :
       // la frappe dans sa session peut durer plus que l'attente de l'orchestrateur.
-      if (r.outcome === "written") {
+      // Un en-tête réécrit (`same`) ne le réveille que si une colonne a bougé dans le brief d'un ticket.
+      if (r.outcome === "written" || r.change !== null) {
         const what = req.expect === null ? "arrived" : req.text === null ? "removed" : "changed";
         void notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change)).catch(() => undefined);
       }

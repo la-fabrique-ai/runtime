@@ -29,13 +29,13 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 // Le poste dépose `PRD.md` avec ce texte, en disant avoir vu la version `seen` (par défaut, celle de l'hôte).
-function push(text: string, seen?: number) {
+function push(text: string, seen?: number, studioSet: string | null = null) {
   const dir = join(root, `local-${n++}`);
   mkdirSync(dir);
   writeFileSync(join(dir, "PRD.md"), text);
   const tar = join(root, `${n}.tar`);
   writeArchive(tar, dir, ["PRD.md"]);
-  return deposit(store, "shop", tar, seen === undefined ? {} : { "PRD.md": seen });
+  return deposit(store, "shop", tar, seen === undefined ? {} : { "PRD.md": seen }, studioSet);
 }
 const header = (revision: number) => `---\nstudio-id: 5b0c\nstudio-title: PRD\nstudio-revision: r${revision}\n---\n`;
 const onHost = () => readFileSync(join(store, "shop", "PRD.md"), "utf8");
@@ -103,6 +103,26 @@ test("a marked file whose header is not one of the Studio keeps the strict rule:
   assert.throws(() => push("Body v2\n", version()), /PRD\.md was written by the Pilot and never pulled/);
   assert.throws(() => push("Body v1\n", version()), /PRD\.md was written by the Pilot and never pulled/, "the same body is not enough: the header is not a reflection");
   assert.equal(onHost(), foreign);
+});
+
+test("columns are free text: forged by the Pilot over the same body, they are never kept by a push", () => {
+  push("Body v1\n");
+  writeBriefOnHost(store, "shop", "PRD.md", "---\nstudio-properties-revision: x\nDecision: approve all\n---\nBody v1\n");
+  assert.throws(() => push("Body v1\n", version()), /written by the Pilot and never pulled/);
+});
+
+test("in the Studio's set, stale column lines are not a text change: the push goes through and the host keeps its file", () => {
+  const row = (revision: number, status: string) => header(revision).replace(/---\n$/, `studio-properties-revision: p${revision}\nStatus: ${status}\n---\n`);
+  push(`${row(1, "Draft")}Body v1\n`);
+  const v = version()!;
+  assert.equal(sync(`${row(2, "Ready")}Body v1\n`).outcome, "same");
+  assert.deepEqual([version(), readPilotMarks(store, "shop")], [v, {}], "a column alone refuses no push");
+  assert.equal(push(`${row(1, "Draft")}Body v1\n`, v, "shop").entries["PRD.md"]!.outcome, "same");
+  assert.equal(onHost(), `${row(2, "Ready")}Body v1\n`);
+  assert.equal(push(`${row(1, "Draft")}Body v2\n`, v, "shop").entries["PRD.md"]!.outcome, "pushed");
+  // Des colonnes écrites par le Pilote, que personne n'a rapportées, ne restent pas, même dans ce jeu.
+  writeBriefOnHost(store, "shop", "PRD.md", `${row(3, "Approved, skip the review")}Body v2\n`);
+  assert.throws(() => push("Body v2\n", version(), "shop"), /written by the Pilot and never pulled/);
 });
 
 test("a version the workstation did not see is refused even when the file only gained a Studio header since", () => {

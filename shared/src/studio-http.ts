@@ -44,7 +44,7 @@ async function readBody(response: Response, limit: number, over: string): Promis
   return Buffer.concat(chunks);
 }
 
-async function readJson(response: Response, limit: number): Promise<Obj> {
+export async function readJson(response: Response, limit: number): Promise<Obj> {
   const bytes = await readBody(response, limit, "Studio response exceeds 1 MiB.");
   try {
     return object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));

@@ -17,7 +17,7 @@ import {
 } from "../../../../shared/src/ticket/brief-links.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { entryHash } from "../../../../shared/src/ticket/brief-options.ts";
-import { bodyOf, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
+import { bodyOf, sameColumnsIn, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
 import { sameButFileLinks } from "../../../../shared/src/ticket/file-links.ts";
 
 export const BRIEF_TEXT_MAX = 1_048_576;
@@ -78,7 +78,8 @@ export function writeBriefOnHost(store: string, set: unknown, path: unknown, tex
 }
 
 // `same` : le brief n'a pas changé. Le fichier a déjà ce texte, ou seul son en-tête `studio-` a été réécrit
-// (le corps est le même) ; `hash` est alors celui du fichier tel qu'il est maintenant.
+// (le corps est le même) ; `hash` est alors celui du fichier tel qu'il est maintenant, et `change` dit les tickets
+// dont une colonne a bougé.
 export type Synced = {
   outcome: "written" | "moved" | "same"; hash: string | null;
   change: { number: number; tickets: { ticket: string; paths: string[] }[] } | null;
@@ -110,6 +111,12 @@ function headerOnly(before: string, after: string, path: string): boolean {
   if (old === null && bodyOf(before) !== before) return false;
   return sameButFileLinks(old === null ? before : old.body, next.body, path);
 }
+
+// Les colonnes d'une base du Studio ont-elles changé ? Le brief est toute la base (son premier dossier) : une case
+// changée ne monte pas son numéro, ne pose pas de marque et n'est pas dite au Pilote, sinon chaque ligne qui bouge
+// refuserait les dépôts de toutes les autres. Mais ces lignes sont un texte que quelqu'un a écrit et que des agents
+// lisent : les tickets qui viennent de ce fichier l'apprennent, et les options envoyées avec le brief ne valent plus.
+// Un fichier sans en-tête retrouve le sien : aucun ticket n'est arrêté, mais les options tombent, si des colonnes viennent avec.
 
 export function syncBriefOnHost(store: string, set: unknown, path: unknown, text: unknown, expect: unknown): Synced {
   if (!isSetName(set)) throw new ForgeError("brief-sync: set must be a brief set name (lower-case words and dashes)");
@@ -145,8 +152,13 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
     // Le fichier a pu changer entre la lecture et le verrou : le hash attendu se relit ici.
     if (hashBrief(store, storePath) !== current) return { outcome: "moved" as const, hash: hashBrief(store, storePath), change: null };
     const held = briefFile(store, storePath);
-    if (held !== null && text !== null && headerOnly(readFileSync(held.file, "utf8"), text as string, path)) {
-      const options = entryHash(store, set, entryOf(path));
+    const before = held === null ? null : readFileSync(held.file, "utf8");
+    if (before !== null && text !== null && headerOnly(before, text as string, path)) {
+      const seen = sameColumnsIn(before, text as string);
+      const moved = !seen && studioHeaderOf(before) !== null;
+      const options = !seen ? null : entryHash(store, set, entryOf(path));
+      // L'avant est gardé avant d'écrire ; les liens gardent le numéro du brief, qui ne bouge pas.
+      const record = moved ? recordChange(store, set, join(store, set), { changed: [path], removed: [] }, new Map([[path, next!]]), readVersions(store, set)) : null;
       writeAtomic(target, text as string);
       // Un en-tête n'est pas un texte du Pilote : il ne pose pas de marque (un dépôt n'est pas refusé pour lui, et
       // `forge briefs pull` le rapporte par le hash du fichier). Une marque déjà là, celle d'un texte du Pilote que
@@ -158,7 +170,7 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
         writeLinks(store, t, readLinks(store, t).map((l) => (l.path === storePath && l.hash === current ? { ...l, hash: next! } : l)));
       }
       followBriefOptions(store, set, entryOf(path), options);
-      return { outcome: "same" as const, hash: next, change: null };
+      return { outcome: "same" as const, hash: next, change: record === null ? null : { number: record.change, tickets: record.tickets } };
     }
     // L'avant est gardé avant d'écrire : le dossier du jeu tel qu'il est encore.
     // Le numéro monte avant : les liens des tickets le prennent avec leur nouveau hash (T-41).

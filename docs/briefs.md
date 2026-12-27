@@ -216,7 +216,8 @@ studio-path: Brief/PRD
   opens on a Markdown rule, or your own front matter, is all text. A line of
   prose slipped into the header is text too, with what follows it: forge reads
   a damaged header as the Studio does, so both judge the same text.
-- **Only `studio-` lines enter a header.** forge writes the header the Studio
+- **Only `studio-` lines enter a header**, and the columns of a database
+  ([below](#the-columns-of-a-studio-database)). forge writes the header the Studio
   returns only when each key is `studio-…`, each value is one line of 1,024
   bytes at most without control or hidden characters, and the whole header
   holds in 8,192 bytes. Anything else is a problem of that document, named by
@@ -245,7 +246,8 @@ studio-path: Brief/PRD
   until forge reads that type again: `forge tickets` names it. It still goes
   away when the document is trashed or leaves the folder, as any brief. A file
   you create at the path of such a document is not sent to the Studio: rename
-  one of the two.
+  one of the two. A received file does not hold a name: `screen.png.md` beside
+  `screen.png` is sent.
 - **A Studio that returns no `document`** for a type forge reads (a
   diagram aside) is too old: the pass writes nothing on either side and says so, with no fallback.
 
@@ -293,6 +295,67 @@ puts the Studio's header back. `forge briefs pull` (and `forge start`) brings
 the headers to your folder when you have not changed the brief there. A text
 that arrived from the Studio, or that the Pilot wrote, is another matter: it is
 a new version of the brief, to pull first, as for any set.
+
+### The columns of a Studio database
+
+A document filed in a database of the Studio ("base") is a brief like any other: its file sits in a folder named after
+the database. (A file you create in that folder becomes a brief in a Studio folder of the same name, not a row: rows are
+made in the Studio.) Its column values come in the header, after the
+line `studio-properties-revision`, one line per column under the name the column has in the Studio:
+
+```
+studio-base: {"id":"0b24…","title":"Needs"}
+studio-properties-revision: 2026-12-26T09:00:00.000Z
+Priority: High
+Channels: ["Web","Mobile"]
+Note: 
+---
+```
+
+- **They are read-only**, like the `studio-` lines. A column line changed by hand writes nothing and is put back at the
+  next pass. To write a value, use the command below.
+- **Keep the `---` line that closes the header.** Without it, forge and the Studio cannot tell the column lines from your
+  text: the next pass sends them to the Studio as the first lines of the text. Remove them there or in the file.
+- **They are for reading, not for parsing.** A name and a value lose their control and hidden characters
+  (the command takes the name as the file shows it; of two columns that then read the same, the file keeps the first, and the command refuses that name and shows both), and a value is cut at 6,144 bytes
+  (it then ends with `…`); when all the columns together pass 64 KiB, every value is cut shorter, by the same bound, and
+  the last columns are left out if that is not enough. The text under the header is never touched. The whole values are
+  in the Studio.
+- **A changed column does not move the version of the brief.** The brief is the whole folder, so the whole database: a
+  push of one row is not refused because another row's column moved, and the Pilot gets no line for it unless a ticket comes from that file. A push that
+  carries older column lines over the same text changes nothing. Agents read these lines, though, and someone wrote
+  them: a ticket that comes from that very file gets a change to decide on, and the options sent with the brief no longer
+  hold: an option never covers a column value you did not send, so a push whose columns are older than the host's keeps none
+  for that brief, its text changed or not, and says so. `forge briefs pull` brings back the new columns of the rows you did not edit, and leaves the row you did. The first pass after the upgrade, which adds the columns to the rows already synced, does the same once.
+  In any other set, and over a file the Pilot wrote and nobody pulled, column lines count as text.
+- **When they are refreshed.** At the first pass that comes a minute after the last change of the values. The Studio takes
+  300 requests a minute for one token, so forge reads again at most 100 documents a minute whose text did not change, and
+  100 documents a minute that it does not hold yet; a changed text is not held back. A database of 2,000 rows takes about
+  twenty minutes. The Studio's list of documents must also hold in 1 MiB, some 2,000 to 3,000 rows by the length of their
+  titles: past that, the sync of the briefs stops and says so. Renaming a column or a database's option, or a computed column whose result moves, does not
+  refresh a file until the next change of that row: the Studio does not announce it.
+- **A Studio from before the databases** answers without columns, and forge works as before.
+
+**Write values.** From your machine:
+
+```bash
+forge briefs set-columns specs/Needs/Export.md '{"Priority":"High","Budget":1250.5,"Owner":null}'
+```
+
+Without the JSON, the command reads it from stdin (`forge briefs set-columns specs/Needs/Export.md < values.json`): use
+that for a name or a value with a quote. Column names and values come from the Studio: never paste into a shell a command
+that someone else composed with them.
+
+The values are a JSON object, one key per column, under its exact name; `null` clears a value, and a column you do not
+name keeps its own. The forms are the Studio's: a choice by its label, a list of labels, a date `"2026-12-26"`,
+a person `{"id": "…"}`. The orchestrator reads the current values, then sends yours with their revision;
+if someone writes in between, it reads and sends again, three times at most. The command then names each column whose value
+it replaced, with the value that was there; it says nothing of the kind when nothing was lost. To write only over the values
+you have read, give their revision, the `studio-properties-revision` of your file: `--expect 2026-12-26T09:00:00.000Z`. If
+they changed since, nothing is written. A name or a value the Studio refuses writes nothing: the
+command says each reason and the columns of the database, once, and nothing is sent again later. The file follows at a
+later pass. Only you have this command: the Pilot and the executors have no verb for it. It needs the host capability
+`briefs.columns`.
 
 ## What a brief is in a set
 

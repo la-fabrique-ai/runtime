@@ -90,6 +90,7 @@ import { isAddedNote } from "../../../../shared/src/ticket/follow-up.ts";
 import { entryFrom } from "../../../../shared/src/ticket/notebook.ts";
 import { NOTEBOOK_KINDS, OBSERVATION_FILES_MAX, OBSERVATION_FILE_MAX, OBSERVATION_TEXT_MAX, OBSERVATION_TITLE_MAX, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
 import type { Notebook } from "./notebook.ts";
+import type { ColumnsReply } from "../studio/brief-columns.ts";
 import type { ConsolidationControl } from "./consolidation-start.ts";
 import { CONSOLIDATE_FAILURES_MAX } from "./consolidation-start.ts";
 import { pendingOf } from "./consolidation.ts";
@@ -116,6 +117,8 @@ export type ChannelDeps = {
   // T-128.3 : la demande « Consolider maintenant », les échecs de suite (le canal de l'humain seulement).
   consolidation?: ConsolidationControl;
   studioSync?: () => Promise<{ done: boolean; problems: string[] }>;
+  // Écrire les valeurs de colonne d'un brief rangé dans une base du Studio (brief-columns.ts) ; absente, aucun pont n'est configuré.
+  briefColumns?: (set: unknown, path: unknown, values: unknown, expect?: unknown) => Promise<ColumnsReply>;
 };
 // Un refus dit son code (#240, lot 4 ; le protocole d'un écran) : `phase`, hors de
 // sa phase ; `stale`, sur une version ou une révision qui n'est plus la dernière
@@ -156,6 +159,8 @@ const HUMAN_VERBS: VerbSet = {
   merged: { need: ["id"] },
   "peer-comments": { need: ["id", "comments"] },
   "brief-changed": { need: ["id", "change", "paths"] },
+  // Les valeurs de colonne d'un brief rangé dans une base du Studio : réservé à l'humain, ni le Pilote ni un exécuteur n'ont ce verbe.
+  "brief-columns": { need: ["set", "path", "values"], may: ["expect"] },
   // La décision de l'humain sur un brief changé (T-146) : continuer, demander une nouvelle version de la spec ou du plan, ou annuler.
   "decide-brief": { need: ["id", "decision"], may: ["by", "file", "revision", "text", "gesture"] },
   cancel: { need: ["id"] },
@@ -1320,6 +1325,13 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const reset = await resetAllAsks(tickets);
       d.log(`pilot-relaunched: ${reset.length} ticket${reset.length === 1 ? "" : "s"} start again from zero`);
       return { ok: true, reset };
+    }
+    case "brief-columns": {
+      if (!d.briefColumns) throw new ChannelError("no brief set is kept in step with the Studio", "refused");
+      const r = await d.briefColumns(req.set, req.path, req.values, req.expect);
+      // Ni valeur ni texte du Studio dans le journal.
+      d.log(`brief-columns: ${r.ok ? `${r.columns.length} written` : r.code}`);
+      return r;
     }
     case "studio-sync": {
       if (!d.studioSync) return { ok: true, configured: false, done: true, problems: [] };

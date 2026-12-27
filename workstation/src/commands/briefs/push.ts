@@ -112,10 +112,14 @@ export async function push(ctx: Context, dir: string, set: string, opts: BriefsO
       throw new ForgeError(/the deposit is refused/.test(r.stderr) ? `brief_push_refused: ${why}` : why);
     }
     const d = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "null") as SetDiff & {
-      entries?: Record<string, { version: number; outcome: string }>; tickets?: { ticket: string; outcome: string }[]; pilot?: string; pilotDelivery?: string; recreated?: string[];
+      entries?: Record<string, { version: number; outcome: string }>; tickets?: { ticket: string; outcome: string }[]; pilot?: string; pilotDelivery?: string; recreated?: string[]; unseen?: string[];
     };
     for (const n of pushed) if (d.entries?.[n]?.outcome === "same") ctx.out(`${printable(n)}: already as on the host (version ${d.entries[n]!.version}).`);
     for (const n of d.recreated ?? []) ctx.out(`${printable(n)}: recreated, it had been removed on the host.`);
+    // Des colonnes d'une base du Studio que ce poste n'a pas : dites à chaque envoi, et aucune option ne les couvre.
+    for (const n of d.unseen ?? []) {
+      ctx.err(`${printable(n)}: the host has column values that yours does not have: forge briefs pull shows them, once the sync has put them back.${chosen.length > 0 || opts.chain ? " No option is kept for this brief: read them, then set the options on its tickets." : ""}`);
+    }
     ctx.out(`${set}: ${d.added.length} added, ${d.changed.length} changed, ${d.removed.length} removed`);
     for (const kind of ["added", "changed", "removed"] as const) {
       for (const p of d[kind].slice(0, SHOWN)) ctx.out(`  ${kind}: ${printable(p)}`);
