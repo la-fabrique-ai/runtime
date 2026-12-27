@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
-import { CommandError, type Action, type IssueSummary, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
+import { CommandError, type Action, type BriefsLocal, type DepositedBrief, type IssueSummary, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
 import { OPTION_NAMES, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../shared/src/ticket/model.ts";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
@@ -15,6 +15,11 @@ import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
 import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { searchTickets } from "./ticket-search.ts";
+import { readDiff, readLocal } from "./briefs-local.ts";
+import { readDeposited } from "./briefs-deposited.ts";
+import { pushOneBrief } from "./briefs-push.ts";
+import { searchBriefs } from "./briefs-search.ts";
+import { cleanLine } from "./brief-text.ts";
 import { call, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
 import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
@@ -33,6 +38,8 @@ const WHOLE_LIST_MS = 20_000;
 // The last whole list the page read (every status) per host, for the search to run on. At module level: the daemon calls command() once per request, so a
 // cache inside it would never be there.
 const wholeLists = new Map<string, { at: number; lines: IssueSummary[] }>();
+// T-196: what the page « Briefs » last read, per host, for its search.
+const briefsRead = new Map<string, { local?: BriefsLocal; deposited?: DepositedBrief[] }>();
 interface Kept { opened?: true; seen?: Seen }
 
 const effectiveOf = (e: EffectivePriority | undefined) => (e === undefined || e.for === null ? {} : { effectivePriority: { priority: e.priority, for: e.for } });
@@ -340,7 +347,28 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       // A gesture of the human aimed at this host (T-130): the wait for the human is lifted, the command makes one request.
-      "briefs.push": async ({ folder, name }) => { liftHumanWait({ name: forge.host }); return { data: await pushBriefs(forge, folder, name) }; },
+      "briefs.push": async ({ folder, name, brief }) => {
+        liftHumanWait({ name: forge.host });
+        // T-196: one brief of the host's briefs folder (hosts.json), with no path from the screen: `folder` and `name` are not given with it.
+        if (brief !== undefined) {
+          if (folder !== undefined || name !== undefined) throw new CommandError("Un brief se dépose sans dossier ni nom de jeu : ils sont ceux de l’hôte.");
+          return { data: await pushOneBrief(forge, brief) };
+        }
+        if (typeof folder !== "string") throw new CommandError("Choisissez un dossier de briefs existant sur cette machine.");
+        return { data: await pushBriefs(forge, folder, name) };
+      },
+      "briefs.local": async () => { const data = await readLocal(forge); briefsRead.set(host, { ...briefsRead.get(host), local: data }); return { data }; },
+      "briefs.deposited": async () => { const data = await readDeposited(forge); briefsRead.set(host, { ...briefsRead.get(host), deposited: data.entries }); return { data }; },
+      "briefs.diff": async ({ brief }) => ({ data: await readDiff(forge, brief) }),
+      // T-196: the search runs on what the page last read of the folder and of the host; what it has not read is read first.
+      "briefs.search": async ({ text }) => {
+        if (typeof text !== "string") throw new CommandError("Recherche invalide.");
+        let seen = briefsRead.get(host);
+        if (seen?.local === undefined) await handlers["briefs.local"]({});
+        if (seen?.deposited === undefined) await handlers["briefs.deposited"]({});
+        seen = briefsRead.get(host);
+        return { data: searchBriefs(seen?.local ?? null, seen?.deposited ?? [], { text }) };
+      },
       "briefs.list": async ({ set }) => ({ data: await listBriefs(forge, set) }),
       "briefs.sets": async () => ({ data: await briefSets(forge) }),
       "briefs.file": async ({ path }) => ({ data: await briefFile(forge, path) }),
@@ -482,7 +510,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "briefs.remove": async ({ set, brief }) => {
         const name = briefSet(set);
         if (brief !== undefined && (typeof brief !== "string" || !isBriefPath(brief) || brief.includes("/"))) throw new CommandError("Nom de brief invalide.");
-        return verb(await plainVerb(forge, "briefs.remove", { set: name, ...(brief === undefined ? {} : { brief }) }), { host });
+        const removed = verb(await plainVerb(forge, "briefs.remove", { set: name, ...(brief === undefined ? {} : { brief }) }), { host });
+        // The tickets a link led there are the host's words: cleaned before they go on.
+        return { ...removed, data: { ...removed.data, tickets: (removed.data.tickets ?? []).map((t: unknown) => cleanLine(t, 40)) } };
       },
       "briefs.sent": async ({ set, files }) => {
         const name = briefSet(set);
@@ -490,7 +520,16 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
           || !files.every((f) => f && typeof f.path === "string" && isBriefPath(f.path) && typeof f.hash === "string" && /^[0-9a-f]{64}$/.test(f.hash))) throw new CommandError("Fichiers invalides.");
         return verb(await plainVerb(forge, "briefs.sent", { set: name, files: files.map(({ path, hash }) => ({ path, hash })) }), { host });
       },
-      "briefs.versions": async ({ set }) => verb(await plainVerb(forge, "briefs.versions", { set: briefSet(set) }), { host }),
+      "briefs.versions": async ({ set }) => {
+        const answer = verb(await plainVerb(forge, "briefs.versions", { set: briefSet(set) }), { host });
+        // What the host names is checked as a path of a set before it goes on: a name or a hash of another form is dropped.
+        const entries: Record<string, { version: number; files: Record<string, string> }> = Object.create(null);
+        for (const [name, e] of Object.entries((answer.data.entries ?? {}) as Record<string, { version: number; files: Record<string, string> }>)) {
+          if (!isBriefPath(name) || name.includes("/") || !Number.isSafeInteger(e?.version)) continue;
+          entries[name] = { version: e.version, files: Object.fromEntries(Object.entries(e.files ?? {}).filter(([p, h]) => isBriefPath(p) && typeof h === "string" && /^[0-9a-f]{64}$/.test(h))) };
+        }
+        return { ...answer, data: { ...answer.data, entries } };
+      },
       // T-180.2: the code of the ticket, read in this machine's clone with git-read.ts (nothing of the repository is run). The host says the ticket; the clone is this machine's.
       "code.fetch": async ({ issueKey, repository }) => {
         const whole = await ticket(forge, id(issueKey));

@@ -1,3 +1,4 @@
+import type { BriefSummary } from "../../../shared/src/console-engine/brief-summary.ts";
 import type { FilterId } from "../../../shared/src/console-engine/ticket-category.ts";
 import type { SearchReply } from "./ticket-search.ts";
 import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
@@ -613,6 +614,72 @@ export interface BriefTicket {
   title: string;
   status: string;
   paths: string[];
+  /** What the rule of « À vous » reads of the ticket (T-196), cleaned: the host's stage and state, what it waits for, how many problems keep it, and the status as its phase. Absent from an older host. */
+  ticketStage?: string;
+  ticketState?: string;
+  stateReason?: { code: string; id?: string };
+  waits?: string;
+  problems?: number;
+  phase?: string;
+  missionStage?: string;
+}
+
+/** A ticket of a brief, as a line says it (T-196). */
+export interface BriefTicketRef { key: string; title: string; status: string }
+
+/** An entry of the folder of this machine, and where it stands against the host (`briefs.local`, T-196). `current` entries are only counted. */
+export interface LocalBrief {
+  /** The name of the file or folder at the root of the folder, cleaned: a name that is not a path a set takes (`problem: "name"`) is shown, never sent. */
+  name: string;
+  kind: "file" | "folder";
+  /** Its regular files (a folder: how many it holds). */
+  files: number;
+  title: string;
+  /** new: the host has no such brief. modified: changed here, the host is at the version this machine saw. behind: the host holds a version this machine has not seen (or both sides changed, or no record of a push here): a push would be refused. */
+  state: "new" | "modified" | "behind";
+  /** Why it is behind. */
+  why?: "host-newer" | "both" | "no-record";
+  seen: number | null;
+  host: number | null;
+  /** A link or something that is not a regular file inside, or a name a set does not take: the brief cannot be sent. */
+  problem?: "name" | "not-a-file";
+  /** Of a modified entry: the tickets not finished that cite it, which a push would retain (null: the host's tickets could not be read). */
+  retains?: BriefTicketRef[] | null;
+}
+
+export type BriefsLocal =
+  | { host: string; status: "no-folder"; how: string }
+  | { host: string; status: "folder-missing"; folder: string; why: "absent" | "link" | "not-a-folder" }
+  | { host: string; status: "host-outdated"; folder: string; set: string }
+  | { host: string; status: "too-big"; folder: string; set: string; bound: "files" | "file" | "set"; limit: number; path?: string }
+  | { host: string; status: "ok"; folder: string; set: string; entries: LocalBrief[]; current: number };
+
+/** A brief the host holds (`briefs.deposited`). */
+export interface DepositedBrief {
+  /** `<set>/<name>`. */
+  key: string;
+  set: string;
+  name: string;
+  kind: "file" | "folder";
+  files: number;
+  title: string;
+  /** The brief's version on the host; null when the host does not give versions. */
+  version: number | null;
+  /** The most recent `modified` of its files (ms), when the host gives it (capability `briefs.dates`); absent otherwise. */
+  modified?: number;
+  tickets: BriefTicketRef[];
+  summary: BriefSummary;
+}
+
+/** One file of « Voir ce qui change »: the host's text against this machine's. */
+export interface BriefFileChange {
+  path: string;
+  side: "both" | "here" | "host";
+  /** text: lines compared; binary: not a UTF-8 text, named only; too-big: over 1 MiB; too-many-lines: not compared; unreadable: could not be read. */
+  kind: "text" | "binary" | "too-big" | "too-many-lines" | "unreadable";
+  hunks?: { oldStart: number; newStart: number; lines: { op: " " | "+" | "-"; text: string }[] }[];
+  added?: number;
+  removed?: number;
 }
 
 /** One entry of a brief set (T-36): a file of the set's root, or a sub-folder with its main text and annexes. */
@@ -685,6 +752,14 @@ export interface NotebookConsolidationView {
   blocked?: "instruction-too-large" | "notebook-too-large" | "no-repository" | null;
 }
 
+/** The search of the page « Briefs »: the best first. `local` holds the names of the entries of the folder, `deposited` the keys `<set>/<name>`; `counts` are the tabs, over what was found. */
+export interface BriefSearchReply {
+  text: string;
+  local: string[];
+  deposited: string[];
+  counts: { all: number; toSend: number; awaits: number; running: number; done: number; none: number };
+}
+
 /** Actions understood by the screen and their payloads. */
 export interface Payloads {
   "projects.list": Record<string, never>;
@@ -692,7 +767,15 @@ export interface Payloads {
   "pilot.messages": OnHost;
   "pilot.send": OnHost & { text: string; conversation?: string };
   /** Deposit an existing local directory. The default name is its lower-case basename. */
-  "briefs.push": OnHost & { folder: string; name?: string };
+  "briefs.push": OnHost & { folder?: string; name?: string; /** T-196: one entry of the root of the host's briefs folder (hosts.json), sent alone; then neither `folder` nor `name` is given. */ brief?: string };
+  /** T-196: the briefs folder of this machine (the one of `briefs.folder` in hosts.json, never a path given), each entry against the host. */
+  "briefs.local": OnHost;
+  /** T-196: every brief the host holds, with its title, version, date and what it became. */
+  "briefs.deposited": OnHost;
+  /** T-196: the fuzzy search of the page « Briefs », over the briefs last read (name, title, number and title of the tickets). */
+  "briefs.search": OnHost & { text: string };
+  /** T-196: « Voir ce qui change » of a modified entry of the local folder. */
+  "briefs.diff": OnHost & { brief: string };
   /** List a named set's files. Omitting set requests the host inventory, currently brief_inventory_unavailable. */
   "briefs.list": OnHost & { set?: string };
   "briefs.sets": OnHost;
@@ -841,7 +924,12 @@ export interface Results {
   "pilot.send": null;
   /** `messages[].text` is what the host stored, untouched (the read-back of a send compares it with the typed text); `shown` is the same text cleaned, the only one a screen draws. */
   "pilot.messages": Omit<PilotConversation, "version" | "messages"> & { host: string; messages: (PilotConversation["messages"][number] & { shown: string })[] };
-  "briefs.push": BriefSet & { pilotNotified?: false };
+  "briefs.push": BriefSet & { pilotNotified?: false; brief?: string };
+  "briefs.local": BriefsLocal;
+  /** `unread`: tickets the host could not say the briefs of (a brief's summary may then be short); `failed`: sets that could not be read; `versions`: whether the host gave versions. */
+  "briefs.deposited": { host: string; entries: DepositedBrief[]; sets: string[]; failed: string[]; unread: number; versions: boolean };
+  "briefs.search": BriefSearchReply;
+  "briefs.diff": { host: string; set: string; brief: string; files: BriefFileChange[]; more: number };
   /** text indicates a text file. Only metadata is returned. */
   "briefs.list": BriefSet & { files: { path: string; bytes: number; text: boolean; modified?: number }[] };
   "briefs.sets": { host: string; sets: BriefFolder[] };

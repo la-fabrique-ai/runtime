@@ -16,6 +16,8 @@ import { searchTickets } from "../engine/ticket-search.ts";
 import type { FilterId } from "../../../shared/src/console-engine/ticket-category.ts";
 import { sampleFetch, sampleRead } from "./code-diff.ts";
 import { HOST, LINES, PROJECT, TEAM, WHOLES } from "./data.ts";
+import { searchBriefs } from "../engine/briefs-search.ts";
+import { DEPOSITED, DIFF, LOCAL } from "./briefs.ts";
 
 /** What every action that is not a read answers: nothing is written, nothing runs. */
 export const REFUSED = "Console d’essai : ce geste n’agit pas, les tickets sont des exemples.";
@@ -76,6 +78,11 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
     // The code of the sample tickets (T-180.3): T-2's branches are in the clone, the others have no clone set. Nothing is run, nothing is fetched.
     case "code.fetch": return { data: sampleFetch(payload.issueKey ?? "", payload.repository ?? "web") } as Reply<Action>;
     case "code.read": return { data: sampleRead(payload.issueKey ?? "", payload.repository ?? "web", payload.subtask ?? "", payload.files) } as Reply<Action>;
+    // T-196: the briefs of the sample folder and host; « Déposer » stays refused (nothing runs).
+    case "briefs.local": return { data: LOCAL };
+    case "briefs.deposited": return { data: { host: HOST, entries: DEPOSITED, sets: ["notes"], failed: [], unread: 0, versions: true } };
+    case "briefs.search": return { data: searchBriefs(LOCAL, DEPOSITED, { text: String(payload.text ?? "") }) };
+    case "briefs.diff": return { data: DIFF };
     case "team.list": return { data: crew };
     case "host.size": return { data: SIZE };
     case "agents.read": return { data: AGENTS };
