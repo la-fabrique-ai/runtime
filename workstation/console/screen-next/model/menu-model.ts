@@ -3,7 +3,7 @@ import type { OldPage } from "../switch/old-target.ts";
 import type { ShellStore } from "../store/shell-store.ts";
 import { countOf, type CountView } from "./rail-model.ts";
 
-export type PageKey = "you" | "tickets" | "ticket";
+export type PageKey = "you" | "tickets" | "ticket" | "briefs";
 export type MenuIcon = "inbox" | "list" | "activity" | "book" | "document" | "compass" | "sliders";
 
 /** `here`: a page of the new console. `old`: the page does not exist here yet; the entry opens that page of the old console and says so with a sign. */
@@ -16,7 +16,7 @@ const ENTRIES: { key: string; icon: MenuIcon; opens: { kind: "here"; page: PageK
   { key: "tickets", icon: "list", opens: { kind: "here", page: "tickets" } },
   { key: "team", icon: "activity", opens: { kind: "old", page: "team" } },
   { key: "notebook", icon: "book", opens: { kind: "old", page: "notebook" } },
-  { key: "briefs", icon: "document", opens: { kind: "old", page: "briefs" } },
+  { key: "briefs", icon: "document", opens: { kind: "here", page: "briefs" } },
   { key: "pilot", icon: "compass", opens: { kind: "old", page: "pilot" } },
   { key: "project", icon: "sliders", opens: { kind: "old", page: "project" } },
 ];

@@ -12,3 +12,6 @@ export const STATES: Record<string, Record<string, unknown>> = {
 // The new console (screen-next/): its layout, on the page « Tickets » (the shared key `next.page`), and with the Pilot's panel open (beside it from 1360 px, over it under: the capture is taken at the width of its virtual screen).
 STATES["next-tickets"] = { layout: "console-next", "next.page": "tickets" };
 STATES["next-tickets-pilot"] = { layout: "console-next", "next.page": "tickets", "next.pilotPanel": { open: true, host: "sample", ticket: null } };
+
+// The page « Briefs » of the new console (T-196): the sample folder compared with the sample host, and the briefs the host holds. Reached with no click (`next.page`).
+STATES["next-briefs"] = { layout: "console-next", "next.page": "briefs" };

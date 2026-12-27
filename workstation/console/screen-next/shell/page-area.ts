@@ -7,18 +7,20 @@ import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { shape } from "./skeleton.ts";
 import { ticketPage, type TicketView } from "./ticket-page.ts";
+import { briefsPage, type BriefsView } from "./briefs-page.ts";
 import { ticketsPage, type TicketsView } from "./tickets-page.ts";
 import { youPage, type YouView } from "./you-page.ts";
 
 const line = (text: string, color: `#${string}`) => div().max_w(560).text_size(14).text_color(color).child(text);
 
-export function pageArea(model: PageModel, you: Omit<YouView, "page">, ticket: TicketView | null, tickets: TicketsView | null) {
+export function pageArea(model: PageModel, you: Omit<YouView, "page">, ticket: TicketView | null, tickets: TicketsView | null, briefs: BriefsView | null = null) {
   if (model.state === "ticket" && ticket !== null) return ticketPage(ticket);
   if (model.state === "tickets" && tickets !== null) return ticketsPage(tickets);
+  if (model.state === "briefs" && briefs !== null) return briefsPage(briefs);
   if (model.state === "you") return youPage({ ...you, page: model });
   const body = (() => {
     switch (model.state) {
-      case "ticket": case "tickets": return [];
+      case "ticket": case "tickets": case "briefs": return [];
       case "reading": return [shape(480, 14), shape(320, 14)];
       case "no-host": return [line(WORDS.noHost, COLORS.muted)];
       case "engine-unreadable": return [line(WORDS.engineUnreadable, COLORS.warning), line(model.error, COLORS.faint)];

@@ -16,6 +16,7 @@ export function summaryLine(model: HeaderModel): string | null {
   if (s.kind === "none") return WORDS.noHostSummary;
   const project = s.project === null ? [] : [s.project];
   if (s.kind === "unreadable") return [...project, WORDS.unreadableSummary].join(" · ");
+  if (s.kind === "briefs") return [...project, WORDS.briefs.summary(s.toSend, s.deposited)].filter((x) => x !== "").join(" · ");
   if (s.kind === "tickets") return [...project, WORDS.tickets.summary(s.open, s.done, s.cancelled)].join(" · ");
   const parts = [...project, ...(s.count === 0 && s.unknown > 0 ? [] : [WORDS.summary.waiting(s.count)])];
   if (s.count > 0 && s.held > 0) parts.push(WORDS.summary.split(s.count - s.held, s.held));
@@ -31,7 +32,7 @@ export function pageHeader(model: HeaderModel, gestures: Gesture[], stacked: boo
     .child(v_flex().flex_1().min_w_0().gap(6)
       .child(div().h(26).text_size(20).font_semibold().text_color(COLORS.text).child(WORDS.pageTitle[model.title]))
       .child(line === null
-        ? h_flex().h(18).items_center().gap(8).child(reading === null ? shape(220, 12) : div().text_size(13).text_color(COLORS.muted).child(model.title === "tickets" ? reading : `${reading} · ${WORDS.reading}`))
+        ? h_flex().h(18).items_center().gap(8).child(reading === null ? shape(220, 12) : div().text_size(13).text_color(COLORS.muted).child(model.title !== "you" ? reading : `${reading} · ${WORDS.reading}`))
         : div().h(18).truncate().text_size(13).text_color(COLORS.muted).child(line)))
     .child(h_flex().flex_none().gap(8).children(gestures));
 }
