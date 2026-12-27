@@ -4,14 +4,15 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { isBriefPath } from "../../../shared/src/ticket/brief-links.ts";
-import { hashFile } from "../../../shared/src/workstation-api/briefs-archive.ts";
+import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
+import { createHash } from "node:crypto";
 import { createContext } from "../../../shared/src/system/context.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { briefOf } from "../../src/services/briefs/local.ts";
 import { parseEntries } from "../../src/services/briefs/state.ts";
 import { CommandError, type Results } from "./contract.ts";
 import { cleanLine } from "./brief-text.ts";
-import { walk } from "./briefs-local.ts";
+import { readRegular, walk } from "./briefs-local.ts";
 import { plainVerb, type Forge } from "./forge.ts";
 import { REFUSED, UNREACHABLE } from "./rpc.ts";
 
@@ -26,12 +27,17 @@ async function hostHolds(forge: Forge, set: string, dir: string, brief: string):
     if (walked.over !== undefined || mine.length === 0 || mine.some((p) => !walked.regular.has(p) || !isBriefPath(p))) return false;
     const theirs = parseEntries((await plainVerb(forge, "briefs.versions", { set })).data.entries)?.[brief];
     if (theirs === undefined || Object.keys(theirs.files).length !== mine.length) return false;
-    return mine.every((p) => theirs.files[p] === hashFile(join(dir, p)));
+    // Each file is opened without following a link and checked regular again, then hashed from what was read.
+    return mine.every((p) => {
+      const bytes = readRegular(join(dir, p), BRIEF_BOUNDS.fileBytes, true);
+      return bytes !== null && theirs.files[p] === createHash("sha256").update(bytes).digest("hex");
+    });
   } catch { return false; }
 }
 
 export async function pushOneBrief(forge: Forge, brief: unknown): Promise<Results["briefs.push"]> {
-  if (typeof brief !== "string" || !isBriefPath(brief) || brief.includes("/")) throw new CommandError("Nom de brief invalide.");
+  // A name that starts with a dash could be read as an option by a parser: it is not sent from here.
+  if (typeof brief !== "string" || !isBriefPath(brief) || brief.includes("/") || brief.startsWith("-")) throw new CommandError("Nom de brief invalide.");
   const cfg = loadHosts().find((h) => h.name === forge.host)?.briefs;
   if (cfg === undefined) throw new CommandError("Aucun dossier de briefs n’est réglé pour cet hôte : « forge project » le règle.");
   const root = lstatSync(cfg.folder, { throwIfNoEntry: false });

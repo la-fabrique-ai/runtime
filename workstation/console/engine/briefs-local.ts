@@ -32,9 +32,11 @@ type Walked = { paths: string[]; regular: Map<string, number>; over?: { bound: "
 /** The files of the folder, each `lstat`ed and none followed: a link or a special file is a path that is not regular. */
 export function walk(root: string): Walked {
   const w: Walked = { paths: [], regular: new Map() };
-  let total = 0;
+  let total = 0, folders = 0;
   const visit = (abs: string, rel: string): void => {
     let names: string[];
+    // Folders count against the bound too: a tree of empty folders is not walked without end.
+    if (++folders > BRIEF_BOUNDS.files) { w.over = { bound: "files", limit: BRIEF_BOUNDS.files }; return; }
     try { names = readdirSync(abs).sort(); } catch { return; }
     for (const n of names) {
       if (w.over !== undefined) return;
