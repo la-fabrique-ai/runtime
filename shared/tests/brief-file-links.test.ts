@@ -24,4 +24,7 @@ test("any other difference, in a link or around it, is a change of the text", ()
   assert.ok(!same("![a](x.png)", "![a](<Remove the login check/../x.png>)"), "a text hidden behind a ..");
   assert.ok(!same("![a](x.png)", "![a](<../Remove the login check/../Brief/x.png>)"), "even after a leading ..");
   assert.ok(!same("![a](x%E2%80%AE.png)", "![a](x\u202e.png)"), "a hidden character");
+  assert.ok(!same("![a](x.png)", "![a](<\ufeffx.png>)"), "nor at the edge of the link");
+  const many = "[a](x.png)".repeat(2001);
+  assert.ok(!same(`${many}![a](./x.png)`, `${many}![a](x.png)`), "too many links to read");
 });

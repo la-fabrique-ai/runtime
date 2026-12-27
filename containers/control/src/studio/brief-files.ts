@@ -17,6 +17,7 @@ import {
   isSha256,
   readStudioFiles,
 } from "../../../../shared/src/ticket/brief-files.ts";
+import { stripHidden } from "../../../../shared/src/safe-text/title.ts";
 import { briefFile, hashBrief, writeAtomic } from "../../../../shared/src/ticket/brief-links.ts";
 import { studioId } from "../../../../shared/src/ticket/studio-source.ts";
 import { object, StudioError, type Obj } from "../../../../shared/src/studio-http.ts";
@@ -74,7 +75,7 @@ export function studioFilesUnder(files: ReadonlySet<unknown>, nodes: readonly Tr
     if (parent !== folderId) continue;
     const path = titles.join("/");
     if (titles.some((t) => t.includes("/")) || !isBriefFilePath(path)) {
-      report(`Studio file "${titles.join(" / ").replace(/\p{Cc}/gu, " ").slice(0, 100)}": its name or a folder above it cannot be a path of the set (letters, digits, space, ".", "_", "-"); it is not received.`);
+      report(`Studio file "${stripHidden(titles.join(" / ")).slice(0, 100)}": its name or a folder above it cannot be a path of the set (letters, digits, space, ".", "_", "-"); it is not received.`);
       continue;
     }
     found.push({ id: n.id, path, updatedAt: n.updatedAt });

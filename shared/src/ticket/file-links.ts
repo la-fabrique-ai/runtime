@@ -17,7 +17,7 @@ const NOT_RELATIVE = /^(?:[a-z][a-z\d+.-]*:|[#?/\\])/i;
 // Le chemin que la destination nomme depuis la racine du jeu, chevrons retirés ; null si ce n'est pas celui d'un fichier du jeu
 // (isBriefFilePath : ni caractère caché, ni chemin qui en sort).
 function targetOf(destination: string, folder: readonly string[]): string | null {
-  let path = destination.startsWith("<") ? destination.slice(1, -1).trim() : destination;
+  let path = destination.startsWith("<") ? destination.slice(1, -1) : destination;
   if (path.includes("%")) {
     try {
       path = decodeURIComponent(path);
@@ -39,6 +39,9 @@ function targetOf(destination: string, folder: readonly string[]): string | null
   return isBriefFilePath(target) ? target : null;
 }
 
+// Au-delà, deux textes différents sont un changement : l'hôte compare sous le verrou des briefs, et chaque lien se lit.
+const LINKS_MAX = 2000;
+
 // `path` : le chemin du brief dans son jeu, d'où ses liens partent.
 export function sameButFileLinks(a: string, b: string, path: string): boolean {
   if (a === b) return true;
@@ -47,7 +50,9 @@ export function sameButFileLinks(a: string, b: string, path: string): boolean {
   const pieces = (text: string) => {
     const out: string[] = [];
     let from = 0;
+    let links = 0;
     for (const m of text.matchAll(DESTINATION)) {
+      if (++links > LINKS_MAX) return null;
       const target = targetOf(m[2]!, folder);
       if (target === null) continue;
       out.push(text.slice(from, m.index + m[1]!.length), target);
@@ -56,5 +61,5 @@ export function sameButFileLinks(a: string, b: string, path: string): boolean {
     return [...out, text.slice(from)];
   };
   const [before, after] = [pieces(a), pieces(b)];
-  return before.length === after.length && before.every((x, i) => x === after[i]);
+  return before !== null && after !== null && before.length === after.length && before.every((x, i) => x === after[i]);
 }
