@@ -8,10 +8,12 @@ import { headerModel } from "../console/screen-next/model/header-model.ts";
 import { menuModel } from "../console/screen-next/model/menu-model.ts";
 import { pageModel } from "../console/screen-next/model/page-model.ts";
 import { railModel } from "../console/screen-next/model/rail-model.ts";
+import { rowRoom } from "../console/screen-next/ticket/review-model.ts";
+import { titleBudget } from "../console/screen-next/state/title-budget.ts";
 import { HELD_REASONS } from "../console/screen-next/state/held.ts";
 import { parseOldTarget } from "../console/screen-next/switch/old-target.ts";
 import { keepOrder } from "../console/screen-next/state/stable-order.ts";
-import { HALF, WIDE, widthsFor, widthsKey } from "../console/screen-next/state/widths.ts";
+import { HALF, PILOT_PANEL_PX, WIDE, widthsFor, widthsKey } from "../console/screen-next/state/widths.ts";
 import { ShellStore, summarize, type Reader } from "../console/screen-next/store/shell-store.ts";
 import { YouStore } from "../console/screen-next/store/you-store.ts";
 
@@ -202,6 +204,16 @@ test("the slot of the messages shows the first one set, and a message leaves by 
   assert.equal(shown(), null);
 });
 
+test("widths: the Pilot's panel is beside the page where the page keeps its room, over it under that, and closing it changes nothing under it", () => {
+  const over = (width: number) => widthsFor(width).panelOver;
+  assert.deepEqual([1440, 1360, 1359, 1200, 1199, HALF, HALF - 1].map(over), [false, false, true, true, true, true, true]);
+  for (const width of [1440, 1200, HALF, HALF - 1]) {
+    assert.equal(rowRoom(width, widthsFor(width), false), rowRoom(width, widthsFor(width), true) + (over(width) ? 0 : PILOT_PANEL_PX), `${width}: only a panel beside narrows the page`);
+    const [closed, open] = [titleBudget(widthsFor(width), false), titleBudget(widthsFor(width), true)];
+    assert.equal(over(width) ? open === closed : open < closed, true, `${width}: the title budget takes the 340 px off only for a panel beside`);
+  }
+});
+
 test("widths: exact at 1440 and at 960, the column goes below the list and the menu shrinks to icons only where the mock-ups say, and nothing is wider than the window", () => {
   const wide = widthsFor(WIDE), half = widthsFor(HALF), between = widthsFor(1100), narrow = widthsFor(HALF - 1), tiny = widthsFor(600);
   assert.ok(wide.sideBeside && !wide.gesturesBelow && !wide.menuIcons);
@@ -212,6 +224,6 @@ test("widths: exact at 1440 and at 960, the column goes below the list and the m
     const w = widthsFor(width);
     assert.ok(w.railPx + w.menuPx < width / 2, `${width}: the rail and the menu leave the page more than half the window`);
   }
-  assert.equal(widthsKey(1300), widthsKey(1440), "two widths of one class draw the same");
+  assert.equal(widthsKey(1400), widthsKey(1440), "two widths of one class draw the same");
   assert.notEqual(widthsKey(1199), widthsKey(1200));
 });

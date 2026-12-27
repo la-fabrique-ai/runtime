@@ -9,6 +9,6 @@ export const STATES: Record<string, Record<string, unknown>> = {
   start: { "console.start": "pilot" },
 };
 
-// The new console (screen-next/): its layout, on the page « Tickets » (the shared key `next.page`), and with the Pilot's panel open beside it.
+// The new console (screen-next/): its layout, on the page « Tickets » (the shared key `next.page`), and with the Pilot's panel open (beside it from 1360 px, over it under: the capture is taken at the width of its virtual screen).
 STATES["next-tickets"] = { layout: "console-next", "next.page": "tickets" };
 STATES["next-tickets-pilot"] = { layout: "console-next", "next.page": "tickets", "next.pilotPanel": { open: true, host: "sample", ticket: null } };

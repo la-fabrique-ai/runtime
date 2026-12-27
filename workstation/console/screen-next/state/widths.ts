@@ -5,6 +5,11 @@ export const HALF = 960;
 /** From this width the page's right column sits beside the list; under it, it goes below, and a row's gestures go below its text. */
 export const SIDE_BESIDE_FROM = 1200;
 
+/** The Pilot's panel is 340 px. From this width the page keeps about 740 px or more beside it; under it the panel goes over the page, at its right. */
+/** The Pilot's panel: its width. */
+export const PILOT_PANEL_PX = 340;
+export const PANEL_BESIDE_FROM = 1360;
+
 export type ShellWidths = {
   railPx: number;
   menuPx: number;
@@ -14,12 +19,14 @@ export type ShellWidths = {
   sideBeside: boolean;
   /** A row's gestures are below its text (else on its right): the same cut as the column. */
   gesturesBelow: boolean;
+  /** The Pilot's panel goes over the page (else beside it, and the page is that much narrower). */
+  panelOver: boolean;
 };
 
 export function widthsFor(width: number): ShellWidths {
   const menuIcons = width < HALF;
   const sideBeside = width >= SIDE_BESIDE_FROM;
-  return { railPx: menuIcons ? 52 : 60, menuPx: menuIcons ? 56 : sideBeside ? 216 : 192, menuIcons, sideBeside, gesturesBelow: !sideBeside };
+  return { railPx: menuIcons ? 52 : 60, menuPx: menuIcons ? 56 : sideBeside ? 216 : 192, menuIcons, sideBeside, gesturesBelow: !sideBeside, panelOver: width < PANEL_BESIDE_FROM };
 }
 
 /** What redraws the shell: two widths with the same key draw the same. */

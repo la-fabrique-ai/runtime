@@ -112,7 +112,9 @@ arrow (the same closed list as the switch: the key `next.openOld`, which the old
   refresh keeps what is shown until the new data arrive, and a read that fails keeps it, marked old; a host that
   cannot be read says so and leaves the others as they are; a host that arrives is added after the ones shown.
 - **Widths.** Exact at 1440 px and at 960 px, a blend between. From 1200 px the page's right column is beside the
-  list; under it, below it, and a row's gestures go below its text. Under 960 px the menu keeps its icons. The
+  list; under it, below it, and a row's gestures go below its text. Under 960 px the menu keeps its icons. The Pilot's panel (340 px) is
+  beside the page from 1360 px (the page keeps about 740 px or more); under it, it is **over** the page, at its right and as high as the page, which
+  keeps its whole width underneath: closing the panel replaces nothing. The
   first drawing asks the window (`viewport_size()`), then `on_size_change` keeps the width.
 - **The band of messages** (T-167 puts « console ancienne » and « Pilote à relancer » there): a band of fixed height
   at the bottom of the page column, always there. A message is set with `store.setMessage(id, text)` and removed with
@@ -197,7 +199,7 @@ plan, then the other tabs and the Pilot's panel (below).
   **yellow** when something there waits for the human: a question or an executor's request without an answer, a version of the spec or the plan the
   host offers to approve. The current tab is kept per ticket (`next.tabs`).
 - **The Pilot's panel** opens and closes by the button, keeps its state from one page to the next (`next.pilotPanel`) and says on which ticket it is
-  open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation is described under T-171.4 below.
+  open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation is described under T-171.4 below. From 1360 px it takes its 340 px from the page; under 1360 px it is drawn over the page (the same on the page « Tickets »).
 - **Reading and widths.** The frame (the labels of the steps, the tabs) is drawn at once; the header's pills, title and line are grey shapes of their
   size until the list is read; a detail that arrives moves nothing; a read that fails keeps what was shown, marked old. The same two widths as the rest
   of the shell: at 960 px the thread and the line fold onto a second line, the buttons keep their place.

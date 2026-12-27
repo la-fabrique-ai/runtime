@@ -13,6 +13,7 @@ import { docTab, type DocHandlers } from "./doc-tab.ts";
 import { followPage, type FollowView } from "./follow-page.ts";
 import { gesturePanel, type PanelHandlers } from "./gesture-panel.ts";
 import { listMenu } from "./list-menu.ts";
+import { pageWithPanel } from "./page-with-panel.ts";
 import { pilotPanel, type PilotPanelHandlers } from "./pilot-panel.ts";
 import { qaTab, type QaHandlers } from "./qa-tab.ts";
 import { questionsTab } from "./questions-tab.ts";
@@ -94,5 +95,5 @@ export function ticketPage(view: TicketView) {
     .child(body(view))
     .children(page.review !== null && page.frame === "ready" ? [reviewFoot(page.review, view.review.fixes, page.decide, view.widths.sideBeside, view.review)] : [])
     .children(menus);
-  return h_flex().id("ticket-page").flex_1().min_h_0().child(main).children(page.pilot.open ? [pilotPanel(page.pilot.panel, view.pilotField, view.pilotPanel)] : []);
+  return pageWithPanel("ticket-page", main, page.pilot.open ? pilotPanel(page.pilot.panel, view.pilotField, view.pilotPanel) : null, view.widths.panelOver);
 }
