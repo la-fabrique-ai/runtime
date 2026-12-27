@@ -792,7 +792,7 @@ export function forgeFacts(size: HostSize | undefined, agents: AgentsView | unde
  * development and QA for an executor), what its session was started with when it runs, then its memory, CPUs, disk
  * and kind. A limit forge has none for says so (no CPU limit: every CPU of the machine); nothing is shown that forge did not read.
  */
-export function memberFacts(member: Pick<TeamMember, "name" | "kind" | "orchestrator" | "vm" | "restart"> & { prepare?: TeamMember["prepare"]; rebuild?: TeamMember["rebuild"] }, size: HostSize | undefined, agents: AgentsView | undefined): [string, string][] {
+export function memberFacts(member: Pick<TeamMember, "name" | "kind" | "orchestrator" | "vm" | "restart"> & { prepare?: TeamMember["prepare"]; rebuild?: TeamMember["rebuild"]; ci?: TeamMember["ci"] }, size: HostSize | undefined, agents: AgentsView | undefined): [string, string][] {
   const control = member.kind === "control";
   const running = agents?.running[member.name];
   const part = control ? size?.control : size?.executors;
@@ -807,6 +807,7 @@ export function memberFacts(member: Pick<TeamMember, "name" | "kind" | "orchestr
     ...(member.restart ? [["Attend son redémarrage", member.restart] as [string, string]] : []),
     ...(member.prepare ? [["Préparation", prepareText(member.prepare)] as [string, string]] : []),
     ...(member.rebuild ? [["Reconstruction", rebuildText(member.rebuild)] as [string, string]] : []),
+    ...(member.ci ? [["Passage de CI", `${member.ci.repository} : ${member.ci.branch}`] as [string, string]] : []),
   ];
 }
 
@@ -8038,7 +8039,7 @@ export default class Console extends View {
         const mission = member.mission;
         const blocked = member.session === "blocked";
         const state = !member.present ? { text: "Absent", tone: "problem" as const } : member.prepare?.state === "failed" ? { text: "Hors service", tone: "problem" as const }
-          : member.rebuild?.state === "rebuilding" ? { text: "En reconstruction", tone: "working" as const } : member.rebuild?.state === "queued" ? { text: "Attend son tour", tone: "queued" as const } : !mission ? { text: "Libre", tone: "queued" as const }
+          : member.rebuild?.state === "rebuilding" ? { text: "En reconstruction", tone: "working" as const } : member.rebuild?.state === "queued" ? { text: "Attend son tour", tone: "queued" as const } : !mission && member.ci ? { text: "Passage de CI", tone: "working" as const } : !mission ? { text: "Libre", tone: "queued" as const }
           : blocked ? { text: "Attend une réponse", tone: "human" as const } : member.session === "working" ? { text: "Au travail", tone: "working" as const }
           : member.session === "lost" || member.session === "exited" ? { text: "Session arrêtée", tone: "problem" as const } : { text: "En attente", tone: "queued" as const };
         const verb = mission?.kind === "qa" ? "test" : mission?.kind === "recheck" ? "recheck" : mission?.kind === "rebase" ? "rebase" : "dev";

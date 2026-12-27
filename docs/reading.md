@@ -884,6 +884,24 @@ reads the member as before (it ignores what it does not know), and a console sho
 - **The refusal** of `assign` for an executor that is not ready carries the code `executor-not-ready` (the field `code` of a refusal): the
   orchestrator gives the mission to another executor, without a delay for the sub-task and without a problem.
 
+### An executor that runs a CI check (T-189)
+
+Capability `executors.ci-state` of `hello`. A host without it says none of what follows; a workstation that does not know the field reads the
+member as before (a free executor that runs a check reads free), and a console shows no check. It is another field and another request than
+those of T-184 above: no value is added to `redo` (an orchestrator of T-184 would refuse the whole read).
+
+- **The member's state** (`status`, `forge team status --json`): an executor that runs the repository's CI command (the host's own call, not a
+  mission) has `ci`: `{repository, branch}`, read from the host's mark `user.forge.ci` while its deadline has not passed. It gets no mission, and
+  the table says `CI check of <branch>` where it said `free`. Optional: absent from every other executor and from an older host.
+- **The orchestrator's read** (the control container's socket): `status` accepts `ci: true`, apart from `marks`, and then each executor that runs a
+  check carries `ci`, the same two texts. The orchestrator asks only after the host announced the capability in a previous answer (the answer
+  lists `capabilities`, now with `executors.ci-state`); a host without it knows no `ci`, and the strict reader of an older orchestrator never
+  receives the field. The orchestrator takes such an executor out of the ones it can offer a mission to, whatever it remembers (a restart
+  forgets its own table); without the capability, its table (at most 45 minutes) stays the fallback.
+- **The refusal** of `assign` for an executor that runs a check carries the same code `executor-not-ready` as T-184, and the sentence still says
+  `… runs a CI check of <branch>: the next tick retries`: an older orchestrator reads the sentence and writes the problem as before, a newer one
+  gives the mission to another executor, without a delay for the sub-task and without a problem. When no executor is free, the mission waits.
+
 ### An executor that loses its missions (T-183)
 
 Capability `executors.set-aside` of `hello`. A host without it knows none of what follows, and a workstation offers nothing of it.

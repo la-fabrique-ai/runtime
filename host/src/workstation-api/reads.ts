@@ -22,6 +22,7 @@ import { prepareMark, readPrepareOutput } from "../services/project/prepare-stat
 import { asideOf } from "../services/project/executor-aside.ts";
 import { rebuildView } from "../services/project/rebuild-state.ts";
 import { ciBusy, CI_KEY } from "../container-api/ci-run.ts";
+import { ciPassOf } from "../../../shared/src/container-api/ci-state.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { originsOf, repairOf } from "../../../shared/src/ticket/fix-origin.ts";
@@ -170,6 +171,12 @@ export async function memberStatuses(
     const pause = m.kind === "executor" ? pauseOf(inst?.config) : null;
     if (pause !== null) row.pause = pause;
     if (waits !== undefined) row.restart = waits;
+    // T-189 : le passage de CI de l'exécuteur (sa marque, lue par ciBusy) : il le dit, au lieu de « free ».
+    const pass = m.kind === "executor" && rebuild === null ? ciBusy(inst?.config[CI_KEY], Date.now()) : null;
+    if (pass !== null) {
+      row.ci = ciPassOf(pass);
+      text = held === null ? `CI check of ${printableText(row.ci.branch)}` : `${text}; CI check of ${printableText(row.ci.branch)}`;
+    }
     if (rebuild !== null) {
       row.rebuild = rebuild;
       text = rebuild.state === "rebuilding"

@@ -179,6 +179,10 @@ variables of its environment): a bridge or a route changed by hand is the usual 
   is free; nothing to do. *Waits its turn behind agent-executor-<n>*: the host redoes one executor at a time (memory), this one is next. A
   rebuild that does not move for a long time: read the end of the script's output (`forge project prepare show`) and `incus list`; a host
   that restarted in the middle resumes it by its timer or by `forge team converge`.
+- *CI check of <branch>* (T-189): the executor runs the repository's CI command, without an agent; it gets no mission and comes back by itself when the
+  check ends (its time plus five minutes at most). A mission that waits meanwhile is not a problem: with another executor free it goes there in
+  the same turn, without one it waits for an executor. A `mission-refused` line that says `runs a CI check` comes from an older host or
+  orchestrator (without `executors.ci-state`): it clears by itself on the next tick; `forge update` brings the capability.
 - *The host cannot redo it* (an older host, no `executors.set-aside`): the executor takes no mission from the orchestrator, but the host
   marks nothing, so `forge team remove` refuses it (it is in the config and has no `failed` mark). Fix the cause on the machine, then
   restart the orchestrator (`incus restart agent-orchestrator`): it forgets the set-aside, which lives in its memory only. `forge update`
