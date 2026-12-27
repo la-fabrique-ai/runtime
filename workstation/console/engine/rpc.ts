@@ -79,7 +79,7 @@ let sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /**
  * The tests' door (tests/console-engine-host.ts), and only theirs: a fresh gate, with the spacing and the sleep the test wants.
  * Nothing in the engine's entry points (cli.ts, one-shot.ts, daemon.ts) calls it, and it reads no environment, no argument and
- * no answer: a process the console starts always keeps SPACING_MS (tests/console-engine-spacing.test.ts).
+ * no answer: a process the console starts always keeps SPACING_MS (tests/console-engine-host.test.ts).
  */
 export function useGateForTests(spacingMs: number, wait: (ms: number) => Promise<void>): void {
   gate = new HostGate(Date.now, spacingMs);
