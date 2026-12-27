@@ -267,6 +267,8 @@ Note:
 
 - **They are read-only**, like the `studio-` lines. A column line changed by hand writes nothing and is put back at the
   next pass. To write a value, use the command below.
+- **Keep the `---` line that closes the header.** Without it, forge and the Studio cannot tell the column lines from your
+  text: the next pass sends them to the Studio as the first lines of the text. Remove them there or in the file.
 - **They are for reading, not for parsing.** A value loses its control and hidden characters, and is cut at 6,144 bytes
   (it then ends with `…`); when all the columns together pass 64 KiB, every value is cut shorter, by the same bound, and
   the last columns are left out if that is not enough. The text under the header is never touched. The whole values are
@@ -278,7 +280,8 @@ Note:
 - **When they are refreshed.** At the first pass that comes a minute after the last change of the values. The Studio takes
   300 requests a minute for one token, so forge reads again at most 100 documents a minute whose text did not change, and
   100 documents a minute that it does not hold yet; a changed text is not held back. A database of 2,000 rows takes about
-  twenty minutes. Renaming a column or a database's option, or a computed column whose result moves, does not
+  twenty minutes. The Studio's list of documents must also hold in 1 MiB, some 2,000 to 3,000 rows by the length of their
+  titles: past that, the sync of the briefs stops and says so. Renaming a column or a database's option, or a computed column whose result moves, does not
   refresh a file until the next change of that row: the Studio does not announce it.
 - **A Studio from before the databases** answers without columns, and forge works as before.
 

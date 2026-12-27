@@ -215,8 +215,8 @@ export function createBriefSync(d: BriefSyncDeps) {
   // Ce qui se relit en nombre, d'une passe à l'autre : les documents tenus dont le texte n'a pas changé, et les nouveaux.
   const mayReread = perMinute(READS_PER_MINUTE, now);
   const mayReadNew = perMinute(READS_PER_MINUTE, now);
-  // Les documents pas encore tenus : le tour de leur dernière lecture (le moins récent passe d'abord), et la date de ceux
-  // qui étaient vides (relus seulement une fois changés). Sans cela, cent lignes vides prendraient chaque minute.
+  // Les documents pas encore tenus : le tour de leur dernière lecture (le moins récent passe d'abord) ; et la date des
+  // documents vides, tenus ou non (relus seulement une fois changés). Sans cela, cent lignes vides prendraient chaque minute.
   const lastRead = new Map<string, number>();
   const emptyAt = new Map<string, string>();
   let reads = 0;
@@ -364,8 +364,8 @@ export function createBriefSync(d: BriefSyncDeps) {
           const now = await written(raw, pair.id);
           if (now.revision === pair.revision) await rewrite(pair, local, now);
         } catch (e) {
-          // Le Studio a changé sous la passe : la suivante le voit.
-          if (!(e instanceof StudioError && e.status === 409)) throw e;
+          // Le Studio a changé sous la passe, ou sa réponse (le texte et les colonnes) est trop grosse : la suivante le voit.
+          if (!(e instanceof StudioError && (e.status === 409 || e.kind === "oversize"))) throw e;
         }
       };
       const fatal = (e: unknown) => e instanceof StudioTooOld || (e instanceof StudioError && [401, 429].includes(e.status));
@@ -375,6 +375,11 @@ export function createBriefSync(d: BriefSyncDeps) {
       // Le relevé est gardé après chaque paire : celles qui sont faites, puis celles qui restent à voir.
       const keep: Pair[] = [];
       const all = state.pairs;
+      // Un échange de chemins (deux bases renommées l'une en l'autre) se fait en une passe : remis à la suivante, un
+      // fichier déjà remplacé par un autre passerait pour changé dans le jeu.
+      const heldPaths = new Set(all.map((p) => p.path));
+      const wantedPaths = new Set([...docs.values()].map((doc) => doc.path));
+      const exchanged = (pair: Pair, doc: Doc) => doc.path !== pair.path && (heldPaths.has(doc.path) || wantedPaths.has(pair.path));
       for (const [i, pair] of all.entries()) {
         try {
           const doc = docs.get(pair.id);
@@ -408,14 +413,18 @@ export function createBriefSync(d: BriefSyncDeps) {
             continue;
           }
           keep.push(pair);
-          if (!studioChanged && doc.path === pair.path) {
-            if (localChanged) await patch(pair, local);
-            else if (headerStale) await refresh(pair, local);
+          // Le texte n'a changé que dans le jeu : il part ; la réponse porte les valeurs de colonne, changées ou non.
+          if (!textChanged && localChanged && doc.path === pair.path) {
+            await patch(pair, local);
             continue;
           }
-          if (!settled(doc)) continue;
+          if (!studioChanged && doc.path === pair.path) {
+            if (headerStale) await refresh(pair, local);
+            continue;
+          }
+          if (!settled(doc) || (!localChanged && emptyAt.get(pair.id) === doc.updatedAt)) continue;
           // Des valeurs ou un chemin changés, sur toute une base peut-être : par lots, sans retenir un texte.
-          if (!textChanged && !localChanged && !mayReread()) continue;
+          if (!textChanged && !localChanged && !exchanged(pair, doc) && !mayReread()) continue;
           const n = await readDoc(pair.id);
           if (n.revision === pair.revision && doc.path === pair.path) {
             pair.updatedAt = n.updatedAt;
@@ -429,7 +438,10 @@ export function createBriefSync(d: BriefSyncDeps) {
             else conflict(pair.path);
             continue;
           }
-          if (!writable(n)) continue;
+          if (!writable(n)) {
+            emptyAt.set(pair.id, n.updatedAt);
+            continue;
+          }
           if (doc.path !== pair.path) {
             // Renommé ou déplacé au Studio : le fichier change de chemin.
             const hash = await toSet(doc.path, n.document, files.get(doc.path)?.hash ?? null);

@@ -39,7 +39,7 @@ export async function setColumns(ctx: Context, target: string, json: string | un
   const host = await selectHost(ctx, opts.host);
   requireCapability(await readCapabilities(ctx, host), "briefs.columns", "the writing of columns");
   return sendRequest(ctx, host, "briefs.columns", { set, path, values: values as Record<string, unknown> }, { json: opts.json }, (r) => [
-    r.columns.length > 0 ? `Written in the Studio: ${r.columns.join(", ")}.` : "Nothing written.",
+    r.columns.length > 0 ? `Taken by the Studio: ${r.columns.join(", ")} (a rollup keeps the value the Studio computes).` : "Nothing written.",
     ...(r.reread ? ["The values had changed since the last sync: these were written over the current ones."] : []),
     ...(r.ignored.length > 0 ? [`Ignored by the Studio, which computes them: ${r.ignored.join(", ")}.`] : []),
     `The header of ${set}/${path} follows at a later pass, a minute from now at the earliest.`,

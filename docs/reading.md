@@ -1098,7 +1098,8 @@ Studio judges what they mean.
 
 - The host refuses (`refused`) any set but the one Le Studio keeps in step, and hands the request to the orchestrator by the
   reserved channel (`brief-columns`): the Pilot's channel and the containers' API have no such verb.
-- The answer: `{set, path, columns, ignored, reread}`. `columns` are the names the Studio took, `ignored` those it computes itself,
+- The answer: `{set, path, columns, ignored, reread}`. `columns` are the names the Studio took, `ignored` the automatic ones,
+  which it does not write (a rollup is among `columns`, since the Studio answers with its computed value: it is not written either),
   `reread` true when the values had changed since the last sync and were written over the current ones.
 - `refused`: values the Studio refuses (the message names each column, its reason, and the columns there are), a document
   that is in no database, a quota, or values that kept changing: nothing is written, nothing is sent again later.

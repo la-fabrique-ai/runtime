@@ -118,8 +118,10 @@ export async function writeBriefColumns(d: BriefColumnsDeps, set: unknown, path:
     if (issue.status === 404) return refuse(`the Studio has no such document any more, or the token cannot write it: ${path}`, "not-found");
     if (issue.status === 429) return refuse(`the Studio's rate limit is reached, nothing is written: run the command again in ${Math.ceil(issue.retryAfterMs / 1000)} seconds`);
     if (issue.status === 401 || issue.status === 403) return refuse(issue.message);
-    // Une écriture partie dont la réponse manque a peut-être eu lieu ; la renvoyer écrit les mêmes valeurs.
-    return { ok: false, code: sending ? "connector" : "refused", error: `${issue.message}${sending ? " The values may be written: check the Studio, or run the command again." : " Nothing is written."}` };
+    // Une écriture partie dont la réponse manque a peut-être eu lieu ; la renvoyer écrit les mêmes valeurs. Le message
+    // commun d'un 5xx annonce un nouvel essai, que ce geste ne fait pas.
+    const what = issue.status >= 500 ? `Studio returned HTTP ${issue.status}.` : issue.message;
+    return { ok: false, code: sending ? "connector" : "refused", error: `${what}${sending ? " The values may be written: check the Studio, or run the command again." : " Nothing is written."}` };
   }
 }
 

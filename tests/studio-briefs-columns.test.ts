@@ -121,6 +121,39 @@ test("a database of 2,000 rows: a pass reads a bounded part, none fails, a chang
   assert.equal(pairs().length, 2 * READS_PER_MINUTE, "the new rows go on arriving beside the changed ones");
 });
 
+test("two databases that exchange their names: every file follows in one pass, past the budget too", async (t) => {
+  const { studio, base, pass, read } = bases(t);
+  const other = studio.add("folder", "Ideas", studio.nodes.find((n) => n.id === base.id)!.parentId);
+  const rows = READS_PER_MINUTE / 2 + 10;
+  for (let i = 0; i < rows; i++) studio.row(`Row ${i}`, base.id, `# Need ${i}\n`, {});
+  for (let i = 0; i < rows; i++) studio.row(`Row ${i}`, other.id, `# Idea ${i}\n`, {});
+  await pass();
+  await pass();
+  [base.title, other.title] = [other.title, base.title];
+  assert.deepEqual((await pass()).problems, []);
+  assert.deepEqual((await pass()).problems, []);
+  for (let i = 0; i < rows; i++) {
+    assert.match(read(`Ideas/Row ${i}.md`)!, new RegExp(`# Need ${i}\n$`));
+    assert.match(read(`Needs/Row ${i}.md`)!, new RegExp(`# Idea ${i}\n$`));
+  }
+});
+
+test("values and the file's text changed together: both are kept, without a read; an emptied row is read once", async (t) => {
+  const { studio, base, pass, read, file } = bases(t);
+  const row = studio.row("Export", base.id, "# Export\n", { Priority: "High" });
+  await pass();
+  studio.setValues(row, { Priority: "Low" });
+  writeFileSync(file("Needs/Export.md"), read("Needs/Export.md")!.replace("# Export", "# Export v2"));
+  studio.gets.length = 0;
+  await pass();
+  await pass();
+  assert.deepEqual([row.content, read("Needs/Export.md"), studio.gets], ["# Export v2\n", studio.mirrored(row), []]);
+  studio.edit(row, "");
+  for (let i = 0; i < 3; i++) await pass();
+  assert.deepEqual(studio.gets, ["Export"]);
+  assert.match(read("Needs/Export.md")!, /# Export v2/);
+});
+
 test("empty rows do not take the turn of the others", async (t) => {
   const { studio, base, pass, read } = bases(t);
   for (let i = 0; i < READS_PER_MINUTE; i++) studio.row(`Empty ${i}`, base.id, "", { Priority: null });
