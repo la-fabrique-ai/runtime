@@ -7,6 +7,7 @@
 // remplace ni ne retire que ce qu'il a lui-même écrit.
 //
 // L'échec d'un fichier est dit et n'arrête ni les autres, ni les briefs, déjà synchronisés quand les fichiers commencent.
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostApi } from "../orchestrator/host-client.ts";
@@ -71,11 +72,20 @@ function titlesUnder(byId: ReadonlyMap<string, TreeNode>, n: TreeNode, stop: str
   return { titles, inside: parent === stop };
 }
 
-// Tous les fichiers du backlog avec leur chemin depuis la racine, reçus ou non : un brief peut citer un fichier hors du
-// dossier, ou sous un titre accentué, et le Studio y sert son chemin relatif comme pour les autres (changedNames).
+// Tous les fichiers du backlog, reçus ou non : un brief peut citer un fichier hors du dossier, ou sous un titre accentué, et
+// le Studio y sert son chemin relatif comme pour les autres (changedNames). `path` est l'empreinte des dossiers au-dessus,
+// puis le nom : il change avec chacun d'eux et reste court, quels que soient les titres du Studio, qui vont au relevé.
 export function studioFilePaths(files: ReadonlySet<unknown>, nodes: readonly TreeNode[]): CitedFile[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  return nodes.filter((n) => files.has(n.id)).map((n) => ({ id: n.id, path: titlesUnder(byId, n, null).titles.join("/") }));
+  const known = new Map<string, string>();
+  const above = (id: string | null, depth: number): string => {
+    const n = id === null || depth > 64 ? undefined : byId.get(id);
+    if (n === undefined) return "";
+    const hash = known.get(n.id) ?? createHash("sha256").update(JSON.stringify([above(n.parentId, depth + 1), n.title])).digest("hex");
+    known.set(n.id, hash);
+    return hash;
+  };
+  return nodes.filter((n) => files.has(n.id) && isBriefFilePath(n.title)).map((n) => ({ id: n.id, path: `${above(n.parentId, 0)}/${n.title}` }));
 }
 
 // Les fichiers sous le dossier (`files` : studioFileIds), chacun avec son chemin dans le jeu. Un titre qui n'est pas un segment de chemin (un accent), ou un chemin pris deux fois, est dit et

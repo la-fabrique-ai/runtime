@@ -81,6 +81,22 @@ test("a pass downloads twenty files at most, and the next one goes on", async (t
   assert.equal(studio.downloads.length, 21);
 });
 
+test("the titles of the Studio do not swell the record, and a file whose name is not one has no brief read again", async (t) => {
+  const { dir, studio, brief, run } = fixture(t);
+  let folder = studio.add("folder", "t".repeat(20_000), null);
+  for (let i = 0; i < 10; i++) folder = studio.add("folder", "t".repeat(20_000), folder.id);
+  for (let i = 0; i < 10; i++) studio.addFile(`f${i}.png`, folder.id, png("1"));
+  const odd = studio.addFile("odd", null, png("1"));
+  studio.add("document", "PRD", brief.id, "text\n");
+  studio.clock += SETTLE_MS;
+  await run();
+  assert.ok(readFileSync(`${dir}/studio-brief-files.json`).length < 5_000);
+  odd.title = "odd (1)";
+  studio.gets.length = 0;
+  await run();
+  assert.deepEqual(studio.gets, []);
+});
+
 test("two files that swap their names keep their own bytes", async (t) => {
   const { studio, brief, run, file } = fixture(t);
   const a = studio.addFile("a.png", brief.id, png("a"));
