@@ -428,7 +428,27 @@ shell already reads every 15 s (`store/you-store.ts`) and the titles come from t
   draws grey cards of the same size; an unreadable team is said; a reading that failed after a good one keeps the cards and says it is old (the line is always there, empty when the reading is fresh).
 - **Pause and resume stay in the terminal** (`forge team pause|resume <executor>`, see `docs/commands.md`): the page has no « Plus » menu and no gesture.
 
-The queue of tickets under the cards (« Par priorité » and « Dépendances ») comes with the next sub-tasks of the ticket; its model is `team/queue-model.ts`.
+#### The queue, « Par priorité » (T-202)
+
+Under the cards, **« La file »** lists the tickets in progress and waiting (done and cancelled ones are not in it), from the list of tickets the frame already reads (`team/queue-model.ts` orders and
+explains, `team/queue-list.ts` turns it into rows, `shell/queue-list.ts` draws them). It reads and writes nothing more. The two-position switch « Par priorité » / « Dépendances » comes with the view
+« Dépendances » (the next ticket): its choice is already kept by the shared key `next.teamView` (`store/team-page-store.ts`), and `shell/segmented.ts` (taken out of the « Revue » tab) draws it; this page draws no one-position switch.
+
+- **The order.** What runs comes first (« En cours »); then the waiting tickets (« En attente, par priorité »), by effective priority (the most urgent first, none last) then by ticket number. No creation date is read, so
+  « oldest » is the lowest number. The rank counts from 1 in the waiting section.
+- **A row**: the rank, the key, the priority as a pill (not shown for the usual one), the title cut to one line, a line saying **what holds the ticket**, and a pill on the right: `en cours`, `à vous`,
+  `retenu`, `prochain`, or `attend`. The line says: another ticket and the status it has reached (« retenu : attend T-196 · en revue »), a free executor, the update of the repository, a paused executor,
+  or the gesture the human is asked for (the reason's words of « À vous »). A running ticket says its sub-tasks done and the executors working on it, when the host gives them.
+- **Dashed and yellow.** A row held by another ticket is dashed; one that waits for the human is yellow. **`prochain`** is the first waiting ticket that only waits for a free executor: it says where the line
+  stands, not an order of departure (a held ticket higher in the list goes first once it is freed; the note under the list says so).
+- **One banner.** When a gesture of the human holds tickets (directly or through others), a single banner above the list names the gesture that holds the most (a tie: the lowest ticket number), how many
+  tickets stand behind it and a button that opens its ticket. No gesture holding anyone: no banner. **Its place is held**: an empty slot of its height stays above the list, so the banner arriving or leaving
+  moves no row (`team/queue-layout.ts` gives the places, and a test proves they do not change).
+- **Nothing jumps.** The order shown is kept from one read to the next (`team/queue-order.ts`, `state/stable-order.ts`): a ticket that arrives comes after the others, one that left is dropped, and a ticket whose
+  priority or section changed is a real change, so the order is the model's again. Opening the page starts the order afresh.
+- **960 px.** Same sections; the state pill goes under the title (a third line), rows are a little taller and all alike, and nothing scrolls sideways.
+- **Nothing in the queue**: one line says so. **Omitted, never made up**: a line the host gives nothing for stays empty; the status of a dependency is data of the host, cut; a title is cut to 90 characters.
+- A row, and the banner's button, open the ticket's page. The page has no « Plus » menu: pause and resume stay in the terminal.
 
 ### The page « Tickets » in the new console (T-178)
 

@@ -15,7 +15,7 @@ import { whileModel } from "./model/while-model.ts";
 import { AnswerDrafts } from "./shell/answer-drafts.ts";
 import { shell, type ShellView } from "./shell/shell.ts";
 import { viewportSize, viewportWidth } from "./shell/viewport.ts";
-import { HOST, OPEN_OLD, PAGE, PILOT_INTENT, PILOT_PANEL, PILOT_PART, QA_CHECKS, TABS, TICKET, TOUR_SEEN } from "./shared-keys.ts";
+import { HOST, OPEN_OLD, PAGE, PILOT_INTENT, PILOT_PANEL, PILOT_PART, QA_CHECKS, TABS, TEAM_VIEW, TICKET, TOUR_SEEN } from "./shared-keys.ts";
 import { widthsFor, widthsKey } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
 import { NewTicketStore } from "./store/new-ticket-store.ts";
@@ -37,6 +37,7 @@ import { ReviewStore } from "./store/review-store.ts";
 import { launcher } from "./shell/delivery-terminal.ts";
 import { TicketStore } from "./store/ticket-store.ts";
 import { TeamPageStore } from "./store/team-page-store.ts";
+import { queueListModel } from "./team/queue-list.ts";
 import { TicketsStore } from "./store/tickets-store.ts";
 import { BriefsStore } from "./store/briefs-store.ts";
 import { BriefPageStore, parsePageKey } from "./store/brief-page-store.ts";
@@ -136,7 +137,7 @@ export default class NextConsole extends View {
     const pilotPage = new PilotPageStore(shellStore, read, () => Date.now(), notify, shared(PAGE) === "pilot", (active) => { if (active) setShared(PAGE, "pilot"); else if (shared(PAGE) === "pilot") setShared(PAGE, "you"); });
     // The page of a deposited brief (T-197): a line of « Déposés » opens it, over the list; it keeps the shared key `next.page` as `brief:<set>/<entry>`, and « Retour » puts « briefs » back.
     const briefPage = new BriefPageStore(shellStore, read, write, () => Date.now(), notify, (key) => { setShared(PAGE, key ?? "briefs"); }, () => briefs.readHostNow());
-    const teamPage = new TeamPageStore((active) => { setShared(PAGE, active ? "team" : "you"); }, notify);
+    const teamPage = new TeamPageStore((active) => { setShared(PAGE, active ? "team" : "you"); }, notify, shared(TEAM_VIEW), (view) => { setShared(TEAM_VIEW, view); });
     if (shared(PAGE) === "team") teamPage.open();
     // « Nouveau ticket »: created through the engine's `tickets.new` only; the page of the created ticket opens, and the list is read again.
     const newTicket = new NewTicketStore(write, () => shellStore.host, () => Date.now(), (host, key) => { ticket.openTicket(host, key); }, notify);
@@ -635,7 +636,7 @@ export default class NextConsole extends View {
       page: listed0,
       tickets: listed === undefined ? null : this.ticketsView(listed, s),
       briefs: briefsListed === undefined ? null : this.briefsView(briefsListed, s),
-      team: listed0.state !== "team" ? null : { model: listed0.model, widths: widthsFor(width), now, onOpen: (key) => { if (host !== null) ticket.openTicket(host, key); } },
+      team: listed0.state !== "team" ? null : { model: listed0.model, queue: queueListModel(store, s.team, now), widths: widthsFor(width), now, onOpen: (key) => { if (host !== null) ticket.openTicket(host, key); } },
       pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, layoutRefused: this.layoutDriver.mode.refused, onOpenTicket: (key) => { if (host !== null) { this.pilotWindow.leave(); ticket.openTicket(host, key); } }, onToggleColumn: () => s.pilotPage.toggleColumn(), actions: this.pilotActions(s, pilotModel), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
       brief: listed0.state === "brief" ? this.briefPageView(listed0.model, s) : null,
       ticket: ticketPage === null ? null : this.ticketView(ticketPage, ticket, s.follow, s.docs, s.chat, s.qa, s.review, s.decide),

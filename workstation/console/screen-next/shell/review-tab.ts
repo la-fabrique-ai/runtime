@@ -11,6 +11,7 @@ import { codeBlock, type CodeHandlers } from "./review-code.ts";
 import { reviewBanner } from "./review-banner.ts";
 import { reviewSteps, type StepsHandlers } from "./review-steps.ts";
 import { filesList, type FilesHandlers } from "./review-files.ts";
+import { segment, segmented } from "./segmented.ts";
 import { shape } from "./skeleton.ts";
 import type { InputState } from "gpui-base";
 
@@ -24,13 +25,6 @@ const noteText = (n: Note): string => {
     default: return r.notes[n.kind];
   }
 };
-
-function segment(id: string, label: string, selected: boolean, onPress: (() => void) | null, title?: string) {
-  const base = h_flex().id(id).flex_none().h(28).px(12).items_center().text_size(12.5).font_semibold().bg(selected ? COLORS.accent : "#00000000").text_color(selected ? "#FFFFFF" : COLORS.text);
-  const titled = title === undefined ? base : base.tooltip(title);
-  return onPress === null ? titled.opacity(selected ? 1 : 0.45).child(div().child(label)) : titled.cursor_pointer().on_click(() => onPress()).child(div().child(label));
-}
-const segmented = (id: string, children: ReturnType<typeof segment>[]) => h_flex().id(id).flex_none().rounded(8).border_1().border_color(COLORS.line).overflow_hidden().children(children);
 
 function blocked(m: ReviewModel, key: string, h: ReviewHandlers) {
   const b = m.blocked!;
