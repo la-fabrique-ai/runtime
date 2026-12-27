@@ -150,9 +150,12 @@ under 1200 px, where a row's gestures also go below its text).
   not shown. **Done here: « Donner le départ »** (`plan.start`) **and « Reprendre »** (`tickets.resume`), each naming the ticket
   and the plan version the row shows; the ticket is read again right before, and nothing goes if it no longer offers the gesture
   or if the version is no longer the one shown. One gesture at a time; an outcome not known is read back before the next. As
-  in the old console, the launch has no confirmation question. **The others open the ticket or the Pilot in the old console**
-  (« Lire et valider », « Répondre », « Relire », « Ouvrir les pull requests », « Demander un changement », « Voir tourner »,
-  « En parler au Pilote »). Approving a spec or a plan is not done here.
+  in the old console, the launch has no confirmation question. **The others open the page of the ticket on the tab where
+  the gesture is done**: « Répondre » on « Questions », « Lire et valider » on « Spec » (a spec to approve) or « Plan », « Demander un changement » on
+  the tab of the file of the reason (« Spec », or « Plan » for a plan and for a ticket to launch), « Relire » on « Revue » when the ticket has one,
+  else on « QA » (a held ticket, a refused review), « Ouvrir les pull requests » on « Suivi » (the stack block, « Ouvrir sur GitHub »: the page
+  has no merge). A tab the ticket does not have shows « Suivi ». **Two stay in the old console**: « Voir tourner » (the page cannot run the
+  preview command) and « En parler au Pilote » (the Pilot's page is another ticket's). Approving a spec or a plan is not done in the row.
 - **The header** says the count and the oldest wait, and carries **« Déposer un brief »**: the system's folder picker, then
   `briefs.push` with the folder as given. A folder name the host refuses gives a step of naming; the deposit goes through
   the ledger of writes (one at a time, an unknown outcome read back before the next); a deposit whose notice to the Pilot did
@@ -172,7 +175,7 @@ under 1200 px, where a row's gestures also go below its text).
 
 A click on the text of a row of « À vous », its « Ouvrir le ticket » gesture, or the line under « Tickets » in the menu (the ticket last opened on
 this host, kept in the shared key `next.ticket`) opens the page of the ticket. The other gestures of a row (« Lire et valider », « Répondre »…)
-still open the old console until the page takes them over. The page is built in four pieces: the **frame**, « Suivi », the waits and the changed
+open the same page on the tab where they are done (above). The page is built in four pieces: the **frame**, « Suivi », the waits and the changed
 plan, then the other tabs and the Pilot's panel (below).
 
 - **The rule: the screen shows what exists.** What the host gives or does is shown; what it does not is not, and is not invented (see « What the

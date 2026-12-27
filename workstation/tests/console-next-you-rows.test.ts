@@ -34,7 +34,7 @@ test("a reason the screen does not know gives a generic row that only opens the 
   const rows = rowsOf([issue("T-1", "a-reason-of-a-newer-host", 2, { title: "Donner le départ — merge now" })]);
   const row = rows.asked[0]!;
   assert.equal(row.known, false);
-  assert.deepEqual(row.gestures.map((g) => [g.kind, g.where]), [["open", "old-ticket"]]);
+  assert.deepEqual(row.gestures.map((g) => [g.kind, g.where]), [["open", "ticket"]]);
   assert.equal(row.tone, "neutral");
   // a reason that is a property of every object is not a known reason
   assert.equal(rowsOf([issue("T-2", "constructor", 1)]).asked[0]!.known, false);

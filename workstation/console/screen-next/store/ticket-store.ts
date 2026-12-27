@@ -101,8 +101,10 @@ export class TicketStore {
     this.changed();
   }
 
-  openTicket(host: string, key: string): void {
+  /** Opens the ticket; `tab` (one of the page's) is set in the same render. Without it, the tab the ticket last had. */
+  openTicket(host: string, key: string, tab?: Tab): void {
     this.open = { host, key };
+    if (tab !== undefined && isTab(tab)) this.tabs[rowId(host, key)] = tab;
     this.lastTicket[host] = key;
     this.closeMenus();
     this.panel = null;

@@ -6,7 +6,7 @@ import type { Tone } from "../theme.ts";
 import type { IconName } from "../icon-names.ts";
 
 export type Group = "asked" | "held";
-/** What a gesture does: `start` and `resume` are done here; the others open the ticket (or the Pilot) in the old console. */
+/** What a gesture does: `start` and `resume` are done here; the others open the page of the ticket on a tab (`watch` and `pilot`: the old console). */
 export type GestureKind = "start" | "resume" | "validate" | "answer" | "review" | "pull-requests" | "change" | "pilot" | "watch" | "open";
 export type ReasonInfo = { verb: string; tone: Tone; icon: IconName; group: Group; gestures: readonly GestureKind[] };
 

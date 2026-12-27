@@ -92,7 +92,7 @@ function rowOf(issue: IssueSummary, detail: Loadable<IssueDetail> | undefined, n
     since: age === null ? WORDS.sinceUnknown : WORDS.since(ageWords(age)),
     long: age !== null && age >= LONG_WAIT_MS,
     context: contextState(view.reason?.code, issue, detail),
-    gestures: gesturesFor(info, read),
+    gestures: gesturesFor(info, read, view.reason?.code),
     version: versionOf(read),
   };
 }

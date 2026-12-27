@@ -21,9 +21,9 @@ test("a gesture the host does not offer is not shown; one that only opens a page
   assert.deepEqual(kinds("merge"), ["pull-requests"]);
 });
 
-test("there is no approval of a spec or of a plan done here: « Lire et valider » opens the ticket in the old console", () => {
+test("there is no approval of a spec or of a plan done in the row: « Lire et valider » opens the page of the ticket, on the file", () => {
   const g = gesturesFor(reasonInfo({ code: "split-approval" }).info, detail("T-1", { offers: { approve: { split: 2 }, change: {} } }));
-  assert.deepEqual(g.map((x) => [x.kind, x.where]), [["validate", "old-ticket"]]);
+  assert.deepEqual(g.map((x) => [x.kind, x.where]), [["validate", "ticket"]]);
   for (const code of ["spec-approval", "split-approval", "question", "answer", "review", "merge", "held", "refused-review", "problem", "change"]) {
     const all = gesturesFor(reasonInfo({ code }).info, detail("T-1", { offers: { approve: { spec: 1, split: 1 }, change: { spec: 1, split: 1 }, launch: true }, ticketOffers: { resume: true }, deliveryCommands: { fetch: [], ship: [] } }));
     assert.ok(all.every((x) => x.where !== "here"), `${code} does nothing in place`);

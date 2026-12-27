@@ -50,5 +50,5 @@ test("the new console launches no program and opens no network by itself: only t
 
 test("a gesture of a row names a target of the closed list or none: the ticket by host and key, a page, or the Pilot", () => {
   const rows = buildRows([issue("T-1", "problem", 1)], new Map(), T0, { asked: [], held: [] });
-  assert.deepEqual(rows.asked[0]!.gestures.map((g) => g.where).sort(), ["old-pilot", "old-ticket"]);
+  assert.deepEqual(rows.asked[0]!.gestures.map((g) => g.where).sort(), ["old-pilot", "ticket"]);
 });

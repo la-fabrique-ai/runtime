@@ -59,25 +59,28 @@ export function ticketPageModel(store: TicketStore, now: number = Date.now(), au
   const list = store.list();
   const loaded = store.detail();
   const detail: IssueDetail | undefined = loaded.phase === "ready" ? loaded.value : undefined;
+  const tabs = tabsOf(detail);
+  // A tab the page does not have (« Revue » of a ticket with no report) shows « Suivi »; until the detail is read, the tabs are not known.
+  const tab: Tab = detail !== undefined && !tabs.some((t) => t.id === store.tab) ? "follow" : store.tab;
   const frame = summary !== undefined ? "ready" : store.missing() ? "missing" : "reading";
   return {
     key: open.key,
     frame,
     header: summary === undefined ? null : headerOf(summary, detail, list),
     steps: summary === undefined ? frameSteps() : stepsOf(summary, detail),
-    tabs: tabsOf(detail),
-    tab: store.tab,
+    tabs,
+    tab,
     detail: loaded.phase === "ready" ? (loaded.stale ? "stale" : "ready") : loaded.phase === "failed" ? "failed" : "loading",
     detailError: loaded.phase === "failed" || (loaded.phase === "ready" && loaded.stale) ? loaded.error ?? null : null,
     plus: { open: store.plusOpen, index: store.plusIndex, entries: store.entries(), reading: loaded.phase !== "ready" },
     priority: { open: store.priorityOpen, index: store.priorityIndex },
     panel: store.panel,
     pilot: { open: store.pilot.open, ticket: store.pilot.ticket, panel: pilotPanelModel(store.pilot.ticket, aux.conversation, aux.chatFailed, aux.consent, aux.sending) },
-    doc: store.tab === "need" || store.tab === "spec" || store.tab === "plan" ? docModel(store.tab, detail, aux.reads) : null,
-    review: store.tab === "review" ? reviewModel(detail, `${open.host}/${open.key}`, aux.review ?? NO_REVIEW_READS, aux.width ?? 1440, widthsFor(aux.width ?? 1440), store.pilot.open) : null,
+    doc: tab === "need" || tab === "spec" || tab === "plan" ? docModel(tab, detail, aux.reads) : null,
+    review: tab === "review" ? reviewModel(detail, `${open.host}/${open.key}`, aux.review ?? NO_REVIEW_READS, aux.width ?? 1440, widthsFor(aux.width ?? 1440), store.pilot.open) : null,
     decide: decideModel(detail, loaded.phase === "ready" ? (loaded.stale ? "stale" : "ready") : loaded.phase === "failed" ? "failed" : "loading", open.key, open.host),
-    qa: store.tab === "qa" ? qaModel(summary, detail, aux.qa ?? NO_QA_READS, `${open.host}/${open.key}`) : null,
-    questions: store.tab === "questions" ? questionsModel(detail) : null,
+    qa: tab === "qa" ? qaModel(summary, detail, aux.qa ?? NO_QA_READS, `${open.host}/${open.key}`) : null,
+    questions: tab === "questions" ? questionsModel(detail) : null,
     follow: followModel(summary, detail, now, list),
     busy: store.busy,
   };

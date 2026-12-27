@@ -193,15 +193,14 @@ export default class NextConsole extends View {
     this.cx?.notify();
   };
 
-  /** A gesture of a row: the two that are done here go through the store; the others open the ticket (or the Pilot) in the old console. */
+  /** A gesture of a row: start and resume go through the store; the others open the page of the ticket on the tab where they are done; only « Voir tourner » and the Pilot go to the old console. */
   private onGesture = (row: YouRow, gesture: Gesture): void => {
     const s = this.stores;
     if (s === null) return;
     if (gesture.where === "here") { if (gesture.kind === "start" || gesture.kind === "resume") void s.you.gesture(row, gesture.kind); return; }
     if (gesture.where === "old-pilot") return this.toOldPage("pilot");
-    // Only « Ouvrir le ticket » opens the page of the new console for now: the gestures of a reason (answer, validate, review…) still go where they
-    // are done, in the old console, until the tabs of the page take them over.
-    if (gesture.kind === "open") return s.ticket.openTicket(row.host, row.key);
+    // The page of the ticket, on the tab the table of `you/gestures.ts` names; the old console only for what the page cannot do (« Voir tourner »).
+    if (gesture.where === "ticket") return s.ticket.openTicket(row.host, row.key, gesture.tab);
     const target = { host: row.host, ticket: row.key };
     if (parseOldTarget(target) === null) return s.you.notice("gesture", WORDS.gesture.findInOld(row.key), "info");
     switchToOld(target);
