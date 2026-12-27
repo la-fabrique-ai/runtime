@@ -4,7 +4,8 @@
 //
 // Un fichier n'est remplacé ou retiré que s'il est encore celui que l'hôte a écrit pour le Studio (readStudioFiles) :
 // un fichier déposé par l'humain ou le Pilote au même chemin, ou changé depuis, répond `moved` et reste.
-import { lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { recordChange } from "./changes.ts";
 import { bumpVersions, entryOf, withBriefsLock } from "./versions.ts";
@@ -24,7 +25,6 @@ import {
   isSetName,
   readPilotMarks,
   setTotals,
-  writeAtomic,
   writePilotMarks,
 } from "../../../../shared/src/ticket/brief-links.ts";
 
@@ -39,6 +39,20 @@ export function checkStudioFileTarget(set: unknown, path: unknown, expect: unkno
     throw new ForgeError(`brief-file: path must be a path of a brief set ending in .pdf, .png, .jpg or .jpeg (at most ${BRIEF_PATH_BYTES} bytes, never under .forge)`);
   }
   if (!(expect === null || isSha256(expect))) throw new ForgeError("brief-file: expect must be a hash or null");
+}
+
+// Les octets dans un fichier temporaire à côté de `target`, qu'un renommage mettra à sa place ; rien n'en reste s'ils ne
+// s'écrivent pas en entier.
+function stage(target: string, bytes: Buffer): string {
+  mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
+  const tmp = `${target}.tmp-${randomUUID()}`;
+  try {
+    writeFileSync(tmp, bytes, { flag: "wx" });
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+  return tmp;
 }
 
 // `file` null : le retrait. `expect` : le hash que l'appelant a lu au chemin (null : absent) ; autre chose y est, `moved`.
@@ -79,29 +93,43 @@ export function writeStudioFileOnHost(
         throw new ForgeError(`brief-file: the set ${set} has no room left for ${path} (its last ${FILES_LEFT} files and ${BYTES_LEFT / 1_048_576} MiB are kept for the briefs)`);
       }
     }
-    // Comme brief-sync : le numéro d'abord, puis l'avant d'un fichier que des tickets tiennent, puis l'écriture.
-    const bumped = bumpVersions(store, set, [entryOf(path)]);
-    const record = recordChange(store, set, join(store, set), {
-      changed: current !== null && next !== null ? [path] : [],
-      removed: next === null ? [path] : [],
-      added: current === null ? [path] : [],
-    }, new Map(next === null ? [] : [[path, next]]), bumped);
-    const marks = readPilotMarks(store, set);
-    if (file === null) {
-      unlinkSync(target);
-      delete marks[path];
-      written.delete(path);
-      writeStudioFiles(store, set, written);
-    } else {
-      // Le relevé avant le fichier : coupé entre les deux, le relevé nomme une empreinte que le fichier n'a pas, et l'hôte
-      // n'y touche plus ; jamais un fichier du Studio que rien ne dit écrit par lui.
-      mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
-      written.set(path, file.sha256);
-      writeStudioFiles(store, set, written);
-      writeAtomic(target, file.bytes);
-      marks[path] = file.sha256;
+    // Les octets d'abord, à côté : un disque plein échoue ici, avant que rien ne soit noté, et la passe d'après réessaie.
+    const staged = file === null ? null : stage(target, file.bytes);
+    try {
+      // Comme brief-sync : le numéro d'abord, puis l'avant d'un fichier que des tickets tiennent, puis l'écriture.
+      const bumped = bumpVersions(store, set, [entryOf(path)]);
+      const record = recordChange(store, set, join(store, set), {
+        changed: current !== null && next !== null ? [path] : [],
+        removed: next === null ? [path] : [],
+        added: current === null ? [path] : [],
+      }, new Map(next === null ? [] : [[path, next]]), bumped);
+      const marks = readPilotMarks(store, set);
+      if (file === null) {
+        unlinkSync(target);
+        delete marks[path];
+        written.delete(path);
+        writeStudioFiles(store, set, written);
+      } else {
+        // Le relevé avant le fichier : coupé entre les deux, le relevé nomme une empreinte que le fichier n'a pas, et l'hôte
+        // n'y touche plus ; jamais un fichier du Studio que rien ne dit écrit par lui.
+        const before = written.get(path);
+        written.set(path, file.sha256);
+        writeStudioFiles(store, set, written);
+        try {
+          renameSync(staged!, target);
+        } catch (e) {
+          // Le fichier d'avant est resté : le relevé le redit, sinon le runtime le tiendrait pour celui d'un autre.
+          if (before === undefined) written.delete(path);
+          else written.set(path, before);
+          writeStudioFiles(store, set, written);
+          throw e;
+        }
+        marks[path] = file.sha256;
+      }
+      writePilotMarks(store, set, marks);
+      return { outcome: "written" as const, hash: next, change: record === null ? null : { number: record.change, tickets: record.tickets } };
+    } finally {
+      if (staged !== null) rmSync(staged, { force: true });
     }
-    writePilotMarks(store, set, marks);
-    return { outcome: "written" as const, hash: next, change: record === null ? null : { number: record.change, tickets: record.tickets } };
   }));
 }

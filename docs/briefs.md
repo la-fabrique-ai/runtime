@@ -245,7 +245,8 @@ what a brief cites:
 - **Where it lands**: at the path the brief's relative link names, the titles of
   the folders above it then its name (`captures/screen.png`). A file kept in a
   base lands in the folder of that base's title. A link that leaves the synced
-  folder (`../…`) is left as it is, and its file is not received. A folder or a
+  folder (`../…`) is left as it is, and its file is not received; when
+  that file is renamed or moved, the brief takes its new path all the same. A folder or a
   base whose title cannot be a path of the set (an accent) is refused as for a
   brief: `forge tickets` names each file concerned.
 - **One way, from the Studio to the set.** A file you, the Pilot or a push put in

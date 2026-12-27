@@ -31,9 +31,10 @@ const RETRY_MS = 600_000;
 const WORD_ENDS = /(?:%20|[\s/()<>[\]"'`#?])+/;
 
 type TreeNode = { id: string; parentId: string | null; title: string; updatedAt: string };
-export type StudioFile = { id: string; path: string; updatedAt: string };
+type CitedFile = { id: string; path: string };
+export type StudioFile = CitedFile & { updatedAt: string };
 type FilePair = StudioFile & { sha256: string };
-// `cited` : le chemin de chaque fichier sous lequel les briefs ont été relus en dernier (changedNames).
+// `cited` : le chemin de chaque fichier du backlog (studioFilePaths) sous lequel les briefs ont été relus en dernier (changedNames).
 type FileState = { version: 1; scope: string; pairs: FilePair[]; cited: Record<string, string> };
 
 export type BriefFilesDeps = {
@@ -57,6 +58,26 @@ export type FilesPass = {
 export const studioFileIds = (raw: unknown): ReadonlySet<unknown> =>
   new Set((Array.isArray(raw) ? raw : []).map(object).filter((n) => n.kind === "document" && n.docType === "file").map((n) => n.id));
 
+// Les titres d'un document, du premier sous `stop` (null : la racine) jusqu'au sien ; `inside` : il est bien sous `stop`.
+function titlesUnder(byId: ReadonlyMap<string, TreeNode>, n: TreeNode, stop: string | null): { titles: string[]; inside: boolean } {
+  const titles = [n.title];
+  let parent = n.parentId;
+  for (let depth = 0; parent !== stop && parent !== null && depth < 64; depth++) {
+    const p = byId.get(parent);
+    if (p === undefined) break;
+    titles.unshift(p.title);
+    parent = p.parentId;
+  }
+  return { titles, inside: parent === stop };
+}
+
+// Tous les fichiers du backlog avec leur chemin depuis la racine, reçus ou non : un brief peut citer un fichier hors du
+// dossier, ou sous un titre accentué, et le Studio y sert son chemin relatif comme pour les autres (changedNames).
+export function studioFilePaths(files: ReadonlySet<unknown>, nodes: readonly TreeNode[]): CitedFile[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  return nodes.filter((n) => files.has(n.id)).map((n) => ({ id: n.id, path: titlesUnder(byId, n, null).titles.join("/") }));
+}
+
 // Les fichiers sous le dossier (`files` : studioFileIds), chacun avec son chemin dans le jeu. Un titre qui n'est pas un segment de chemin (un accent), ou un chemin pris deux fois, est dit et
 // laissé, comme pour un brief.
 export function studioFilesUnder(files: ReadonlySet<unknown>, nodes: readonly TreeNode[], folderId: string | null, report: (message: string) => void): StudioFile[] {
@@ -64,15 +85,8 @@ export function studioFilesUnder(files: ReadonlySet<unknown>, nodes: readonly Tr
   const found: StudioFile[] = [];
   for (const n of nodes) {
     if (!files.has(n.id)) continue;
-    const titles = [n.title];
-    let parent = n.parentId;
-    for (let depth = 0; parent !== folderId && parent !== null && depth < 64; depth++) {
-      const p = byId.get(parent);
-      if (p === undefined) break;
-      titles.unshift(p.title);
-      parent = p.parentId;
-    }
-    if (parent !== folderId) continue;
+    const { titles, inside } = titlesUnder(byId, n, folderId);
+    if (!inside) continue;
     const path = titles.join("/");
     if (titles.some((t) => t.includes("/")) || !isBriefFilePath(path)) {
       report(`Studio file "${stripHidden(titles.join(" / ")).slice(0, 100)}": its name or a folder above it cannot be a path of the set (letters, digits, space, ".", "_", "-"); it is not received.`);
@@ -129,7 +143,7 @@ export function createBriefFiles(d: BriefFilesDeps) {
   // briefs seront relus. Le texte se découpe une fois et ses mots se cherchent dans un ensemble : des milliers de noms ne
   // coûtent pas des milliers de lectures du texte. Un nom qui a une espace se cherche par son dernier mot : au pire, un
   // brief est relu pour rien.
-  function changedNames(files: readonly StudioFile[]): { cites: (text: string) => boolean; done: () => void } {
+  function changedNames(files: readonly CitedFile[]): { cites: (text: string) => boolean; done: () => void } {
     const state = load();
     const now = Object.fromEntries(files.map((f) => [f.id, f.path]));
     const names = new Set<string>();

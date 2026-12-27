@@ -29,7 +29,7 @@ import { object, readStudioCredential, studioBytes, StudioError, studioRequest, 
 import { studioId, type BriefsStudio, type StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
 import { bodyOf, documentToSend, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
 import { sameButFileLinks } from "../../../../shared/src/ticket/file-links.ts";
-import { createBriefFiles, studioFileIds, studioFilesUnder } from "./brief-files.ts";
+import { createBriefFiles, studioFileIds, studioFilePaths, studioFilesUnder } from "./brief-files.ts";
 import { StudioTooOld, tooOld } from "./format.ts";
 
 export const SETTLE_MS = 60_000;
@@ -318,7 +318,7 @@ export function createBriefSync(d: BriefSyncDeps) {
       const studioFiles = studioFilesUnder(fileIds, nodes, folderId, (message) => unreceived.push(message));
       // Un fichier renommé, déplacé ou retiré change le chemin servi dans les briefs qui le citent, à révision égale : leur
       // en-tête est tenu pour non écrit, et la passe les relit au Studio.
-      const moved = received.changedNames(studioFiles);
+      const moved = received.changedNames(studioFilePaths(fileIds, nodes));
       for (const pair of state.pairs) {
         const text = files.get(pair.path)?.text;
         if (pair.body !== undefined && text !== undefined && moved.cites(text)) pair.hash = UNWRITTEN;

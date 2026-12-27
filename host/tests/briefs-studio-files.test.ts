@@ -3,7 +3,7 @@
 // que l'hôte n'a pas écrit.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -121,6 +121,21 @@ test("a file the host did not write for the Studio, or that changed since, is ne
   writeFileSync(file("x.png"), png("edited"));
   assert.equal(remove("x.png", sha(png("edited"))).outcome, "moved");
   assert.ok(existsSync(file("x.png")));
+});
+
+test("a write that fails leaves the file Runtime's own, with nothing recorded, and the next one succeeds", { skip: process.getuid?.() === 0 && "root writes anywhere" }, (t) => {
+  const { store, send, file } = setup(t);
+  const [v1, v2] = [png("1"), png("2")];
+  send("prd/x.png", v1);
+  chmodSync(dirname(file("prd/x.png")), 0o555);
+  try {
+    assert.throws(() => send("prd/x.png", v2, sha(v1)), /EACCES/);
+  } finally {
+    chmodSync(dirname(file("prd/x.png")), 0o755);
+  }
+  assert.equal(readVersions(store, "shop")["prd"], 1);
+  assert.equal(send("prd/x.png", v2, sha(v1)).outcome, "written");
+  assert.ok(readFileSync(file("prd/x.png")).equals(v2));
 });
 
 test("files leave room for the briefs in the bounds of the set", (t) => {

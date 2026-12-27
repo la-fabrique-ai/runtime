@@ -54,6 +54,33 @@ test("a new version, a rename and a move are followed, and the briefs that cite 
   assert.deepEqual(studio.writes, [], "the new path does not go back as a change of the brief");
 });
 
+for (const [where, title, parent] of [["outside the synced folder", "Commun", null], ["under a folder the set cannot name", "Écrans", "Brief"]] as const) {
+  test(`a file ${where} is not received, but its rename is followed in the brief: an edit there keeps the citation`, async (t) => {
+    const { studio, brief, run, file, read, body } = fixture(t);
+    const x = studio.addFile("logo.png", studio.add("folder", title, parent === null ? null : brief.id).id, png("1"));
+    const prd = studio.add("document", "PRD", brief.id, `![x](/api/files/${x.id})\n`);
+    studio.clock += SETTLE_MS;
+    await run();
+    x.title = "logo-2.png";
+    await run();
+    assert.match(body("PRD.md")!, /logo-2\.png/);
+    writeFileSync(file("PRD.md"), `${read("PRD.md")}more\n`);
+    await run();
+    assert.equal(prd.content, `![x](/api/files/${x.id})\nmore\n`);
+    assert.deepEqual(studio.downloads, []);
+  });
+}
+
+test("a pass downloads twenty files at most, and the next one goes on", async (t) => {
+  const { studio, brief, run } = fixture(t);
+  for (let i = 0; i < 21; i++) studio.addFile(`f${i}.png`, brief.id, png(String(i)));
+  await run();
+  assert.equal(studio.downloads.length, 20);
+  await run();
+  assert.equal(new Set(studio.downloads).size, 21);
+  assert.equal(studio.downloads.length, 21);
+});
+
 test("two files that swap their names keep their own bytes", async (t) => {
   const { studio, brief, run, file } = fixture(t);
   const a = studio.addFile("a.png", brief.id, png("a"));
@@ -139,6 +166,13 @@ test("a refused file is named, holds back neither the briefs nor the other files
   studio.replaceFile(script, png("fixed"));
   await run();
   assert.notEqual(read("type.png"), null, "a new version is tried at once");
+  studio.failFile.clear();
+  studio.clock += 9 * 60_000;
+  await run();
+  assert.equal(read("down.png"), null);
+  studio.clock += 60_000;
+  await run();
+  assert.notEqual(read("down.png"), null, "one that did not change, after ten minutes");
 });
 
 test("no name of the Studio leads out of the set; one that is not a path of it is named once", async (t) => {
