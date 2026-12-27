@@ -282,11 +282,16 @@ the size of what is coming hold the places.
 
 #### The other tabs, the stack of pull requests and the Pilot's panel (T-171.4)
 
-- **Besoin, Spec, Plan and Revue are documents** (`ticket/document.ts`, drawn by `shell/document-view.ts`): headings, paragraphs, lists, tables, code
+- **Besoin, Spec and Plan are documents** (`ticket/document.ts`, drawn by `shell/document-view.ts`): headings, paragraphs, lists, tables, code
   and quotes, in one sober column. They are drawn by a small renderer of the module and **not** by `TextView.markdown`: that view opens the links it
   finds and may load images, and these texts are an agent's. What the native view renders of tables and lists was not established here (no capture
   reaches it). In the renderer **no link of an agent's text is clickable** (a link is its words, an address is plain text), **no image is loaded** (its
-  alt text is shown), and marks (`**`, backticks) are removed. The text is the engine's and cleaned there; the screen shapes it, it does not clean it.
+  alt text is shown), and marks (`**`, backticks) are removed. **A document is shown whole**: no line, paragraph or table cell is cut, however long. The inline patterns (links, images, emphasis) read the text in pieces of
+  500 characters, cut at a space, so a hostile text costs time in proportion to its size; a link cut between two pieces stays visible as plain text (its address
+  included, never clickable). The one bound left is the number of blocks drawn (600): the last block then says how many lines are not shown and that the whole
+  text is read with `forge ticket <id> --spec` (`--split` for the plan) or in the old console. The engine says its own cut the same way: an older version past
+  262,144 characters ends with a line of text that says how much is missing. « Revue » is not one of these documents: only
+  the points of its « À regarder de près » block go through `parseDocument`. The text is the engine's and cleaned there; the screen shapes it, it does not clean it.
 - **The version.** The spec and the plan show **the version the host numbers** (`versions`) and how it was approved (« approuvée par l'option du
   ticket, sans lecture » when the option did it, « approuvée par vous » only for a gesture); a version the host does not number is **not named** (never
   « v1 » by default). With two or more versions a row of versions lets the human **read an older one** (`ticket.revision`, read only: it changes nothing,

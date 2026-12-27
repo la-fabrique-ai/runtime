@@ -26,11 +26,25 @@ test("a launched plan with nothing awaiting approval is the running plan", () =>
   assert.match(JSON.stringify(m.blocks), /RUNNING/);
 });
 
-test("a line of 200,000 brackets is bounded before the inline patterns scan it", () => {
+test("a line of 200,000 brackets is read in linear time, and its end is still in the document", () => {
   const started = Date.now();
-  const blocks = parseDocument(`${"[".repeat(200_000)}\n\n${"![".repeat(100_000)}`);
-  assert.ok(Date.now() - started < 1_000, "linear in the bound, not quadratic in the line");
-  assert.ok(JSON.stringify(blocks).length < 10_000);
+  const blocks = parseDocument(`${"[".repeat(200_000)} FIN-DE-TEXTE\n\n${"![".repeat(100_000)} FIN-DES-IMAGES`);
+  assert.ok(Date.now() - started < 1_000, "linear in the text, not quadratic in the line");
+  const all = JSON.stringify(blocks);
+  assert.ok(all.includes("FIN-DE-TEXTE") && all.includes("FIN-DES-IMAGES"));
+});
+
+test("hostile runs of addresses, spaces and marks are read in linear time, the end present", () => {
+  const shapes = [
+    "<http://".repeat(100_000), " ".repeat(200_000), `# ${" ".repeat(200_000)}x`, `${"- ".repeat(100_000)}x`, `|${" ".repeat(200_000)}|\n|---${" ".repeat(200_000)}`,
+    "**".repeat(100_000), "`x ".repeat(70_000), "~~ ".repeat(70_000), `| a |\n${"|--".repeat(70_000)}x`, "_ ".repeat(100_000),
+  ];
+  for (const shape of shapes) {
+    const started = Date.now();
+    const all = JSON.stringify(parseDocument(`${shape}\n\n${shape} FIN-DU-TEXTE`));
+    assert.ok(Date.now() - started < 1_000, `bounded: ${shape.slice(0, 12)}`);
+    assert.ok(all.includes("FIN-DU-TEXTE") || shape.trim() === "", `end kept: ${shape.slice(0, 12)}`);
+  }
 });
 
 test("the Pilot's panel is on the open ticket's host, not the rail's", () => {

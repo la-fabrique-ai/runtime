@@ -290,6 +290,7 @@ export const WORDS = {
     versions: "Versions", back: "Revenir à la version actuelle", note: "Note du Pilote", reading: "Lecture du texte…", writtenAt: (at: string) => `Déposée le ${at}`,
     optionSet: (what: string, by: string) => `Approuver seul ${what} : posé par ${by}, pour la prochaine version seulement.`,
     plan: { change: "Ce que ça change :", how: "Comment :", covers: "Ce que ça couvre :", after: "Après :" },
+    cut: (lines: number) => `Le document est dessiné jusqu’ici : ${lines} ligne${lines === 1 ? "" : "s"} de plus ne sont pas montrées. Le texte entier se lit par « forge ticket <id> --spec » (ou « --split » pour le plan), ou dans l’ancienne console.`,
     missing: "Ce que cet onglet ne montre pas : la date, l’auteur et le type d’une question ne sont pas donnés par l’hôte.",
     noPrepared: "Ce ticket n’a pas de version numérotée par l’hôte : aucune n’est nommée.",
   },
