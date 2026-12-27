@@ -30,6 +30,12 @@ export const keyOnCard = (key: string): boolean => /\bcardno:/i.test(key);
 const opened = new Map<string, { host: LaptopHost; address: string }>();
 const opening = new Map<string, Promise<void>>();
 
+// For the tests: nothing opened or opening is remembered.
+export function forgetAdminConnections(): void {
+  opened.clear();
+  opening.clear();
+}
+
 async function masterAnswers(ctx: Context, host: LaptopHost, address: string): Promise<boolean> {
   const control = adminControlPath(host, address);
   return (await ctx.exec(["ssh", "-o", sshOption("ControlPath", control), "-O", "check", `${host.admin}@${address}`])).code === 0;

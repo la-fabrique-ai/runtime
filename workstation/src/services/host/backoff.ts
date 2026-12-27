@@ -20,7 +20,9 @@ export class HostGate {
   private retryAt = new Map<string, number>();
   private lastStart = new Map<string, number>();
   private now: () => number;
-  constructor(now: () => number = Date.now) { this.now = now; }
+  // `spacingMs` is for the tests of the engine (console/engine/rpc.ts, `useGateForTests`): production always takes SPACING_MS.
+  private spacingMs: number;
+  constructor(now: () => number = Date.now, spacingMs: number = SPACING_MS) { this.now = now; this.spacingMs = spacingMs; }
 
   /** Milliseconds left before the host may be tried again; 0 when it may. */
   blockedFor(host: string): number {
@@ -29,7 +31,7 @@ export class HostGate {
 
   /** Reserves the start of a session: the milliseconds to wait so that it starts a second after the previous one. */
   reserve(host: string): number {
-    const at = Math.max(this.now(), (this.lastStart.get(host) ?? -Infinity) + SPACING_MS);
+    const at = Math.max(this.now(), (this.lastStart.get(host) ?? -Infinity) + this.spacingMs);
     this.lastStart.set(host, at);
     return at - this.now();
   }

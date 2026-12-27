@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { runtime, whole } from "./console-fixture.ts";
 
-describe("console: a version deposited during the review", { concurrency: 4 }, () => {
+describe("console: a version deposited during the review", () => {
   const v = (revision: number, more: object = {}) => ({ revision, writtenAt: "2026-12-24T10:00:00.000Z", note: `Note ${revision}`, approvedAt: null, approvedBy: null, ...more });
   const items = [{ repository: "web", title: "L'index", text: "Un index", covers: [] }];
   const preparation = (specVersions: object[], splitVersions: object[]) => ({

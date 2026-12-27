@@ -110,6 +110,13 @@ function boundedVersion(text: string): string {
   return `${text.slice(0, MAX_VERSION)}\n\nTexte coupé : ${text.length - MAX_VERSION} caractères de cette version ne sont pas montrés. Le texte entier se lit par « forge ticket <id> --spec » (ou « --split » pour le plan), ou dans l’ancienne console.`;
 }
 
+/** The tests' door: what this process remembers between two gestures (the three caches above) is forgotten, as a new process would have it. */
+export function forgetEngineState(): void {
+  wholeLists.clear();
+  launchSeen.clear();
+  announced.clear();
+}
+
 export async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<A>> {
   try {
     // What this machine keeps: the settings (which host, which forge) and what it has seen.

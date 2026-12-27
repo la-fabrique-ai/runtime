@@ -29,6 +29,9 @@ const POLL_MS = 200;
 
 const opening = new Map<string, Promise<void>>();
 
+// For the tests: no opening in flight is remembered.
+export const forgetOpenings = (): void => opening.clear();
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 // ssh's own check of the master: 0 when it answers.
