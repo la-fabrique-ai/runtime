@@ -137,6 +137,8 @@ export default class NextConsole extends View {
     cx.timer.every(PILOT_READ_MS, () => { const host = shellStore.host; if (host !== null) void pilot.refresh(host); });
     watch();
     shellStore.tick();
+    // The console closed on « Briefs »: the page is read as if it were opened (the host may not be known yet: the timer reads then).
+    if (briefs.active) briefs.open();
   }
 
   private onMenu = (entry: MenuEntry): void => {
