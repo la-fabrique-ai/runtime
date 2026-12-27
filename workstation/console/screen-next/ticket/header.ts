@@ -38,7 +38,7 @@ const TONE_OF_STATE: Record<string, Tone> = { you: "validate", paused: "held", r
 
 /** The open tickets of the list that wait for this one (`dependsOn`, not yet satisfied), at most three keys. */
 export function waitersOf(list: readonly IssueSummary[], key: string): string[] {
-  return list.filter((t) => t.key !== key && !["done", "cancelled"].includes(t.ticketStage ?? "") && (t.dependsOn ?? []).some((d) => d.key === key && !d.satisfied)).map((t) => t.key).slice(0, 3);
+  return list.filter((t) => t.key !== key && !["done", "cancelled"].includes(stageOf(t) ?? "") && (t.dependsOn ?? []).some((d) => d.key === key && !d.satisfied)).map((t) => t.key).slice(0, 3);
 }
 
 /** A QA that ended well: the last pass of the ticket says `ok`. Read from the passes, never from a text. */

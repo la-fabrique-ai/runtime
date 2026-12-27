@@ -37,6 +37,9 @@ test("without stage or state, what waits for the human is counted by `waits` or 
   assert.equal(summarize(issues).count, 3);
   assert.deepEqual(summarize(issues).unknown, 0);
   assert.deepEqual(issues.map(categoryOf), ["you", "you", "you", "other", "done"]);
+  // A finished ticket that still carries a problem is counted nowhere as « à vous », as its category says.
+  const finished = (await read(t, [line("T-6", "done", { problems: [{ text: "x", retryAt: null }] })]))[0];
+  assert.deepEqual([isYou(finished), categoryOf(finished)], [false, "done"]);
   const rows = buildRows(issues, new Map(), NOW, { asked: [], held: [] });
   assert.deepEqual([...rows.asked, ...rows.held].map((row) => row.key).sort(), ["T-1", "T-2", "T-3"]);
   // The reason is the `waits` word the table knows; none for a problem alone.
