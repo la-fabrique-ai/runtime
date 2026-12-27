@@ -290,8 +290,8 @@ the size of what is coming hold the places.
   500 characters, cut at a space, so a hostile text costs time in proportion to its size; a link cut between two pieces stays visible as plain text (its address
   included, never clickable). The one bound left is the number of blocks drawn (600): the last block then says how many lines are not shown and that the whole
   text is read with `forge ticket <id> --spec` (`--split` for the plan) or in the old console. The engine says its own cut the same way: an older version past
-  262,144 characters ends with a line of text that says how much is missing. « Revue » does not go through `parseDocument`; only
-  the points of « À regarder de près » come out of `parseDocument`. The text is the engine's and cleaned there; the screen shapes it, it does not clean it.
+  262,144 characters ends with a line of text that says how much is missing. « Revue » is not one of these documents: only
+  the points of its « À regarder de près » block go through `parseDocument`. The text is the engine's and cleaned there; the screen shapes it, it does not clean it.
 - **The version.** The spec and the plan show **the version the host numbers** (`versions`) and how it was approved (« approuvée par l'option du
   ticket, sans lecture » when the option did it, « approuvée par vous » only for a gesture); a version the host does not number is **not named** (never
   « v1 » by default). With two or more versions a row of versions lets the human **read an older one** (`ticket.revision`, read only: it changes nothing,
