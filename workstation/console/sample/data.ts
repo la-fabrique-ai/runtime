@@ -29,6 +29,9 @@ export const LINES: TicketLine[] = [
     repository: "web", repositories: ["web"], awaits: "merge", updatedAt: "2026-01-02T04:00:00Z" },
   { id: "T-8", title: "Basket totals", status: "dev", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 1, 2), stage: "development", state: "replacement", stateReason: { code: "by-agent" }, stateSince: "2026-01-02T03:00:00Z",
     working: [{ subtask: "T-8.2", executor: "executor-2", kind: "rebase" }], repository: "web", repositories: ["web"], updatedAt: "2026-01-02T03:00:00Z" },
+  // Waits for T-5 (a plan the human has to approve): the page « Équipe » shows its banner and a held line.
+  { id: "T-11", title: "Order history export", status: "spec", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "development", state: "waiting", stateSince: "2026-01-02T01:00:00Z",
+    dependsOn: [{ id: "T-5", status: "plan", satisfied: false }], retained: true, repository: "web", repositories: ["web"], updatedAt: "2026-01-02T01:00:00Z" },
   // Its detail is slow to come (sample-engine.ts): the page of this one is seen while it loads.
   { id: "T-9", title: "Slow ticket", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 0, 0), stage: "development", state: "running",
     repository: "web", repositories: ["web"], updatedAt: "2026-01-02T02:00:00Z" },

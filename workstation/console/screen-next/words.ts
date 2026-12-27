@@ -64,6 +64,21 @@ export const WORDS = {
     asideMission: "Pas de mission ; celles perdues ne comptent pas contre leurs sous-tâches.",
     paused: (by: string) => (by === "preview" ? "En pause (aperçu)" : "En pause"), pausing: "Se met en pause",
     stopping: "Sa mission est en arrêt",
+    // The list « Par priorité ». What holds a ticket comes from the host's closed words and numbers; a status of a dependency is data, cut.
+    queue: {
+      title: "La file", empty: "Aucun ticket n’est en cours ni en attente. Le prochain brief déposé donnera du travail aux exécuteurs.", emptyCount: "rien n’attend",
+      count: (n: number) => `${n} ticket${n > 1 ? "s" : ""} en file`,
+      reading: "Lecture des tickets…", failed: "La file n’a pas pu être lue.", old: "La liste des tickets n’a pas pu être relue : la file date de la dernière lecture réussie.",
+      running: (n: number) => `En cours · ${n}`, waiting: (n: number) => `En attente, par priorité · ${n}`,
+      pills: { running: "en cours", you: "à vous", held: "retenu", next: "prochain", waiting: "attend" } as Record<string, string>,
+      heldBy: (key: string, status: string) => (status === "" ? `retenu : attend ${key}` : `retenu : attend ${key} · ${status}`),
+      byYou: (verb: string) => `retenu par votre geste : ${verb}`, askedYou: (verb: string) => `à vous : ${verb}`,
+      free: "attend un exécuteur libre", mirror: "attend la mise à jour du dépôt", paused: (id: string) => `exécuteur ${id} en pause`,
+      priorityWord: (level: number): string | undefined => ({ 1: "urgente", 2: "haute", 4: "basse" } as Record<number, string>)[level],
+      on: (names: string) => `sur ${names}`,
+      note: "Rangés par priorité, puis par numéro. En pointillé : retenu, avec ce qui le retient. Le premier ticket libre est celui qui attend un exécuteur le plus haut dans la liste : ce n’est pas un ordre de départ, un ticket retenu plus haut passera devant dès qu’il sera libéré.",
+      banner: (key: string, verb: string, n: number) => `${key} attend votre geste : ${verb}. Il retient ${n} ticket${n > 1 ? "s" : ""}.`, open: "Ouvrir", openTitle: (key: string) => `Ouvrir la page de ${key}`,
+    },
   },
   // The page « Tickets »: the project's whole list. What a line says comes from the host's closed codes and from numbers; a title or a brief's name is data.
   tickets: {

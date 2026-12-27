@@ -1,4 +1,4 @@
-// The page « Équipe »: the cards of the executors, three to a row from 1200 px and two under it (at 960 px they tighten, the page never scrolls sideways). The rows keep their
+// The page « Équipe »: the cards (then the queue, below) of the executors, three to a row from 1200 px and two under it (at 960 px they tighten, the page never scrolls sideways). The rows keep their
 // height whether the team is read or not, and the line for an old reading has its place held (empty when the reading is fresh), so nothing moves when a state arrives.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -6,9 +6,11 @@ import type { ShellWidths } from "../state/widths.ts";
 import type { TeamPageModel } from "../team/page-model.ts";
 import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
+import type { QueueListModel } from "../team/queue-list.ts";
 import { executorCard, skeletonCard } from "./executor-card.ts";
+import { queueSection } from "./queue-list.ts";
 
-export type TeamView = { model: TeamPageModel; widths: ShellWidths; now: number; onOpen(key: string): void };
+export type TeamView = { model: TeamPageModel; queue: QueueListModel; widths: ShellWidths; now: number; onOpen(key: string): void };
 
 const GAP = 12;
 const SKELETONS = 3;
@@ -41,5 +43,7 @@ export function teamPage(view: TeamView) {
   const old = model.phase === "ready" && model.stale !== null ? WORDS.team.old(model.stale) : "";
   return v_flex().id("page-area").flex_1().min_h_0().overflow_y_scrollbar().p(24).gap(GAP)
     .child(div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(old))
-    .children(body);
+    .children(body)
+    // Under the cards: the queue, « Par priorité » (the only view until « Dépendances » comes; the choice is kept by `next.teamView`, see `TeamPageStore.view`).
+    .child(queueSection({ model: view.queue, widths: view.widths, onOpen: view.onOpen }));
 }
