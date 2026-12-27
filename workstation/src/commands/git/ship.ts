@@ -573,7 +573,7 @@ async function confirmRewrites(ctx: Context, root: string, plans: TaskPlan[]): P
   if (own.length === 0) return;
   for (const { plan, by } of own) {
     const branch = `agent/${plan.task}`;
-    const log = await mustSucceed("git log", ctx.exec(["git", "log", "--no-walk=unsorted", "--format=%h %s", ...plan.foreign], { cwd: root }));
+    const log = await mustSucceed("git log", ctx.exec(["git", "log", "--no-walk=unsorted", "--format=%h %an %s", ...plan.foreign], { cwd: root }));
     ctx.out(`GitHub's ${branch} has ${commits(plan.foreign.length)} that this clone has no record of delivering, and that ${plan.foreign.length === 1 ? "is" : "are"} yours (${by}):`);
     for (const line of log.stdout.split("\n").filter(Boolean)) ctx.out(`  ${printable(line)}`);
   }
