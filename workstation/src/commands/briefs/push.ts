@@ -116,7 +116,10 @@ export async function push(ctx: Context, dir: string, set: string, opts: BriefsO
     };
     for (const n of pushed) if (d.entries?.[n]?.outcome === "same") ctx.out(`${printable(n)}: already as on the host (version ${d.entries[n]!.version}).`);
     for (const n of d.recreated ?? []) ctx.out(`${printable(n)}: recreated, it had been removed on the host.`);
-    if (chosen.length > 0 || opts.chain) for (const n of d.unseen ?? []) ctx.err(`${printable(n)}: no option kept, the host holds column values you have not pulled: forge briefs pull, read them, then set the options on its tickets.`);
+    // Des colonnes d'une base du Studio que ce poste n'a pas : dites à chaque envoi, et aucune option ne les couvre.
+    for (const n of d.unseen ?? []) {
+      ctx.err(`${printable(n)}: the host kept column values that yours does not have: forge briefs pull shows them.${chosen.length > 0 || opts.chain ? " No option is kept for this brief: read them, then set the options on its tickets." : ""}`);
+    }
     ctx.out(`${set}: ${d.added.length} added, ${d.changed.length} changed, ${d.removed.length} removed`);
     for (const kind of ["added", "changed", "removed"] as const) {
       for (const p of d[kind].slice(0, SHOWN)) ctx.out(`  ${kind}: ${printable(p)}`);
