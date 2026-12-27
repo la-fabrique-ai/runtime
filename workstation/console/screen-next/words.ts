@@ -18,7 +18,12 @@ export const WORDS = {
     noSession: "Aucune session du Pilote ne tourne", noSessionNote: "Démarrez-la : le terminal du Pilote apparaît ici.",
     terminalPlace: "Le terminal du Pilote", noTerminal: "La session existe, mais Herdr n’en montre aucun terminal vivant.",
     stale: "Les consignes du Pilote ont changé avec la mise à jour.", staleNote: "Cette session suit encore les anciennes. Elle sera relancée seule dès qu’il sera au repos.",
-    queue: "Sa file", session: "Session", queueUnavailable: "La file n’est pas disponible sur cet hôte.",
+    queue: "Sa file", session: "Session", queueUnavailable: "La file n’est pas disponible sur cet hôte.", queueEmpty: "Rien n’attend le Pilote.",
+    queueSince: (age: string) => `depuis ${age}`, openTicket: "Ouvrir le ticket",
+    sinceFresh: "Démarrée", sinceFreshValue: (age: string) => `il y a ${age}`, sinceNote: "Dernier démarrage neuf : une reprise ou une relance après panne ne le change pas.",
+    tool: "Outil", tools: { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" } as Record<string, string>,
+    instructions: "Consignes", instructionsCurrent: "à jour", instructionsStale: "anciennes : à relancer",
+    showColumn: "File et session", hideColumn: "Fermer",
   },
   // « Nouveau ticket »: the small form of the page « Tickets ». The host's refusals are shown as the host said them.
   newTicket: {
