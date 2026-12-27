@@ -423,7 +423,7 @@ export const WORDS = {
   },
   questions: {
     open: "À répondre", answered: "Répondues", none: "Aucune question sur ce ticket.", pilot: "Pilote", executor: (subtask: string | null) => subtask === null ? "Exécuteur" : `Exécuteur · ${subtask}`,
-    answer: "Réponse", noAnswer: "Pas encore de réponse", proposals: "Réponses proposées :", answerIn: "Répondez dans « Suivi » : la question ouverte est en tête.", reading: "Lecture des questions…",
+    answer: "Réponse", noAnswer: "Pas encore de réponse", proposals: "Réponses proposées :", reading: "Lecture des questions…",
     missing: "La date, l’auteur, le type et l’étape d’une question ne sont pas donnés par l’hôte : ils ne sont pas montrés.",
   },
   stack: {

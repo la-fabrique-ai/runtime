@@ -1,0 +1,45 @@
+// What is typed as the answer to each open question: one draft per question (kind and id), for « Suivi »'s head and the « Questions » tab alike, so a question
+// never has two fields. A proposal clicked fills the field and sends nothing; only « Envoyer » sends, and only the field of the question sent is emptied.
+// The tab keeps the order its questions were first shown in, so an answer going down never moves the field being typed in. No Herdr here: the field is any
+// object with a value.
+import { keepOrder } from "../state/stable-order.ts";
+import type { HeadQuestion } from "../ticket/head-block.ts";
+
+export type DraftField = { value(): string; set_value(text: string): void };
+type Asked = Pick<HeadQuestion, "kind" | "id">;
+const keyOf = (q: Asked): string => `${q.kind}\u0000${q.id}`;
+
+export class AnswerDrafts<F extends DraftField> {
+  private fields = new Map<string, F>();
+  private shown: string[] = [];
+  private make: () => F;
+  private answer: (question: HeadQuestion, text: string) => Promise<boolean>;
+
+  constructor(make: () => F, answer: (question: HeadQuestion, text: string) => Promise<boolean>) { this.make = make; this.answer = answer; }
+
+  field(q: Asked): F {
+    const key = keyOf(q);
+    let f = this.fields.get(key);
+    if (f === undefined) { f = this.make(); this.fields.set(key, f); }
+    return f;
+  }
+
+  /** A proposal: the text goes into the field, nothing is sent. */
+  choose(q: Asked, text: string): void { this.field(q).set_value(text); }
+
+  /** « Envoyer »: the store's own gesture, with its guards; the field is emptied only when the answer went. */
+  send(q: HeadQuestion): Promise<boolean> {
+    const f = this.field(q);
+    return this.answer(q, f.value()).then((done) => { if (done) f.set_value(""); return done; });
+  }
+
+  /** The questions in the order they were first shown; one that left is dropped, a new one comes last. */
+  order<Q extends Asked>(questions: readonly Q[]): Q[] {
+    this.shown = keepOrder(this.shown, questions.map(keyOf));
+    const by = new Map(questions.map((q) => [keyOf(q), q]));
+    return this.shown.map((key) => by.get(key)!);
+  }
+
+  /** Another ticket opened (or none): nothing typed for one is kept for another. */
+  clear(): void { for (const f of this.fields.values()) f.set_value(""); this.fields.clear(); this.shown = []; }
+}

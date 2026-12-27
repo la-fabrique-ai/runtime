@@ -332,8 +332,14 @@ the size of what is coming hold the places.
   none decides a label, a colour, the sensitivity or a gesture. The engine hands it over as `mission.qaFolder` (`engine/qa-folder.ts`), built from the
   `dossier`, `tour` and `qa` fields `ticket.read` already carries: no field, verb or capability is added. **Not shown, no host data**: the line of the QA's
   security pass (the reading of the ticket does not carry it).
-- **Questions** lists every question and answer, the Pilot's and the executors', open ones first (the open one is also at the head of « Suivi »). The
-  date, author, type and step of a question are **not given by the host** and not shown.
+- **Questions** lists every question and answer, the Pilot's and the executors', open ones first. **It answers** (T-204): under each open question, its
+  proposals as buttons (the host's order, the recommended one first), a free field and **Envoyer**. A proposal clicked **fills the field and sends
+  nothing**; only **Envoyer** sends. It is the same gesture as the head of « Suivi » (`questions.reply` with the question's revision, `requests.answer`
+  for an executor's request; no new verb) with the same guards: a question already answered, a revision that changed or an offer the host withdrew
+  sends nothing, and the screen reads again. There is **one draft per question**, shared with the head of « Suivi » (which still shows only the first
+  open question): a send empties only its own field, the others stay as they were, and every draft is emptied when another ticket opens. One send at a
+  time (the ticket's own). Open questions keep the order they were first shown in, so an answered one leaving never moves the field being typed in.
+  The tab is yellow while a question waits. The date, author, type and step of a question are **not given by the host** and not shown.
 - **Revue** (T-180.3) exists when the host gives a walkthrough (`tour`) or a review report. It is **the walkthrough, code first**: at the head the notes
   (an incomplete walkthrough, steps started again, a ticket that moved since the QA, a fetch that did not go through); then **the steps in a carousel on
   ONE line**: a pill per step (its number, its title, a dot in the colour of the host's sensitivity, a tick once seen). When the pills do not fit the width

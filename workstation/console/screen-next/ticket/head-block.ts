@@ -36,7 +36,7 @@ export type HeadBlock = {
 
 const NOT_ASKING = new Set(["ticket", "mirror", "executor-free", "executor-paused", "by-program", "by-agent"]);
 const SIDE_LINES = 600;
-const clip = (text: string, max = SIDE_LINES): string => (text.length > max ? `${text.slice(0, max)}…` : text);
+export const clip = (text: string, max = SIDE_LINES): string => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 const one = (id: HeadGestureId, label: string, primary: boolean, more: Partial<HeadGesture> = {}): HeadGesture => ({ id, label, primary, ...more });
 

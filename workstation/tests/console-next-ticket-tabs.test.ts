@@ -66,6 +66,6 @@ test("the Questions tab lists every question and its answer, the Pilot's and the
   const m = questionsModel(d);
   assert.deepEqual(m.open.map((q) => [q.id, q.from, q.subtask]), [["q2", "pilot", null], ["r1", "executor", "T-1.2"]]);
   assert.deepEqual(m.answered.map((q) => [q.id, q.answer]), [["q1", "yes"]]);
-  assert.deepEqual(Object.keys(m.open[0]!).sort(), ["answer", "choices", "context", "from", "id", "subtask", "text"], "no date, author, type or step");
+  assert.deepEqual(Object.keys(m.open[0]!).sort(), ["answer", "canAnswer", "choices", "context", "from", "id", "kind", "revision", "subtask", "text"], "no date, author, type or step");
   assert.deepEqual(questionsModel(undefined), { open: [], answered: [], reading: true });
 });

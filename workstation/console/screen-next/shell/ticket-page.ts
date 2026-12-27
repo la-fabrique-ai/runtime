@@ -16,7 +16,7 @@ import { listMenu } from "./list-menu.ts";
 import { pageWithPanel } from "./page-with-panel.ts";
 import { pilotPanel, type PilotPanelHandlers } from "./pilot-panel.ts";
 import { qaTab, type QaHandlers } from "./qa-tab.ts";
-import { questionsTab } from "./questions-tab.ts";
+import { questionsTab, type QuestionsView } from "./questions-tab.ts";
 import { reviewFoot, type FootHandlers } from "./review-foot.ts";
 import { reviewTab, type ReviewExtras, type ReviewHandlers } from "./review-tab.ts";
 import { shape } from "./skeleton.ts";
@@ -41,6 +41,8 @@ export type TicketView = {
   review: ReviewHandlers & FootHandlers & { fixes: boolean };
   /** « Revue »: the filter's field and what the decision gestures say (the confirmation open, a terminal that did not start). */
   reviewExtras: ReviewExtras;
+  /** « Questions »: one draft per question, the proposals, « Envoyer ». */
+  questions: QuestionsView;
   pilotField: TextareaState | null;
   menuFocus: FocusHandle | null;
   onTab(tab: Tab): void;
@@ -61,7 +63,7 @@ function tabBody(view: TicketView) {
   if (page.doc !== null) return docTab(page.doc, page.busy, view.doc);
   if (page.qa !== null) return qaTab(page.qa, view.widths, view.qa);
   if (page.review !== null) return reviewTab(page.review, page.key, view.widths.sideBeside, view.review, page.decide, view.reviewExtras);
-  if (page.questions !== null) return questionsTab(page.questions);
+  if (page.questions !== null) return questionsTab(page.questions, page.busy, view.questions);
   return v_flex().flex_none().gap(12).child(shape(640, 90));
 }
 
