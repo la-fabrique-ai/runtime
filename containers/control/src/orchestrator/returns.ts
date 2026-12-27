@@ -130,7 +130,7 @@ import {
   FORGE_ANSWERER,
   fromDeveloper,
 } from "../../../../shared/src/ticket/waiting.ts";
-import { reviewStatusOf } from "../../../../shared/src/ticket/delivered.ts";
+import { replacedAfterShip, RESHIP_LINE, reviewStatusOf } from "../../../../shared/src/ticket/delivered.ts";
 import {
   closeRuns,
   keep,
@@ -683,7 +683,7 @@ export async function enterHumanReview(
   const shared = await sharedLine(tickets, host, ticket);
   // Une version qu'une option a approuvée (T-133) : un texte d'agent que personne n'a lu, dit à l'humain en tête.
   const approvals = (await tickets.listRevisions({ ticket })).flatMap((r) => (approvalOf(r)?.kind === "automatic" ? [approvalLine(r.file, r.revision, r)!] : []));
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...missingPiecesNotes(subs, comments), ...acceptedNotes(comments), ...noCommitNotes(comments), ...tourStateNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments, toShip(subs, mergedOf(comments)).map((id) => `agent/${id}`)), approvals, dossier: dossierOf(comments), dossierWritten: dossierWrittenOf(comments), record: recordReading(recordOf(comments, ticket)) });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...missingPiecesNotes(subs, comments), ...acceptedNotes(comments), ...noCommitNotes(comments), ...tourStateNotes(comments), ...(replacedAfterShip(comments) ? [RESHIP_LINE(ticket)] : []), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments, toShip(subs, mergedOf(comments)).map((id) => `agent/${id}`)), approvals, dossier: dossierOf(comments), dossierWritten: dossierWrittenOf(comments), record: recordReading(recordOf(comments, ticket)) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   // Le statut d'où le ticket est venu (T-190) : un ticket livré dont la pile vient d'être replacée revient en `pr-review`.
   await tickets.setTicketStatus({ id: ticket, status: reviewStatusOf(subs, comments, mergedOf(comments)) });

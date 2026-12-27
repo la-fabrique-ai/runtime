@@ -783,11 +783,15 @@ the ticket was last verified with the files its stack changes:
    catch, afterwards, by the CI or by a fix; the human's gesture below asks for the reading. A host that cannot say what
    arrived changes nothing either: there is no delay after which the ticket goes back to QA.
 2. **A text conflict**: as before, an agent replaces the branch in conflict, reads what the base changed under it, then the QA
-   runs (a ticket in development done, in QA or in `human-review`). **Exception, a delivered ticket** (`pr-review`): its
-   branches carry open pull requests, so forge does not rewrite them alone. It writes a note (`[forge replay] … waits for the
-   human's replace gesture`) and a point of attention ("waiting for your replace gesture"), once, and waits. A branch whose
-   pull request is merged is not a conflict: the host proves it (see below) and forge notes the merge.
-3. **The gesture** (`forge ticket <id> replace`, below) is the only other way a replacement starts.
+   runs (a ticket in development done, in QA, in `human-review` or delivered, in `pr-review`; T-199). A delivered ticket is no
+   exception (decided on 27 December 2026): GitHub refuses to merge a pull request in text conflict, so the case of T-184 (a
+   stack rewritten while its pull request is merged) cannot happen with a conflict. The ticket goes back to QA, its stack is
+   replaced, an agent takes the branch in conflict, the QA runs again; the human does nothing but deliver again. forge pushes
+   nothing to GitHub, and `forge ship` still refuses to replace commits that are not the team's. A branch whose pull request is
+   merged is not a conflict: the host proves it first (see below), forge notes the merge and never replaces that branch; only
+   the branches not yet merged are replayed. The note "goes back to QA" does not name the branch in conflict: the host tries one
+   merge, of the top of the stack, and the branch in conflict is known only when the host sends it to an agent (`[forge rebase]`).
+3. **The gesture** (`forge ticket <id> replace`, below) is the only way a replacement starts without a text conflict.
 
 A ticket that the earlier rule had put in a replacement without a text conflict (a base that touched files of its stack, or a
 host silent for 20 minutes) leaves it at the first turn after the update, when the host finds no text conflict on any branch of
@@ -796,7 +800,16 @@ is released (`release` without `publish`: it copies nothing into the team's mirr
 the ticket goes back to `pr-review` when it was delivered (a `[forge ship]` note and a pull request on each sub-task), else to
 `human-review`, and a note says why. A resolution already settled and a QA already started are finished work: they go to their
 end. A replacement the human asked for, or with a real text conflict, stays under way. After a replacement a delivered ticket
-comes back to `pr-review`, not to `human-review`, when its stack has no sub-task without a pull request.
+comes back to `human-review` (state `you`, reason `review`, the same as a fix that arrives after the delivery), not to `pr-review`, when a
+branch was rewritten or replayed since the last `[forge ship]` note: its open pull requests still carry the old stack. The mark is read
+in the comments: a `[forge rebase]` note, or a `[forge replay] … replayed by the program on …` note, newer than the last
+`[forge ship]` note (a branch that "already stands on" its base rewrites nothing and sets no mark). The review report then says
+"to ship again: replaced after a conflict with main; `forge ship <id>` updates the same pull requests", and `forge ticket` prints
+the same line; while the replacement runs, `forge ticket` adds "replacement after a conflict with main" to its replacement line, and the
+ticket is never "yours" (`qa`, `dev`, state `replacement` or `running`). `forge ship <id>` (or without an id: the ticket is in
+`human-review`) finds the open pull request of each branch and updates it: it opens none, and a newer `[forge ship]` note clears the mark
+(the ticket then waits in `pr-review` as before). No reason, verb or contract is added. A delivered ticket without that mark (no
+branch rewritten) still comes back to `pr-review` when its stack has no sub-task without a pull request.
 
 ### What a replacement mission may change, and what the host checks (T-154)
 
@@ -1203,7 +1216,7 @@ requests of its own; their pull requests may conflict, and that is the normal
 case.
 
 - **A ticket is rebased only when it conflicts with its base**, never because
-  the base moved (and a delivered ticket in conflict waits for your replace gesture). At each turn the host tries the merge of the top of each
+  the base moved (a delivered ticket in conflict included). At each turn the host tries the merge of the top of each
   stack with the tip of its base (in its own mirrors, without moving anything
   a container reads). A clean merge changes nothing: `forge tickets` says
   `(behind main)`. A conflict sends the ticket back to development, in `qa`,
@@ -1216,7 +1229,7 @@ case.
   agent, as a rebase mission, and the branches above it wait; once the agent
   is done they are replayed by the program in the same way, or go to an agent
   in their turn. The ticket then goes through QA again (whole, or the QA of the replacement when its last QA passed), and comes back
-  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile).
+  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile; a delivered ticket reads "to ship again").
   The ticket says what happened in an `orchestrator` comment on each
   sub-task: `[forge replay]` for a branch replayed by the program (on what,
   how many commits), `[forge rebase]` for one that went to an agent (why).
