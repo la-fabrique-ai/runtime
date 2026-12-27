@@ -71,6 +71,26 @@ for (const [where, title, parent] of [["outside the synced folder", "Commun", nu
   });
 }
 
+test("a synced brief whose type becomes `file` keeps its text, trashes nothing in the Studio, and holds back no file", async (t) => {
+  const { studio, brief, run, file, read } = fixture(t);
+  const prd = studio.add("document", "PRD", brief.id, "# PRD\n");
+  studio.clock += SETTLE_MS;
+  await run();
+  const kept = read("PRD.md");
+  assert.notEqual(kept, null);
+  prd.docType = "file";
+  prd.bytes = png("prd");
+  studio.stamp(prd);
+  studio.addFile("x.png", brief.id, png("x"));
+  studio.clock += SETTLE_MS;
+  for (let pass = 0; pass < 2; pass++) {
+    assert.match((await run()).problems.join("\n"), /checkout\/PRD\.md: .*type/);
+    assert.equal(read("PRD.md"), kept);
+  }
+  assert.ok(readFileSync(file("x.png")).equals(png("x")));
+  assert.deepEqual([studio.writes, prd.trashed, studio.downloads], [[], false, ["x.png"]]);
+});
+
 test("a pass downloads twenty files at most, and the next one goes on", async (t) => {
   const { studio, brief, run } = fixture(t);
   for (let i = 0; i < 21; i++) studio.addFile(`f${i}.png`, brief.id, png(String(i)));

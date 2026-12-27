@@ -27,6 +27,12 @@ const received = studioReading;
 export class FakeStudio {
   // Un Studio d'avant le format : il ne rend jamais `document`.
   old = false;
+  // Les types rendus sans `document`, même au format.
+  bare = new Set(["diagram"]);
+  // Un Studio d'avant les types : il ne rend pas `docType`.
+  typed = true;
+  // Appelé avant de rendre un document lu : ce qui change entre la liste et la lecture.
+  onGet: (n: SpecNode) => void = () => {};
   // Des lignes de plus dans l'en-tête des documents rendus (un Studio fautif ou compromis), par titre.
   extra = new Map<string, string[]>();
   // Le quota : après ce nombre de lectures de documents, toute lecture répond 429. null : pas de quota.
@@ -97,9 +103,9 @@ export class FakeStudio {
   }
   view(n: SpecNode, format = false) {
     return { id: n.id, parentId: n.parentId, kind: n.kind, title: n.title, updatedAt: n.updatedAt,
-      ...(n.kind === "document" && { revision: n.revision, docType: n.docType ?? "page" }),
+      ...(n.kind === "document" && { revision: n.revision, ...(this.typed && { docType: n.docType ?? "page" }) }),
       // Avec `document`, `content` n'est pas rendu ; un diagramme garde sa forme d'avant, sans `document`.
-      ...(n.kind === "document" && (format && !this.old && n.docType !== "diagram" ? { document: this.document(n) } : { content: this.served(n) })),
+      ...(n.kind === "document" && (format && !this.old && !this.bare.has(n.docType ?? "page") ? { document: this.document(n) } : { content: this.served(n) })),
       ...(n.bytes !== undefined && { file: { href: `/api/v1/files/${n.id}`,
         size: n.announced?.size ?? n.bytes.length, sha256: n.announced?.sha256 ?? createHash("sha256").update(n.bytes).digest("hex") } }) };
   }
@@ -142,6 +148,7 @@ export class FakeStudio {
     if (request.method === "GET") {
       if (this.quotaAfterGets !== null && this.gets.length >= this.quotaAfterGets) return new Response("{}", { status: 429, headers: { "retry-after": "30" } });
       this.gets.push(n.title);
+      this.onGet(n);
       const format = url.searchParams.get("format");
       if (format !== null && format !== "document") return json({ error: "format" }, 400);
       return json({ node: this.view(n, format === "document") });
