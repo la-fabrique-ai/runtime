@@ -1355,7 +1355,7 @@ including hc’s default 60-second draft wait, startup retries and identity chec
 | Engine action | Payload | Successful reply in `data` | Host budget |
 |---|---|---|---:|
 | `briefs.push` | `{ host, folder, name? }` | `{ host, set, pilotNotified?: false }` | 180 s including verification |
-| `briefs.list` | `{ host, set }` | `{ host, set, files: [{ path, bytes, text }] }` | 30 s |
+| `briefs.list` | `{ host, set }` | `{ host, set, files: [{ path, bytes, text, modified? }] }` | 30 s |
 | `missions.create` | `{ host, issueKey, fresh? }` | Mission with `host`, `issueKey`, `title`, and `stage` | 180 s, then two reads |
 
 Pass the selected folder's absolute path on the operator's machine. Forge
