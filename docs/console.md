@@ -83,9 +83,10 @@ from) and both layouts; what the old console installs is unchanged.
 - **The switch.** The new console has an entry **Ancienne console**, which asks the app for `layout.switch` on
   `console`. Before it, the new console may write the shared key `next.openOld` (the keys of the new console all
   start with `next.`; it never reads or writes a `console.*` key, which are the old console's): a page of the old
-  console (`pilot`, `issues`, `team`, `notebook`, `briefs`, `project`) or a ticket (`{host, ticket}`), from a closed
-  list, never a text an agent wrote. The old console does not read this key yet. The entry that switches the other
-  way (**Nouvelle console**, in the old console) and that reading come with the page « À vous ».
+  console (`pilot`, `issues`, `team`, `notebook`, `briefs`, `project`: `{host, page}`) or a ticket (`{host, ticket}`), each on
+  the host alias the new console shows, from a closed list, never a text an agent wrote. With no host to show, no target is
+  written and the old console opens as it was. The old console reads this key (see « The target left for the old console »
+  below). The entry that switches the other way (**Nouvelle console**, in the old console) comes with the page « À vous ».
 - **The engine is shared, and started once.** Only the copy of the new console that draws the page asks the engine
   to start; a second start is harmless (the engine that finds another alive leaves). The new console has its own
   client of the engine's file protocol (`screen-next/engine/`); the names of a request and its answer, the version and
@@ -100,7 +101,7 @@ left to right: the **rail of the hosts** (a mark, one item per host with its ini
 you on it, its name, the one shown lit, and the **Hôtes** button at the bottom, which opens the old console); the
 **project's menu** (À vous with its count, Tickets, Équipe, Carnet, Briefs, Pilote, Projet); the page column (the
 shared header, the page, a band for messages). « À vous » and « Tickets » are pages of the new console (below), and **every other entry opens its page of the old console**, marked by a small
-arrow (the same closed list as the switch: the key `next.openOld`, which the old console reads: see « The target left for the old console » below).
+arrow (the same closed list as the switch, on the host the new console shows: the key `next.openOld`, which the old console reads: see « The target left for the old console » below).
 
 - **What the counts are.** The count of a host, of « À vous » and of the header is the number of tickets whose
   computed state is « à vous » (`ticketState`), read with `issues.list` for each host; the header also says how
@@ -202,7 +203,7 @@ plan, then the other tabs and the Pilot's panel (below).
   size until the list is read; a detail that arrives moves nothing; a read that fails keeps what was shown, marked old. The same two widths as the rest
   of the shell: at 960 px the thread and the line fold onto a second line, the buttons keep their place.
 - **« Ouvrir dans l'ancienne console »** is a quiet link at the end of the header's line, outside the « Plus » menu: it opens this ticket in the
-  old console (the target key above) for what the page does not take over (the Pilot's terminal, the preparation, the gestures of a terminal).
+  old console (the target key above, on the host of the ticket) for what the page does not take over (the Pilot's terminal, the preparation, the gestures of a terminal).
 - **What the engine gives for it (nothing needed a new field of the host).** `MissionDetail.gestures` (every gesture of `actions`, with the version
   a spec or plan gesture names, and for a sub-task the consequences the host lists), `MissionDetail.versions` (the revisions of the preparation and
   how the last was approved: `approval` `gesture` or `automatic` — an approval made by the option of the ticket is said as such, never as « approuvée
@@ -369,7 +370,7 @@ the size of what is coming hold the places.
   working, the others as they are), the last messages as plain text, and a zone to write. It writes through the guards of « À vous » (one send at a time
   across both fields, a send whose outcome is unknown read back first, a text typed for an earlier conversation never sent without the human's consent,
   closed refusals told), each field with its own draft. « Demander des correctifs » opens it on the ticket with an empty zone and **creates nothing**.
-  The toggle **« Terminal »** opens the Pilot in the old console (target key) and says so: **this console has no terminal block**. Whether a terminal
+  The toggle **« Terminal »** opens the Pilot in the old console (target key, on the host shown) and says so: **this console has no terminal block**. Whether a terminal
   could live beside the module's single block was not established here, so none was built.
 - **The sample tickets** of the test console (`sample/data.ts`) gain one ticket of each state: a question (T-4), a plan to approve (T-5), a wait for
   another ticket (T-6), pull requests (T-7), a replacement (T-8), and a slow one (T-9, its detail comes after a minute). A ticket's page is reached only
@@ -453,13 +454,18 @@ The review tab of the new console reads a ticket's code from **the clone this ma
 
 ### The target left for the old console
 
-Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`pilot`, `issues`,
-`team`, `notebook`, `briefs`, `project`) **or a ticket** (`{host, ticket}`: a host alias and a key `T-<n>`), never a text of an
-agent. The old console reads the key **once**, in the tick of its page, **erases it as it reads it**, and opens that page or
-that ticket; a value off the list, or a stale one, is ignored (and erased). The new console clears the key when it starts, so
-a switch that did not happen leaves nothing for a later one. These are the **two only changes of the old console** (`screen/main.ts`):
-an entry « Nouvelle console » in its tools line (it runs `layout.switch` to `console-next`), and the reading of this key
-(`nextTargetGesture`, `takeNextTarget`).
+Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`{host, page}`: `pilot`, `issues`,
+`team`, `notebook`, `briefs`, `project`) **or a ticket** (`{host, ticket}`: a key `T-<n>`), `host` being the alias the new console shows (the
+same form everywhere: `[A-Za-z0-9._-]{1,64}`), never a text of an agent. With no host to show, the new console writes nothing and the old one
+opens as it was. The old console reads the key in the tick of its page and **erases it as it judges it**: a value off the list, or a stale one
+(the old form without a host included), is ignored (and erased). If the host is one of those it offers, it **chooses that host first**, then
+opens the page or the ticket there, so the page and the ticket are of the host the new console showed. Until its inventory is fresh, the target
+waits in the key (for 30 seconds at most, after which the host counts as not offered). If the host is **not offered**, it opens nothing of
+another host and says so in one line on its page (« L'hôte demandé n'est plus proposé : <alias> »; only the validated alias enters the
+text) until the operator's next gesture. The new console clears the key when it starts, so a switch that did not happen leaves nothing for a
+later one. These are the **two only changes of the old console** (`screen/main.ts`): an entry « Nouvelle console » in its tools line (it
+runs `layout.switch` to `console-next`), and the reading of this key (`nextTargetGesture`, `takeNextTarget`, with the one-line notice field
+`targetNotice`).
 
 ## Settings and hosts
 

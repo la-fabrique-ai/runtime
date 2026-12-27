@@ -2995,17 +2995,21 @@ export function planScrollFor(part: string | undefined): ScrollHandle | null {
 }
 
 /**
- * T-170: what the new console asked for before it switched to this one (`next.openOld`): a closed list, a page, or a ticket by its host and key.
- * Anything else (a stale value, a text) comes to nothing.
+ * T-170, T-193.1: what the new console asked for before it switched to this one (`next.openOld`): a closed list, a page or a ticket, each with the host
+ * alias the new console showed. Anything else (a stale value, the old form without a host, a text) comes to nothing.
  */
-export function nextTargetGesture(value: unknown): NavGesture | null {
+export function nextTargetGesture(value: unknown): { host: string; go: NavGesture } | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
+  if (typeof v.host !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(v.host) || Object.keys(v).length !== 2) return null;
   const pages: Record<string, NavGesture> = { pilot: { kind: "pilot" }, issues: { kind: "show", page: "issues" }, team: { kind: "show", page: "development" }, notebook: { kind: "show", page: "notebook" }, briefs: { kind: "show", page: "briefs" }, project: { kind: "show", page: "settings" } };
-  if (Object.keys(v).length === 1 && typeof v.page === "string") return Object.hasOwn(pages, v.page) ? pages[v.page]! : null;
-  if (Object.keys(v).length === 2 && typeof v.host === "string" && typeof v.ticket === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(v.host) && /^T-\d{1,6}$/.test(v.ticket)) return { kind: "open", key: v.ticket, host: v.host };
+  if (typeof v.page === "string") return Object.hasOwn(pages, v.page) ? { host: v.host, go: pages[v.page]! } : null;
+  if (typeof v.ticket === "string" && /^T-\d{1,6}$/.test(v.ticket)) return { host: v.host, go: { kind: "open", key: v.ticket, host: v.host } };
   return null;
 }
+
+/** How long a target waits for a fresh inventory before its host counts as not offered. */
+export const TARGET_WAIT_MS = 30_000;
 
 /** A page pinned as a tab of the strip: its label there, and the menu's gesture that shows it. */
 export type Pin = { label: string; go: NavGesture };
@@ -5819,13 +5823,33 @@ export default class Console extends View {
     run("console.sync");
   }
 
-  /** T-170: the target the new console left at its switch: read once, erased at once; a target off the closed list is ignored. */
+  /** The first moment a target waited for a fresh inventory (null: none waits). */
+  targetSince: number | null = null;
+  /** One line: the host a target asked for is no longer offered (only the validated alias enters it). */
+  targetNotice = "";
+
+  /**
+   * T-170, T-193.1: the target the new console left at its switch. A target off the closed list is erased and ignored. Before the inventory is fresh it
+   * waits in the key (bounded). Judged: erased, then its host is chosen first if offered and the page or ticket follows; else nothing opens, and a line says so.
+   */
   takeNextTarget(cx: Context) {
     const value = shared("next.openOld");
     if (value === undefined || value === null) return;
+    const target = nextTargetGesture(value);
+    if (target !== null && this.freshHosts === null) {
+      this.targetSince ??= Date.now();
+      if (Date.now() - this.targetSince < TARGET_WAIT_MS) return; // the key stays, read again at the next turn
+    }
+    this.targetSince = null;
     setShared("next.openOld", null);
-    const gesture = nextTargetGesture(value);
-    if (gesture !== null) this.carryOut(gesture, cx);
+    this.targetNotice = "";
+    if (target === null) return;
+    if (this.freshHosts === null || !this.freshHosts.includes(target.host)) {
+      this.targetNotice = `L’hôte demandé n’est plus proposé : ${target.host}`;
+      return void cx.notify();
+    }
+    this.carryOut({ kind: "server", host: target.host }, cx);
+    this.carryOut(target.go, cx);
   }
 
   takeCommand(cx: Context) {
@@ -5844,6 +5868,7 @@ export default class Console extends View {
   }
 
   carryOut(command: NavGesture, cx: Context) {
+    this.targetNotice = ""; // the operator went on: the line about a target is spent
     if (command.kind === "pilot") {
       // Pilot's page of the project on screen, when its terminal is connected; else the menu is drawn again.
       const host = this.hostOnScreen();
@@ -11960,6 +11985,8 @@ export default class Console extends View {
     if (this.page === "issues" || this.page === "inbox") page.unshift(...this.notebookBanner());
     // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
     if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
+    // The target of the new console asked for a host that is no longer offered: said, until the operator goes elsewhere.
+    if (this.targetNotice) page.unshift(this.note(this.targetNotice, "#F1C25B"));
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);
     if (this.part === "page") {
       this.tell();
