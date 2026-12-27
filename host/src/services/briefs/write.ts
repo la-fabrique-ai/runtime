@@ -78,7 +78,8 @@ export function writeBriefOnHost(store: string, set: unknown, path: unknown, tex
 }
 
 // `same` : le brief n'a pas changé. Le fichier a déjà ce texte, ou seul son en-tête `studio-` a été réécrit
-// (le corps est le même) ; `hash` est alors celui du fichier tel qu'il est maintenant.
+// (le corps est le même) ; `hash` est alors celui du fichier tel qu'il est maintenant, et `change` dit les tickets
+// dont une colonne a bougé.
 export type Synced = {
   outcome: "written" | "moved" | "same"; hash: string | null;
   change: { number: number; tickets: { ticket: string; paths: string[] }[] } | null;
@@ -101,15 +102,23 @@ export type Synced = {
 // Le nouveau texte ne change-t-il que l'en-tête ? Oui seulement quand il porte un en-tête du Studio (des lignes
 // `studio-` bornées, sans caractère caché : studioHeaderOf) sur le même corps, et que le fichier d'avant n'avait pas
 // d'en-tête ou en avait un de cette sorte. Un en-tête d'une autre sorte, avant ou après, peut porter un texte que
-// des agents liront : l'écriture est alors un changement comme un autre, enregistré. Les colonnes d'une base du
-// Studio sont un tel texte, que quelqu'un a écrit : une valeur ajoutée, changée ou retirée est un changement du brief.
+// des agents liront : l'écriture est alors un changement comme un autre, enregistré.
 function headerOnly(before: string, after: string): boolean {
   const next = studioHeaderOf(after);
   if (next === null) return false;
   const old = studioHeaderOf(before);
   if (old === null && bodyOf(before) !== before) return false;
-  if (!sameColumns(splitColumns(old?.fields ?? []).columns, splitColumns(next.fields).columns)) return false;
   return (old === null ? before : old.body) === next.body;
+}
+
+// Les colonnes d'une base du Studio ont-elles changé ? Le brief est toute la base (son premier dossier) : une case
+// changée ne monte pas son numéro, ne pose pas de marque et n'est pas dite au Pilote, sinon chaque ligne qui bouge
+// refuserait les dépôts de toutes les autres. Mais ces lignes sont un texte que quelqu'un a écrit et que des agents
+// lisent : les tickets qui viennent de ce fichier l'apprennent, et les options envoyées avec le brief ne valent plus.
+// Un fichier sans en-tête retrouve le sien : rien n'a changé.
+function columnsMoved(before: string, after: string): boolean {
+  const old = studioHeaderOf(before), next = studioHeaderOf(after);
+  return old !== null && next !== null && !sameColumns(splitColumns(old.fields).columns, splitColumns(next.fields).columns);
 }
 
 export function syncBriefOnHost(store: string, set: unknown, path: unknown, text: unknown, expect: unknown): Synced {
@@ -146,8 +155,12 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
     // Le fichier a pu changer entre la lecture et le verrou : le hash attendu se relit ici.
     if (hashBrief(store, storePath) !== current) return { outcome: "moved" as const, hash: hashBrief(store, storePath), change: null };
     const held = briefFile(store, storePath);
-    if (held !== null && text !== null && headerOnly(readFileSync(held.file, "utf8"), text as string)) {
-      const options = entryHash(store, set, entryOf(path));
+    const before = held === null ? null : readFileSync(held.file, "utf8");
+    if (before !== null && text !== null && headerOnly(before, text as string)) {
+      const moved = columnsMoved(before, text as string);
+      const options = moved ? null : entryHash(store, set, entryOf(path));
+      // L'avant est gardé avant d'écrire ; les liens gardent le numéro du brief, qui ne bouge pas.
+      const record = moved ? recordChange(store, set, join(store, set), { changed: [path], removed: [] }, new Map([[path, next!]]), readVersions(store, set)) : null;
       writeAtomic(target, text as string);
       // Un en-tête n'est pas un texte du Pilote : il ne pose pas de marque (un dépôt n'est pas refusé pour lui, et
       // `forge briefs pull` le rapporte par le hash du fichier). Une marque déjà là, celle d'un texte du Pilote que
@@ -159,7 +172,7 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
         writeLinks(store, t, readLinks(store, t).map((l) => (l.path === storePath && l.hash === current ? { ...l, hash: next! } : l)));
       }
       followBriefOptions(store, set, entryOf(path), options);
-      return { outcome: "same" as const, hash: next, change: null };
+      return { outcome: "same" as const, hash: next, change: record === null ? null : { number: record.change, tickets: record.tickets } };
     }
     // L'avant est gardé avant d'écrire : le dossier du jeu tel qu'il est encore.
     // Le numéro monte avant : les liens des tickets le prennent avec leur nouveau hash (T-41).

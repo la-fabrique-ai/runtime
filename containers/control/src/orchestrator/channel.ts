@@ -118,7 +118,7 @@ export type ChannelDeps = {
   consolidation?: ConsolidationControl;
   studioSync?: () => Promise<{ done: boolean; problems: string[] }>;
   // Écrire les valeurs de colonne d'un brief rangé dans une base du Studio (brief-columns.ts) ; absente, aucun pont n'est configuré.
-  briefColumns?: (set: unknown, path: unknown, values: unknown) => Promise<ColumnsReply>;
+  briefColumns?: (set: unknown, path: unknown, values: unknown, expect?: unknown) => Promise<ColumnsReply>;
 };
 // Un refus dit son code (#240, lot 4 ; le protocole d'un écran) : `phase`, hors de
 // sa phase ; `stale`, sur une version ou une révision qui n'est plus la dernière
@@ -160,7 +160,7 @@ const HUMAN_VERBS: VerbSet = {
   "peer-comments": { need: ["id", "comments"] },
   "brief-changed": { need: ["id", "change", "paths"] },
   // Les valeurs de colonne d'un brief rangé dans une base du Studio : réservé à l'humain, ni le Pilote ni un exécuteur n'ont ce verbe.
-  "brief-columns": { need: ["set", "path", "values"] },
+  "brief-columns": { need: ["set", "path", "values"], may: ["expect"] },
   // La décision de l'humain sur un brief changé (T-146) : continuer, demander une nouvelle version de la spec ou du plan, ou annuler.
   "decide-brief": { need: ["id", "decision"], may: ["by", "file", "revision", "text", "gesture"] },
   cancel: { need: ["id"] },
@@ -1328,7 +1328,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "brief-columns": {
       if (!d.briefColumns) throw new ChannelError("no brief set is kept in step with the Studio", "refused");
-      const r = await d.briefColumns(req.set, req.path, req.values);
+      const r = await d.briefColumns(req.set, req.path, req.values, req.expect);
       // Ni valeur ni texte du Studio dans le journal.
       d.log(`brief-columns: ${r.ok ? `${r.columns.length} written` : r.code}`);
       return r;

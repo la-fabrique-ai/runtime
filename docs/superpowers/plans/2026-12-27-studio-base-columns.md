@@ -18,8 +18,9 @@ them with one command.
 4. **What triggers a read.** `propertiesRevision` in the list, kept in the state, compared like `updatedAt`.
 5. **Quota (300 requests a minute, per token).** Reads that no change of text asked for are bounded to 100 a minute, and
    documents not synced yet to 100 a minute, each on its own count. The rest waits for the next passes.
-6. **A changed column is a change of the brief.** Agents read these lines, so the host records it as it records a text
-   (`headerOnly`, `host/src/services/briefs/write.ts`). The careful choice; the maintainers can relax it.
+6. **A changed column is not a new version of the brief.** The brief is the whole database, so a version moved by one cell
+   would refuse the pushes of every row. The tickets of that file are told, since agents read these lines
+   (`columnsMoved`, `host/src/services/briefs/write.ts`), and a push does not take older column lines for a text change.
 
 ## Writing
 
@@ -28,7 +29,8 @@ channel `brief-columns` → `PATCH specs/{id}` with `properties` and `properties
 
 - The human only: the Pilot's channel and an executor have no such verb.
 - Nothing is queued: a refusal (`invalid_properties`) is said once, to the person who asked.
-- `properties_conflict`: read again, sent again, three attempts at most.
+- The current values are read first, then written with their revision. `properties_conflict`: read again, sent again, three
+  attempts at most. The answer names each value that was replaced; `expect` refuses instead when the revision is another.
 - The command never writes the state of the sync; the next pass sees the new `propertiesRevision` and refreshes the file.
 
 ## Out of scope

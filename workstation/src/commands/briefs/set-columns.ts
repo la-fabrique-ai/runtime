@@ -38,9 +38,10 @@ export async function setColumns(ctx: Context, target: string, json: string | un
   if (wrong !== null) throw new ForgeError(wrong);
   const host = await selectHost(ctx, opts.host);
   requireCapability(await readCapabilities(ctx, host), "briefs.columns", "the writing of columns");
-  return sendRequest(ctx, host, "briefs.columns", { set, path, values: values as Record<string, unknown> }, { json: opts.json }, (r) => [
+  return sendRequest(ctx, host, "briefs.columns", { set, path, values: values as Record<string, unknown>, ...(opts.expect !== undefined && { expect: opts.expect }) }, { json: opts.json }, (r) => [
     r.columns.length > 0 ? `Taken by the Studio: ${r.columns.join(", ")} (a rollup keeps the value the Studio computes).` : "Nothing written.",
-    ...(r.reread ? ["The values had changed since the last sync: these were written over the current ones."] : []),
+    ...(r.replaced.length > 0 ? [`Replaced: ${r.replaced.map((x) => `${x.column} was ${JSON.stringify(x.value)}`).join("; ")}.`] : []),
+    ...(r.reread && r.replaced.length > 0 ? ["The values had changed since the last sync."] : []),
     ...(r.ignored.length > 0 ? [`Ignored by the Studio, which computes them: ${r.ignored.join(", ")}.`] : []),
     `The header of ${set}/${path} follows at a later pass, a minute from now at the earliest.`,
   ].join(" "));

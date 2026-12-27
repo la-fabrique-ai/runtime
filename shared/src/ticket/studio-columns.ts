@@ -31,6 +31,9 @@ export function splitColumns(fields: readonly Field[]): { studio: Field[]; colum
   return at === -1 ? { studio: [...fields], columns: [] } : { studio: fields.slice(0, at + 1), columns: fields.slice(at + 1) };
 }
 
+/** Le nom d'une colonne tel que forge le montre, dans l'en-tête et les messages : sans caractère invisible. */
+export const shownName = (name: string): string => clean(name).trim();
+
 const isColumnName = (key: string): boolean =>
   key !== "" && key.trim() === key && !/[:\r\n]/.test(key) && !key.startsWith("studio-") && clean(key) === key;
 
@@ -64,7 +67,7 @@ export function cleanColumns(columns: readonly Field[]): Field[] {
   const named: Field[] = [];
   const seen = new Set<string>();
   for (const [key, value] of columns) {
-    const name = clean(key).trim();
+    const name = shownName(key);
     if (!isColumnName(name) || seen.has(name)) continue;
     seen.add(name);
     named.push([name, clean(value)]);

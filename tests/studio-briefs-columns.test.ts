@@ -26,7 +26,7 @@ function bases(t: TestContext) {
   return { ...f, studio, base, pass };
 }
 
-test("a row's file carries its columns; a value changed alone is read again, once, and moves the version of the brief", async (t) => {
+test("a row's file carries its columns; a value changed alone is read again, once, and does not move the version of the database", async (t) => {
   const { studio, base, pass, read, store } = bases(t);
   const row = studio.row("Export", base.id, "# Export\n", { Priority: "High", Note: null });
   assert.deepEqual((await pass()).problems, []);
@@ -42,18 +42,35 @@ test("a row's file carries its columns; a value changed alone is read again, onc
   assert.deepEqual([row.updatedAt, row.revision], [updatedAt, revision]);
   assert.match(read("Needs/Export.md")!, /\nPriority: Low\n/);
   assert.deepEqual(studio.gets, ["Export"]);
-  assert.equal(readVersions(store, "checkout").Needs, version + 1, "agents read these lines: it is a change");
+  assert.equal(readVersions(store, "checkout").Needs, version, "the brief is the whole database: its other rows can still be pushed");
   assert.deepEqual(studio.writes, []);
 });
 
 test("a ticket that comes from a row is told when one of its columns changes", { skip: NEEDS_PROC }, async (t) => {
-  const { studio, base, pass, notified, store } = bases(t);
+  const { studio, base, pass, notified, store, read, file } = bases(t);
   const row = studio.row("Export", base.id, "# Export\n", { Priority: "High" });
   await pass();
   setLinksOnHost(store, "T-1", ["checkout/Needs/Export.md"]);
   studio.setValues(row, { Priority: "Low" });
   await pass();
   assert.deepEqual(notified.map((n) => n.ticket), ["T-1"]);
+  // Le texte part sans son en-tête : le remettre n'est pas un changement.
+  writeFileSync(file("Needs/Export.md"), "# Export v2\n");
+  await pass();
+  assert.match(read("Needs/Export.md")!, /\nPriority: Low\n---\n# Export v2/);
+  assert.equal(notified.length, 1);
+});
+
+test("a document the Studio refuses, or answers over 1 MiB, does not take the columns of the others", async (t) => {
+  const { studio, base, pass, read } = bases(t);
+  const [bad, big, row] = ["Bad", "Big", "Export"].map((title) => studio.row(title, base.id, `# ${title}\n`, { Priority: "High" }));
+  studio.broken.add(bad!.id);
+  studio.oversize.add(big!.id);
+  const r = await pass();
+  assert.equal(r.problems.length, 1);
+  assert.equal(read("Needs/Bad.md"), null);
+  assert.equal(read("Needs/Big.md"), studio.document(big!));
+  assert.equal(read("Needs/Export.md"), studio.mirrored(row!));
 });
 
 test("a text changed in the set keeps the columns in the file; a column line changed by hand writes nothing and is put back", async (t) => {

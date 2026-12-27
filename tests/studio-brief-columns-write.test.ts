@@ -1,9 +1,10 @@
 // Écrire des valeurs de colonne (plan 2026-12-27-studio-base-columns.md) : le geste de l'humain par le canal réservé,
 // un conflit relu puis rejoué, un refus dit une fois (règles 1, 2 et 3).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { writeBriefColumns } from "../containers/control/src/studio/brief-columns.ts";
+import { briefColumnsOf, writeBriefColumns } from "../containers/control/src/studio/brief-columns.ts";
 import { SETTLE_MS } from "../containers/control/src/studio/briefs.ts";
 import { handleChannel, type ChannelDeps } from "../containers/control/src/orchestrator/channel.ts";
 import { fixture } from "./lib/studio-briefs-fixture.ts";
@@ -22,28 +23,59 @@ async function held(t: TestContext) {
   };
   await pass();
   studio.asked.length = 0;
-  const write = (values: unknown, path = PATH, set = "checkout", send: typeof fetch = studio.send) => writeBriefColumns({
+  const write = (values: unknown, path = PATH, set = "checkout", send: typeof fetch = studio.send, expect?: string) => writeBriefColumns({
     settings: { origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-1", repository: "demo", credential: f.credential, briefs: { folder: "Brief", set: "checkout" } },
     stateFile: f.stateFile, send, wait: async () => {},
-  }, set, path, values);
+  }, set, path, values, expect);
   return { ...f, studio, row, pass, write, values: () => studio.rows.get(row.id)!.values };
 }
 const patches = (s: BasesStudio) => s.asked.filter((a) => a.startsWith("PATCH")).length;
 
-test("values are written with the revision of the last read; the text does not move, the state is not touched, the next pass refreshes the file", async (t) => {
+test("values are written with the revision just read, and the value replaced is named; the text does not move, the state is not touched, the next pass refreshes the file", async (t) => {
   const { studio, row, write, values, pass, read, stateFile } = await held(t);
   const before = [row.revision, row.updatedAt, readFileSync(stateFile, "utf8")];
-  assert.deepEqual(await write({ Priority: "Low", Type: "brief" }), { ok: true, columns: ["Priority"], ignored: ["Type"], reread: false });
-  assert.deepEqual([studio.asked.length, values().Priority, values().Count], [1, "Low", 1]);
+  assert.deepEqual(await write({ Priority: "Low", Type: "brief" }), { ok: true, columns: ["Priority"], ignored: ["Type"], reread: false, replaced: [{ column: "Priority", value: "High" }] });
+  assert.deepEqual([studio.asked.length, values().Priority, values().Count], [2, "Low", 1]);
+  assert.deepEqual(await write({ Priority: "Low", Note: "first" }), { ok: true, columns: ["Priority", "Note"], ignored: [], reread: true, replaced: [] }, "nothing was lost");
   assert.deepEqual([row.revision, row.updatedAt, readFileSync(stateFile, "utf8")], before);
   await pass();
   assert.match(read(PATH)!, /\nPriority: Low\n/);
 });
 
+test("a value someone else wrote since the sync is named when it is replaced; with the revision the human read, nothing is written", async (t) => {
+  const { studio, row, write, values, pass } = await held(t);
+  const seen = studio.rows.get(row.id)!.revision;
+  studio.setValues(row, { Priority: "Urgent" });
+  await pass(); // la synchro a déjà vu cette valeur : le Studio ne dirait aucun conflit
+  const no = await write({ Priority: "Low" }, PATH, "checkout", studio.send, seen);
+  assert.deepEqual([no.ok, !no.ok && no.code, values().Priority, patches(studio)], [false, "refused", "Urgent", 0]);
+  const r = await write({ Priority: "Low" }, PATH, "checkout", studio.send, studio.rows.get(row.id)!.revision);
+  assert.deepEqual(r.ok && r.replaced, [{ column: "Priority", value: "Urgent" }]);
+});
+
+test("a name shown without its invisible characters reaches the column it shows, unless two columns show the same", async (t) => {
+  const { studio, row, write, values } = await held(t);
+  studio.columns.push("\u26A0\uFE0F Risk", "Same\u200B", "Same\u200C");
+  studio.setValues(row, { "\u26A0\uFE0F Risk": "none", "Same\u200B": 1, "Same\u200C": 2 });
+  assert.equal((await write({ "\u26A0 Risk": "high" })).ok, true);
+  assert.equal(values()["\u26A0\uFE0F Risk"], "high");
+  assert.equal((await write({ Same: 3 })).ok, false);
+});
+
+test("a token of another organisation is a refusal: no write left, and none is said to be possible", async (t) => {
+  const { studio, dir, credential, stateFile } = await held(t);
+  const config = join(dir, "studio.json");
+  writeFileSync(config, JSON.stringify({ origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-1", repository: "demo", credential, organisation: "ours", briefs: { folder: "Brief", set: "checkout" } }));
+  const r = await briefColumnsOf(config, stateFile, 5_000, async (input, init) =>
+    new URL(new Request(input, init).url).pathname === "/api/v1/me" ? Response.json({ organisation: { slug: "theirs", name: "Theirs" } }) : studio.send(input, init))("checkout", PATH, { Priority: "Low" });
+  assert.ok(!r.ok && r.code === "refused" && /theirs/.test(r.error), JSON.stringify(r));
+  assert.deepEqual(studio.asked, []);
+});
+
 test("a conflict is read again then sent again; values that keep changing end in a refusal, not in a loop", async (t) => {
   const { studio, write, values } = await held(t);
   studio.races = 1;
-  assert.deepEqual(await write({ Priority: "Low" }), { ok: true, columns: ["Priority"], ignored: [], reread: true });
+  assert.deepEqual(await write({ Priority: "Low" }), { ok: true, columns: ["Priority"], ignored: [], reread: true, replaced: [{ column: "Priority", value: "High" }] });
   assert.equal(values().Priority, "Low");
   assert.notEqual(values().Count, 1, "the other person's column stays");
   studio.asked.length = 0;
@@ -80,8 +112,9 @@ test("a quota says nothing is written; an answer lost after the write says it ma
   const quota = await write({ Priority: "Low" }, PATH, "checkout", async () => new Response("{}", { status: 429, headers: { "retry-after": "12" } }));
   assert.ok(!quota.ok && quota.code === "refused" && /12 seconds/.test(quota.error));
   const lost = await write({ Priority: "Low" }, PATH, "checkout", async (input, init) => {
-    await studio.send(input, init);
-    throw new TypeError("connection reset");
+    const answer = await studio.send(input, init);
+    if (new Request(input, init).method === "PATCH") throw new TypeError("connection reset");
+    return answer;
   });
   assert.ok(!lost.ok && lost.code === "connector");
 });
@@ -91,12 +124,12 @@ test("the reserved channel alone has the verb: the Pilot's channel refuses it, a
   const logs: string[] = [];
   const d = { tickets: {}, problems: () => [], log: (l: string) => logs.push(l), briefColumns: async (...a: unknown[]) => {
     asked.push(a);
-    return { ok: true, columns: ["Note"], ignored: [], reread: false };
+    return { ok: true, columns: ["Note"], ignored: [], reread: false, replaced: [] };
   } } as unknown as ChannelDeps;
   const line = JSON.stringify({ op: "brief-columns", set: "checkout", path: PATH, values: { Note: "private words" } });
   assert.equal((await handleChannel(d, line)).ok, false);
   assert.deepEqual(asked, []);
   assert.equal((await handleChannel(d, line, "human")).ok, true);
-  assert.deepEqual(asked, [["checkout", PATH, { Note: "private words" }]]);
+  assert.deepEqual(asked, [["checkout", PATH, { Note: "private words" }, undefined]]);
   assert.doesNotMatch(logs.join("\n"), /private/);
 });

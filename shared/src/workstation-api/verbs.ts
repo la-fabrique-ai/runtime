@@ -91,6 +91,8 @@ export const VERBS = {
   "briefs.columns": write(30_000, z.strictObject({
     set: setName, path: z.string().refine(isBriefPath, "a path inside a brief set"),
     values: z.record(z.string(), z.unknown()).refine((v) => columnValuesProblem(v) === null, "a JSON object of 1 to 200 columns"),
+    // La révision des valeurs que l'humain a lue (`studio-properties-revision`) ; une autre au Studio refuse.
+    expect: z.string().min(1).max(100).optional(),
   }), r.briefsColumnsResult, [...CONTROL, "not-found", "refused", "connector"]),
   // T-160 : retirer un brief ou un jeu (`forge team briefs-remove`), accuser réception des fichiers du Pilote rapatriés (`briefs-sent`) et
   // lire les numéros et les hashes d'un jeu (`briefs-versions`), par le protocole, sans l'agent SSH. L'envoi et la réception d'un jeu

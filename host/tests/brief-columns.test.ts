@@ -30,9 +30,9 @@ test("briefs.columns: names and values are checked by the schema; the capability
 });
 
 test("briefs.columns: only the Studio's set reaches the reserved channel, and its answer is read by field", async () => {
-  const reply = { ok: true, columns: ["Priority"], ignored: [], reread: false, more: "x" };
+  const reply = { ok: true, columns: ["Priority"], ignored: [], reread: false, replaced: [{ column: "Priority", value: "High", more: "x" }], more: "x" };
   const good = call({ set: "specs", path: "a.md", values: { Priority: "Low" } }, reply);
-  assert.deepEqual(await good.done, { set: "specs", path: "a.md", columns: ["Priority"], ignored: [], reread: false });
+  assert.deepEqual(await good.done, { set: "specs", path: "a.md", columns: ["Priority"], ignored: [], reread: false, replaced: [{ column: "Priority", value: "High" }] });
   const other = call({ set: "shop", path: "a.md", values: { Priority: "Low" } }, reply);
   await assert.rejects(other.done, (e) => code(e) === "refused");
   assert.ok(!other.ctx.calls.some((c) => c.join(" ").includes("human-client")));

@@ -20,12 +20,13 @@ import { splitColumns } from "../../../../shared/src/ticket/studio-columns.ts";
 // caché : studioHeaderOf), tel que la synchro du Studio l'écrit ; null pour tout autre fichier. Cet en-tête est un
 // reflet du Studio, que personne n'écrit : un dépôt ne se juge pas sur lui (spec
 // docs/superpowers/specs/2026-12-25-studio-exchange-format-design.md).
-// Un en-tête à colonnes (une base du Studio) n'en est pas un ici : ses lignes sont un texte libre, que le Pilote a
-// pu écrire dans n'importe quel jeu ; le poste rapporte ce fichier avant de déposer, comme tout texte.
-function studioBody(store: string, storePath: string): string | null {
+// Des colonnes (une base du Studio) sont un texte libre, que le Pilote a pu écrire dans n'importe quel jeu : elles ne
+// sont un reflet que dans le jeu du Studio, où la passe suivante remet les vraies, et sans marque (celle d'un
+// texte que personne n'a rapporté) : c'est `mirrored`. Ailleurs, le fichier se juge entier.
+function studioBody(store: string, storePath: string, mirrored: boolean): string | null {
   const held = briefFile(store, storePath);
   const read = held === null ? null : studioHeaderOf(readFileSync(held.file, "utf8"));
-  return read === null || splitColumns(read.fields).columns.length > 0 ? null : read.body;
+  return read === null || (!mirrored && splitColumns(read.fields).columns.length > 0) ? null : read.body;
 }
 
 // `change` : le changement que le dépôt a enregistré dans les briefs d'un
@@ -95,7 +96,8 @@ export type Seen = Record<string, number | null>;
 // rapportés ne refusent plus, et leurs marques sont levées (ce contenu n'est plus à rapporter). Le numéro, lui,
 // refuse toujours : écraser une version, c'est la dire vue (`seen` = le numéro que l'hôte tient), et si l'hôte a
 // changé entre-temps, le dépôt est refusé de nouveau.
-export function pushEntries(store: string, set: string, archive: string, seen: Seen, force = false): Pushed {
+// `studioSet` : le jeu que l'hôte tient avec le Studio, d'après sa config.
+export function pushEntries(store: string, set: string, archive: string, seen: Seen, force = false, studioSet: string | null = null): Pushed {
   if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set)} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
   dropLeftovers(store, archive);
   const staging = join(store, `.staging-${set}-${randomUUID()}`);
@@ -123,10 +125,11 @@ export function pushEntries(store: string, set: string, archive: string, seen: S
       // Un fichier reçu dont le corps est celui du fichier de l'hôte, quand celui-ci porte un en-tête du Studio, n'a
       // pas changé : seul l'en-tête diffère (le poste n'a pas encore rapporté celui que la synchro a écrit). Le
       // fichier de l'hôte prend sa place dans ce qui est reçu : rien n'est enregistré, aucun numéro ne monte.
+      const marked = readPilotMarks(store, set);
       for (const f of after) {
         const host = hostFiles.find((h) => h.path === f.path);
         if (host === undefined || host.hash === f.hash) continue;
-        const body = studioBody(store, `${set}/${f.path}`);
+        const body = studioBody(store, `${set}/${f.path}`, set === studioSet && !Object.hasOwn(marked, f.path));
         if (body === null || bodyOf(readFileSync(join(staging, f.path), "utf8")) !== body) continue;
         copyFileSync(join(current, f.path), join(staging, f.path));
         Object.assign(f, { hash: host.hash, bytes: host.bytes });

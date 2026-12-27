@@ -58,8 +58,12 @@ export const briefsListResult = z.looseObject({
   sets: z.array(z.looseObject({ set: str, files: z.number(), bytes: z.number(), modified: str, pilot: z.number(), actions: z.array(z.looseObject({ verb: str, params: z.record(str, z.unknown()) })).optional() })),
 });
 
-// Les colonnes que le Studio a prises ; `ignored` : celles qu'il calcule ; `reread` : les valeurs avaient changé depuis la dernière lecture.
-export const briefsColumnsResult = z.looseObject({ set: str, path: str, columns: z.array(str), ignored: z.array(str), reread: z.boolean() });
+// Les colonnes que le Studio a prises ; `ignored` : celles qu'il calcule ; `reread` : les valeurs avaient changé depuis la
+// dernière lecture ; `replaced` : les colonnes dont une valeur est partie, avec cette valeur.
+export const briefsColumnsResult = z.looseObject({
+  set: str, path: str, columns: z.array(str), ignored: z.array(str), reread: z.boolean(),
+  replaced: z.array(z.looseObject({ column: str, value: str })),
+});
 // T-160. Le retrait : ce que dit la ligne de `forge team briefs-remove` (`brief` absent : le jeu entier ; `tickets` : ceux dont un lien mène là,
 // finis ou annulés). L'accusé : combien de fichiers ont été reçus. Les versions : le numéro et le hash des fichiers de chaque brief.
 export const briefsRemoveResult = z.looseObject({ set: str, brief: str.optional(), removed: z.literal(true), tickets: z.array(str) });

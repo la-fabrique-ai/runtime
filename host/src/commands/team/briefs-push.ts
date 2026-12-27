@@ -67,7 +67,7 @@ export async function briefsPush(ctx: Context, p: ProjectConfig, set: string | u
   let received: Pushed;
   try {
     writeFileSync(archive, await read(), { mode: 0o600, flag: "wx" });
-    received = readable(() => pushEntries(store, set, archive, seen, force));
+    received = readable(() => pushEntries(store, set, archive, seen, force, p.briefs.studio?.set ?? p.tickets.studio?.briefs?.set ?? null));
   } finally {
     rmSync(archive, { force: true });
   }

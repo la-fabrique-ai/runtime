@@ -419,7 +419,8 @@ export function createBriefSync(d: BriefSyncDeps) {
             continue;
           }
           if (!studioChanged && doc.path === pair.path) {
-            if (headerStale) await refresh(pair, local);
+            // Par lots aussi : une base entière peut avoir perdu ses en-têtes ; le relevé garde ce qui reste.
+            if (headerStale && mayReread()) await refresh(pair, local);
             continue;
           }
           if (!settled(doc) || (!localChanged && emptyAt.get(pair.id) === doc.updatedAt)) continue;

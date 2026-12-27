@@ -12,6 +12,9 @@ export class BasesStudio extends FakeStudio {
   columns = ["Priority", "Note", "Count"];
   // Le nombre d'écritures que quelqu'un d'autre devance.
   races = 0;
+  // Ce qu'un document répond seul : 400 à tout format, ou plus de 1 Mio avec ses colonnes.
+  broken = new Set<string>();
+  oversize = new Set<string>();
   private tick = 0;
 
   row(title: string, parentId: string | null, content: string, values: Record<string, unknown>): SpecNode {
@@ -47,6 +50,10 @@ export class BasesStudio extends FakeStudio {
       if (request.method === "PATCH" && node !== undefined) {
         const sent = await request.clone().json() as { properties?: Record<string, unknown>; propertiesRevision?: string };
         if (sent.properties !== undefined) return this.write(node, row, sent);
+      }
+      if (request.method === "GET" && node !== undefined) {
+        if (this.broken.has(node.id)) return Response.json({ error: "broken" }, { status: 400 });
+        if (this.oversize.has(node.id) && url.searchParams.get("format") === "document-properties") return Response.json({ node: "x".repeat(1024 * 1024) });
       }
       const response = await plain(input, init);
       if (!this.basesServed || !response.ok) return response;

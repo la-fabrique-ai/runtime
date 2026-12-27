@@ -9,16 +9,18 @@ import type { Params, Result } from "../../../shared/src/workstation-api/verbs.t
 import { humanCall } from "./control.ts";
 
 const names = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+const replacedList = (v: unknown): v is { column: string; value: string }[] =>
+  Array.isArray(v) && v.every((x) => typeof x?.column === "string" && typeof x.value === "string");
 
 export async function writeColumns(ctx: Context, p: ProjectConfig, params: Params<"briefs.columns">): Promise<Result<"briefs.columns">> {
-  const { set, path, values } = params;
+  const { set, path, values, expect } = params;
   if (!isSetName(set) || !isBriefPath(path)) throw new RpcError("usage", "not a file of a brief set");
   const wrong = columnValuesProblem(values);
   if (wrong !== null) throw new RpcError("usage", wrong);
   if ((p.briefs.studio?.set ?? p.tickets.studio?.briefs?.set) !== set) {
     throw new RpcError("refused", `${set} is not kept in step with Le Studio (project.briefs.studio): its briefs have no columns`);
   }
-  const reply = await humanCall(ctx, { op: "brief-columns", set, path, values });
-  if (!names(reply.columns) || !names(reply.ignored)) throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
-  return { set, path, columns: reply.columns, ignored: reply.ignored, reread: reply.reread === true };
+  const reply = await humanCall(ctx, { op: "brief-columns", set, path, values, ...(expect !== undefined && { expect }) });
+  if (!names(reply.columns) || !names(reply.ignored) || !replacedList(reply.replaced)) throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
+  return { set, path, columns: reply.columns, ignored: reply.ignored, reread: reply.reread === true, replaced: reply.replaced.map(({ column, value }) => ({ column, value })) };
 }

@@ -27,9 +27,9 @@ const sent = (ctx: ReturnType<typeof fakeContext>) => requests(ctx).filter((r) =
 const ARGS = ["set-columns", "specs/Needs/a.md", '{"Priorité":"Haute","Pilote":null}'];
 
 test("the values go in JSON by the verb; the host's refusal fails the command", async () => {
-  const ok = fakeContext({ rules: [hello(["briefs.columns"]), rpcAnswers("briefs.columns", { set: "specs", path: "Needs/a.md", columns: ["Priorité"], ignored: [], reread: false })] });
-  assert.equal(await cmdBriefs(ok, ARGS), 0);
-  assert.deepEqual(sent(ok), [["briefs.columns", { set: "specs", path: "Needs/a.md", values: { Priorité: "Haute", Pilote: null } }]]);
+  const ok = fakeContext({ rules: [hello(["briefs.columns"]), rpcAnswers("briefs.columns", { set: "specs", path: "Needs/a.md", columns: ["Priorité"], ignored: [], reread: false, replaced: [] })] });
+  assert.equal(await cmdBriefs(ok, ARGS, { expect: "r1" }), 0);
+  assert.deepEqual(sent(ok), [["briefs.columns", { set: "specs", path: "Needs/a.md", values: { Priorité: "Haute", Pilote: null }, expect: "r1" }]]);
   const no = fakeContext({ rules: [hello(["briefs.columns"]), rpcRefuses("briefs.columns", "refused", "unknown_option")] });
   await assert.rejects(cmdBriefs(no, ARGS), /unknown_option/);
 });

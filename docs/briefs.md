@@ -269,14 +269,17 @@ Note:
   next pass. To write a value, use the command below.
 - **Keep the `---` line that closes the header.** Without it, forge and the Studio cannot tell the column lines from your
   text: the next pass sends them to the Studio as the first lines of the text. Remove them there or in the file.
-- **They are for reading, not for parsing.** A value loses its control and hidden characters, and is cut at 6,144 bytes
+- **They are for reading, not for parsing.** A name and a value lose their control and hidden characters
+  (the command takes the name as the file shows it; of two columns that then read the same, the file keeps the first), and a value is cut at 6,144 bytes
   (it then ends with `…`); when all the columns together pass 64 KiB, every value is cut shorter, by the same bound, and
   the last columns are left out if that is not enough. The text under the header is never touched. The whole values are
   in the Studio.
-- **A changed column is a change of the brief**: the version moves, a ticket that comes from the brief gets a change to
-  decide on, and the options sent with the earlier text no longer hold. Agents read these lines, and someone wrote them.
-  For the same reason a push is refused until you pulled the file as it is now, even when only its columns moved.
-  The first pass after the upgrade adds the columns to the files of the rows already synced: that is one such change.
+- **A changed column does not move the version of the brief.** The brief is the whole folder, so the whole database: a
+  push of one row is not refused because another row's column moved, and the Pilot gets no line for it unless a ticket comes from that file. A push that
+  carries older column lines over the same text changes nothing. Agents read these lines, though, and someone wrote
+  them: a ticket that comes from that very file gets a change to decide on, and the options sent with the brief no longer
+  hold. The first pass after the upgrade, which adds the columns to the rows already synced, does the same once.
+  In any other set, and over a file the Pilot wrote and nobody pulled, column lines count as text.
 - **When they are refreshed.** At the first pass that comes a minute after the last change of the values. The Studio takes
   300 requests a minute for one token, so forge reads again at most 100 documents a minute whose text did not change, and
   100 documents a minute that it does not hold yet; a changed text is not held back. A database of 2,000 rows takes about
@@ -297,8 +300,11 @@ that someone else composed with them.
 
 The values are a JSON object, one key per column, under its exact name; `null` clears a value, and a column you do not
 name keeps its own. The forms are the Studio's: a choice by its label, a list of labels, a date `"2026-12-26"`,
-a person `{"id": "…"}`. The orchestrator sends them with the revision it last read. If the values changed since, it reads
-them again and sends yours over them, and the command says so. A name or a value the Studio refuses writes nothing: the
+a person `{"id": "…"}`. The orchestrator reads the current values, then sends yours with their revision;
+if someone writes in between, it reads and sends again, three times at most. The command then names each column whose value
+it replaced, with the value that was there; it says nothing of the kind when nothing was lost. To write only over the values
+you have read, give their revision, the `studio-properties-revision` of your file: `--expect 2026-12-26T09:00:00.000Z`. If
+they changed since, nothing is written. A name or a value the Studio refuses writes nothing: the
 command says each reason and the columns of the database, once, and nothing is sent again later. The file follows at a
 later pass. Only you have this command: the Pilot and the executors have no verb for it. It needs the host capability
 `briefs.columns`.
