@@ -57,6 +57,7 @@ test("a call without pull requests refuses a branch of another ticket, a malform
   const before = JSON.stringify(kept());
   const bad: unknown[] = [
     { tips: [{ branch: "agent/T-2.1", tip: A }] },
+    { prs: [{ subtask: "T-2.1", url: "https://github.com/o/web/pull/9" }], tips: [{ branch: "agent/T-2.1", tip: A }] },
     { tips: [{ branch: "agent/T-10.1", tip: A }] },
     { tips: [{ branch: "main", tip: A }] },
     { tips: [{ branch: "agent/T-1.4", tip: A.toUpperCase() }] },

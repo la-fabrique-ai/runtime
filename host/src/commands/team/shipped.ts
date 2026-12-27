@@ -38,7 +38,7 @@ function readPayload(text: string, id: string): Payload {
     const claims = parseTipClaims(o.tips);
     const named = new Set(prs.map((p) => (typeof p === "object" && p !== null && typeof (p as { subtask?: unknown }).subtask === "string" ? `agent/${(p as { subtask: string }).subtask}` : "")));
     const ofTicket = (b: string): boolean => b.startsWith(`agent/${id}.`);
-    if (claims === null || claims.some((c) => (prs.length === 0 ? !ofTicket(c.branch) : !named.has(c.branch)))) {
+    if (claims === null || claims.some((c) => (!ofTicket(c.branch) || (prs.length > 0 && !named.has(c.branch))))) {
       throw new ForgeError("forge team shipped: tips must be [{branch, tip}], one agent/<sub-task> of the pull requests (or of the ticket, without pull requests) each, a 40-digit commit id");
     }
     out.tips = claims;
