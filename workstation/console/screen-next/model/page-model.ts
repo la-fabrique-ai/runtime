@@ -11,6 +11,8 @@ import type { BriefsModel } from "../briefs/page-model.ts";
 import type { BriefPageModel } from "../briefs/brief-page-model.ts";
 import type { ProjectStore } from "../store/project-store.ts";
 import type { ProjectModel } from "../project/types.ts";
+import type { TeamPageStore } from "../store/team-page-store.ts";
+import { teamPageModel, type TeamPageModel } from "../team/page-model.ts";
 
 export type PageModel =
   | { state: "reading" }
@@ -19,12 +21,13 @@ export type PageModel =
   | { state: "ticket" }
   | { state: "tickets"; model: TicketsModel }
   | { state: "briefs"; model: BriefsModel }
+  | { state: "team"; model: TeamPageModel }
   | { state: "pilot" }
   | { state: "brief"; model: BriefPageModel }
   | { state: "project"; model: ProjectModel }
   | { state: "you"; reading: boolean; unreadable: string | null; stale: string | null; rows: YouRows; empty: boolean; unknown: number };
 
-export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now(), briefs?: BriefsStore, pilotActive = false, brief?: BriefPageModel | null, project?: ProjectStore): PageModel {
+export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now(), briefs?: BriefsStore, pilotActive = false, brief?: BriefPageModel | null, project?: ProjectStore, team?: TeamPageStore): PageModel {
   const { projects } = store;
   if (projects.phase === "loading") return { state: "reading" };
   if (projects.phase === "failed") return { state: "engine-unreadable", error: projects.error };
@@ -36,6 +39,7 @@ export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore
   if (briefs !== undefined && briefs.active) return { state: "briefs", model: briefs.model() };
   if (pilotActive) return { state: "pilot" };
   if (project !== undefined && project.active) return { state: "project", model: project.model() };
+  if (team !== undefined && team.active) return { state: "team", model: teamPageModel(store, you, team) };
   const host = store.host;
   const issues = host === null ? undefined : store.issues.get(host);
   if (issues === undefined || issues.phase === "loading") return { state: "you", reading: true, unreadable: null, stale: null, rows: noRows, empty: false, unknown: 0 };

@@ -13,6 +13,7 @@ import { pageArea } from "./page-area.ts";
 import type { TicketView } from "./ticket-page.ts";
 import type { PilotPageView } from "./pilot-page.ts";
 import type { ProjectView } from "./project-page.ts";
+import type { TeamView } from "./team-page.ts";
 import type { TicketsView } from "./tickets-page.ts";
 import type { BriefsView } from "./briefs-page.ts";
 import type { BriefPageView } from "./brief-page.ts";
@@ -43,6 +44,8 @@ export type ShellView = {
   project: ProjectView | null;
   /** « Ouvrir forge project dans un terminal »: the button at the head of the Project page. */
   onProjectTerminal(): void;
+  /** The page « Équipe », when it is the page shown. */
+  team?: TeamView | null;
   /** « Déposer un brief »: pressed, and whether a deposit is under way. */
   onBrief(): void;
   briefBusy: boolean;
@@ -68,6 +71,8 @@ function headerGestures(view: ShellView) {
     return b === null ? [] : [button("briefs-pilot", WORDS.briefs.pilot, { primary: b.pilot !== null, title: WORDS.briefs.pilotTitle }, b.handlers.onPilot)];
   }
   if (view.page.state === "project") return [button("project-terminal", WORDS.projectPage.openTerminal, { title: WORDS.projectPage.openTerminalTitle, disabled: view.project?.model.command == null }, view.onProjectTerminal)];
+  // « Équipe » only reads: it has no gesture.
+  if (view.page.state === "team") return [];
   return [button("brief-deposit", view.briefBusy ? WORDS.brief.picking : WORDS.brief.button, { disabled: view.briefBusy }, view.onBrief)];
 }
 
@@ -79,6 +84,6 @@ export function shell(view: ShellView) {
     .child(menu(view.menu, widths.menuPx, widths.menuIcons, { onOpen: view.onMenu }))
     .child(v_flex().flex_1().min_w_0().h_full()
       .children(view.page.state === "ticket" || view.page.state === "pilot" || view.page.state === "brief" ? [] : [pageHeader(view.header, headerGestures(view), !widths.sideBeside)])
-      .child(pageArea(view.page, view.you, view.ticket, view.tickets, view.briefs ?? null, view.pilot ?? null, view.brief ?? null, view.project))
+      .child(pageArea(view.page, view.you, view.ticket, view.tickets, view.briefs ?? null, view.pilot ?? null, view.brief ?? null, view.project, view.team ?? null))
       .child(messageSlot(view.message)));
 }
