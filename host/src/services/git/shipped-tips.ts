@@ -6,6 +6,8 @@
 // Un seul suffit : le bail d'un push ne porte que sur la dernière valeur que le poste a poussée ; un historique serait
 // une donnée de plus à protéger.
 //
+// Gardé que le geste « livré » soit accepté ou refusé (T-198) : le sommet dit ce que GitHub porte, pas ce que le ticket est.
+//
 // Qui écrit, qui lit : seul le canal de l'humain (`forge-host team shipped` et `shipped-tips`, lancés par SSH sur l'hôte).
 // Le fichier est dans le dossier de données de l'hôte, hors de tout conteneur : aucun verbe de l'API des conteneurs, du
 // canal du Pilote ni de celui de l'orchestrateur ne l'écrit, ne le change ni ne le lit. Ce que le poste envoie est une
