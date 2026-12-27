@@ -23,7 +23,8 @@ import { notVerifiedLines, type NotVerifiedReason } from "../../../../shared/src
 import { remoteExec } from "../../services/host/remote.ts";
 import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, shippedRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
-import { askHostTips, hostTipCapability, TIP_SHA } from "../../services/git/host-tips.ts";
+import { proveOwnCommits } from "../../services/git/own-signature.ts";
+import { askHostTips, hostTipCapability, hostTipOnPushCapability, tellPushedTip, TIP_SHA } from "../../services/git/host-tips.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
 import { pairsOf } from "../../services/git/pairs.ts";
 import { hostHas, readCapabilities } from "../../services/host/capability.ts";
@@ -236,14 +237,20 @@ export async function cmdShip(
   // (b) every branch is pushed, bottom first, before any pull request is opened or updated: no pull
   // request is merged while the next branch is still on its way, and a stop here leaves no half-opened stack.
   const sentOut: string[] = [];
+  // T-198.2: each branch's signed tip is told to the host as soon as the branch is on GitHub, whatever happens next.
+  const tipOnPush = hostTipOnPushCapability(ctx, host);
   for (const [i, { plan }] of steps.entries()) {
     const tip = tips.get(`agent/${plan.task}`);
     if (tip === undefined) continue;
     try {
       await pushSigned(ctx, root, plan, tip, { ticket: { id: t.id } });
+      await tellPushedTip(ctx, host, t.id, `agent/${plan.task}`, tip, tipOnPush);
     } catch (e) {
       if (!(e instanceof ForgeError)) throw e;
-      if (e instanceof ReplayStop && e.kind === "after-push") sentOut.push(`agent/${plan.task}`);
+      if (e instanceof ReplayStop && e.kind === "after-push") {
+        sentOut.push(`agent/${plan.task}`);
+        await tellPushedTip(ctx, host, t.id, `agent/${plan.task}`, tip, tipOnPush);
+      }
       const left = leftOver(steps, i, sentOut);
       // What was signed is not kept: the branches that did not leave are signed again, the ones that left are not.
       throw new ForgeError(`${e.message}. ${saidLeft(t.id, left)}${left.pushed.length > 0 ? " (the branches that did not leave are signed again; the pushed ones are not touched)" : ""}. No pull request was opened or updated`);
@@ -540,19 +547,43 @@ async function specThere(ctx: Context, root: string, plan: TaskPlan | undefined,
 // commits are named and what to do is said. No such commit: the lease is
 // what GitHub has now.
 async function confirmRewrites(ctx: Context, root: string, plans: TaskPlan[]): Promise<void> {
+  // T-198.2: the commits of GitHub that this clone has no trace of may be this machine's own: only a valid signature of its
+  // key shows it, and only when no trace and no tip of the host decided (`traceless`). Every branch is judged before anything
+  // is asked: one commit without proof refuses the whole ship, as before.
+  const own: { plan: TaskPlan; by: string }[] = [];
   for (const plan of plans) {
     if (!plan.rewrite || plan.lease !== null) continue;
     const branch = `agent/${plan.task}`;
     if (plan.foreign.length > 0) {
+      const proof = plan.traceless ? await proveOwnCommits(ctx, root, plan.foreign) : null;
+      if (proof?.proved) { own.push({ plan, by: proof.by }); continue; }
       const log = await mustSucceed("git log", ctx.exec(["git", "log", "--no-walk=unsorted", "--format=%h %an %s", ...plan.foreign], { cwd: root }));
       ctx.out(`GitHub's ${branch} has ${commits(plan.foreign.length)} that ${plan.foreign.length === 1 ? "is" : "are"} not the team's, and this ship would replace ${plan.foreign.length === 1 ? "it" : "them"}:`);
       for (const line of log.stdout.split("\n").filter(Boolean)) ctx.out(`  ${printable(line)}`);
+      if (proof && !proof.proved) {
+        const named = proof.unproven.length === plan.foreign.length ? "none of them" : `${commits(proof.unproven.length)} of them`;
+        ctx.out(`No proof that they are yours: ${named} could be shown to carry a valid signature of this machine's key (${proof.reason}).`);
+      }
       throw new ForgeError(`nothing shipped: GitHub's ${branch} holds ${commits(plan.foreign.length)} of someone else, and forge never replaces them. ` +
         `If this ticket was shipped before, ship it again from the machine that shipped it. Otherwise have them in the sub-task's branch ` +
         `(forge fix, then forge fetch), then run forge ship again. Removing ${branch} from GitHub would also close its pull request`);
     }
     plan.lease = await resolveRef(ctx, root, githubRef(branch));
   }
+  if (own.length === 0) return;
+  for (const { plan, by } of own) {
+    const branch = `agent/${plan.task}`;
+    const log = await mustSucceed("git log", ctx.exec(["git", "log", "--no-walk=unsorted", "--format=%h %s", ...plan.foreign], { cwd: root }));
+    ctx.out(`GitHub's ${branch} has ${commits(plan.foreign.length)} that this clone has no record of delivering, and that ${plan.foreign.length === 1 ? "is" : "are"} yours (${by}):`);
+    for (const line of log.stdout.split("\n").filter(Boolean)) ctx.out(`  ${printable(line)}`);
+  }
+  // The answer is no unless it is a yes (the question opens on no); no terminal: no answer, nothing replaced.
+  const n = own.reduce((k, o) => k + o.plan.foreign.length, 0);
+  if ((await ctx.prompt.pick(`Replace ${commits(n)} of yours on GitHub with this ship's signed commits?`, ["no", "yes"], 1)) !== 2) {
+    throw new ForgeError("nothing shipped: replacing your own commits on GitHub was not confirmed");
+  }
+  // The push keeps its lease: the value GitHub has now, read here; if it moves before the push, nothing is overwritten.
+  for (const { plan } of own) plan.lease = await resolveRef(ctx, root, githubRef(`agent/${plan.task}`));
 }
 
 // Every commit about to be signed is listed, per branch and oldest first, a
