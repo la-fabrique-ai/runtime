@@ -46,7 +46,10 @@ test("a host without forge rpc, or that answers another shape, says to update it
 
 test("a refusal where nothing was written says refused; an unknown ticket too, and never shows data", async (t) => {
   const r = runtime(t);
-  assert.match((await r.action("issues.show", { key: "T-9" })).error.message, /refusé/);
+  const unknown = await r.action("issues.show", { key: "T-9" });
+  assert.equal(unknown.error.code, "ticket_not_found");
+  assert.match(unknown.error.message, /ne connaît pas ce ticket/);
+  assert.equal(unknown.data, undefined);
   r.put("ticket.retry", refusal("phase"));
   assert.match((await r.action("tickets.retry", { issueKey: "T-3" })).error.message, /refusé/);
   assert.match((await r.action("missions.show", { issueKey: "../x" })).error.message, /Ticket inconnu/);
