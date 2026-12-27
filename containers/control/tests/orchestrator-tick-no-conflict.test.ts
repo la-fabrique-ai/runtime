@@ -1,6 +1,5 @@
 // T-190 : pas de conflit de texte, pas de replacement. Machine à états du replacement (règle 3) et geste de l'humain (règle 4) :
-// une base qui avance sans conflit ne change rien (dans tout état) ; un conflit de texte replace, sauf un ticket livré, qui attend le
-// geste ; le geste demande, ne part pas seul, et la mission lit ce qui est arrivé ; la sortie d'un ticket en replacement « sans conflit ».
+// une base qui avance sans conflit ne change rien (dans tout état) ; un conflit de texte replace, livré ou non (T-199) ; le geste demande, ne part pas seul, et la mission lit ce qui est arrivé ; la sortie d'un ticket en replacement « sans conflit ».
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Connector } from "../src/tickets/connector.ts";
@@ -58,18 +57,18 @@ test("a host that cannot say what arrived changes nothing, however long it stays
   assert.equal((await notes(c.tickets, "[forge")).length, 0);
 });
 
-test("a delivered ticket in conflict of text is not replaced: a note and an attention point, written once, wait for the human's gesture", async () => {
+test("a delivered ticket in conflict of text goes back to QA and is replaced without a gesture, as an undelivered one", async () => {
   const { tickets, host, cursor } = await finished("pr-review");
   await withPrs(tickets);
-  await note(tickets, REVIEW);
   host.stackStates.set("agent/T-2.1", { current: false, builtOn: BUILT, behind: true });
-  for (let i = 0; i < 3; i++) await turn({ tickets, host, cursor });
-  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
-  assert.ok(!host.calls.some((c) => c.startsWith("replace ")));
-  assert.deepEqual(host.assigned, []);
-  assert.equal((await notes(tickets, "[forge replay] T-2 waits for the human's replace gesture")).length, 1);
-  assert.equal((await notes(tickets, "[forge review]")).length, 2);
-  assert.ok((await lastReview(tickets)).includes("waiting for your replace gesture"));
+  host.replies.set("agent/T-2.1", { kind: "needs-agent", reason: "conflict", detail: "a.txt" });
+  await turn({ tickets, host, cursor });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+  assert.deepEqual(host.assigned.map((a) => a.mission.kind), ["rebase"]);
+  assert.equal((await notes(tickets, "[forge replay] T-2 goes back to QA")).length, 1);
+  assert.equal((await notes(tickets, "[forge replay] T-2 waits")).length, 0);
+  assert.ok(!(await lastReview(tickets).catch(() => "")).includes("replace gesture"));
 });
 
 test("a ticket in review in conflict of text is replaced as before", async () => {
@@ -181,13 +180,43 @@ test("exit does not undo what is done or asked: a QA started, a resolution settl
   }
 });
 
-test("after a replacement of a delivered ticket whose QA passed, the ticket comes back to pr-review, not to human-review", async () => {
+test("after a replacement of a delivered ticket whose QA passed, the ticket comes back to human-review, to ship again (T-199)", async () => {
   const { enterHumanReview } = await import("../src/orchestrator/returns.ts");
-  for (const [shipped, back] of [[true, "pr-review"], [false, "human-review"]] as const) {
+  const replayed = "[forge replay] agent/T-2.1 replayed by the program on origin/main (1 commit, aaaaaaaaaaaa to bbbbbbbbbbbb), without an agent, then QA again.\n";
+  const standing = "[forge replay] agent/T-2.1 already stands on origin/main (cccccccccccc): nothing to replay, its record is updated, then QA again.\n";
+  const agent = "[forge rebase] agent/T-2.2 goes to an agent: a.txt (conflict), on origin/main, then QA again.\n";
+  const cases: [string, string[], string, boolean][] = [
+    ["replayed by the program after the ship", [replayed], "human-review", true],
+    ["sent to an agent after the ship", [agent], "human-review", true],
+    ["left as it stands", [standing], "pr-review", false],
+    ["a ship newer than the replacement", [replayed, "[forge ship] 2 pull requests\n"], "pr-review", false],
+    ["never replaced", [], "pr-review", false],
+  ];
+  for (const [what, after, back, mark] of cases) {
     const { tickets, host } = await finished("qa");
-    if (shipped) await withPrs(tickets);
+    await withPrs(tickets);
+    for (const n of after) await note(tickets, n);
     await enterHumanReview(tickets, host, "T-2", null, []);
-    assert.equal((await tickets.getTicket({ id: "T-2" })).status, back);
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, back, what);
+    assert.equal((await lastReview(tickets)).includes("to ship again: replaced after a conflict with main"), mark, what);
+  }
+  const { tickets, host } = await finished("qa");
+  await enterHumanReview(tickets, host, "T-2", null, []);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review", "never shipped");
+});
+
+test("between the note 'goes back to QA' and the return of a delivered ticket, it is never the human's turn (T-199)", async () => {
+  const { awaitsOf } = await import("../../../shared/src/ticket/waiting.ts");
+  const { tickets, host, cursor } = await finished("pr-review");
+  await withPrs(tickets);
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: BUILT, behind: true });
+  host.replies.set("agent/T-2.1", { kind: "needs-agent", reason: "conflict", detail: "a.txt" });
+  // Each turn: the ticket is in qa or dev, which wait for nobody ("you" needs a review, a merge or an answer).
+  for (let i = 0; i < 2; i++) {
+    await turn({ tickets, host, cursor });
+    const status = (await tickets.getTicket({ id: "T-2" })).status;
+    assert.ok(status === "qa" || status === "dev", status);
+    assert.equal(awaitsOf(status, 0, false), null);
   }
 });
 

@@ -1,3 +1,4 @@
+import { REPLACING_LINE } from "../../../../shared/src/ticket/delivered.ts";
 import type {
   Connector,
 } from "../tickets/connector.ts";
@@ -195,12 +196,10 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
       // d'origine apprennent les fusions l'une après l'autre ; une pile jugée en conflit avec la base dans cet
       // intervalle l'est sur un état qui bouge. Le tour suivant la relit.
       if (q.ticket.status === "pr-review" && t - lastMerge < MERGE_SETTLE_MS) continue;
-      // T-190 : un ticket livré en conflit de texte n'est pas replacé seul : sa branche porte une pull request ouverte.
-      // La forge le dit (une note, un point d'attention) et attend le geste de l'humain (`forge ticket <id> replace`).
-      if (q.ticket.status === "pr-review") {
-        await awaitGesture(tickets, host, q, stale, report);
-        continue;
-      }
+      // T-199 : un ticket livré (`pr-review`) en conflit de texte suit le chemin d'un ticket non livré, sans geste de l'humain
+      // (GitHub refuse la fusion tant que le conflit est là : le cas de T-184 n'existe pas avec un conflit de texte). Une branche dont
+      // la pull request est fusionnée n'est pas en conflit : elle est notée fusionnée, jamais replacée.
+      if (q.ticket.status === "pr-review" && (await mergedAhead(tickets, host, q, stale, report))) continue;
       touched.add(q.ticket.id);
       // La QA repasse toujours : le ticket retourne en `qa` AVANT le replacement, pour
       // qu'un arrêt au milieu ne laisse pas une pile à jour dans `human-review`, sans QA.
@@ -209,7 +208,7 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
       // La note d'abord, le statut ensuite : un statut posé sans note (un écrit qui échoue
       // entre les deux) laisserait le passage en revue d'un ticket retenu (T-115) croire la pile inchangée.
       try {
-        const line = `[forge replay] ${q.ticket.id} goes back to QA: ${q.stack[stale]!.branch} is not on the tip of ${q.stack[stale]!.base}, the stack is replaced first.`;
+        const line = `[forge replay] ${q.ticket.id} goes back to QA: the stack conflicts in text with ${q.stack[stale]!.base} (trial merge of its top), the stack is replaced first, its branches not yet merged only.${q.ticket.status === "pr-review" ? ` ${REPLACING_LINE}: it comes back to you to ship again.` : ""}`;
         const { comments } = await tickets.listComments({ ticket: q.ticket.id });
         if (comments.at(-1)?.text.split("\n", 1)[0] !== line) {
           await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.subtasks[stale]!.id, text: `${line}\n` });
@@ -226,40 +225,20 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
   }
 }
 
-// Un ticket livré (`pr-review`) dont une branche entre en conflit de texte avec sa base (T-190) : la forge ne réécrit pas seule une
-// branche qui porte une pull request ouverte. Une note et un point d'attention du compte rendu, écrits une fois depuis le dernier
-// verdict de la QA ; le geste `replace` de l'humain remet la pile en revue.
-async function awaitGesture(tickets: Connector, host: HostApi, q: QaCandidate, stale: number, report: TickReport): Promise<void> {
-  const id = q.ticket.id;
+// Une branche livrée dont la pull request est fusionnée n'est pas en conflit : l'hôte le prouve (T-72), la fusion est notée et le tour
+// s'arrête là (le suivant relit la pile). Vrai quand le tour n'a plus rien à faire de ce ticket ; faux : la branche n'est pas fusionnée.
+async function mergedAhead(tickets: Connector, host: HostApi, q: QaCandidate, stale: number, report: TickReport): Promise<boolean> {
   const b = q.stack[stale]!;
-  // Une branche livrée dont la pull request est fusionnée n'est pas en conflit : l'hôte le prouve (T-72), la fusion est notée.
-  if (q.subtasks[stale]!.pr !== null && b.base.startsWith("origin/")) {
-    try {
-      if ((await branchInBase(host, q.ticket, q.subtasks[stale]!)).merged) {
-        await noteMergedByHost(tickets, host, q, stale, report);
-        return;
-      }
-    } catch (e) {
-      if (!(e instanceof HostError)) throw e;
-      say(report, "host-error", `${id}: merged? ${b.branch}: ${e.message}`);
-      return;
-    }
-  }
-  const line = `[forge replay] ${id} waits for the human's replace gesture: ${b.branch} conflicts in text with ${b.base}; the stack is not replaced by forge while its pull requests are open.`;
+  if (q.subtasks[stale]!.pr === null || !b.base.startsWith("origin/")) return false;
   try {
-    const { comments } = await tickets.listComments({ ticket: id });
-    const verdict = comments.findLastIndex((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
-    if (comments.some((c, i) => i > verdict && c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.split("\n", 1)[0] === line)) return;
-    const stored = reviewOf(comments);
-    if (stored !== null) {
-      const next = withAttention(stored.text, `Conflict in text with the base (${b.branch} on ${b.base}), waiting for your replace gesture: forge ticket ${id} replace. Forge does not rewrite a delivered stack alone.`);
-      if (next !== stored.text) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: next });
-    }
-    await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: q.subtasks[stale]!.id, text: `${line}\n` });
+    if (!(await branchInBase(host, q.ticket, q.subtasks[stale]!)).merged) return false;
   } catch (e) {
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${id}: waits for the gesture: ${message(e)}`);
+    if (!(e instanceof HostError)) throw e;
+    say(report, "host-error", `${q.ticket.id}: merged? ${b.branch}: ${e.message}`);
+    return true;
   }
+  await noteMergedByHost(tickets, host, q, stale, report);
+  return true;
 }
 
 // Un ticket relu dont la base a seulement avancé, sans conflit de texte (T-56, T-190) : rien ne bouge, jamais : ni rejeu de la
@@ -269,7 +248,7 @@ async function awaitGesture(tickets: Connector, host: HostApi, q: QaCandidate, s
 // - des fichiers en commun : de même, et le compte de relecture porte en plus un point d'attention (la base a avancé sur des fichiers
 //   que la pile change aussi, depuis tel commit), une fois par état de la base : le point qui avance retient la ligne ;
 // - une base réécrite, un hôte qui ne sait pas répondre : rien de plus (aucun délai, aucun retour en QA).
-// Le conflit de texte n'arrive jamais ici : `staleIndex` l'a déjà envoyé au replacement (ou au geste, pour un ticket livré).
+// Le conflit de texte n'arrive jamais ici : `staleIndex` l'a déjà envoyé au replacement .
 async function judgeAdvance(
   tickets: Connector, host: HostApi, q: QaCandidate, first: { behind: boolean; current: boolean; builtOn: string | null } | undefined, report: TickReport,
 ): Promise<void> {
