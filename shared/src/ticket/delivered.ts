@@ -13,8 +13,9 @@ import { VERDICT_AUTHOR } from "./verdicts.ts";
 // Un envoi à un agent venu de l'ancienne règle (« no conflict in text ») que la sortie du replacement retire : la branche n'a pas bougé.
 const isAgentNote = (line: string): boolean => line.startsWith("[forge rebase] ") && !line.includes("(no conflict in text)");
 
-export function replacedAfterShip(comments: Comment[]): boolean {
-  const first = (c: Comment): string => (c.author === VERDICT_AUTHOR && c.kind === "note" ? c.text.split("\n", 1)[0] ?? "" : "");
+type Note = { author: string; kind: string; text: string };
+export function replacedAfterShip(comments: readonly Note[]): boolean {
+  const first = (c: Note): string => (c.author === VERDICT_AUTHOR && c.kind === "note" ? c.text.split("\n", 1)[0] ?? "" : "");
   const shipped = comments.reduce((n, c, i) => (first(c).startsWith("[forge ship] ") ? i : n), -1);
   if (shipped < 0) return false;
   return comments.some((c, i) => i > shipped && (isAgentNote(first(c)) || /^\[forge replay\] \S+ replayed by the program on /.test(first(c))));
