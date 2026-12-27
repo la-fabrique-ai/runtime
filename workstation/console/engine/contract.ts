@@ -843,7 +843,7 @@ export interface Results {
   "pilot.messages": Omit<PilotConversation, "version" | "messages"> & { host: string; messages: (PilotConversation["messages"][number] & { shown: string })[] };
   "briefs.push": BriefSet & { pilotNotified?: false };
   /** text indicates a text file. Only metadata is returned. */
-  "briefs.list": BriefSet & { files: { path: string; bytes: number; text: boolean }[] };
+  "briefs.list": BriefSet & { files: { path: string; bytes: number; text: boolean; modified?: number }[] };
   "briefs.sets": { host: string; sets: BriefFolder[] };
   /** `text`: the file's content, or `null` for what forge does not give (an image, a PDF, a file over 1 MiB). */
   "briefs.file": { host: string; path: string; bytes: number; text: string | null };

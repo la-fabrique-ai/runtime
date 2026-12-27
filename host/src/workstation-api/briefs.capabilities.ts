@@ -6,4 +6,7 @@ export const CAPABILITIES: readonly string[] = [
   // d'un jeu (`briefs-push`, `briefs-send`, une archive par SSH) n'en font pas partie. Un hôte sans elle ne rend pas ces verbes : le poste
   // garde les commandes de l'hôte.
   "briefs.protocol",
+  // T-196 : `brief.read` d'un jeu ajoute à chaque fichier `modified`, sa date d'écriture sur l'hôte en millisecondes (optionnel,
+  // jamais deviné : un lien n'est pas lu). Un hôte sans elle ne le donne pas : le poste ne date rien.
+  "briefs.dates",
 ];

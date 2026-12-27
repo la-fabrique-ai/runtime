@@ -127,7 +127,7 @@ export const ticketRevisionResult = z.looseObject({
 
 // Un jeu (ses fichiers), ou un fichier (son texte).
 export const briefReadResult = z.union([
-  z.looseObject({ set: str, files: z.array(z.looseObject({ path: str, bytes: z.number() })) }),
+  z.looseObject({ set: str, files: z.array(z.looseObject({ path: str, bytes: z.number(), modified: z.number().optional() })) }),
   z.looseObject({ path: str, bytes: z.number(), text: strOrNull }),
 ]);
 

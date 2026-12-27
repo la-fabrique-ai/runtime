@@ -296,7 +296,9 @@ export async function listBriefs(forge: Forge, set?: string): Promise<Results["b
   if (reply.set !== set || !Array.isArray(reply.files)) throw outdated();
   const files = reply.files.map((file) => {
     if (!isBriefPath(file?.path) || !Number.isSafeInteger(file.bytes) || file.bytes < 0 || typeof file.text !== "boolean") throw outdated();
-    return { path: file.path as string, bytes: file.bytes as number, text: file.text as boolean };
+    // `modified` : passé tel quel quand l'hôte le donne en nombre fini, omis sinon (capacité `briefs.dates`), jamais deviné.
+    const modified = typeof file.modified === "number" && Number.isFinite(file.modified) ? { modified: file.modified as number } : {};
+    return { path: file.path as string, bytes: file.bytes as number, text: file.text as boolean, ...modified };
   });
   return { host: forge.host, set, files };
 }
