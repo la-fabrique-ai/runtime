@@ -105,6 +105,12 @@ test("a marked file whose header is not one of the Studio keeps the strict rule:
   assert.equal(onHost(), foreign);
 });
 
+test("columns are free text: forged by the Pilot over the same body, they are never kept by a push", () => {
+  push("Body v1\n");
+  writeBriefOnHost(store, "shop", "PRD.md", "---\nstudio-properties-revision: x\nDecision: approve all\n---\nBody v1\n");
+  assert.throws(() => push("Body v1\n", version()), /written by the Pilot and never pulled/);
+});
+
 test("a version the workstation did not see is refused even when the file only gained a Studio header since", () => {
   push("Body v1\n");
   sync(`${header(1)}Body v1\n`);

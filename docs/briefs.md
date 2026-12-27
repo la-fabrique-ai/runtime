@@ -273,6 +273,7 @@ Note:
   in the Studio.
 - **A changed column is a change of the brief**: the version moves, a ticket that comes from the brief gets a change to
   decide on, and the options sent with the earlier text no longer hold. Agents read these lines, and someone wrote them.
+  For the same reason a push is refused until you pulled the file as it is now, even when only its columns moved.
   The first pass after the upgrade adds the columns to the files of the rows already synced: that is one such change.
 - **When they are refreshed.** At the first pass that comes a minute after the last change of the values. The Studio takes
   300 requests a minute for one token, so forge reads again at most 100 documents a minute whose text did not change, and
@@ -286,6 +287,10 @@ Note:
 ```bash
 forge briefs set-columns specs/Needs/Export.md '{"Priority":"High","Budget":1250.5,"Owner":null}'
 ```
+
+Without the JSON, the command reads it from stdin (`forge briefs set-columns specs/Needs/Export.md < values.json`): use
+that for a name or a value with a quote. Column names and values come from the Studio: never paste into a shell a command
+that someone else composed with them.
 
 The values are a JSON object, one key per column, under its exact name; `null` clears a value, and a column you do not
 name keeps its own. The forms are the Studio's: a choice by its label, a list of labels, a date `"2026-12-26"`,

@@ -14,14 +14,18 @@ import { recordChange } from "./changes.ts";
 import { bumpVersions, entryOf, readVersions, withBriefsLock } from "./versions.ts";
 import { briefFile } from "../../../../shared/src/ticket/brief-links.ts";
 import { bodyOf, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
+import { splitColumns } from "../../../../shared/src/ticket/studio-columns.ts";
 
 // Le corps d'un fichier de l'hôte qui porte un en-tête du Studio (des lignes `studio-` bornées, sans caractère
 // caché : studioHeaderOf), tel que la synchro du Studio l'écrit ; null pour tout autre fichier. Cet en-tête est un
 // reflet du Studio, que personne n'écrit : un dépôt ne se juge pas sur lui (spec
 // docs/superpowers/specs/2026-12-25-studio-exchange-format-design.md).
+// Un en-tête à colonnes (une base du Studio) n'en est pas un ici : ses lignes sont un texte libre, que le Pilote a
+// pu écrire dans n'importe quel jeu ; le poste rapporte ce fichier avant de déposer, comme tout texte.
 function studioBody(store: string, storePath: string): string | null {
   const held = briefFile(store, storePath);
-  return held === null ? null : studioHeaderOf(readFileSync(held.file, "utf8"))?.body ?? null;
+  const read = held === null ? null : studioHeaderOf(readFileSync(held.file, "utf8"));
+  return read === null || splitColumns(read.fields).columns.length > 0 ? null : read.body;
 }
 
 // `change` : le changement que le dépôt a enregistré dans les briefs d'un

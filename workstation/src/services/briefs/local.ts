@@ -15,7 +15,7 @@ export const USAGE = `Usage: forge briefs [--host <name>]
        forge briefs show <set>[/<path>] [--json] [--host <name>]
        forge briefs entries <set> [--host <name>]
        forge briefs remove <set>[/<brief>] [--host <name>]   (asks first)
-       forge briefs set-columns <set>/<path> '<json>' [--host <name>]`;
+       forge briefs set-columns <set>/<path> ['<json>'] [--host <name>]`;
 
 // What a push sent, per host and set, in forge's data on this machine: never in
 // the human's folder, where a `git add .` would commit it. A record an earlier

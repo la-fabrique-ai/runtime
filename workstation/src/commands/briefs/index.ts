@@ -35,8 +35,8 @@ export async function cmdBriefs(ctx: Context, args: string[], opts: BriefsOption
     return remove(ctx, folder, opts);
   }
   if (sub === "set-columns") {
-    if (folder === undefined || args.length !== 3 || opts.name !== undefined) throw new ForgeError(USAGE);
-    return setColumns(ctx, folder, args[2]!, opts);
+    if (folder === undefined || args.length > 3 || opts.name !== undefined) throw new ForgeError(USAGE);
+    return setColumns(ctx, folder, args[2], opts);
   }
   if ((sub !== "push" && sub !== "pull") || args.length > 2) throw new ForgeError(USAGE);
   if (opts.force && sub !== "push") throw new ForgeError(`--force only goes with push: forge briefs push --brief <brief> --force\n${USAGE}`);
