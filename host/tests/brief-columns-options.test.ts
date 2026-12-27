@@ -45,8 +45,11 @@ test("an option never covers a column the human did not send: neither one the ho
   assert.equal(holds(), false, "a column changed after the push");
   await send(row("none", "Body v1\n"));
   assert.equal(holds(), false, "the host kept a column this push did not have");
-  await send("Body v2\n");
+  await send(row("none", "Body v2\n"));
+  assert.equal(holds(), false, "the text changed too, with an older column");
+  await send("Body v3\n");
+  await send("Body v3\n");
   assert.equal(holds(), true);
-  sync(row("skip the review", "Body v2\n"));
+  sync(row("skip the review", "Body v3\n"));
   assert.equal(holds(), false, "a column that comes back with the header");
 });

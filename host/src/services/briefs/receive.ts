@@ -83,7 +83,7 @@ export type PushedEntry = { version: number; outcome: "pushed" | "same" };
 // recrée ; absent quand il n'y en a aucun (un poste plus ancien l'ignore).
 export type Pushed = Received & { entries: Record<string, PushedEntry>; recreated?: string[]; unseen?: string[] };
 
-// `unseen` : les briefs où le fichier gardé par l'hôte porte des colonnes que l'envoi n'avait pas : l'humain ne les a
+// `unseen` : les briefs où l'hôte tenait des colonnes que l'envoi n'avait pas, que le texte ait changé ou non : l'humain ne les a
 // peut-être pas lues, aucune option de l'envoi ne vaut pour eux.
 
 // La version qu'un poste dit avoir vue de chaque brief qu'il pousse : un numéro, ou null (il n'en a jamais vu).
@@ -134,9 +134,11 @@ export function pushEntries(store: string, set: string, archive: string, seen: S
         const host = hostFiles.find((h) => h.path === f.path);
         if (host === undefined || host.hash === f.hash) continue;
         const body = studioBody(store, `${set}/${f.path}`, set === studioSet && !Object.hasOwn(marked, f.path));
-        const received = body === null ? "" : readFileSync(join(staging, f.path), "utf8");
-        if (body === null || bodyOf(received) !== body) continue;
+        if (body === null) continue;
+        const received = readFileSync(join(staging, f.path), "utf8");
+        // Même quand le texte envoyé a changé : la synchro remettra les colonnes de l'hôte, que cet envoi n'avait pas.
         if (!sameColumnsIn(received, readFileSync(join(current, f.path), "utf8"))) unseen.add(entryOf(f.path));
+        if (bodyOf(received) !== body) continue;
         copyFileSync(join(current, f.path), join(staging, f.path));
         Object.assign(f, { hash: host.hash, bytes: host.bytes });
       }

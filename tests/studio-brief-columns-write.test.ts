@@ -60,6 +60,15 @@ test("a name shown without its invisible characters reaches the column it shows,
   assert.equal((await write({ "\u26A0 Risk": "high" })).ok, true);
   assert.equal(values()["\u26A0\uFE0F Risk"], "high");
   assert.equal((await write({ Same: 3 })).ok, false);
+  // Une colonne au nom sans caractère caché, à côté d'une autre qui se lit pareil : le fichier montre la première, l'écriture viserait la seconde.
+  studio.columns.push("\u26A0 Risk");
+  studio.setValues(row, { "\u26A0 Risk": "accepted" });
+  const sent = patches(studio);
+  const both = await write({ "\u26A0 Risk": "low" });
+  assert.ok(!both.ok && both.error.includes('"\u26A0\\uFE0F Risk"'), JSON.stringify(both));
+  assert.deepEqual([patches(studio), values()["\u26A0 Risk"]], [sent, "accepted"]);
+  assert.equal((await write({ "\u26A0\uFE0F Risk": "low" })).ok, true, "the exact name with its hidden character says which");
+  assert.deepEqual([values()["\u26A0\uFE0F Risk"], values()["\u26A0 Risk"]], ["low", "accepted"]);
 });
 
 test("a token of another organisation is a refusal: no write left, and none is said to be possible", async (t) => {
@@ -116,7 +125,18 @@ test("a quota says nothing is written; an answer lost after the write says it ma
     if (new Request(input, init).method === "PATCH") throw new TypeError("connection reset");
     return answer;
   });
-  assert.ok(!lost.ok && lost.code === "connector");
+  assert.ok(!lost.ok && lost.code === "connector" && lost.error.includes('Priority was "High"'), JSON.stringify(lost));
+});
+
+test("a replaced value comes back whole: every link of a relation, the line breaks of a text", async (t) => {
+  const { studio, row, write } = await held(t);
+  const links = Array.from({ length: 100 }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, title: `Document ${i}` }));
+  studio.columns.push("Owners");
+  studio.setValues(row, { Owners: links, Note: "Step one\nStep\u200B two" });
+  const r = await write({ Owners: null, Note: "none" });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(JSON.parse(r.replaced.find((x) => x.column === "Owners")!.value), links);
+  assert.equal(r.replaced.find((x) => x.column === "Note")!.value, "Step one\nStep two");
 });
 
 test("the reserved channel alone has the verb: the Pilot's channel refuses it, and nothing is written", async () => {

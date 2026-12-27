@@ -25,6 +25,8 @@ export type BriefStanding = {
   host: number | null;
   /** The files of this brief that differ from the host's (here and there), when the host's are known. */
   differing: string[];
+  /** Of a brief changed here only: the files not edited here that the host holds otherwise, at the version seen (the column values of a Studio database, which move no version). */
+  refreshed?: string[];
 };
 
 /** What the host says of a set's briefs, checked as a deposit's names are: null when it is not a well-formed answer. */
@@ -88,7 +90,8 @@ export function standings(dir: string, here: string[], record: Record_ | null, t
     // A version the host holds that this machine did not see, or files it holds that differ with the same number
     // (a host that wrote without numbering): the host changed.
     const hostChanged = there.version !== seen || !localChanged;
-    out.push({ ...base, state: localChanged && hostChanged ? "changed-both" : localChanged ? "changed-here" : "changed-on-host", differing });
+    const refreshed = localChanged && !hostChanged ? differing.filter((p) => record?.files[p] !== undefined && hashes.get(p) === record.files[p] && there.files[p] !== undefined) : [];
+    out.push({ ...base, state: localChanged && hostChanged ? "changed-both" : localChanged ? "changed-here" : "changed-on-host", differing, ...(refreshed.length > 0 && { refreshed }) });
   }
   return out;
 }

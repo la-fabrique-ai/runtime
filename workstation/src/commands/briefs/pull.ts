@@ -40,7 +40,7 @@ export async function pull(ctx: Context, dir: string, set: string, opts: BriefsO
     const here = await filesOf(ctx, dir);
     const stands = new Map(standings(dir, here, record, theirs).map((s) => [s.name, s]));
     // The briefs to ask for: those the host changed since this machine saw them, and that are not changed here too.
-    const wanted = theirs === null ? [] : [...stands.values()].filter((s) => s.state === "changed-on-host" || (s.state === "absent-here" && s.host !== s.seen)).map((s) => s.name);
+    const wanted = theirs === null ? [] : [...stands.values()].filter((s) => s.state === "changed-on-host" || (s.state === "absent-here" && s.host !== s.seen) || s.refreshed !== undefined).map((s) => s.name);
     const archive = join(work, "sent.tar");
     const r = await remoteExecFiles(ctx, host, ["forge-host", "team", "briefs-send", set, ...(wanted.length > 0 ? [JSON.stringify(wanted)] : [])], { stdoutFile: archive });
     if (r.code !== 0) throw new ForgeError(`${host.name}: ${r.stderr.trim() || `exit code ${r.code}`}`);
@@ -58,7 +58,7 @@ export async function pull(ctx: Context, dir: string, set: string, opts: BriefsO
     for (const n of names) {
       const s = stands.get(n);
       if (theirs !== null) {
-        if (s !== undefined && wanted.includes(n)) writes.add(n);
+        if (s !== undefined && wanted.includes(n) && s.refreshed === undefined) writes.add(n);
         else if (s?.state === "changed-both") conflicts.push(s);
         else if (s !== undefined && s.state === "changed-here") left.push(n);
       } else {
@@ -70,7 +70,9 @@ export async function pull(ctx: Context, dir: string, set: string, opts: BriefsO
     }
     // A brief changed on both sides that the host did not send (nothing of it written by the Pilot) is still said.
     for (const s of stands.values()) if (s.state === "changed-both" && !conflicts.some((c) => c.name === s.name)) conflicts.push(s);
-    const toWrite = incoming.filter((f) => writes.has(briefOf(f.path)));
+    // Of a brief changed here only, the files left untouched here come back; the edited ones stay, and so does the version seen.
+    const refreshed = new Set([...stands.values()].flatMap((s) => s.refreshed ?? []));
+    const toWrite = incoming.filter((f) => writes.has(briefOf(f.path)) || (refreshed.has(f.path) && theirs?.[briefOf(f.path)]?.files[f.path] === f.hash));
     // What the host holds of a written brief, as it was read: the archive must be exactly that to record its version.
     const exact = (n: string): boolean => {
       const t = theirs?.[n];
@@ -148,7 +150,7 @@ export async function pull(ctx: Context, dir: string, set: string, opts: BriefsO
     }
     const count = toWrite.length;
     ctx.out(count === 0 && removed.length === 0 ? `${set}: nothing new to bring back.` : `${set}: ${count} ${count === 1 ? "file" : "files"} written${removed.length > 0 ? `, ${removed.length} removed` : ""}.`);
-    for (const n of left) ctx.out(`${printable(n)}: changed here, not on the host: left as it is.`);
+    for (const n of left) ctx.out(`${printable(n)}: changed here, not on the host: ${stands.get(n)?.refreshed === undefined ? "left as it is" : "the files you edited are left as they are, the others got their new column values"}.`);
     for (const s of conflicts) for (const l of conflictLines(set, s)) ctx.out(l);
     return conflicts.length > 0 ? 1 : 0;
   } finally {

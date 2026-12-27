@@ -270,7 +270,7 @@ Note:
 - **Keep the `---` line that closes the header.** Without it, forge and the Studio cannot tell the column lines from your
   text: the next pass sends them to the Studio as the first lines of the text. Remove them there or in the file.
 - **They are for reading, not for parsing.** A name and a value lose their control and hidden characters
-  (the command takes the name as the file shows it; of two columns that then read the same, the file keeps the first), and a value is cut at 6,144 bytes
+  (the command takes the name as the file shows it; of two columns that then read the same, the file keeps the first, and the command refuses that name and shows both), and a value is cut at 6,144 bytes
   (it then ends with `…`); when all the columns together pass 64 KiB, every value is cut shorter, by the same bound, and
   the last columns are left out if that is not enough. The text under the header is never touched. The whole values are
   in the Studio.
@@ -279,7 +279,7 @@ Note:
   carries older column lines over the same text changes nothing. Agents read these lines, though, and someone wrote
   them: a ticket that comes from that very file gets a change to decide on, and the options sent with the brief no longer
   hold: an option never covers a column value you did not send, so a push whose columns are older than the host's keeps none
-  for that brief, and says so. The first pass after the upgrade, which adds the columns to the rows already synced, does the same once.
+  for that brief, its text changed or not, and says so. `forge briefs pull` brings back the new columns of the rows you did not edit, and leaves the row you did. The first pass after the upgrade, which adds the columns to the rows already synced, does the same once.
   In any other set, and over a file the Pilot wrote and nobody pulled, column lines count as text.
 - **When they are refreshed.** At the first pass that comes a minute after the last change of the values. The Studio takes
   300 requests a minute for one token, so forge reads again at most 100 documents a minute whose text did not change, and

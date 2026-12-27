@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
 import { isBriefPath } from "../../../../shared/src/ticket/brief-links.ts";
-import { stripHidden } from "../../../../shared/src/safe-text/title.ts";
+import { HIDDEN, stripHidden } from "../../../../shared/src/safe-text/title.ts";
 import { object, readJson, readStudioCredential, StudioError, studioRequest, type Obj } from "../../../../shared/src/studio-http.ts";
 import { columnValuesProblem, shownName } from "../../../../shared/src/ticket/studio-columns.ts";
 import { parseStudioSettings, type BriefsStudio, type StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
@@ -17,8 +17,8 @@ import { organisationGuard } from "./organisation.ts";
 const ATTEMPTS = 3;
 const ERRORS_SHOWN = 10;
 const PROBLEM_BYTES = 1024 * 1024;
-// Un texte du Studio fait 2 000 caractères au plus : la valeur remplacée se rend entière.
-const REPLACED_MAX = 2_000;
+// La valeur remplacée se rend entière : une relation pleine (100 liens, avec leur titre) tient dans cette borne.
+const REPLACED_MAX = 64_000;
 
 export type ColumnsReply =
   | { ok: true; columns: string[]; ignored: string[]; reread: boolean; replaced: { column: string; value: string }[] }
@@ -63,12 +63,39 @@ const nfc = (s: string): string => s.normalize("NFC");
 const valuesByName = (properties: unknown): Map<string, unknown> => new Map(Object.entries(object(properties)).map(([n, v]) => [nfc(n), v]));
 const empty = (v: unknown): boolean => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
 
+// Une valeur remplacée, à remettre au besoin : ses retours à la ligne et ses tabulations restent, le poste les montre échappés.
+const replacedText = (old: unknown): string => {
+  const text = (typeof old === "string" ? old : JSON.stringify(old)).split(/([\n\t])/).map((s) => (s === "\n" || s === "\t" ? s : stripHidden(s))).join("");
+  return text.length > REPLACED_MAX ? `${text.slice(0, REPLACED_MAX)}…` : text;
+};
+// Ce que `now` a remplacé dans `held`, pour les colonnes envoyées.
+const lost = (names: string[], held: Map<string, unknown>, now: Map<string, unknown>): { column: string; value: string }[] => names.flatMap((n) => {
+  const old = held.get(nfc(n));
+  return empty(old) || JSON.stringify(old) === JSON.stringify(now.get(nfc(n))) ? [] : [{ column: line(n, 100), value: replacedText(old) }];
+});
+
+// Un nom, ses caractères invisibles écrits comme du JSON les échappe : ce que l'humain peut renvoyer.
+const escaped = (name: string): string =>
+  name.replace(HIDDEN, (c) => c.split("").map((u) => `\\u${u.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`).join(""));
+const alike = (name: string, held: Map<string, unknown>): string[] => [...held.keys()].filter((n) => shownName(n) === shownName(nfc(name)));
+
 // Le nom que le Studio connaît : l'en-tête et les messages montrent un nom sans ses caractères invisibles (un emoji et
-// son sélecteur), et c'est lui que l'humain recopie. Un seul nom doit y répondre ; sinon le Studio juge celui qui est donné.
+// son sélecteur), et c'est lui que l'humain recopie. Un seul nom y répond (ambiguousName a refusé les autres) ; sinon le Studio juge celui qui est donné.
 function realName(name: string, sent: string[], held: Map<string, unknown>): string {
   if (held.has(nfc(name))) return name;
-  const same = [...held.keys()].filter((n) => shownName(n) === shownName(nfc(name)));
+  const same = alike(name, held);
   return same.length === 1 && !sent.some((n) => nfc(n) === same[0]) ? same[0]! : name;
+}
+
+// Un nom que plusieurs colonnes montrent : le fichier ne donne la valeur que d'une, l'écriture pourrait en toucher une
+// autre, même quand l'une porte ce nom exact. Seul un nom exact qui a des caractères invisibles dit laquelle.
+function ambiguousName(names: string[], held: Map<string, unknown>): string | null {
+  for (const n of names) {
+    const same = alike(n, held);
+    if (same.length < 2 || (held.has(nfc(n)) && shownName(n) !== n)) continue;
+    return `${same.length} columns of this database read as ${line(n, 100)}, nothing is written: ${same.map((s) => `"${escaped(s)}"`).join(", ")}. Write in the Studio, or give a name with its hidden characters escaped as here`;
+  }
+  return null;
 }
 
 // `expect` : la révision des valeurs que l'humain a lue ; une autre refuse, au lieu d'écrire par-dessus.
@@ -98,6 +125,7 @@ export async function writeBriefColumns(d: BriefColumnsDeps, set: unknown, path:
   const api = (write?: Parameters<typeof studioRequest>[4]) => studioRequest(url, token, telling, signal, write, "Column write");
   const names = Object.keys(values as Obj);
   let sending = false;
+  let gone: { column: string; value: string }[] = [];
   try {
     // Les valeurs se lisent d'abord : c'est leur révision qui part, donc ce que l'écriture remplace est ce qu'on a lu.
     for (let attempt = 1, conflict = false; ; attempt++) {
@@ -106,18 +134,17 @@ export async function writeBriefColumns(d: BriefColumnsDeps, set: unknown, path:
       if (typeof revision !== "string") return refuse(`${path} is not filed in a database of the Studio, or the Studio is too old to say so`);
       if (expect !== undefined && expect !== revision) return refuse(`the values changed since the revision you gave, nothing is written: they are now at ${line(revision, 40)}`);
       const held = valuesByName(before.properties);
+      const ambiguous = ambiguousName(names, held);
+      if (ambiguous !== null) return refuse(ambiguous);
       const properties = Object.fromEntries(names.map((n) => [realName(n, names, held), (values as Obj)[n]]));
+      gone = lost(Object.keys(properties), held, valuesByName(properties));
       try {
         sending = true;
         const after = valuesByName(object((await api({ method: "PATCH", data: { properties, propertiesRevision: revision } })).node).properties);
         // Une colonne automatique est ignorée par le Studio sans refus : elle n'est pas dans ses valeurs.
         const sent = Object.keys(properties);
-        const replaced = sent.flatMap((n) => {
-          const [old, now] = [held.get(nfc(n)), after.get(nfc(n))];
-          return empty(old) || JSON.stringify(old) === JSON.stringify(now) ? [] : [{ column: line(n, 100), value: line(typeof old === "string" ? old : JSON.stringify(old), REPLACED_MAX) }];
-        });
         return { ok: true, columns: sent.filter((n) => after.has(nfc(n))), ignored: sent.filter((n) => !after.has(nfc(n))),
-          reread: conflict || (pair.propertiesRevision !== undefined && pair.propertiesRevision !== revision), replaced };
+          reread: conflict || (pair.propertiesRevision !== undefined && pair.propertiesRevision !== revision), replaced: lost(sent, held, after) };
       } catch (e) {
         if (!(e instanceof Refused)) throw e;
         sending = false;
@@ -137,7 +164,8 @@ export async function writeBriefColumns(d: BriefColumnsDeps, set: unknown, path:
     // Une écriture partie dont la réponse manque a peut-être eu lieu ; la renvoyer écrit les mêmes valeurs. Le message
     // commun d'un 5xx annonce un nouvel essai, que ce geste ne fait pas.
     const what = issue.status >= 500 ? `Studio returned HTTP ${issue.status}.` : issue.message;
-    return { ok: false, code: sending ? "connector" : "refused", error: `${what}${sending ? " The values may be written: check the Studio, or run the command again." : " Nothing is written."}` };
+    const was = gone.length === 0 ? "" : ` Before the write: ${gone.map((g) => `${g.column} was ${JSON.stringify(g.value)}`).join("; ")}.`;
+    return { ok: false, code: sending ? "connector" : "refused", error: `${what}${sending ? ` The values may be written: check the Studio, or run the command again.${was}` : " Nothing is written."}` };
   }
 }
 

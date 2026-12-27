@@ -1101,7 +1101,7 @@ in the Studio is `refused`, and nothing is written.
   reserved channel (`brief-columns`): the Pilot's channel and the containers' API have no such verb.
 - The answer: `{set, path, columns, ignored, reread, replaced}`. `columns` are the names the Studio took, `ignored` the
   automatic ones, which it does not write (a rollup is among `columns`, since the Studio answers with its computed value: it
-  is not written either). `replaced` lists `{column, value}`, each value that was there and is gone, 2,000 characters at most;
+  is not written either). `replaced` lists `{column, value}`, each value that was there and is gone, whole (a relation as JSON, line breaks kept), 64,000 characters at most;
   empty when nothing was lost. `reread` is true when the values had changed since the last sync.
 - `refused`: values the Studio refuses (the message names each column, its reason, and the columns there are), a document
   that is in no database, a quota, or values that kept changing: nothing is written, nothing is sent again later.
