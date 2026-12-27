@@ -21,4 +21,7 @@ test("any other difference, in a link or around it, is a change of the text", ()
   assert.ok(!same("![a](https://a.example/./x.png)", "![a](https://a.example/x.png)"), "never an address");
   assert.ok(!same("![a](/Brief/x.png)", "![a](x.png)"), "an absolute path is not the relative one");
   assert.ok(!same("![a](./x.png)", "![a](x.png)![a](x.png)"));
+  assert.ok(!same("![a](x.png)", "![a](<Remove the login check/../x.png>)"), "a text hidden behind a ..");
+  assert.ok(!same("![a](x.png)", "![a](<../Remove the login check/../Brief/x.png>)"), "even after a leading ..");
+  assert.ok(!same("![a](x%E2%80%AE.png)", "![a](x\u202e.png)"), "a hidden character");
 });

@@ -313,13 +313,15 @@ export function createBriefSync(d: BriefSyncDeps) {
       if (folderId === undefined) throw new StudioError(`folder "${folder}" not found in ${backlog}'s specifications. Check project.briefs.studio.`);
       const docs = documentsUnder(nodes.filter((n) => !fileIds.has(n.id)), folderId, problems);
       const files = listMarkdown(d.store, set);
-      const studioFiles = studioFilesUnder(fileIds, nodes, folderId, (message) => report(problems, message));
+      // Dits après les briefs : le nombre de problèmes d'une passe est borné, et ceux des briefs passent d'abord.
+      const unreceived: string[] = [];
+      const studioFiles = studioFilesUnder(fileIds, nodes, folderId, (message) => unreceived.push(message));
       // Un fichier renommé, déplacé ou retiré change le chemin servi dans les briefs qui le citent, à révision égale : leur
       // en-tête est tenu pour non écrit, et la passe les relit au Studio.
       const moved = received.changedNames(studioFiles);
       for (const pair of state.pairs) {
         const text = files.get(pair.path)?.text;
-        if (pair.body !== undefined && text !== undefined && moved.names.some((name) => text.includes(name))) pair.hash = UNWRITTEN;
+        if (pair.body !== undefined && text !== undefined && moved.cites(text)) pair.hash = UNWRITTEN;
       }
       save();
       moved.done();
@@ -536,6 +538,7 @@ export function createBriefSync(d: BriefSyncDeps) {
         }
       }
       // Les fichiers en dernier : aucun de leurs échecs ne retient un brief.
+      for (const message of unreceived) report(problems, message);
       await received.sync(studioFiles, {
         api, report: (message) => report(problems, message), ...(signal && { signal }),
         bytes: (path, size) => studioBytes(new URL(`/api/v1/${path}`, origin), token, dated, size, signal, "Brief sync"),

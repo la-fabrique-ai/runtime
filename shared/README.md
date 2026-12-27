@@ -13,6 +13,7 @@
   - `src/contributor/ready.ts`, `src/contributor/relay-ready-main.ts` — what runs inside the relay container: the App's token, the reading of GitHub, the closed answer.
   - `src/safe-text/` — the whole folder: the text boundaries.
   - `src/ticket/brief-files.ts` — what a file received from Le Studio may be (its path, size, fingerprint and type).
+  - `src/ticket/file-links.ts` — when two texts of a brief differ only by how a file link is written: such a rewrite is not a change, and stops no ticket.
   - `src/workstation-api/briefs-archive.ts` — the hardened reader of a briefs archive.
   - `src/workstation-api/preview-env.ts` — what a preview environment file may be named, and its variables.
   - `src/workstation-api/pilot-checks.ts` — `checkPilotMessage` decides what is typed in the

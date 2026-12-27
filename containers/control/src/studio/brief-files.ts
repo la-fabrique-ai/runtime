@@ -26,6 +26,8 @@ const DOWNLOADS = 20;
 const PASS_BUDGET_MS = 60_000;
 // Un fichier refusé n'est pas retéléchargé à chaque passe, sauf s'il change (au Studio ou dans le jeu).
 const RETRY_MS = 600_000;
+// Ce qui sépare les mots d'un texte où se cherche un nom de fichier, dans un lien ou une adresse.
+const WORD_ENDS = /(?:%20|[\s/()<>[\]"'`#?])+/;
 
 type TreeNode = { id: string; parentId: string | null; title: string; updatedAt: string };
 export type StudioFile = { id: string; path: string; updatedAt: string };
@@ -72,7 +74,7 @@ export function studioFilesUnder(files: ReadonlySet<unknown>, nodes: readonly Tr
     if (parent !== folderId) continue;
     const path = titles.join("/");
     if (titles.some((t) => t.includes("/")) || !isBriefFilePath(path)) {
-      report(`Studio file "${titles.join(" / ").slice(0, 100)}": its name or a folder above it cannot be a path of the set (letters, digits, space, ".", "_", "-"); it is not received.`);
+      report(`Studio file "${titles.join(" / ").replace(/\p{Cc}/gu, " ").slice(0, 100)}": its name or a folder above it cannot be a path of the set (letters, digits, space, ".", "_", "-"); it is not received.`);
       continue;
     }
     found.push({ id: n.id, path, updatedAt: n.updatedAt });
@@ -121,20 +123,23 @@ export function createBriefFiles(d: BriefFilesDeps) {
   };
 
   // Renommer, déplacer, mettre à la corbeille ou restaurer un fichier change le chemin que le Studio sert dans les briefs
-  // qui le citent, sans changer leur révision : rien d'autre ne le dirait à la synchro des briefs. Rend ce qu'un brief
-  // qui cite un fichier dans ce cas peut contenir (son nom d'avant, son adresse interne au Studio) ; `done` retient que
-  // ces briefs seront relus.
-  function changedNames(files: readonly StudioFile[]): { names: string[]; done: () => void } {
+  // qui le citent, sans changer leur révision : rien d'autre ne le dirait à la synchro des briefs. `cites` dit si un texte
+  // peut citer un fichier dans ce cas (son nom d'avant ou d'après, son adresse interne au Studio) ; `done` retient que ces
+  // briefs seront relus. Le texte se découpe une fois et ses mots se cherchent dans un ensemble : des milliers de noms ne
+  // coûtent pas des milliers de lectures du texte. Un nom qui a une espace se cherche par son dernier mot : au pire, un
+  // brief est relu pour rien.
+  function changedNames(files: readonly StudioFile[]): { cites: (text: string) => boolean; done: () => void } {
     const state = load();
     const now = Object.fromEntries(files.map((f) => [f.id, f.path]));
     const names = new Set<string>();
     for (const id of new Set([...Object.keys(state.cited), ...Object.keys(now)])) {
       const before = Object.hasOwn(state.cited, id) ? state.cited[id]! : undefined;
       if (before === now[id]) continue;
-      names.add(`/api/files/${id}`);
-      for (const path of [before, now[id]]) if (path !== undefined) names.add(path.slice(path.lastIndexOf("/") + 1));
+      names.add(id);
+      for (const path of [before, now[id]]) if (path !== undefined) names.add(path.split(WORD_ENDS).at(-1)!);
     }
-    return { names: [...names], done: () => save({ ...state, cited: now }) };
+    const cites = (text: string) => names.size > 0 && text.split(WORD_ENDS).some((word) => names.has(word));
+    return { cites, done: () => save({ ...state, cited: now }) };
   }
 
   async function sync(files: readonly StudioFile[], pass: FilesPass): Promise<void> {
@@ -151,8 +156,10 @@ export function createBriefFiles(d: BriefFilesDeps) {
     const fatal = (e: unknown) => e instanceof StudioError && [401, 429].includes(e.status);
 
     // À la corbeille, ou sorti du dossier : le fichier part, si c'est encore celui que le runtime a écrit.
+    const over = () => pass.signal?.aborted === true || d.now() - started >= PASS_BUDGET_MS;
     const wanted = new Set(files.map((f) => f.id));
     for (const pair of state.pairs.filter((p) => !wanted.has(p.id))) {
+      if (over()) return;
       try {
         const taken = state.pairs.some((p) => p !== pair && p.path === pair.path);
         if (!taken && await write(pair.path, null, pair.sha256) === "moved") say(pair.path, "it left the Studio folder but changed in the set: it is kept, and no longer followed.");
@@ -168,7 +175,7 @@ export function createBriefFiles(d: BriefFilesDeps) {
       const pair = state.pairs.find((p) => p.id === f.id);
       const there = present(f.path);
       if (there && pair !== undefined && pair.path === f.path && pair.updatedAt === f.updatedAt) continue;
-      if (pass.signal?.aborted || downloads >= DOWNLOADS || d.now() - started >= PASS_BUDGET_MS) return;
+      if (downloads >= DOWNLOADS || over()) return;
       const local = there ? hashBrief(d.store, `${set}/${f.path}`) : null;
       const key = `${f.updatedAt} ${f.path} ${there ? local : "absent"}`;
       const held = refused.get(f.id);

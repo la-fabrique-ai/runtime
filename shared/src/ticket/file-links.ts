@@ -3,16 +3,19 @@
 // Le Studio garde l'identifiant du fichier cité et rend son chemin à sa façon : un agent écrit `![a](./x.png)`, le
 // Studio sert `![a](x.png)`. Le texte rendu diffère du texte envoyé sans que le brief ait changé.
 //
-// Seules sont tenues pour égales deux écritures du MÊME chemin relatif vers un PDF, un PNG ou un JPEG : `./`, un détour
-// par `..`, des chevrons, des échappements `%`. Tout autre écart, dans le lien ou autour, est un changement. Une forme
+// Seules sont tenues pour égales deux écritures du MÊME chemin relatif vers un PDF, un PNG ou un JPEG du jeu : `./`, des
+// `..` en tête, des chevrons, des échappements `%`. Tout autre écart, dans le lien ou autour, est un changement. Une forme
 // que cette lecture ne reconnaît pas (un titre collé, des parenthèses dans le chemin) compte donc comme un changement.
+// Un `..` n'efface jamais un nom écrit dans le lien : `![a](<une phrase/../x.png>)` porterait, sans être vue, une phrase
+// que les agents lisent.
+import { isBriefFilePath } from "./brief-files.ts";
+
 const DESTINATION = /(\]\([ \t]*)(<[^<>\n]+>|[^\s()<>]+)(?=[\s)])/g;
-const FILE_NAME = /\.(pdf|png|jpe?g)$/i;
 // Un schéma, une adresse du site, un fragment ou une requête : pas un chemin relatif.
 const NOT_RELATIVE = /^(?:[a-z][a-z\d+.-]*:|[#?/\\])/i;
-const UNSAFE = /[\p{Cc}<>\\]/u;
 
-// Le chemin que la destination nomme depuis la racine du jeu, chevrons retirés ; null si ce n'est pas celui d'un fichier.
+// Le chemin que la destination nomme depuis la racine du jeu, chevrons retirés ; null si ce n'est pas celui d'un fichier du jeu
+// (isBriefFilePath : ni caractère caché, ni chemin qui en sort).
 function targetOf(destination: string, folder: readonly string[]): string | null {
   let path = destination.startsWith("<") ? destination.slice(1, -1).trim() : destination;
   if (path.includes("%")) {
@@ -20,16 +23,20 @@ function targetOf(destination: string, folder: readonly string[]): string | null
       path = decodeURIComponent(path);
     } catch { /* un `%` qui n'échappe rien : le chemin tel qu'il est écrit */ }
   }
-  if (NOT_RELATIVE.test(path) || UNSAFE.test(path) || !FILE_NAME.test(path)) return null;
+  if (NOT_RELATIVE.test(path)) return null;
   const at = [...folder];
+  let named = false;
   for (const segment of path.split("/")) {
     if (segment === "" || segment === ".") continue;
-    if (segment !== "..") at.push(segment);
-    // Au-dessus de la racine du jeu, les `..` se gardent : le chemin reste un autre chemin.
-    else if (at.length > 0 && at.at(-1) !== "..") at.pop();
-    else at.push("..");
+    if (segment === "..") {
+      if (named || at.pop() === undefined) return null;
+    } else {
+      named = true;
+      at.push(segment);
+    }
   }
-  return at.join("/");
+  const target = at.join("/");
+  return isBriefFilePath(target) ? target : null;
 }
 
 // `path` : le chemin du brief dans son jeu, d'où ses liens partent.

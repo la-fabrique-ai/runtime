@@ -153,6 +153,18 @@ test("no name of the Studio leads out of the set; one that is not a path of it i
   assert.deepEqual([studio.downloads, readVersions(store, "checkout")["up.png"]], [[], undefined]);
 });
 
+test("many files with a bad name do not hide the conflict of a brief", async (t) => {
+  const { studio, brief, run, file } = fixture(t);
+  const prd = studio.add("document", "PRD", brief.id, "text\n");
+  studio.clock += SETTLE_MS;
+  await run();
+  for (let i = 0; i < 70; i++) studio.addFile(`é${i}.png`, brief.id, png("1"));
+  studio.edit(prd, "studio\n");
+  writeFileSync(file("PRD.md"), "local\n");
+  studio.clock += SETTLE_MS;
+  assert.match((await run()).problems.join("\n"), /PRD\.md: changed in the Studio and in the set/);
+});
+
 test("the path the Studio gives back for an agent's ./x.png is taken without a change of the brief", async (t) => {
   const { store, studio, brief, run, file, body } = fixture(t);
   studio.addFile("x.png", brief.id, png("1"));
