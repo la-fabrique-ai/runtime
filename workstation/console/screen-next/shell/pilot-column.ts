@@ -5,13 +5,13 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import type { PilotPageModel } from "../pilot/page-model.ts";
 import type { SessionColumn } from "../pilot/session-column.ts";
+import { PILOT_COLUMN_PX } from "../pilot/terminal-window.ts";
 import { ageMs, ageWords } from "../state/since.ts";
 import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { shape } from "./skeleton.ts";
 
 const W = WORDS.pilotPage;
-const COLUMN_PX = 280;
 
 const section = (title: string, children: ReturnType<typeof div>[]) =>
   v_flex().gap(8).child(div().text_size(11).font_semibold().text_color(COLORS.faint).child(title.toUpperCase())).children(children);
@@ -47,7 +47,7 @@ function sessionFacts(s: SessionColumn) {
 }
 
 export function pilotColumn(model: PilotPageModel, session: SessionColumn, now: number, onOpen: (key: string) => void) {
-  return v_flex().id("pilot-column").flex_none().w(COLUMN_PX).h_full().min_h_0().p(16).gap(24).border_l_1().border_color(COLORS.lineSoft).bg(COLORS.menu)
+  return v_flex().id("pilot-column").flex_none().w(PILOT_COLUMN_PX).h_full().min_h_0().p(16).gap(24).border_l_1().border_color(COLORS.lineSoft).bg(COLORS.menu)
     .child(section(W.queue, queueLines(model, now, onOpen)))
     .child(section(W.session, sessionFacts(session)));
 }
