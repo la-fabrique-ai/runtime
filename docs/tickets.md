@@ -783,11 +783,15 @@ the ticket was last verified with the files its stack changes:
    catch, afterwards, by the CI or by a fix; the human's gesture below asks for the reading. A host that cannot say what
    arrived changes nothing either: there is no delay after which the ticket goes back to QA.
 2. **A text conflict**: as before, an agent replaces the branch in conflict, reads what the base changed under it, then the QA
-   runs (a ticket in development done, in QA or in `human-review`). **Exception, a delivered ticket** (`pr-review`): its
-   branches carry open pull requests, so forge does not rewrite them alone. It writes a note (`[forge replay] … waits for the
-   human's replace gesture`) and a point of attention ("waiting for your replace gesture"), once, and waits. A branch whose
-   pull request is merged is not a conflict: the host proves it (see below) and forge notes the merge.
-3. **The gesture** (`forge ticket <id> replace`, below) is the only other way a replacement starts.
+   runs (a ticket in development done, in QA, in `human-review` or delivered, in `pr-review`; T-199). A delivered ticket is no
+   exception (decided on 27 December 2026): GitHub refuses to merge a pull request in text conflict, so the case of T-184 (a
+   stack rewritten while its pull request is merged) cannot happen with a conflict. The ticket goes back to QA, its stack is
+   replaced, an agent takes the branch in conflict, the QA runs again; the human does nothing but deliver again. forge pushes
+   nothing to GitHub, and `forge ship` still refuses to replace commits that are not the team's. A branch whose pull request is
+   merged is not a conflict: the host proves it first (see below), forge notes the merge and never replaces that branch; only
+   the branches not yet merged are replayed. The note "goes back to QA" does not name the branch in conflict: the host tries one
+   merge, of the top of the stack, and the branch in conflict is known only when the host sends it to an agent (`[forge rebase]`).
+3. **The gesture** (`forge ticket <id> replace`, below) is the only way a replacement starts without a text conflict.
 
 A ticket that the earlier rule had put in a replacement without a text conflict (a base that touched files of its stack, or a
 host silent for 20 minutes) leaves it at the first turn after the update, when the host finds no text conflict on any branch of
@@ -1203,7 +1207,7 @@ requests of its own; their pull requests may conflict, and that is the normal
 case.
 
 - **A ticket is rebased only when it conflicts with its base**, never because
-  the base moved (and a delivered ticket in conflict waits for your replace gesture). At each turn the host tries the merge of the top of each
+  the base moved (a delivered ticket in conflict included). At each turn the host tries the merge of the top of each
   stack with the tip of its base (in its own mirrors, without moving anything
   a container reads). A clean merge changes nothing: `forge tickets` says
   `(behind main)`. A conflict sends the ticket back to development, in `qa`,

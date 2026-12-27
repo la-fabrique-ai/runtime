@@ -15,7 +15,7 @@ const noteBottomMerged = (tickets: Connector) =>
 const merged = { kind: "no-object", onto: "a".repeat(40), commits: 1 } as const;
 const later = () => Date.now() + 10 * 60_000;
 
-test("pr-review: right after the bottom merge the rest of the stack is not sent back to QA nor replaced; after the delay a conflict waits for the human's gesture", async () => {
+test("pr-review: right after the bottom merge the rest of the stack is not sent back to QA nor replaced; after the delay a conflict is replaced without a gesture", async () => {
   const { tickets, host, cursor } = await finished("pr-review");
   await withPrs(tickets);
   await noteBottomMerged(tickets);
@@ -24,10 +24,11 @@ test("pr-review: right after the bottom merge the rest of the stack is not sent 
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
   assert.ok(!host.calls.some((c) => c.startsWith("replace ")));
   assert.deepEqual(host.assigned, []);
-  // Le conflit demeure une fois le délai passé : un ticket livré n'est pas replacé seul (T-190), il attend le geste.
+  // Le conflit demeure une fois le délai passé : le ticket livré suit le chemin d'un ticket non livré (T-199).
+  host.replies.set("agent/T-2.2", { kind: "needs-agent", reason: "conflict", detail: "a.txt" });
   await turn({ tickets, host, cursor, now: later });
-  assert.ok(!host.calls.some((c) => c.startsWith("replace ")));
-  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
+  assert.ok(host.calls.some((c) => c === "replace agent/T-2.2"));
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
 });
 
 test("a replacement the host refuses because the bottom is not proven merged opens no mission and is asked again next turn", async () => {
@@ -97,4 +98,18 @@ test("a merged note the poste wrote does not replace the host's proof: noted but
   await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", subtask: null, text: "[forge pr] merged: T-2.1 T-2.2\n" });
   await turn({ tickets, host, cursor });
   assert.notEqual((await tickets.getTicket({ id: "T-2" })).status, "done");
+});
+
+test("pr-review: a branch whose pull request is merged is noted merged and never replaced; only the one above it is", async () => {
+  const { tickets, host, cursor } = await finished("pr-review");
+  await withPrs(tickets);
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: true });
+  host.inBaseReplies.set("agent/T-2.1", merged);
+  host.replies.set("agent/T-2.2", { kind: "needs-agent", reason: "conflict", detail: "a.txt" });
+  await turn({ tickets, host, cursor, now: later });
+  await turn({ tickets, host, cursor, now: later });
+  assert.ok(!host.calls.includes("replace agent/T-2.1"));
+  assert.ok((await tickets.listComments({ ticket: "T-2" })).comments.some((c) => c.text.startsWith("[forge pr] merged: T-2.1")));
+  assert.ok(host.calls.includes("replace agent/T-2.2"));
 });
