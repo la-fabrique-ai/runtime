@@ -1,6 +1,5 @@
 // T-190 : pas de conflit de texte, pas de replacement. Machine à états du replacement (règle 3) et geste de l'humain (règle 4) :
-// une base qui avance sans conflit ne change rien (dans tout état) ; un conflit de texte replace, sauf un ticket livré, qui attend le
-// geste ; le geste demande, ne part pas seul, et la mission lit ce qui est arrivé ; la sortie d'un ticket en replacement « sans conflit ».
+// une base qui avance sans conflit ne change rien (dans tout état) ; un conflit de texte replace, livré ou non (T-199) ; le geste demande, ne part pas seul, et la mission lit ce qui est arrivé ; la sortie d'un ticket en replacement « sans conflit ».
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Connector } from "../src/tickets/connector.ts";
@@ -58,18 +57,18 @@ test("a host that cannot say what arrived changes nothing, however long it stays
   assert.equal((await notes(c.tickets, "[forge")).length, 0);
 });
 
-test("a delivered ticket in conflict of text is not replaced: a note and an attention point, written once, wait for the human's gesture", async () => {
+test("a delivered ticket in conflict of text goes back to QA and is replaced without a gesture, as an undelivered one", async () => {
   const { tickets, host, cursor } = await finished("pr-review");
   await withPrs(tickets);
-  await note(tickets, REVIEW);
   host.stackStates.set("agent/T-2.1", { current: false, builtOn: BUILT, behind: true });
-  for (let i = 0; i < 3; i++) await turn({ tickets, host, cursor });
-  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
-  assert.ok(!host.calls.some((c) => c.startsWith("replace ")));
-  assert.deepEqual(host.assigned, []);
-  assert.equal((await notes(tickets, "[forge replay] T-2 waits for the human's replace gesture")).length, 1);
-  assert.equal((await notes(tickets, "[forge review]")).length, 2);
-  assert.ok((await lastReview(tickets)).includes("waiting for your replace gesture"));
+  host.replies.set("agent/T-2.1", { kind: "needs-agent", reason: "conflict", detail: "a.txt" });
+  await turn({ tickets, host, cursor });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+  assert.deepEqual(host.assigned.map((a) => a.mission.kind), ["rebase"]);
+  assert.equal((await notes(tickets, "[forge replay] T-2 goes back to QA")).length, 1);
+  assert.equal((await notes(tickets, "[forge replay] T-2 waits")).length, 0);
+  assert.ok(!(await lastReview(tickets).catch(() => "")).includes("replace gesture"));
 });
 
 test("a ticket in review in conflict of text is replaced as before", async () => {
