@@ -23,7 +23,7 @@ export class StudioError extends Error {
 export type Obj = Record<string, unknown>;
 export const object = (v: unknown): Obj => typeof v === "object" && v !== null && !Array.isArray(v) ? v as Obj : {};
 
-async function readJson(response: Response, limit: number): Promise<Obj> {
+export async function readJson(response: Response, limit: number): Promise<Obj> {
   const reader = response.body?.getReader();
   if (!reader) throw new StudioError("empty Studio response.");
   const chunks: Uint8Array[] = [];

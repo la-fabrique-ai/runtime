@@ -18,6 +18,7 @@ import {
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { entryHash } from "../../../../shared/src/ticket/brief-options.ts";
 import { bodyOf, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
+import { sameColumns, splitColumns } from "../../../../shared/src/ticket/studio-columns.ts";
 
 export const BRIEF_TEXT_MAX = 1_048_576;
 const SET_FILES_MAX = 5000;
@@ -100,12 +101,14 @@ export type Synced = {
 // Le nouveau texte ne change-t-il que l'en-tête ? Oui seulement quand il porte un en-tête du Studio (des lignes
 // `studio-` bornées, sans caractère caché : studioHeaderOf) sur le même corps, et que le fichier d'avant n'avait pas
 // d'en-tête ou en avait un de cette sorte. Un en-tête d'une autre sorte, avant ou après, peut porter un texte que
-// des agents liront : l'écriture est alors un changement comme un autre, enregistré.
+// des agents liront : l'écriture est alors un changement comme un autre, enregistré. Les colonnes d'une base du
+// Studio sont un tel texte, que quelqu'un a écrit : une valeur ajoutée, changée ou retirée est un changement du brief.
 function headerOnly(before: string, after: string): boolean {
   const next = studioHeaderOf(after);
   if (next === null) return false;
   const old = studioHeaderOf(before);
   if (old === null && bodyOf(before) !== before) return false;
+  if (!sameColumns(splitColumns(old?.fields ?? []).columns, splitColumns(next.fields).columns)) return false;
   return (old === null ? before : old.body) === next.body;
 }
 

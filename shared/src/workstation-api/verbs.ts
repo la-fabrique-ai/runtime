@@ -10,6 +10,7 @@ import { previewEnvSchema, repositoryName } from "./preview-env.ts";
 import { OPTION_NAMES, TICKET_TITLE_MAX } from "../ticket/model.ts";
 import * as c from "./contributor.ts";
 import { isBriefPath, isSetName } from "../ticket/brief-links.ts";
+import { columnValuesProblem } from "../ticket/studio-columns.ts";
 import { BRIEF_BOUNDS } from "./briefs-archive.ts";
 import { captureId } from "./captures.ts";
 
@@ -86,6 +87,11 @@ export const VERBS = {
   // Les jeux de briefs de l'hôte, et le projet avec la taille de la forge : deux lectures de ce que l'hôte sait,
   // sans l'agent SSH, sans rien écrire. `project.read` répond aussi sans projet (`project: null`).
   "briefs.list": read(30_000, z.strictObject({}), r.briefsListResult, BASE),
+  // Les valeurs de colonne d'un brief rangé dans une base du Studio (capacité `briefs.columns`), par le canal réservé.
+  "briefs.columns": write(30_000, z.strictObject({
+    set: setName, path: z.string().refine(isBriefPath, "a path inside a brief set"),
+    values: z.record(z.string(), z.unknown()).refine((v) => columnValuesProblem(v) === null, "a JSON object of 1 to 200 columns"),
+  }), r.briefsColumnsResult, [...CONTROL, "not-found", "refused", "connector"]),
   // T-160 : retirer un brief ou un jeu (`forge team briefs-remove`), accuser réception des fichiers du Pilote rapatriés (`briefs-sent`) et
   // lire les numéros et les hashes d'un jeu (`briefs-versions`), par le protocole, sans l'agent SSH. L'envoi et la réception d'un jeu
   // (`briefs-push`, `briefs-send`) restent sur leur chemin : une requête du protocole tient 2 Mio, l'archive d'un jeu jusqu'à 200 Mio.

@@ -3,6 +3,7 @@ import { ExecutorHealth } from "./orchestrator/executor-lost.ts";
 // secondes, jusqu'à SIGTERM ou SIGINT. Il tourne dans un container et
 // n'importe que node:* et ses dossiers (tests/import-rule.test.ts).
 import { pollStudio, StudioDemand } from "./studio/bridge.ts";
+import { briefColumnsOf } from "./studio/brief-columns.ts";
 import { AgentRunQueue, captureAgentRuns } from "./studio/agent-runs.ts";
 import { JourneyStore } from "./studio/journey.ts";
 import { SquadPause } from "./studio/squad-pause.ts";
@@ -190,6 +191,7 @@ async function main(): Promise<number> {
         retry: async (id) => (await resetLost(tickets, id)) + clearWaits(refusals, why, id, unreturned, errors),
         // Sous les 10 s du client du canal réservé.
         ...(studioDemand && { studioSync: () => studioDemand.request(STUDIO_SYNC_WAIT_MS) }),
+        ...(studioDemand && args.briefs !== null && { briefColumns: briefColumnsOf(args.studio!, join(args.state, "studio-briefs.json"), STUDIO_SYNC_WAIT_MS) }),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
       human.catch((e) => {
         // Quitter une fois la ligne écrite : process.exit() n'attend pas un journal lent.

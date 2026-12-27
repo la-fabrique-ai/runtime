@@ -216,7 +216,8 @@ studio-path: Brief/PRD
   opens on a Markdown rule, or your own front matter, is all text. A line of
   prose slipped into the header is text too, with what follows it: forge reads
   a damaged header as the Studio does, so both judge the same text.
-- **Only `studio-` lines enter a header.** forge writes the header the Studio
+- **Only `studio-` lines enter a header**, and the columns of a database
+  ([below](#the-columns-of-a-studio-database)). forge writes the header the Studio
   returns only when each key is `studio-…`, each value is one line of 1,024
   bytes at most without control or hidden characters, and the whole header
   holds in 8,192 bytes. Anything else is a problem of that document, named by
@@ -247,6 +248,52 @@ puts the Studio's header back. `forge briefs pull` (and `forge start`) brings
 the headers to your folder when you have not changed the brief there. A text
 that arrived from the Studio, or that the Pilot wrote, is another matter: it is
 a new version of the brief, to pull first, as for any set.
+
+### The columns of a Studio database
+
+A document filed in a database of the Studio ("base") is a brief like any other: its file sits in a folder named after
+the database. (A file you create in that folder becomes a brief in a Studio folder of the same name, not a row: rows are
+made in the Studio.) Its column values come in the header, after the
+line `studio-properties-revision`, one line per column under the name the column has in the Studio:
+
+```
+studio-base: {"id":"0b24…","title":"Needs"}
+studio-properties-revision: 2026-12-26T09:00:00.000Z
+Priority: High
+Channels: ["Web","Mobile"]
+Note: 
+---
+```
+
+- **They are read-only**, like the `studio-` lines. A column line changed by hand writes nothing and is put back at the
+  next pass. To write a value, use the command below.
+- **They are for reading, not for parsing.** A value loses its control and hidden characters, and is cut at 6,144 bytes
+  (it then ends with `…`); when all the columns together pass 64 KiB, every value is cut shorter, by the same bound, and
+  the last columns are left out if that is not enough. The text under the header is never touched. The whole values are
+  in the Studio.
+- **A changed column is a change of the brief**: the version moves, a ticket that comes from the brief gets a change to
+  decide on, and the options sent with the earlier text no longer hold. Agents read these lines, and someone wrote them.
+  The first pass after the upgrade adds the columns to the files of the rows already synced: that is one such change.
+- **When they are refreshed.** At the first pass that comes a minute after the last change of the values. The Studio takes
+  300 requests a minute for one token, so forge reads again at most 100 documents a minute whose text did not change, and
+  100 documents a minute that it does not hold yet; a changed text is not held back. A database of 2,000 rows takes about
+  twenty minutes. Renaming a column or a database's option, or a computed column whose result moves, does not
+  refresh a file until the next change of that row: the Studio does not announce it.
+- **A Studio from before the databases** answers without columns, and forge works as before.
+
+**Write values.** From your machine:
+
+```bash
+forge briefs set-columns specs/Needs/Export.md '{"Priority":"High","Budget":1250.5,"Owner":null}'
+```
+
+The values are a JSON object, one key per column, under its exact name; `null` clears a value, and a column you do not
+name keeps its own. The forms are the Studio's: a choice by its label, a list of labels, a date `"2026-12-26"`,
+a person `{"id": "…"}`. The orchestrator sends them with the revision it last read. If the values changed since, it reads
+them again and sends yours over them, and the command says so. A name or a value the Studio refuses writes nothing: the
+command says each reason and the columns of the database, once, and nothing is sent again later. The file follows at a
+later pass. Only you have this command: the Pilot and the executors have no verb for it. It needs the host capability
+`briefs.columns`.
 
 ## What a brief is in a set
 

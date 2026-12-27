@@ -1090,6 +1090,22 @@ a set that is not there has none).
 - A machine uses a verb only when `hello` lists it with the capability; otherwise (an older host, or a host that does not
   answer `hello`) it runs the host command as before.
 
+### Writing the columns of a brief (`briefs.columns`)
+
+Capability `briefs.columns` of `hello`. `{set, path, values}`, a write (`forge briefs set-columns`): column values of a brief
+filed in a database of Le Studio. `values` is a JSON object of 1 to 200 columns, 64 KiB at most, `null` to clear one; the
+Studio judges what they mean.
+
+- The host refuses (`refused`) any set but the one Le Studio keeps in step, and hands the request to the orchestrator by the
+  reserved channel (`brief-columns`): the Pilot's channel and the containers' API have no such verb.
+- The answer: `{set, path, columns, ignored, reread}`. `columns` are the names the Studio took, `ignored` those it computes itself,
+  `reread` true when the values had changed since the last sync and were written over the current ones.
+- `refused`: values the Studio refuses (the message names each column, its reason, and the columns there are), a document
+  that is in no database, a quota, or values that kept changing: nothing is written, nothing is sent again later.
+  `not-found`: a file the sync does not hold yet, or a document gone from the Studio. `connector`: the answer to the write was
+  lost, so the values may be written; sending the same request again writes the same values.
+- A host without the capability has no other way: the command says so and sends nothing.
+
 ### `forge briefs entries <set>` (no verb of its own)
 
 The entries of a set and where each stands are not a verb: the client reads

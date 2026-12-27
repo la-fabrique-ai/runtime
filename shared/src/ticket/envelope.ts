@@ -12,6 +12,7 @@
 // docs/superpowers/specs/2026-12-25-studio-exchange-format-vectors.json.
 
 import { stripHidden } from "../safe-text/title.ts";
+import { columnsAccepted, columnsBytes, splitColumns } from "./studio-columns.ts";
 
 export class EnvelopeError extends Error {}
 
@@ -114,7 +115,9 @@ export function parseHeaderFile(text: string): Envelope & { form: "envelope" | "
 // bornes : une valeur tient en STUDIO_VALUE_BYTES octets (le chemin d'un
 // document, `studio-path`, est la plus longue ; un chemin de brief en fait 400
 // au plus, un titre du Studio 200 caractères), l'en-tête entier en
-// STUDIO_HEADER_BYTES.
+// STUDIO_HEADER_BYTES. Un document rangé dans une base du Studio porte ensuite
+// ses colonnes, après `studio-properties-revision` : leurs noms sont libres,
+// leurs bornes à part (studio-columns.ts).
 export const STUDIO_KEY = /^studio-[a-z-]+$/;
 export const STUDIO_VALUE_BYTES = 1024;
 export const STUDIO_HEADER_BYTES = 8192;
@@ -129,7 +132,8 @@ export function isStudioLine(line: string): boolean {
 
 /**
  * L'en-tête d'un brief tel qu'on accepte de l'écrire : une enveloppe qui se lit, au moins une ligne, chaque clé
- * `studio-…`, chaque valeur une ligne bornée sans caractère de contrôle ni caractère caché, l'en-tête entier borné.
+ * `studio-…`, chaque valeur une ligne bornée sans caractère de contrôle ni caractère caché, l'en-tête entier borné ;
+ * puis, après `studio-properties-revision` seulement, les colonnes d'une base, sous leurs propres bornes.
  * null sinon : ce n'est pas un en-tête du Studio, même si le texte s'ouvre par `---`.
  */
 export function studioHeaderOf(text: string): Envelope | null {
@@ -139,8 +143,9 @@ export function studioHeaderOf(text: string): Envelope | null {
   } catch {
     return null;
   }
-  if (read.fields.length === 0 || bytes(text) - bytes(read.body) > STUDIO_HEADER_BYTES) return null;
-  for (const [key, value] of read.fields) {
+  const { studio, columns } = splitColumns(read.fields);
+  if (studio.length === 0 || bytes(text) - bytes(read.body) - columnsBytes(columns) > STUDIO_HEADER_BYTES || !columnsAccepted(columns)) return null;
+  for (const [key, value] of studio) {
     if (!STUDIO_KEY.test(key) || bytes(value) > STUDIO_VALUE_BYTES || stripHidden(value) !== value || /[\u2028\u2029]/.test(value)) return null;
   }
   return read;

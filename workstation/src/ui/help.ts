@@ -99,6 +99,9 @@ Work
   briefs remove <set>[/<brief>] [--host <name>]
                                     Remove a brief, or a whole set, from the host, after a yes; never the
                                     Studio's, nor one that tickets under way come from
+  briefs set-columns <set>/<path> '<json>' [--host <name>]
+                                    Write column values of a brief filed in a database of Le Studio:
+                                    a JSON object, one key per column name; null clears a value
   pilot [<ticket>] [--fresh [--yes] [--bypass-permissions]] [--host <name>]
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
                                     (--fresh: in a new session, asked first when it works); without a ticket, start the Pilot on none

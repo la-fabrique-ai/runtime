@@ -22,6 +22,8 @@ const received = studioReading;
 export class FakeStudio {
   // Un Studio d'avant le format : il ne rend jamais `document`.
   old = false;
+  // Un Studio d'avant les bases : il refuse `format=document-properties` (400).
+  basesServed = true;
   // Des lignes de plus dans l'en-tête des documents rendus (un Studio fautif ou compromis), par titre.
   extra = new Map<string, string[]>();
   // Le quota : après ce nombre de lectures de documents, toute lecture répond 429. null : pas de quota.
@@ -99,10 +101,10 @@ export class FakeStudio {
     if (!n) return json({ status: 404 }, 404);
     if (request.method === "GET") {
       if (this.quotaAfterGets !== null && this.gets.length >= this.quotaAfterGets) return new Response("{}", { status: 429, headers: { "retry-after": "30" } });
-      this.gets.push(n.title);
       const format = url.searchParams.get("format");
-      if (format !== null && format !== "document") return json({ error: "format" }, 400);
-      return json({ node: this.view(n, format === "document") });
+      if (format !== null && format !== "document" && !(this.basesServed && format === "document-properties")) return json({ error: "format" }, 400);
+      this.gets.push(n.title);
+      return json({ node: this.view(n, format !== null) });
     }
     if (request.method === "PATCH") {
       const body = await request.json() as { content?: string; document?: string; revision: string };
@@ -122,14 +124,14 @@ export class FakeStudio {
   };
 }
 
-export function fixture(t: TestContext, opts: { lag?: number; dated?: boolean } = {}) {
+export function fixture(t: TestContext, opts: { lag?: number; dated?: boolean; studio?: FakeStudio } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "studio-briefs-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const credential = join(dir, ".credential");
   writeFileSync(credential, randomUUID(), { mode: 0o600 });
   const store = join(dir, "briefs");
   mkdirSync(join(store, "checkout"), { recursive: true });
-  const studio = new FakeStudio();
+  const studio = opts.studio ?? new FakeStudio();
   const brief = studio.add("folder", "Brief", null);
   const notified: { ticket: string; change: number; paths: string[] }[] = [];
   const run = createBriefSync({
@@ -151,6 +153,6 @@ export function fixture(t: TestContext, opts: { lag?: number; dated?: boolean } 
   const read = (path: string) => existsSync(file(path)) ? readFileSync(file(path), "utf8") : null;
   // Le corps d'un fichier du jeu, sans son en-tête.
   const body = (path: string) => { const text = read(path); return text === null ? null : bodyOf(text); };
-  return { dir, studio, brief, run, store, file, read, body, notified, stateFile: join(dir, "studio-briefs.json") };
+  return { dir, credential, studio, brief, run, store, file, read, body, notified, stateFile: join(dir, "studio-briefs.json") };
 }
 
