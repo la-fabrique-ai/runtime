@@ -4,7 +4,8 @@ Ce projet : Ansible et le programme `forge-host`, sur l'hôte. Les règles commu
 
 - **Lis d'abord [README.md](README.md)** : ce que le projet fait, où il tourne, à qui il fait confiance, ce qui traverse sa frontière, ses fichiers critiques.
 - **Ce que tu peux importer** : `shared/` seulement (et `node:*`). Aucune exception. `tests/import-rule.test.ts` le vérifie.
-- **Les tests** : `pnpm run test:unit`, `test:contract` et `test:bash` dans ce dossier. Pour Ansible, à la racine : `pnpm run test:ansible` et `ansible-lint host/ansible/` ; `ansible/tests/vm-test.sh` seulement dans un exécuteur en VM, et seulement quand le changement touche `ansible/` (une cible, voir le `CLAUDE.md` de la racine).
+- **Les tests** : `pnpm run test:unit`, `test:contract` et `test:bash` dans ce dossier. Pour Ansible, à la racine : `pnpm run test:ansible` et `ansible-lint host/ansible/` ; `ansible/tests/vm-test.sh` seulement dans un exécuteur en VM, et seulement quand le changement touche `ansible/` (une cible, voir la ligne suivante).
+- **Test de l'installation d'un hôte** : `host/ansible/tests/vm-test.sh` (une aide de ce dépôt pour tout agent qui peut le lancer, pas un modèle pour les autres dépôts) ne se lance que si ton changement touche `host/ansible/`, et une seule fois, sur une seule cible : sans option (une VM Incus), ou avec `--lima` quand l'Incus de la VM ne sait pas lancer de VM. `--lima` s'ajoute seulement quand le changement touche le modèle Lima (`host/ansible/lima/`) ou le mode local. Le compte rendu dit quelle cible a tourné, ou que le test n'avait pas à tourner (la-fabrique-ai/runtime#359). Un contrôle qui laisse une instance derrière lui (une VM de test) la retire avant qu'un autre ne parte : deux VM de test ne tournent jamais en même temps.
 - **Un fichier critique** (la liste du README) : dis dans ton compte rendu que tu l'as changé ; il demande une revue humaine.
 
 ## Le contexte du projet

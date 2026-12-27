@@ -6,3 +6,4 @@ node_modules/
 /.node-new-*/
 /.node-old-*/
 .claude/output/
+.DS_Store
