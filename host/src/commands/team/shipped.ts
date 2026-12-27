@@ -50,8 +50,19 @@ export async function shippedCommand(ctx: Context, a: string | undefined, opts: 
   const id = requireTicketId(a);
   const { tips: claimed, ...payload } = readPayload(await (opts.stdin ?? readStdin)(), id);
   const tips = claimed ?? [];
-  // Sans pull request (un poste qui s'arrête après un push) le canal n'est pas appelé : il n'y a rien à marquer.
-  const code = payload.prs.length === 0 ? 0 : (await humanClient(ctx, { op: "shipped", id, ...payload })).code;
+  // Sans pull request mais avec des sommets (un poste qui s'arrête après un push) le canal n'est pas appelé : il n'y a rien à
+  // marquer. Une livraison vide sans sommets va au canal, qui la juge comme avant.
+  const tipsOnly = payload.prs.length === 0 && claimed !== undefined;
+  let code = 0;
+  let thrown: unknown = null;
+  if (!tipsOnly) {
+    try {
+      code = (await humanClient(ctx, { op: "shipped", id, ...payload })).code;
+    } catch (e) {
+      code = 2; // les sommets ci-dessous sont gardés quand même, l'erreur est relancée ensuite
+      thrown = e;
+    }
+  }
   // Les sommets sont ce que le poste a poussé : gardés que le canal accepte ou refuse le geste « livré » (T-198), car GitHub
   // les porte dans les deux cas. Une écriture qui échoue ne défait pas une livraison que le canal a acceptée : elle se dit.
   let kept = 0;
@@ -62,6 +73,7 @@ export async function shippedCommand(ctx: Context, a: string | undefined, opts: 
     ctx.err(`${code === 0 ? "the delivery is recorded, but " : ""}the host could not keep its signed tips: ${e instanceof Error ? e.message : String(e)}`);
   }
   // La réponse dit lequel des deux a eu lieu, et combien de sommets sont gardés (capacité `git.shipped-tip-on-refusal`).
-  if (claimed !== undefined) ctx.out(JSON.stringify({ marked: code === 0 && payload.prs.length > 0, tips: kept }));
+  if (claimed !== undefined) ctx.out(JSON.stringify({ marked: !tipsOnly && code === 0, tips: kept }));
+  if (thrown !== null) throw thrown;
   return code;
 }

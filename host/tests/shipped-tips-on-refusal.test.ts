@@ -84,3 +84,9 @@ test("an older call (no tips field) answers nothing new and keeps nothing; the c
   const caps = await declaredCapabilities();
   assert.ok(caps.includes("git.shipped-tip-on-refusal") && caps.includes("git.shipped-tip"));
 });
+
+test("an empty delivery without tips still goes to the channel, which judges it", async () => {
+  const s = shipped({ prs: [] }, channel({ ok: false, error: "no pull request" }, 1));
+  assert.equal(await s.run(), 1);
+  assert.ok(s.ctx.calls.some((c) => c.includes(client)));
+});
