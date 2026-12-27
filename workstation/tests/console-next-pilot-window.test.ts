@@ -1,21 +1,27 @@
-// T-200.3: where the Pilot's terminal window goes (a pure place from the shell's widths and the window's size): on the body, the header, the banner and the column left visible;
-// with no room, or no size known, the window of the delivery (0.8 of the window, centered).
+// The window of the Pilot's terminal follows the page (boundary: a window of host A never stays over host B's page, and keys never go to A's Pilot).
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { terminalPlace } from "../console/screen-next/pilot/terminal-window.ts";
-import { widthsFor } from "../console/screen-next/state/widths.ts";
 
-test("wide window: the window covers the body, between the menu and the column, under the header", () => {
-  const w = widthsFor(1440);
-  assert.deepEqual(terminalPlace({ width: 1440, height: 900 }, w, false), { width: 1440 - 60 - 216 - 280, height: 900 - 76, at: { x: 276, y: 76 } });
+const calls: string[] = [];
+(globalThis as any).__pw = { open: (o: { layout: { children: { content: { terminal?: string } }[] } }) => { calls.push(`open ${o.layout.children[1]!.content.terminal}`); return `id${calls.length}`; }, close: (id: string) => { calls.push(`close ${id}`); } };
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === "herdr") return { url: `data:text/javascript,${encodeURIComponent("const P = globalThis.__pw; export const openOverlay = (o) => P.open(o); export const closeOverlay = (id) => P.close(id);")}`, shortCircuit: true };
+    return next(specifier, context);
+  },
 });
+const { PilotWindow } = await import(new URL("../console/screen-next/shell/pilot-window.ts", import.meta.url).href) as { PilotWindow: new () => any };
+const place = () => ({ width: 10, height: 10 });
 
-test("narrow window: the column is over the page, the body takes the whole width; a banner lowers the window", () => {
-  const w = widthsFor(960);
-  assert.deepEqual(terminalPlace({ width: 960, height: 700 }, w, true), { width: 960 - 60 - 192, height: 700 - 76 - 48, at: { x: 252, y: 124 } });
-});
-
-test("no room or no size: the delivery's window", () => {
-  assert.deepEqual(terminalPlace({ width: 0, height: 0 }, widthsFor(1440), false), { width: 0.8, height: 0.8, at: undefined });
-  assert.equal(terminalPlace({ width: 700, height: 300 }, widthsFor(700), false).at, undefined);
+test("the window closes when the address goes away (another host without a terminal), and the next terminal opens one", () => {
+  calls.length = 0;
+  const w = new PilotWindow();
+  w.follow("a", "A", place);
+  w.follow("a", "A", place);
+  assert.deepEqual(calls, ["open a"], "opened once per terminal");
+  w.follow(null, "B", place);
+  assert.deepEqual(calls, ["open a", "close id1"]);
+  w.follow("b", "B", place);
+  assert.deepEqual(calls, ["open a", "close id1", "open b"]);
 });

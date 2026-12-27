@@ -179,9 +179,8 @@ export default class NextConsole extends View {
     if (s === null) return;
     const host = s.shell.host;
     const shown = s.pilotPage.active && s.ticket.open === null && !s.tickets.active;
-    const address = shown ? pilotAddressOf(host) : null;
-    if (address === null || host === null) { if (!shown) this.pilotWindow.leave(); else this.pilotWindow.forget(); return; }
-    this.pilotWindow.enter(address, WORDS.pilotPage.windowTitle(host), () => this.terminalPlaceNow());
+    const address = shown && host !== null ? pilotAddressOf(host) : null;
+    this.pilotWindow.follow(address, host === null ? "" : WORDS.pilotPage.windowTitle(host), () => this.terminalPlaceNow());
   }
 
   private terminalPlaceNow() {
