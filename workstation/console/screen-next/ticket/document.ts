@@ -75,7 +75,11 @@ const isRule = (line: string) => /^([-*_])\1{2,}$/.test(line.replace(/\s/g, ""))
 function headingOf(line: string): { level: number; text: string } | null {
   const m = line.match(/^(#{1,6})\s+/);
   if (m === null) return null;
-  return { level: m[1]!.length, text: line.slice(m[0].length).trimEnd().replace(/#+$/, "").trimEnd() };
+  // The closing `#`s are scanned from the end: an unanchored /#+$/ is quadratic on a run of `#`.
+  let end = line.trimEnd().length;
+  const start = m[0].length;
+  while (end > start && line[end - 1] === "#") end--;
+  return { level: m[1]!.length, text: line.slice(start, end).trimEnd() };
 }
 const isRow = (line: string) => line.includes("|");
 

@@ -45,3 +45,11 @@ test("more than 600 blocks: the last block says how many lines are not shown", (
   const last = blocks.at(-1)!;
   assert.ok(last.kind === "cut" && last.text.includes("400"));
 });
+
+test("a heading made of a long run of # is read fast, its end present", () => {
+  const t0 = Date.now();
+  const blocks = parseDocument(`# ${"#".repeat(80_000)}x`);
+  assert.ok(Date.now() - t0 < 1_000);
+  assert.ok(text(blocks).includes("x"));
+  assert.equal(parseDocument("## Titre ##").map((b) => (b as any).text)[0], "Titre");
+});
