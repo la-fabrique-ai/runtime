@@ -235,8 +235,19 @@ studio-path: Brief/PRD
 - **Changed on both sides** since the last pass, a document is written on
   neither: `forge tickets` names it until the two texts are equal.
 - **A diagram** of the Studio has no text: it is never written into the set.
-- **A Studio that returns no `document`** is too old: the pass writes nothing
-  on either side and says so, with no fallback.
+- **Only the types forge reads are synced**: `page`, `brief`, `prd`, `adr`,
+  `compte-rendu`, and a document of a Studio that gives no type. A document of
+  another type (a database, a file, a type a later Studio adds) is neither
+  read nor written, and stops nothing; the documents placed under it are
+  synced, in a folder of its title. A new file you add to that folder goes to
+  a Studio folder of the same title, not under the document. A file already
+  synced whose document takes such a type is kept as it is, on both sides,
+  until forge reads that type again: `forge tickets` names it. It still goes
+  away when the document is trashed or leaves the folder, as any brief. A file
+  you create at the path of such a document is not sent to the Studio: rename
+  one of the two.
+- **A Studio that returns no `document`** for a type forge reads (a
+  diagram aside) is too old: the pass writes nothing on either side and says so, with no fallback.
 
 **Pushing and pulling that set.** A header the host wrote and your folder does
 not hold yet never stands in your way. A push is judged on the text: a file

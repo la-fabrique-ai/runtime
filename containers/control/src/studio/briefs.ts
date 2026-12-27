@@ -20,6 +20,10 @@
 // recopié d'un autre fichier est réécrit à la passe suivante, sans rien arrêter.
 // Un diagramme (`docType: "diagram"`, sans texte) ne reçoit jamais le format : il
 // n'est, comme avant, jamais écrit dans le jeu.
+//
+// Seuls les types de `READ_TYPES` sont lus. Un document d'un autre type (une base, un fichier, un type à venir)
+// n'est ni lu ni écrit, et n'arrête rien ; les documents rangés sous lui gardent leur chemin. Une paire dont le type
+// a cessé d'être lu est gardée telle quelle, son fichier avec, jusqu'à ce qu'il le soit de nouveau.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,11 +45,20 @@ const MAX_PROBLEMS = 64;
 // de `body` : son fichier était le texte seul, son `hash` en tient lieu.
 type Pair = { id: string; path: string; revision: string; updatedAt: string; hash: string; body?: string };
 const UNWRITTEN = "";
+// Le `updatedAt` d'une paire dont le type n'est pas lu : à la reprise, le document compte pour changé au Studio, donc
+// relu avant tout geste, jamais mis à la corbeille pour un fichier parti entre-temps.
+export const HELD = "";
+
+// Les types de document que la synchro lit : le seul endroit qui en décide. Un Studio d'avant les types ne rend pas
+// `docType` : ses documents sont tous lus.
+const READ_TYPES: ReadonlySet<unknown> = new Set(["adr", "brief", "compte-rendu", "diagram", "page", "prd"]);
+const isRead = (docType: unknown) => docType === undefined || READ_TYPES.has(docType);
+
 // Une création gardée avant le format porte `content` ; elle se rejoue telle quelle.
 type Created = { kind: "document"; title: string; parentId: string | null } & ({ content: string } | { docType: "brief"; document: string });
 type Pending = { path: string; hash: string; bodyHash?: string; key: string; body: Created };
 type State = { version: 1; scope: string; pairs: Pair[]; pending: Pending[] };
-type Node = { id: string; parentId: string | null; kind: "folder" | "document"; title: string; updatedAt: string };
+type Node = { id: string; parentId: string | null; kind: "folder" | "document"; read: boolean; title: string; updatedAt: string };
 type Doc = { id: string; path: string; updatedAt: string };
 // Un fichier du jeu, lu une fois par passe : son texte, son hash entier, et le hash et la taille de son corps (le
 // fichier entier s'il n'a pas d'en-tête). Ce qui part au Studio et ce qui se compare viennent de cette seule lecture.
@@ -78,7 +91,7 @@ function parseNodes(raw: unknown): Node[] {
       typeof o.title !== "string" || o.title === "" || typeof o.updatedAt !== "string" || Number.isNaN(Date.parse(o.updatedAt))) {
       throw new StudioError("unreadable Studio specification node.");
     }
-    return { id: o.id, parentId: o.parentId as string | null, kind: o.kind, title: o.title, updatedAt: o.updatedAt };
+    return { id: o.id, parentId: o.parentId as string | null, kind: o.kind, read: isRead(o.docType), title: o.title, updatedAt: o.updatedAt };
   });
 }
 
@@ -90,6 +103,8 @@ function parseDocument(raw: Obj, id: string | null): Read {
   if ((id !== null && (n.id !== id || n.kind !== "document")) || typeof n.revision !== "string" || typeof n.updatedAt !== "string") {
     throw new StudioError("unreadable Studio document.");
   }
+  // Le type a changé depuis la liste : ce document seul est laissé, la passe suivante le voit dans la liste.
+  if (!isRead(n.docType)) throw new StudioError("its Studio type is not one this Runtime reads: the document is left as it is.");
   if (n.docType === "diagram") return { revision: n.revision, updatedAt: n.updatedAt, document: null, body: typeof n.content === "string" ? n.content : "" };
   if (typeof n.document !== "string") throw tooOld("no brief is synced");
   // Le fichier est lu par des agents : son en-tête ne porte que des lignes `studio-`, bornées et sans caractère
@@ -123,10 +138,14 @@ function report(problems: string[], message: string) {
 
 // Les documents sous le dossier, chacun avec son chemin de fichier ; ceux dont
 // un titre n'est pas un segment de chemin, ou dont le chemin est pris deux fois,
-// sont dits une fois et laissés.
-function documentsUnder(nodes: Node[], folderId: string | null, problems: string[]): Map<string, Doc> {
+// sont dits une fois et laissés. `unread` : les documents d'un type que la
+// synchro ne lit pas, par identifiant, avec le chemin qu'ils auraient (null si un
+// titre porte « / ») ; rien n'est dit d'eux ici. `twins` : ceux dont le chemin
+// est pris deux fois.
+function documentsUnder(nodes: Node[], folderId: string | null, problems: string[]): { docs: Map<string, Doc>; unread: Map<string, string | null>; twins: Set<string> } {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const found: Doc[] = [];
+  const unread = new Map<string, string | null>();
   for (const n of nodes) {
     if (n.kind !== "document") continue;
     const titles: string[] = [n.title];
@@ -140,6 +159,10 @@ function documentsUnder(nodes: Node[], folderId: string | null, problems: string
     }
     if (parent !== folderId) continue;
     const path = `${titles.join("/")}.md`;
+    if (!n.read) {
+      unread.set(n.id, titles.some((t) => t.includes("/")) ? null : path);
+      continue;
+    }
     if (titles.some((t) => t.includes("/")) || !isBriefPath(path)) {
       report(problems, `Studio brief "${titles.join(" / ").slice(0, 100)}": its title cannot be a file name of the set (letters, digits, space, ".", "_", "-"); it is not synced.`);
       continue;
@@ -149,11 +172,14 @@ function documentsUnder(nodes: Node[], folderId: string | null, problems: string
   const count = new Map<string, number>();
   for (const d of found) count.set(d.path, (count.get(d.path) ?? 0) + 1);
   const docs = new Map<string, Doc>();
+  const twins = new Set<string>();
   for (const d of found) {
-    if (count.get(d.path)! > 1) report(problems, `Studio brief ${d.path}: several Studio documents have this title; rename one to sync them.`);
-    else docs.set(d.id, d);
+    if (count.get(d.path)! > 1) {
+      twins.add(d.id);
+      report(problems, `Studio brief ${d.path}: several Studio documents have this title; rename one to sync them.`);
+    } else docs.set(d.id, d);
   }
-  return docs;
+  return { docs, unread, twins };
 }
 
 // Les fichiers `.md` du jeu, sans suivre de lien.
@@ -303,7 +329,7 @@ export function createBriefSync(d: BriefSyncDeps) {
       const nodes = parseNodes((await api(`backlogs/${backlog}/specs`)).nodes);
       const folderId = findFolder(nodes, folder);
       if (folderId === undefined) throw new StudioError(`folder "${folder}" not found in ${backlog}'s specifications. Check project.briefs.studio.`);
-      const docs = documentsUnder(nodes, folderId, problems);
+      const { docs, unread, twins } = documentsUnder(nodes, folderId, problems);
       const files = listMarkdown(d.store, set);
       const settled = (doc: Doc) => clock() - Date.parse(doc.updatedAt) >= SETTLE_MS;
       const conflict = (path: string) => report(problems,
@@ -354,8 +380,22 @@ export function createBriefSync(d: BriefSyncDeps) {
       // Le relevé est gardé après chaque paire : celles qui sont faites, puis celles qui restent à voir.
       const keep: Pair[] = [];
       const all = state.pairs;
+      // Les fichiers des paires dont le type n'est plus lu : aucun autre document ne s'écrit dessus.
+      const held = new Set(all.filter((p) => unread.has(p.id)).map((p) => p.path));
       for (const [i, pair] of all.entries()) {
         try {
+          if (unread.has(pair.id)) {
+            // Ni retiré du jeu, ni mis à la corbeille au Studio : la paire reprend quand son type est lu de nouveau.
+            pair.updatedAt = HELD;
+            keep.push(pair);
+            report(problems, `Studio brief ${set}/${pair.path}: its Studio document now has a type this Runtime does not read; the file is kept and no longer synced.`);
+            continue;
+          }
+          // Son type est lu de nouveau, mais un autre document a pris son titre entre-temps : le fichier attend.
+          if (pair.updatedAt === HELD && twins.has(pair.id)) {
+            keep.push(pair);
+            continue;
+          }
           const doc = docs.get(pair.id);
           const local = files.get(pair.path);
           // Un changement se juge sur le corps ; l'en-tête seul (effacé, abîmé, recopié, ou jamais écrit) se réécrit.
@@ -363,8 +403,14 @@ export function createBriefSync(d: BriefSyncDeps) {
           const headerStale = local !== undefined && !localChanged && (local.hash !== pair.hash || pair.body === undefined);
           if (doc === undefined) {
             // À la corbeille ou sorti du dossier : le fichier part, sauf s'il a
-            // changé dans le jeu (il sera recréé au Studio, rien ne se perd).
+            // changé dans le jeu (il sera recréé au Studio, ou dit et gardé
+            // si un document non lu a son chemin : rien ne se perd).
             if (local !== undefined && !localChanged && await removeFile(pair.path, local.hash) === undefined) keep.push(pair);
+            continue;
+          }
+          if (held.has(doc.path)) {
+            keep.push(pair);
+            report(problems, `Studio brief ${set}/${pair.path}: its Studio document now has the title of ${set}/${doc.path}, already synced with another document; it is no longer synced until one is renamed.`);
             continue;
           }
           const studioChanged = doc.updatedAt !== pair.updatedAt;
@@ -473,13 +519,19 @@ export function createBriefSync(d: BriefSyncDeps) {
           const r = object((await api(`backlogs/${backlog}/specs`, { method: "POST", data: { kind: "folder", title, parentId } }, randomUUID())).node);
           if (!studioId(r.id)) throw new StudioError("unreadable created folder.");
           id = r.id;
-          nodes.push({ id, parentId, kind: "folder", title, updatedAt: new Date(clock()).toISOString() });
+          nodes.push({ id, parentId, kind: "folder", read: true, title, updatedAt: new Date(clock()).toISOString() });
         }
         folders.set(dir, id);
         return id;
       };
+      const unreadPaths = new Set(unread.values());
       for (const [path, local] of files) {
         if (pairedPaths.has(path)) continue;
+        if (unreadPaths.has(path)) {
+          // Peut-être son fichier d'avant, dont le relevé s'est perdu : jamais une copie.
+          report(problems, `Studio brief ${set}/${path}: a Studio document of a type this Runtime does not read has this title; rename one to sync the file.`);
+          continue;
+        }
         try {
           const cut = path.lastIndexOf("/");
           const title = path.slice(cut + 1, -".md".length);
