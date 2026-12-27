@@ -36,10 +36,9 @@ Les règles de la carte :
   - push uniquement vers `agent/<tâche>` : `git push -u origin agent/<tâche>` ;
   - puis une PR vers `main` : `gh pr create --base main`, avec les blocs Tests et Contracts (sections « Tests » et « Les contrats ») dans sa description ;
   - en mode `auto`, sans demander ; en session interactive, après confirmation, même vers `agent/<tâche>`.
-- **Test de l'installation d'un hôte** : `host/ansible/tests/vm-test.sh` (une aide de ce dépôt pour tout agent qui peut le lancer, pas un modèle pour les autres dépôts) ne se lance que si ton changement touche `host/ansible/`, et une seule fois, sur une seule cible : sans option (une VM Incus), ou avec `--lima` quand l'Incus de la VM ne sait pas lancer de VM. `--lima` s'ajoute seulement quand le changement touche le modèle Lima (`host/ansible/lima/`) ou le mode local. Le compte rendu dit quelle cible a tourné, ou que le test n'avait pas à tourner (la-fabrique-ai/runtime#359). Un contrôle qui laisse une instance derrière lui (une VM de test) la retire avant qu'un autre ne parte : deux VM de test ne tournent jamais en même temps.
+- **Test de l'installation d'un hôte** (`host/ansible/tests/vm-test.sh`) : seulement si ton changement touche `host/ansible/`, une seule fois, sur une seule cible ; les règles entières sont dans [host/CLAUDE.md](host/CLAUDE.md).
 - Jamais : merger une PR toi-même, pousser vers `main`, faire `git checkout main`.
 - La seule forme de `git merge` autorisée est `git merge origin/main` (ou `--no-edit`), pour rafraîchir ta branche `agent/*` depuis `main` avant de pousser — jamais l'inverse, jamais une autre branche. C'est ce que `containers/common/pre-bash.sh` autorise. Cette règle vaut sur la machine du mainteneur ; dans un container supervisé, l'agent se rafraîchit par rebase.
-- La branche longue `next`, qui a porté la v2 jusqu'à sa sortie, est retirée.
 
 ### Les règles du runtime
 - Règle de frontière : Ansible ne configure jamais l'intérieur d'Incus, et
@@ -56,9 +55,6 @@ Les règles de la carte :
   jetable (une VM Lima ou une VM cloud) ; le playbook se teste avec
   `host/ansible/tests/vm-test.sh` (`--host`, `--lima`, ou une VM sur un hôte
   LXD/Incus avec KVM).
-
-Le mode super (LXD imbriqué, `[u]` au `forge start`, image `agent-base-super`,
-profil `agent-super`) n'existe que dans la v1, sur `main`.
 
 ### Documentation
 - Le produit s'appelle Runtime (La Fabrique Runtime) dans tout texte destiné à un lecteur : README, pages de `docs/`, `CONTRIBUTING.md`, `SECURITY.md`. `agent-forge` ne reste que dans les identifiants, qui ne changent pas : le projet et le profil Incus, les chemins (`~/.config/agent-forge`, `~/.local/share/agent-forge`, `/opt/agent-forge`), `config.d/agent-forge.config`, le nom du paquet. La commande reste `forge`.
@@ -111,7 +107,7 @@ Pas de test pour :
 
 **Comment un test vérifie** : sur un code, un état, un appel fait ou non, une valeur structurée. Quand le code testé ne donne qu'une phrase (une `ForgeError` ne porte que son message), sur le plus court fragment qui distingue ce refus de ses voisins, jamais sur la phrase entière. On ne change pas le code du produit pour ajouter un code.
 
-**L'écran de la console** : ses tests (`tests/console-screen.test.ts`, `workstation/tests/console-*.test.ts`) testent un modèle de vue. L'état de l'écran après un événement est une machine à états (raison 3) et reste ; les mots, l'ordre des libellés et la mise en page relèvent de l'aspect d'un écran et s'en vont.
+**L'écran de la console** : ce qui se teste d'un écran est dans [workstation/console/CLAUDE.md](workstation/console/CLAUDE.md).
 
 **Les tests bash** (hooks git, `pre-bash.sh`, scripts shell) suivent la même règle. `containers/common/tests/test-pre-bash.sh` tient une frontière de sécurité : chaque voie d'entrée garde son cas ; seuls s'en vont les cas qui répètent la même voie.
 
@@ -145,7 +141,7 @@ Le code qui existe ne bouge pas : un fichier qui enfreint déjà une règle, on 
 ### Dans un container forge
 Dans un container d'exécution (ou de contrôle), il n'y a pas d'Incus. Le clone n'a pas de `node_modules` : commence par `pnpm install --frozen-lockfile` (pnpm et ses protections, `pnpm-workspace.yaml`). Lance ensuite `pnpm test`, ou, une à une, `pnpm run test:unit`, `pnpm run test:contract`, `pnpm run test:bash` et `pnpm run check` (à la racine, ils lancent chaque projet ; dans le dossier d'un projet, `pnpm run test:unit` ne lance que le sien). Ce qui tourne dépend du genre de ton exécuteur (tes consignes, en fin de fichier, disent lequel) :
 - **dans un container** : ne tournent pas `FORGE_INTEGRATION=1`, `host/ansible/tests/vm-test.sh`, `pnpm run test:ansible` et `ansible-lint` (il n'y a pas d'Incus ni de KVM) ; ils se lancent dans un exécuteur en VM, chez le mainteneur, et les comptes rendus disent qu'ils n'ont pas tourné ;
-- **dans une VM** (`executors.kind: vm`) : `ansible-lint` tourne (ajoute-le avec `executors.packages` ou installe-le toi-même, et dis-le dans le compte rendu), et `host/ansible/tests/vm-test.sh` peut tourner, sous les règles de « Test de l'installation d'un hôte » plus haut (une seule fois, une seule cible, `--lima` seulement si le changement touche le modèle Lima) quand tes consignes disent que la VM le permet ; ce qui est interdit dans un container reste dit par tes consignes, jamais deviné. Le compte rendu dit ce qui a tourné, ou pourquoi non.
+- **dans une VM** (`executors.kind: vm`) : `ansible-lint` tourne (ajoute-le avec `executors.packages` ou installe-le toi-même, et dis-le dans le compte rendu), et `host/ansible/tests/vm-test.sh` peut tourner, sous les règles de « Test de l'installation d'un hôte » de `host/CLAUDE.md` (une seule fois, une seule cible, `--lima` seulement si le changement touche le modèle Lima) quand tes consignes disent que la VM le permet ; ce qui est interdit dans un container reste dit par tes consignes, jamais deviné. Le compte rendu dit ce qui a tourné, ou pourquoi non.
 - **Jamais, dans l'exécuteur lui-même** (VM ou container) : initialiser Incus ou un autre gestionnaire de machines, créer un pont, changer une route, une règle de pare-feu ou le DNS, lancer le playbook ou `forge setup` sur lui : il perdrait sa sortie et toutes ses missions (26 décembre 2026). Un test qui demande Incus se lance dans la VM imbriquée de `vm-test.sh`, sinon on s'arrête et on pose la question (`forge-team ask`) ; le détail est dans les consignes de l'exécuteur, qui sont une aide : la barrière est la règle de la forge (un exécuteur qui perd deux missions de suite est écarté et refait).
 
 ### Sécurité
