@@ -122,7 +122,9 @@ that points to them and is not `done` or `cancelled` (host capability
   launch](tickets.md#change-the-spec-or-the-plan-after-the-launch): no
   sub-task is handed out, the QA does not start, nothing is shipped;
 - a ticket that has not started stays at its step, and nothing automatic plays
-  on it (no approval by an option, no launch) until you have decided;
+  on it (no approval by an option, no launch) until you have decided; **but a
+  ticket with no version of the spec yet is not held**: a note tells the Pilot
+  that the brief is up to date, and nothing waits for you;
 - both are **yours**, with the reason that the brief changed (`changing.file`
   is `brief`, `changing.revision` the number of the change), and the
   orchestrator leaves a note `[forge brief] change <n>` on the ticket.
@@ -140,6 +142,13 @@ of `forge`, or `forge call ticket.decide-brief`):
   the fate of each sub-task comes with the plan;
 - **cancel** the ticket (it asks first; the executor working on it is
   released, its branches stay in the team mirror).
+
+A change with no object lifts itself: when the spec and the plan, written
+after the last time the brief was sent, are approved by a gesture of yours
+(not by an option) and no sub-task had started, the next turn of the
+orchestrator lifts the change and leaves a note. A brief sent again renews the
+time of the open change. `continue` and `cancel` take no `gesture`; one sent
+with them is ignored.
 
 The text of a changed brief reaches no mission: only an approved version of the
 spec or of the plan does. A brief changed while a change of the spec or the
