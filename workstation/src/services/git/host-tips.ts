@@ -55,3 +55,25 @@ export function hostTipCapability(ctx: Context, host: LaptopHost): () => Promise
   let cached: Promise<boolean> | undefined;
   return () => (cached ??= readCapabilities(ctx, host).then((h) => hostHas(h, SHIPPED_TIP_CAPABILITY), () => false));
 }
+
+// T-198.2 : l'hôte garde le sommet d'une branche dès qu'elle est poussée, même quand le geste « livré » sera refusé ; il
+// annonce ce comportement par cette capacité. Sans elle, rien n'est dit avant la fin de la livraison, comme avant.
+export const TIP_ON_PUSH_CAPABILITY = "git.shipped-tip-on-refusal";
+export function hostTipOnPushCapability(ctx: Context, host: LaptopHost): () => Promise<boolean> {
+  let cached: Promise<boolean> | undefined;
+  return () => (cached ??= readCapabilities(ctx, host).then((h) => hostHas(h, TIP_ON_PUSH_CAPABILITY), () => false));
+}
+
+// Dit à l'hôte le sommet signé qu'une branche vient de recevoir sur GitHub (un appel qui ne porte que des sommets). Un hôte
+// sans la capacité, muet ou en erreur ne fait jamais échouer la livraison : le manque se dit sur la sortie d'erreur.
+export async function tellPushedTip(
+  ctx: Context, host: LaptopHost, ticket: string, branch: string, tip: string, hasCapability: () => Promise<boolean>,
+): Promise<void> {
+  if (!TIP_SHA.test(tip) || !BRANCH.test(branch) || !(await hasCapability())) return;
+  try {
+    const r = await remoteExec(ctx, host, ["forge-host", "team", "shipped", ticket], JSON.stringify({ tips: [{ branch, tip }] }));
+    if (r.code !== 0 || r.timedOut) ctx.err(`the host was not told that ${branch} was pushed (${r.timedOut ? "no answer" : `exit code ${r.code}`}): it may not know this delivery's tip`);
+  } catch {
+    ctx.err(`the host was not told that ${branch} was pushed: it may not know this delivery's tip`);
+  }
+}

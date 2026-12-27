@@ -78,6 +78,9 @@ export type TaskPlan = {
   // Where the lease of a rewrite comes from when this clone has no trace of its own: "host", the last signed tip a
   // delivery told the host, which is exactly what GitHub holds (T-182). Absent: this clone's own trace, or no lease.
   proof?: "host";
+  // T-198.2: this clone has no trace of delivering the branch, and the host proved nothing: the commits in `foreign` may be
+  // this machine's own, which only their signature can show (confirmRewrites). Absent: a trace or a proof decided.
+  traceless?: true;
 };
 
 // What this clone pushed last for each branch (replayAndPush records it): the
@@ -173,7 +176,8 @@ export async function planTask(
       const replaced = await git("rev-list", "--reverse", own, ...(since ? [`^${since}`] : []));
       foreign = replaced === "" ? [] : replaced.split("\n");
     }
-    return { task, tip, limit, commits, onto, prBase, shipped, rewrite: true, lease, foreign, ...(lease !== null && proof ? { proof } : {}) };
+    return { task, tip, limit, commits, onto, prBase, shipped, rewrite: true, lease, foreign, ...(lease !== null && proof ? { proof } : {}),
+      ...(lease === null && last === null ? { traceless: true as const } : {}) };
   }
 
   // "+" lines: the commits that have no equivalent patch upstream yet.
