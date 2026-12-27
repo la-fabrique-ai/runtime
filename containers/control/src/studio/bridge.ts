@@ -252,7 +252,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
 // n’interrompt ni le canal de lecture du contrôle ni les missions en cours.
 // `briefs` : de quoi tenir un dossier des spécifications au pas d'un jeu,
 // quand la config le demande (spec de la synchro des briefs avec le Studio).
-export type StudioBriefsDeps = { store: string; stateFile: string; host: Pick<HostApi, "syncBrief"> };
+export type StudioBriefsDeps = { store: string; stateFile: string; host: Pick<HostApi, "syncBrief" | "syncBriefFile"> };
 
 // Une passe demandée (forge start, par le verbe `studio-sync` du canal réservé) :
 // chaque pont part tout de suite, sans attendre son tour, sauf celui qu'un quota

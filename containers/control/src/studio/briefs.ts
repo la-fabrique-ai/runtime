@@ -20,14 +20,21 @@
 // recopié d'un autre fichier est réécrit à la passe suivante, sans rien arrêter.
 // Un diagramme (`docType: "diagram"`, sans texte) ne reçoit jamais le format : il
 // n'est, comme avant, jamais écrit dans le jeu.
+//
+// Seuls les types de `READ_TYPES` sont lus. Un document d'un autre type (une base, un fichier, un type à venir)
+// n'est ni lu ni écrit ici (les fichiers sont reçus par brief-files.ts), et n'arrête rien ; les documents rangés sous lui gardent leur chemin. Une paire dont le type
+// a cessé d'être lu est gardée telle quelle, son fichier avec, jusqu'à ce qu'il le soit de nouveau.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { HostApi } from "../orchestrator/host-client.ts";
 import { briefFile, isBriefPath, isSetName, writeAtomic } from "../../../../shared/src/ticket/brief-links.ts";
-import { object, readStudioCredential, StudioError, studioRequest, type Obj } from "../../../../shared/src/studio-http.ts";
+import { object, readStudioCredential, studioBytes, StudioError, studioRequest, type Obj } from "../../../../shared/src/studio-http.ts";
 import { studioId, type BriefsStudio, type StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
 import { bodyOf, documentToSend } from "../../../../shared/src/ticket/envelope.ts";
+import { isBriefFilePath } from "../../../../shared/src/ticket/brief-files.ts";
+import { sameButFileLinks } from "../../../../shared/src/ticket/file-links.ts";
+import { createBriefFiles, studioFileIds, studioFilePaths, studioFilesUnder } from "./brief-files.ts";
 import { documentReader, fileOf, MIRROR, perMinute, READS_PER_MINUTE } from "./document-read.ts";
 import { StudioTooOld, tooOld } from "./format.ts";
 
@@ -43,11 +50,20 @@ const MAX_PROBLEMS = 64;
 // `propertiesRevision` : celle des valeurs de colonne que le fichier porte (un document d'une base du Studio) ; absente sinon.
 type Pair = { id: string; path: string; revision: string; updatedAt: string; hash: string; body?: string; propertiesRevision?: string };
 const UNWRITTEN = "";
+// Le `updatedAt` d'une paire dont le type n'est pas lu : à la reprise, le document compte pour changé au Studio, donc
+// relu avant tout geste, jamais mis à la corbeille pour un fichier parti entre-temps.
+export const HELD = "";
+
+// Les types de document que la synchro lit : le seul endroit qui en décide. Un Studio d'avant les types ne rend pas
+// `docType` : ses documents sont tous lus.
+const READ_TYPES: ReadonlySet<unknown> = new Set(["adr", "brief", "compte-rendu", "diagram", "page", "prd"]);
+const isRead = (docType: unknown) => docType === undefined || READ_TYPES.has(docType);
+
 // Une création gardée avant le format porte `content` ; elle se rejoue telle quelle.
 type Created = { kind: "document"; title: string; parentId: string | null } & ({ content: string } | { docType: "brief"; document: string });
 type Pending = { path: string; hash: string; bodyHash?: string; key: string; body: Created };
 type State = { version: 1; scope: string; pairs: Pair[]; pending: Pending[] };
-type Node = { id: string; parentId: string | null; kind: "folder" | "document"; title: string; updatedAt: string; propertiesRevision?: string };
+type Node = { id: string; parentId: string | null; kind: "folder" | "document"; read: boolean; title: string; updatedAt: string; propertiesRevision?: string };
 type Doc = { id: string; path: string; updatedAt: string; propertiesRevision?: string };
 // Un fichier du jeu, lu une fois par passe : son texte, son hash entier, et le hash et la taille de son corps (le
 // fichier entier s'il n'a pas d'en-tête). Ce qui part au Studio et ce qui se compare viennent de cette seule lecture.
@@ -61,7 +77,7 @@ export type BriefSyncDeps = {
   store: string;
   // Le fichier du relevé, dans l'état de l'orchestrateur.
   stateFile: string;
-  host: Pick<HostApi, "syncBrief">;
+  host: Pick<HostApi, "syncBrief" | "syncBriefFile">;
   // Un fichier lié à des tickets a changé : l'orchestrateur les arrête (brief-changed).
   noteChange: (ticket: string, change: number, paths: string[]) => Promise<void>;
   send?: typeof fetch;
@@ -83,7 +99,7 @@ function parseNodes(raw: unknown): Node[] {
       typeof o.title !== "string" || o.title === "" || typeof o.updatedAt !== "string" || Number.isNaN(Date.parse(o.updatedAt))) {
       throw new StudioError("unreadable Studio specification node.");
     }
-    return { id: o.id, parentId: o.parentId as string | null, kind: o.kind, title: o.title, updatedAt: o.updatedAt, ...valuesOf(o) };
+    return { id: o.id, parentId: o.parentId as string | null, kind: o.kind, read: isRead(o.docType), title: o.title, updatedAt: o.updatedAt, ...valuesOf(o) };
   });
 }
 
@@ -95,6 +111,8 @@ function parseDocument(raw: Obj, id: string | null): Read {
   if ((id !== null && (n.id !== id || n.kind !== "document")) || typeof n.revision !== "string" || typeof n.updatedAt !== "string") {
     throw new StudioError("unreadable Studio document.");
   }
+  // Le type a changé depuis la liste : ce document seul est laissé, la passe suivante le voit dans la liste.
+  if (!isRead(n.docType)) throw new StudioError("its Studio type is not one this Runtime reads: the document is left as it is.");
   if (n.docType === "diagram") return { revision: n.revision, updatedAt: n.updatedAt, document: null, body: typeof n.content === "string" ? n.content : "" };
   if (typeof n.document !== "string") throw tooOld("no brief is synced");
   // Le fichier est lu par des agents : son en-tête ne porte que des lignes `studio-`, bornées et sans caractère
@@ -129,10 +147,14 @@ function report(problems: string[], message: string) {
 
 // Les documents sous le dossier, chacun avec son chemin de fichier ; ceux dont
 // un titre n'est pas un segment de chemin, ou dont le chemin est pris deux fois,
-// sont dits une fois et laissés.
-function documentsUnder(nodes: Node[], folderId: string | null, problems: string[]): Map<string, Doc> {
+// sont dits une fois et laissés. `unread` : les documents d'un type que la
+// synchro ne lit pas, par identifiant, avec le chemin qu'ils auraient (null si un
+// titre porte « / ») ; rien n'est dit d'eux ici. `twins` : ceux dont le chemin
+// est pris deux fois.
+function documentsUnder(nodes: Node[], folderId: string | null, problems: string[]): { docs: Map<string, Doc>; unread: Map<string, string | null>; twins: Set<string> } {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const found: Doc[] = [];
+  const unread = new Map<string, string | null>();
   for (const n of nodes) {
     if (n.kind !== "document") continue;
     const titles: string[] = [n.title];
@@ -146,6 +168,10 @@ function documentsUnder(nodes: Node[], folderId: string | null, problems: string
     }
     if (parent !== folderId) continue;
     const path = `${titles.join("/")}.md`;
+    if (!n.read) {
+      unread.set(n.id, titles.some((t) => t.includes("/")) ? null : path);
+      continue;
+    }
     if (titles.some((t) => t.includes("/")) || !isBriefPath(path)) {
       report(problems, `Studio brief "${titles.join(" / ").slice(0, 100)}": its title cannot be a file name of the set (letters, digits, space, ".", "_", "-"); it is not synced.`);
       continue;
@@ -155,11 +181,14 @@ function documentsUnder(nodes: Node[], folderId: string | null, problems: string
   const count = new Map<string, number>();
   for (const d of found) count.set(d.path, (count.get(d.path) ?? 0) + 1);
   const docs = new Map<string, Doc>();
+  const twins = new Set<string>();
   for (const d of found) {
-    if (count.get(d.path)! > 1) report(problems, `Studio brief ${d.path}: several Studio documents have this title; rename one to sync them.`);
-    else docs.set(d.id, d);
+    if (count.get(d.path)! > 1) {
+      twins.add(d.id);
+      report(problems, `Studio brief ${d.path}: several Studio documents have this title; rename one to sync them.`);
+    } else docs.set(d.id, d);
   }
-  return docs;
+  return { docs, unread, twins };
 }
 
 // Les fichiers `.md` du jeu, sans suivre de lien.
@@ -210,6 +239,10 @@ export function createBriefSync(d: BriefSyncDeps) {
   const now = d.now ?? Date.now;
   const scope = scopeOf(d.settings);
   const label = `Studio briefs (${folder === "" ? "root" : folder} ↔ ${set})`;
+  // Les PDF et les images du dossier (brief-files.ts), avec leur propre relevé à côté de celui des briefs.
+  const received = createBriefFiles({
+    store: d.store, set, scope, stateFile: join(dirname(d.stateFile), "studio-brief-files.json"), host: d.host, noteChange: d.noteChange, now,
+  });
   // Le Studio a montré, depuis le démarrage, qu'il sert le format : rien ne lui est écrit avant.
   let formatSeen = false;
   // Ce qui se relit en nombre, d'une passe à l'autre : les documents tenus dont le texte n'a pas changé, et les nouveaux.
@@ -318,11 +351,25 @@ export function createBriefSync(d: BriefSyncDeps) {
         save();
       }
 
-      const nodes = parseNodes((await api(`backlogs/${backlog}/specs`)).nodes);
+      const listed = (await api(`backlogs/${backlog}/specs`)).nodes;
+      const nodes = parseNodes(listed);
+      const fileIds = studioFileIds(listed);
       const folderId = findFolder(nodes, folder);
       if (folderId === undefined) throw new StudioError(`folder "${folder}" not found in ${backlog}'s specifications. Check project.briefs.studio.`);
-      const docs = documentsUnder(nodes, folderId, problems);
+      const { docs, unread, twins } = documentsUnder(nodes, folderId, problems);
       const files = listMarkdown(d.store, set);
+      // Dits après les briefs : le nombre de problèmes d'une passe est borné, et ceux des briefs passent d'abord.
+      const unreceived: string[] = [];
+      const studioFiles = studioFilesUnder(fileIds, nodes, folderId, (message) => unreceived.push(message));
+      // Un fichier renommé, déplacé ou retiré change le chemin servi dans les briefs qui le citent, à révision égale : leur
+      // en-tête est tenu pour non écrit, et la passe les relit au Studio.
+      const moved = received.changedNames(studioFilePaths(fileIds, nodes));
+      for (const pair of state.pairs) {
+        const text = files.get(pair.path)?.text;
+        if (pair.body !== undefined && text !== undefined && moved.cites(text)) pair.hash = UNWRITTEN;
+      }
+      save();
+      moved.done();
       // Posé, texte et valeurs de colonne : une ligne qu'on remplit case par case ne se relit qu'une fois.
       const settled = (doc: Doc) => clock() - Math.max(Date.parse(doc.updatedAt), Date.parse(doc.propertiesRevision ?? "") || 0) >= SETTLE_MS;
       const conflict = (path: string) => report(problems,
@@ -368,6 +415,8 @@ export function createBriefSync(d: BriefSyncDeps) {
           if (!(e instanceof StudioError && (e.status === 409 || e.kind === "oversize"))) throw e;
         }
       };
+      // Les deux textes égaux ; le chemin d'un fichier cité peut y être écrit autrement (`./x.png`, rendu `x.png`).
+      const sameBody = (n: Read, local: Local, path: string) => sameButFileLinks(n.body, bodyOf(local.text), path);
       const fatal = (e: unknown) => e instanceof StudioTooOld || (e instanceof StudioError && [401, 429].includes(e.status));
       const failed = (path: string, e: unknown) => report(problems, `Studio brief ${set}/${path}: ${e instanceof Error ? e.message : String(e)}`);
 
@@ -380,8 +429,22 @@ export function createBriefSync(d: BriefSyncDeps) {
       const heldPaths = new Set(all.map((p) => p.path));
       const wantedPaths = new Set([...docs.values()].map((doc) => doc.path));
       const exchanged = (pair: Pair, doc: Doc) => doc.path !== pair.path && (heldPaths.has(doc.path) || wantedPaths.has(pair.path));
+      // Les fichiers des paires dont le type n'est plus lu : aucun autre document ne s'écrit dessus.
+      const held = new Set(all.filter((p) => unread.has(p.id)).map((p) => p.path));
       for (const [i, pair] of all.entries()) {
         try {
+          if (unread.has(pair.id)) {
+            // Ni retiré du jeu, ni mis à la corbeille au Studio : la paire reprend quand son type est lu de nouveau.
+            pair.updatedAt = HELD;
+            keep.push(pair);
+            report(problems, `Studio brief ${set}/${pair.path}: its Studio document now has a type this Runtime does not read; the file is kept and no longer synced.`);
+            continue;
+          }
+          // Son type est lu de nouveau, mais un autre document a pris son titre entre-temps : le fichier attend.
+          if (pair.updatedAt === HELD && twins.has(pair.id)) {
+            keep.push(pair);
+            continue;
+          }
           const doc = docs.get(pair.id);
           const local = files.get(pair.path);
           // Un changement se juge sur le corps ; l'en-tête seul (effacé, abîmé, recopié, ou jamais écrit) se réécrit.
@@ -389,8 +452,14 @@ export function createBriefSync(d: BriefSyncDeps) {
           const headerStale = local !== undefined && !localChanged && (local.hash !== pair.hash || pair.body === undefined);
           if (doc === undefined) {
             // À la corbeille ou sorti du dossier : le fichier part, sauf s'il a
-            // changé dans le jeu (il sera recréé au Studio, rien ne se perd).
+            // changé dans le jeu (il sera recréé au Studio, ou dit et gardé
+            // si un document non lu a son chemin : rien ne se perd).
             if (local !== undefined && !localChanged && await removeFile(pair.path, local.hash) === undefined) keep.push(pair);
+            continue;
+          }
+          if (held.has(doc.path)) {
+            keep.push(pair);
+            report(problems, `Studio brief ${set}/${pair.path}: its Studio document now has the title of ${set}/${doc.path}, already synced with another document; it is no longer synced until one is renamed.`);
             continue;
           }
           const textChanged = doc.updatedAt !== pair.updatedAt;
@@ -435,7 +504,7 @@ export function createBriefSync(d: BriefSyncDeps) {
           }
           if (localChanged) {
             // Les deux textes rendus égaux : la paire reprend, et le fichier prend l'en-tête.
-            if (sha(n.body) === local.body && doc.path === pair.path) await rewrite(pair, local, n);
+            if (sameBody(n, local, pair.path) && doc.path === pair.path) await rewrite(pair, local, n);
             else conflict(pair.path);
             continue;
           }
@@ -482,7 +551,7 @@ export function createBriefSync(d: BriefSyncDeps) {
             // Des deux côtés sans relevé (la première passe) : jamais une copie.
             // Le relevé perdu se retrouve par le chemin, jamais par le `studio-id` du fichier.
             const n = await readDoc(doc.id);
-            if (sha(n.body) === local.body) {
+            if (sameBody(n, local, doc.path)) {
               const pair: Pair = { id: doc.id, path: doc.path, revision: n.revision, updatedAt: n.updatedAt, hash: UNWRITTEN, body: local.body };
               state.pairs.push(pair);
               await rewrite(pair, local, n);
@@ -516,13 +585,22 @@ export function createBriefSync(d: BriefSyncDeps) {
           const r = object((await api(`backlogs/${backlog}/specs`, { method: "POST", data: { kind: "folder", title, parentId } }, randomUUID())).node);
           if (!studioId(r.id)) throw new StudioError("unreadable created folder.");
           id = r.id;
-          nodes.push({ id, parentId, kind: "folder", title, updatedAt: new Date(clock()).toISOString() });
+          nodes.push({ id, parentId, kind: "folder", read: true, title, updatedAt: new Date(clock()).toISOString() });
         }
         folders.set(dir, id);
         return id;
       };
+      // Un fichier reçu (`screen.png`) ne réserve pas `screen.png.md` : il a son propre chemin. Un brief devenu `file` sous
+      // un titre ordinaire garde le sien.
+      const receivedFile = (id: string, path: string) => fileIds.has(id) && isBriefFilePath(path.slice(0, -".md".length));
+      const unreadPaths = new Set([...unread].filter(([id, path]) => path !== null && !receivedFile(id, path)).map(([, path]) => path));
       for (const [path, local] of files) {
         if (pairedPaths.has(path)) continue;
+        if (unreadPaths.has(path)) {
+          // Peut-être son fichier d'avant, dont le relevé s'est perdu : jamais une copie.
+          report(problems, `Studio brief ${set}/${path}: a Studio document of a type this Runtime does not read has this title; rename one to sync the file.`);
+          continue;
+        }
         try {
           const cut = path.lastIndexOf("/");
           const title = path.slice(cut + 1, -".md".length);
@@ -558,6 +636,12 @@ export function createBriefSync(d: BriefSyncDeps) {
           save();
         }
       }
+      // Les fichiers en dernier : aucun de leurs échecs ne retient un brief.
+      for (const message of unreceived) report(problems, message);
+      await received.sync(studioFiles, {
+        api, report: (message) => report(problems, message), ...(signal && { signal }),
+        bytes: (path, size) => studioBytes(new URL(`/api/v1/${path}`, origin), token, dated, size, signal, "Brief sync"),
+      });
       return { problems, retryAfterMs: PASS_MS };
     } catch (error) {
       const issue = error instanceof StudioError ? error : new StudioError(error instanceof Error ? error.message : "unexpected error.");

@@ -5,6 +5,9 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "
 import { dirname } from "node:path";
 
 const MAX_RESPONSE = 1024 * 1024;
+const JSON_MS = 6_000;
+// Un fichier du Studio pèse 4 Mio au plus : une borne à part, pour lui seul.
+const BYTES_MS = 30_000;
 const MAX_RETRY_SECONDS = 3_600;
 
 export class StudioError extends Error {
@@ -23,7 +26,7 @@ export class StudioError extends Error {
 export type Obj = Record<string, unknown>;
 export const object = (v: unknown): Obj => typeof v === "object" && v !== null && !Array.isArray(v) ? v as Obj : {};
 
-export async function readJson(response: Response, limit: number): Promise<Obj> {
+async function readBody(response: Response, limit: number, over: string): Promise<Buffer> {
   const reader = response.body?.getReader();
   if (!reader) throw new StudioError("empty Studio response.");
   const chunks: Uint8Array[] = [];
@@ -34,20 +37,36 @@ export async function readJson(response: Response, limit: number): Promise<Obj> 
     bytes += value.length;
     if (bytes > limit) {
       await reader.cancel();
-      throw new StudioError("Studio response exceeds 1 MiB.", 0, 0, "oversize");
+      throw new StudioError(over, 0, 0, "oversize");
     }
     chunks.push(value);
   }
+  return Buffer.concat(chunks);
+}
+
+export async function readJson(response: Response, limit: number): Promise<Obj> {
+  const bytes = await readBody(response, limit, "Studio response exceeds 1 MiB.");
   try {
-    return object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))));
+    return object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   } catch {
     throw new StudioError("unreadable Studio response.");
   }
 }
 
-export async function studioRequest(url: URL, token: string, send: typeof fetch, signal?: AbortSignal,
-  write?: { method: "POST" | "PATCH" | "DELETE"; data?: Record<string, unknown> }, operation = "Import"): Promise<Obj> {
-  const timeout = AbortSignal.timeout(6_000);
+type StudioWrite = { method: "POST" | "PATCH" | "DELETE"; data?: Record<string, unknown> };
+
+export const studioRequest = (url: URL, token: string, send: typeof fetch, signal?: AbortSignal,
+  write?: StudioWrite, operation = "Import"): Promise<Obj> =>
+  request(url, token, send, JSON_MS, (response) => readJson(response, MAX_RESPONSE), signal, write, operation);
+
+// Les octets d'un fichier, `size` au plus : la lecture s'arrête au premier octet de trop, quoi que la réponse annonce.
+// Ce qu'ils sont (la taille exacte, l'empreinte, le type) est à vérifier par l'appelant (ticket/brief-files.ts).
+export const studioBytes = (url: URL, token: string, send: typeof fetch, size: number, signal?: AbortSignal, operation = "Import"): Promise<Buffer> =>
+  request(url, token, send, BYTES_MS, (response) => readBody(response, size, `the file is over its announced ${size} bytes.`), signal, undefined, operation);
+
+async function request<T>(url: URL, token: string, send: typeof fetch, timeoutMs: number, read: (response: Response) => Promise<T>,
+  signal: AbortSignal | undefined, write: StudioWrite | undefined, operation: string): Promise<T> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   try {
     const body = write?.data === undefined ? undefined : JSON.stringify(write.data);
     const response = await send(url, { redirect: "manual", headers: { authorization: `Bearer ${token}`, ...(body !== undefined && { "content-type": "application/json" }) },
@@ -76,7 +95,7 @@ export async function studioRequest(url: URL, token: string, send: typeof fetch,
       if (status === 404) throw new StudioError("not found or inaccessible. Check the backlog and item keys.", status);
       throw new StudioError(`Studio returned HTTP ${status}. ${operation} will retry.`, status);
     }
-    return await readJson(response, MAX_RESPONSE);
+    return await read(response);
   } catch (error) {
     const issue = error instanceof StudioError ? error
       : new StudioError("could not reach the Studio. Check the HTTPS origin and network access.", 0, 0, "network");

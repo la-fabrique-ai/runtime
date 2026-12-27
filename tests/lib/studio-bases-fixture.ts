@@ -56,7 +56,7 @@ export class BasesStudio extends FakeStudio {
         if (this.oversize.has(node.id) && url.searchParams.get("format") === "document-properties") return Response.json({ node: "x".repeat(1024 * 1024) });
       }
       const response = await plain(input, init);
-      if (!this.basesServed || !response.ok) return response;
+      if (!this.basesServed || !response.ok || url.pathname.startsWith("/api/v1/files/")) return response;
       const body = await response.json() as { nodes?: { id: string }[]; node?: { id: string; document?: string } };
       const held = (n: { id: string }) => this.rows.has(n.id) ? { propertiesRevision: this.rows.get(n.id)!.revision } : {};
       if (body.nodes) body.nodes = body.nodes.map((n) => ({ ...n, ...held(n) }));
