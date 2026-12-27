@@ -101,9 +101,10 @@ export function proveArmed(f: Fixture, a: string, b: string): string[] {
   return seen;
 }
 
-export function ticketOf(subtasks: { id: string; branch: string | null; status?: string; kind?: string }[], tour: string | null = null): TicketWhole {
+/** The ticket as the host gives it: `base` is a branch name (`ticket.read`, host/src/workstation-api/reads.ts), `startsFrom` its `{ticket, branch}` or null. */
+export function ticketOf(subtasks: { id: string; branch: string | null; status?: string; kind?: string }[], tour: string | null = null, over: { base?: string; startsFrom?: { ticket: string; branch: string } | null } = {}): TicketWhole {
   return {
-    ticket: { id: "T-1", repositories: [{ name: "runtime", base: "origin/main" }] }, startsFrom: null,
+    ticket: { id: "T-1", repositories: [{ name: "runtime", base: over.base ?? "main" }] }, startsFrom: over.startsFrom ?? null,
     tour: tour === null ? null : { commit: tour, complete: true, sensitivity: null, subtasks: {}, steps: [] },
     subtasks: subtasks.map((s, i) => ({ id: s.id, repository: "runtime", position: i + 1, rank: i + 1, status: s.status ?? "done", branch: s.branch, kind: s.kind ?? "implementation" })),
   } as unknown as TicketWhole;

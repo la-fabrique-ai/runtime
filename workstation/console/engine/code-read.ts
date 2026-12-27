@@ -40,18 +40,20 @@ async function cloneOf(host: string, repository: string, deps: CodeDeps): Promis
   return { state: "no-clone", why: "not-a-clone", repository };
 }
 
-/** The ref the first sub-task of the stack stands on: `origin/<branch>` as the host gives the base, or the branch of the ticket it starts from (a team ref). */
+/** The ref the first sub-task of the stack stands on, or null when there is none to name (said `base-unknown`, with no git call). The branch the ticket starts from
+ * (a team ref) comes first; else the base the host gives: a branch name (`main`), which `origin/main` also means, the same ref `refs/remotes/origin/main`. */
 function baseRef(whole: TicketWhole, repository: string, remote: string): { ref: string; label: string; origin: string | null } | null {
-  const base = whole.ticket.repositories.find((r) => r.name === repository)?.base ?? "";
-  const branch = base.startsWith("origin/") ? base.slice("origin/".length) : null;
-  if (branch !== null && baseIsSafe(branch)) {
-    const ref = `refs/remotes/origin/${branch}`;
-    return refIsSafe(ref) ? { ref, label: `origin/${branch}`, origin: branch } : null;
-  }
   const from = whole.startsFrom?.branch;
-  const id = typeof from === "string" ? SUBTASK_BRANCH.exec(from)?.[1] : undefined;
-  const ref = id === undefined ? null : teamRef(remote, id, from!);
-  return ref === null ? null : { ref, label: from!, origin: null };
+  if (from !== undefined && from !== null) {
+    const id = typeof from === "string" ? SUBTASK_BRANCH.exec(from)?.[1] : undefined;
+    const ref = id === undefined ? null : teamRef(remote, id, from);
+    return ref === null ? null : { ref, label: from, origin: null };
+  }
+  const base = whole.ticket.repositories.find((r) => r.name === repository)?.base ?? "";
+  const branch = base.startsWith("origin/") ? base.slice("origin/".length) : base;
+  if (!baseIsSafe(branch)) return null;
+  const ref = `refs/remotes/origin/${branch}`;
+  return refIsSafe(ref) ? { ref, label: `origin/${branch}`, origin: branch } : null;
 }
 
 const tourOf = (whole: TicketWhole): string | null => (typeof whole.tour?.commit === "string" && /^[0-9a-f]{7,64}$/.test(whole.tour.commit) ? whole.tour.commit : null);
@@ -130,8 +132,10 @@ export async function codeRead(host: string, whole: TicketWhole, repository: str
     if (belowSha === null) return { state: "not-fetched", repository, subtask, missing: "below" };
   } else {
     const base = baseRef(whole, repository, known.remote);
-    belowSha = base === null ? null : await resolveRef(clone.root, base.ref);
-    belowLabel = base?.label ?? "";
+    // A base the console cannot name (empty, refused) is not "not in your clone": no git call is made for it.
+    if (base === null) return { state: "not-fetched", repository, subtask, missing: "base-unknown" };
+    belowSha = await resolveRef(clone.root, base.ref);
+    belowLabel = base.label;
     if (belowSha === null) return { state: "not-fetched", repository, subtask, missing: "base" };
   }
   // The step is what the branch added since it left the one below: from their merge-base, so a base that moved on does not show up as removed lines.
