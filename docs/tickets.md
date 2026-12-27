@@ -800,7 +800,16 @@ is released (`release` without `publish`: it copies nothing into the team's mirr
 the ticket goes back to `pr-review` when it was delivered (a `[forge ship]` note and a pull request on each sub-task), else to
 `human-review`, and a note says why. A resolution already settled and a QA already started are finished work: they go to their
 end. A replacement the human asked for, or with a real text conflict, stays under way. After a replacement a delivered ticket
-comes back to `pr-review`, not to `human-review`, when its stack has no sub-task without a pull request.
+comes back to `human-review` (state `you`, reason `review`, the same as a fix that arrives after the delivery), not to `pr-review`, when a
+branch was rewritten or replayed since the last `[forge ship]` note: its open pull requests still carry the old stack. The mark is read
+in the comments: a `[forge rebase]` note, or a `[forge replay] … replayed by the program on …` note, newer than the last
+`[forge ship]` note (a branch that "already stands on" its base rewrites nothing and sets no mark). The review report then says
+"to ship again: replaced after a conflict with main; `forge ship <id>` updates the same pull requests", and `forge ticket` prints
+the same line; while the replacement runs, `forge ticket` adds "replacement after a conflict with main" to its replacement line, and the
+ticket is never "yours" (`qa`, `dev`, state `replacement` or `running`). `forge ship <id>` (or without an id: the ticket is in
+`human-review`) finds the open pull request of each branch and updates it: it opens none, and a newer `[forge ship]` note clears the mark
+(the ticket then waits in `pr-review` as before). No reason, verb or contract is added. A delivered ticket without that mark (no
+branch rewritten) still comes back to `pr-review` when its stack has no sub-task without a pull request.
 
 ### What a replacement mission may change, and what the host checks (T-154)
 
@@ -1220,7 +1229,7 @@ case.
   agent, as a rebase mission, and the branches above it wait; once the agent
   is done they are replayed by the program in the same way, or go to an agent
   in their turn. The ticket then goes through QA again (whole, or the QA of the replacement when its last QA passed), and comes back
-  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile).
+  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile; a delivered ticket reads "to ship again").
   The ticket says what happened in an `orchestrator` comment on each
   sub-task: `[forge replay]` for a branch replayed by the program (on what,
   how many commits), `[forge rebase]` for one that went to an agent (why).

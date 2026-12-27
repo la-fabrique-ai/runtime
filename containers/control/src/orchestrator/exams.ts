@@ -1,3 +1,4 @@
+import { REPLACING_LINE } from "../../../../shared/src/ticket/delivered.ts";
 import type {
   Connector,
 } from "../tickets/connector.ts";
@@ -207,7 +208,7 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
       // La note d'abord, le statut ensuite : un statut posé sans note (un écrit qui échoue
       // entre les deux) laisserait le passage en revue d'un ticket retenu (T-115) croire la pile inchangée.
       try {
-        const line = `[forge replay] ${q.ticket.id} goes back to QA: the stack conflicts in text with ${q.stack[stale]!.base} (trial merge of its top), the stack is replaced first, its branches not yet merged only.`;
+        const line = `[forge replay] ${q.ticket.id} goes back to QA: the stack conflicts in text with ${q.stack[stale]!.base} (trial merge of its top), the stack is replaced first, its branches not yet merged only.${q.ticket.status === "pr-review" ? ` ${REPLACING_LINE}: it comes back to you to ship again.` : ""}`;
         const { comments } = await tickets.listComments({ ticket: q.ticket.id });
         if (comments.at(-1)?.text.split("\n", 1)[0] !== line) {
           await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.subtasks[stale]!.id, text: `${line}\n` });
