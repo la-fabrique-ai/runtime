@@ -8,7 +8,7 @@ export const WORDS = {
   toOld: "Ancienne console",
   inOld: "ouvre l’ancienne console",
   menu: { you: "À vous", tickets: "Tickets", team: "Équipe", notebook: "Carnet", briefs: "Briefs", pilot: "Pilote", project: "Projet" },
-  pageTitle: { you: "À vous", tickets: "Tickets", briefs: "Briefs", pilot: "Pilote" },
+  pageTitle: { you: "À vous", tickets: "Tickets", briefs: "Briefs", team: "Équipe", pilot: "Pilote" },
   // The page « Pilote »: the header says what the Pilot does now; the body is its terminal (or says there is no session); the column holds its queue and its session.
   pilotPage: {
     state: { reading: "lecture…", none: "aucune session", free: "libre", working: "travaille", blocked: "bloqué", unknown: "état inconnu" } as Record<string, string>,
@@ -39,6 +39,31 @@ export const WORDS = {
     noHost: "Aucun projet n’est choisi : rien n’a été envoyé.", titleEmpty: "Le titre est vide : rien n’a été envoyé.", needEmpty: "Le besoin est vide : rien n’a été envoyé.",
     titleLong: (max: number) => `Le titre dépasse ${max} caractères : rien n’a été envoyé.`, needLong: "Le besoin est trop long : rien n’a été envoyé.",
     unknown: "L’hôte n’a pas dit si le ticket est créé. Regardez la liste avant de recommencer ; « Créer le ticket » renvoie le même geste, qui ne crée jamais un second ticket.",
+  },
+  // The page « Équipe »: a card per executor. What a card says comes from the host's closed words and numbers; a title is data, drawn as text. What the host does not give is not said.
+  team: {
+    summary: (n: number) => (n === 0 ? "aucun exécuteur" : `${n} exécuteur${n > 1 ? "s" : ""}`),
+    reading: "Lecture de l’équipe…", failed: "L’équipe n’a pas pu être lue.", none: "Aucun exécuteur sur cet hôte.",
+    old: (error: string) => (error === "" ? "Lecture ancienne : la dernière réponse date d’avant." : `Lecture ancienne : ${error}`),
+    badges: { working: "travaille", free: "libre", aside: "écarté", redone: "refait", absent: "absent" } as Record<string, string>,
+    since: (age: string) => `depuis ${age}`,
+    missions: { dev: "Développe", rebase: "Replace", qa: "Teste (QA)" } as Record<string, string>,
+    mission: "Mission",
+    subtask: (subtask: string, title: string | null) => (title === null ? subtask : `${subtask} · ${title}`),
+    ci: (ticket: string | null, title: string | null) => ["CI de forge", ticket, title].filter((x) => x !== null).join(" · "),
+    onBranch: (branch: string) => `sur ${branch}`,
+    preparing: "Préparation en cours", prepareFailed: "Préparation en échec",
+    prepareFailedDoes: "Aucune mission tant qu’elle n’est pas refaite.",
+    rebuilding: "Reconstruction en cours", queued: "À refaire, attend son tour",
+    steps: { removed: "retiré", created: "créé", packages: "paquets", script: "script", clones: "clones", token: "jeton" } as Record<string, string>,
+    behind: (name: string) => `derrière ${name}`,
+    free: "Libre", prepared: (version: string | null) => (version === null ? "préparé" : `préparé · version ${version}`), preparedAt: (age: string) => `préparé il y a ${age}`,
+    absent: "Absent de l’hôte",
+    asideStates: { redo: "Écarté : la forge le refait dès qu’il est libre", redone: "Refait : pas de mission finie depuis", human: "Écarté pour vous : aucune mission" } as Record<string, string>,
+    asideReasons: { "lost-twice": "Deux missions perdues de suite.", "lost-after-redo": "Une mission perdue après sa reconstruction." } as Record<string, string>,
+    asideMission: "Pas de mission ; celles perdues ne comptent pas contre leurs sous-tâches.",
+    paused: (by: string) => (by === "preview" ? "En pause (aperçu)" : "En pause"), pausing: "Se met en pause",
+    stopping: "Sa mission est en arrêt",
   },
   // The page « Tickets »: the project's whole list. What a line says comes from the host's closed codes and from numbers; a title or a brief's name is data.
   tickets: {

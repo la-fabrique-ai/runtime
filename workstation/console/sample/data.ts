@@ -93,3 +93,18 @@ export const TEAM: Member[] = [
   { name: "executor-1", kind: "executor", present: true, mission: { kind: "dev", ticket: "T-1", subtask: "T-1.2" }, session: "working" },
   { name: "executor-2", kind: "executor", present: true, mission: null, session: "idle" },
 ] as Member[];
+
+/**
+ * What the sample host's `team.list` says besides `TEAM`, as the host sends it (T-202.2): a free executor prepared with a version, one set aside (it lost two missions in a row),
+ * one running the CI of a ticket's branch. Dates are relative to the start of the engine, so the ages read the same whenever the capture is taken.
+ */
+export const crewMore = (now: number = Date.now()) => {
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  return {
+    prepared: { name: "executor-2", prepare: { state: "prepared", fingerprint: "b606e3548f84".padEnd(64, "0"), at: ago(180), seconds: 95 } },
+    members: [
+      { name: "executor-3", kind: "executor", present: true, session: "none", mission: null, aside: { state: "redo", reason: "lost-twice", since: ago(3) } },
+      { name: "executor-4", kind: "executor", present: true, session: "none", mission: null, ci: { repository: "web", branch: "agent/T-1.3" } },
+    ],
+  };
+};

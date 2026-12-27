@@ -19,3 +19,6 @@ STATES["next-pilot"] = { layout: "console-next", "next.page": "pilot" };
 
 // The page of a deposited brief (T-197): the folder « exports » of the sample set, opened with no click (`next.page` holds `brief:<set>/<entry>`).
 STATES["next-brief"] = { layout: "console-next", "next.page": "brief:notes/exports" };
+
+// The page « Équipe » (the shared key `next.page`): the cards of the sample team, one set aside. Reached with no click.
+STATES["next-team"] = { layout: "console-next", "next.page": "team" };

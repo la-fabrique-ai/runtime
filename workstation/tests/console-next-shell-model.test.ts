@@ -168,13 +168,13 @@ test("the notebook's count is the observations waiting for a consolidation, read
   assert.equal(menuModel(older.store, "you").entries.find((e) => e.key === "notebook")!.count, null);
 });
 
-test("the menu: « À vous », « Tickets », « Briefs » and « Pilote » are pages of the new console (« À vous » with its count); every other entry opens its page of the old one", async () => {
+test("the menu: « À vous », « Tickets », « Briefs », « Équipe » and « Pilote » are pages of the new console (« À vous » with its count); every other entry opens its page of the old one", async () => {
   const { store } = make({ "projects.list": () => [project("a", "alpha")], "issues.list": () => you(8), "notebook.read": () => ({}) });
   await store.refresh();
   const { entries, project: name } = menuModel(store, "you");
   assert.equal(name, "alpha");
   assert.deepEqual(entries.map((e) => [e.key, e.opens.kind === "here" ? "here" : e.opens.page]), [
-    ["you", "here"], ["tickets", "here"], ["team", "team"], ["notebook", "notebook"], ["briefs", "here"], ["pilot", "here"], ["project", "project"],
+    ["you", "here"], ["tickets", "here"], ["team", "here"], ["notebook", "notebook"], ["briefs", "here"], ["pilot", "here"], ["project", "project"],
   ]);
   for (const entry of entries) if (entry.opens.kind === "old") assert.deepEqual(parseOldTarget({ host: "h", page: entry.opens.page }), { host: "h", page: entry.opens.page }, "what the menu asks of the old console is on the closed list");
   assert.deepEqual(entries[0]!.count, { kind: "n", n: 8, unknown: 0 });

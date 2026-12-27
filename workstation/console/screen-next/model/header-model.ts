@@ -3,13 +3,19 @@ import { ageMs, ageWords } from "../state/since.ts";
 import type { ShellStore } from "../store/shell-store.ts";
 import type { BriefsModel } from "../briefs/page-model.ts";
 import type { TicketsModel } from "../tickets/list-model.ts";
+import type { TeamPageModel } from "../team/page-model.ts";
 
-export type HeaderTitle = "you" | "tickets" | "briefs";
-export type HeaderModel = { title: HeaderTitle; summary: { kind: "reading"; project: string | null } | { kind: "none" } | { kind: "count"; project: string | null; count: number; held: number; unknown: number; oldestAge: string | null } | { kind: "tickets"; project: string | null; open: number; done: number; cancelled: number } | { kind: "briefs"; project: string | null; toSend: number | null; deposited: number | null } | { kind: "unreadable"; project: string | null } };
+export type HeaderTitle = "you" | "tickets" | "briefs" | "team";
+export type HeaderModel = { title: HeaderTitle; summary: { kind: "reading"; project: string | null } | { kind: "none" } | { kind: "count"; project: string | null; count: number; held: number; unknown: number; oldestAge: string | null } | { kind: "tickets"; project: string | null; open: number; done: number; cancelled: number } | { kind: "briefs"; project: string | null; toSend: number | null; deposited: number | null } | { kind: "executors"; project: string | null; count: number } | { kind: "unreadable"; project: string | null } };
 
-export function headerModel(store: ShellStore, now: number, tickets?: TicketsModel, briefs?: BriefsModel): HeaderModel {
+export function headerModel(store: ShellStore, now: number, tickets?: TicketsModel, briefs?: BriefsModel, team?: TeamPageModel): HeaderModel {
   const host = store.host;
   const project = store.projects.phase === "ready" ? store.projects.value.find((p) => p.host === host)?.name ?? null : null;
+  // The page « Équipe » counts the executors it shows (nothing is counted before the team is read).
+  if (team !== undefined) {
+    if (host === null) return { title: "team", summary: { kind: "none" } };
+    return { title: "team", summary: team.phase === "ready" ? { kind: "executors", project, count: team.cards.length } : team.phase === "failed" ? { kind: "unreadable", project } : { kind: "reading", project } };
+  }
   if (host === null) return { title: briefs !== undefined ? "briefs" : tickets === undefined ? "you" : "tickets", summary: { kind: "none" } };
   // The page « Briefs » counts what it read of this machine's folder and of the host (null while read: the line keeps its place).
   if (briefs !== undefined) return { title: "briefs", summary: { kind: "briefs", project, ...briefs.summary } };
