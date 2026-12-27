@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import type { PilotPageModel } from "../pilot/page-model.ts";
-import { COLORS } from "../theme.ts";
+import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { shape } from "./skeleton.ts";
@@ -34,17 +34,17 @@ export function pilotHeader(model: PilotPageModel) {
 }
 
 function banner() {
-  return h_flex().flex_none().px(24).py(12).gap(16).items_center().justify_between().bg("#352A17").border_b_1().border_color(COLORS.lineSoft)
+  return h_flex().flex_none().px(24).py(12).gap(16).items_center().justify_between().bg(TONES.held.bg).border_b_1().border_color(COLORS.lineSoft)
     .child(div().flex_1().min_w_0().text_size(13).text_color(COLORS.text).child(`${W.stale} ${W.staleNote}`))
     .child(button("pilot-restart-now", W.restartNow, { primary: true, disabled: true }, () => {}));
 }
 
 function body(model: PilotPageModel) {
-  const place = (title: string, note: string) => v_flex().flex_1().min_w_0().h_full().bg("#0B0D12").p(24).gap(8)
+  const place = (title: string, note: string) => v_flex().flex_1().min_w_0().h_full().bg(COLORS.terminal).p(24).gap(8)
     .child(div().text_size(14).font_semibold().text_color(COLORS.text).child(title))
     .child(div().max_w(560).text_size(13).text_color(COLORS.muted).child(note));
   switch (model.body) {
-    case "skeleton": return v_flex().flex_1().min_w_0().h_full().bg("#0B0D12").p(24).gap(12).child(shape(360, 14)).child(shape(240, 14));
+    case "skeleton": return v_flex().flex_1().min_w_0().h_full().bg(COLORS.terminal).p(24).gap(12).child(shape(360, 14)).child(shape(240, 14));
     case "none": return place(W.noSession, W.noSessionNote);
     case "no-terminal": return place(W.terminalPlace, W.noTerminal);
     case "terminal": return place(W.terminalPlace, "");

@@ -527,7 +527,7 @@ The menu's « Pilote » opens a page of the new console (`screen-next/pilot/`, `
 console. The page is the one shown at start when the shared key `next.page` is `pilot`. Nothing is added to the host, the connector or the protocol.
 
 - **What it reads.** The host's word on the session, from `pilot.messages` (`none`, `idle`, `working`, `done`, `blocked`, `exited`, `lost`, `unknown`),
-  read by the screen every 5 s while the page is shown; the live state of Herdr's `terminals()` (`state`: live or finished) and `agents()` (`status`: working,
+  read by the screen every 5 s while the page is shown (the Pilot panel's reading, on top of the 30 s one); the live state of Herdr's `terminals()` (`state`: live or finished) and `agents()` (`status`: working,
   blocked, done, idle), which the screen sees without any subscription (`events.subscribe` is not used: the engine holds no connection to Herdr Core); the
   control's line of `team.list` (`pilotStale`, `pilotRestart`), read every 6 s while the page is shown; and the project's list of tickets already read for
   « À vous ». The model that combines them is pure (`pilot/page-model.ts`) and tested as a state machine.
