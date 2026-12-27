@@ -1227,7 +1227,7 @@ console of its own, never the person's:
 - the sample engine (`workstation/console/sample/`): it answers the reads the
   page makes at its start (`projects.list`, `issues.list`, `issues.show`,
   `missions.list`, `missions.show`, `team.list`, `host.size`, `agents.read`,
-  `notebook.read`, `pilot.messages`; `issues.show` answers for any ticket, finished ones too) from invented tickets (`data.ts`), built by
+  `notebook.read`, `pilot.messages`) from invented tickets (`data.ts`), built by
   the pure functions of `engine/from-runtime.ts` and served by `serve()` of
   `engine/daemon.ts`. It imports neither `engine.ts`, `forge.ts` nor `rpc.ts`, so
   no SSH, no `hosts.json`, no token and no host is reachable from it, and every
