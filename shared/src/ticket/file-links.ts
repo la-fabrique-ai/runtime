@@ -1,0 +1,53 @@
+// Deux textes de brief, égaux aux écritures de leurs liens de fichier près.
+//
+// Le Studio garde l'identifiant du fichier cité et rend son chemin à sa façon : un agent écrit `![a](./x.png)`, le
+// Studio sert `![a](x.png)`. Le texte rendu diffère du texte envoyé sans que le brief ait changé.
+//
+// Seules sont tenues pour égales deux écritures du MÊME chemin relatif vers un PDF, un PNG ou un JPEG : `./`, un détour
+// par `..`, des chevrons, des échappements `%`. Tout autre écart, dans le lien ou autour, est un changement. Une forme
+// que cette lecture ne reconnaît pas (un titre collé, des parenthèses dans le chemin) compte donc comme un changement.
+const DESTINATION = /(\]\([ \t]*)(<[^<>\n]+>|[^\s()<>]+)(?=[\s)])/g;
+const FILE_NAME = /\.(pdf|png|jpe?g)$/i;
+// Un schéma, une adresse du site, un fragment ou une requête : pas un chemin relatif.
+const NOT_RELATIVE = /^(?:[a-z][a-z\d+.-]*:|[#?/\\])/i;
+const UNSAFE = /[\p{Cc}<>\\]/u;
+
+// Le chemin que la destination nomme depuis la racine du jeu, chevrons retirés ; null si ce n'est pas celui d'un fichier.
+function targetOf(destination: string, folder: readonly string[]): string | null {
+  let path = destination.startsWith("<") ? destination.slice(1, -1).trim() : destination;
+  if (path.includes("%")) {
+    try {
+      path = decodeURIComponent(path);
+    } catch { /* un `%` qui n'échappe rien : le chemin tel qu'il est écrit */ }
+  }
+  if (NOT_RELATIVE.test(path) || UNSAFE.test(path) || !FILE_NAME.test(path)) return null;
+  const at = [...folder];
+  for (const segment of path.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") at.push(segment);
+    // Au-dessus de la racine du jeu, les `..` se gardent : le chemin reste un autre chemin.
+    else if (at.length > 0 && at.at(-1) !== "..") at.pop();
+    else at.push("..");
+  }
+  return at.join("/");
+}
+
+// `path` : le chemin du brief dans son jeu, d'où ses liens partent.
+export function sameButFileLinks(a: string, b: string, path: string): boolean {
+  if (a === b) return true;
+  const folder = path.split("/").slice(0, -1);
+  // Les morceaux de texte et les chemins lus restent séparés : un texte ne peut pas passer pour un chemin réduit.
+  const pieces = (text: string) => {
+    const out: string[] = [];
+    let from = 0;
+    for (const m of text.matchAll(DESTINATION)) {
+      const target = targetOf(m[2]!, folder);
+      if (target === null) continue;
+      out.push(text.slice(from, m.index + m[1]!.length), target);
+      from = m.index + m[0].length;
+    }
+    return [...out, text.slice(from)];
+  };
+  const [before, after] = [pieces(a), pieces(b)];
+  return before.length === after.length && before.every((x, i) => x === after[i]);
+}

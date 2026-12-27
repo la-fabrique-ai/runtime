@@ -1,0 +1,169 @@
+// Les fichiers d'un dossier du Studio reçus dans le jeu (containers/control/src/studio/brief-files.ts), avec les vraies
+// écritures de l'hôte et le faux Studio.
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { test } from "node:test";
+import { SETTLE_MS } from "../containers/control/src/studio/briefs.ts";
+import { readVersions } from "../host/src/services/briefs/versions.ts";
+import { fixture } from "./lib/studio-briefs-fixture.ts";
+
+const png = (text: string) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(text)]);
+
+test("a file lands where the brief's link names it, under a folder or a base, and is not downloaded again", async (t) => {
+  const { studio, brief, run, file, body } = fixture(t);
+  const x = studio.addFile("x.png", brief.id, png("x"));
+  const captures = studio.add("folder", "captures", brief.id);
+  studio.addFile("y.png", captures.id, png("y"));
+  const base = Object.assign(studio.add("document", "Decisions", brief.id), { docType: "base" });
+  studio.addFile("note.pdf", base.id, Buffer.from("%PDF-1.7"));
+  studio.addFile("outside.png", null, png("o"));
+  studio.add("document", "PRD", brief.id, `![x](/api/files/${x.id})\n`);
+  studio.clock += SETTLE_MS;
+  assert.deepEqual((await run()).problems, []);
+  assert.equal(body("PRD.md"), "![x](x.png)\n");
+  assert.ok(readFileSync(file("x.png")).equals(png("x")));
+  assert.ok(readFileSync(file("captures/y.png")).equals(png("y")));
+  assert.equal(readFileSync(file("Decisions/note.pdf"), "utf8"), "%PDF-1.7");
+  assert.deepEqual(studio.downloads.sort(), ["note.pdf", "x.png", "y.png"], "a file outside the folder is not received");
+  studio.downloads.length = 0;
+  studio.gets.length = 0;
+  await run();
+  assert.deepEqual([studio.downloads, studio.gets.filter((n) => /\.(png|pdf)$/.test(n))], [[], []]);
+});
+
+test("a new version, a rename and a move are followed, and the briefs that cite the file take its new path", async (t) => {
+  const { studio, brief, run, file, read, body } = fixture(t);
+  const x = studio.addFile("x.png", brief.id, png("1"));
+  studio.add("document", "PRD", brief.id, `![x](/api/files/${x.id})\n`);
+  studio.clock += SETTLE_MS;
+  await run();
+  studio.replaceFile(x, png("2"));
+  assert.deepEqual((await run()).problems, []);
+  assert.ok(readFileSync(file("x.png")).equals(png("2")));
+  // Déplacé : ni la révision du brief ni les octets ne changent.
+  studio.downloads.length = 0;
+  x.parentId = studio.add("folder", "captures", brief.id).id;
+  x.title = "y.png";
+  assert.deepEqual((await run()).problems, []);
+  assert.deepEqual([read("x.png"), studio.downloads], [null, []]);
+  assert.ok(readFileSync(file("captures/y.png")).equals(png("2")));
+  assert.equal(body("PRD.md"), "![x](captures/y.png)\n");
+  studio.writes.length = 0;
+  await run();
+  assert.deepEqual(studio.writes, [], "the new path does not go back as a change of the brief");
+});
+
+test("two files that swap their names keep their own bytes", async (t) => {
+  const { studio, brief, run, file } = fixture(t);
+  const a = studio.addFile("a.png", brief.id, png("a"));
+  const b = studio.addFile("b.png", brief.id, png("b"));
+  await run();
+  [a.title, b.title] = [b.title, a.title];
+  assert.deepEqual((await run()).problems, []);
+  assert.ok(readFileSync(file("b.png")).equals(png("a")));
+  assert.ok(readFileSync(file("a.png")).equals(png("b")));
+});
+
+test("a file put in the trash leaves the set, and one restored comes back", async (t) => {
+  const { studio, brief, run, read } = fixture(t);
+  const x = studio.addFile("x.png", brief.id, png("1"));
+  await run();
+  x.trashed = true;
+  assert.deepEqual((await run()).problems, []);
+  assert.equal(read("x.png"), null);
+  x.trashed = false;
+  await run();
+  assert.notEqual(read("x.png"), null);
+});
+
+test("a file Runtime did not write is neither replaced, removed nor sent; one it wrote and that was deleted comes back", async (t) => {
+  const { studio, brief, run, file } = fixture(t);
+  writeFileSync(file("mine.png"), png("mine"));
+  writeFileSync(file("x.png"), png("local"));
+  const x = studio.addFile("x.png", brief.id, png("studio"));
+  assert.match((await run()).problems.join("\n"), /x\.png: .*did not write/);
+  x.trashed = true;
+  await run();
+  assert.ok(readFileSync(file("x.png")).equals(png("local")));
+  assert.deepEqual([studio.writes, studio.downloads], [[], []]);
+  // Reçu, changé dans le jeu, puis mis à la corbeille : il reste.
+  const y = studio.addFile("y.png", brief.id, png("y"));
+  await run();
+  unlinkSync(file("y.png"));
+  await run();
+  assert.ok(readFileSync(file("y.png")).equals(png("y")));
+  writeFileSync(file("y.png"), png("edited"));
+  y.trashed = true;
+  await run();
+  assert.ok(readFileSync(file("y.png")).equals(png("edited")));
+});
+
+test("the record lost, a file already there is taken up without a download", async (t) => {
+  const { dir, studio, brief, run } = fixture(t);
+  const x = studio.addFile("x.png", brief.id, png("1"));
+  await run();
+  rmSync(`${dir}/studio-brief-files.json`);
+  studio.downloads.length = 0;
+  assert.deepEqual((await run()).problems, []);
+  assert.deepEqual(studio.downloads, []);
+  studio.clock += 1;
+  studio.replaceFile(x, png("2"));
+  assert.deepEqual((await run()).problems, []);
+  assert.deepEqual(studio.downloads, ["x.png"], "and is still followed");
+});
+
+test("a refused file is named, holds back neither the briefs nor the other files, and is not downloaded at each pass", async (t) => {
+  const { studio, brief, run, read, body } = fixture(t);
+  const add = (name: string, bytes: Buffer, announced?: { size?: number; sha256?: string }) => Object.assign(studio.addFile(name, brief.id, bytes), { announced });
+  add("fingerprint.png", png("1"), { sha256: "0".repeat(64) });
+  add("heavy.png", png("1"), { size: 5 * 1024 * 1024 });
+  add("longer.png", png("12345"), { size: 9 });
+  add("shorter.png", png("1"), { size: 900 });
+  const script = add("type.png", Buffer.from("#!/bin/sh\n"));
+  studio.addFile("down.png", brief.id, png("1"));
+  studio.failFile.set("down.png", 503);
+  studio.addFile("ok.png", brief.id, png("ok"));
+  studio.add("document", "PRD", brief.id, "text\n");
+  studio.clock += SETTLE_MS;
+  const names = ["fingerprint", "heavy", "longer", "shorter", "type", "down"];
+  const refused = (problems: string[]) => names.filter((n) => problems.filter((p) => p.includes(`/${n}.png:`)).length === 1);
+  assert.deepEqual(refused((await run()).problems), names);
+  assert.deepEqual(names.filter((n) => read(`${n}.png`) !== null), []);
+  assert.notEqual(read("ok.png"), null);
+  assert.equal(body("PRD.md"), "text\n");
+  assert.ok(!studio.downloads.includes("heavy.png"), "a size over the bound is refused before the bytes");
+  studio.downloads.length = 0;
+  assert.deepEqual(refused((await run()).problems), names);
+  assert.deepEqual(studio.downloads, []);
+  studio.replaceFile(script, png("fixed"));
+  await run();
+  assert.notEqual(read("type.png"), null, "a new version is tried at once");
+});
+
+test("no name of the Studio leads out of the set; one that is not a path of it is named once", async (t) => {
+  const { studio, brief, run, store } = fixture(t);
+  const up = studio.add("folder", "..", brief.id);
+  studio.addFile("up.png", up.id, png("1"));
+  studio.addFile("../../slash.png", brief.id, png("1"));
+  studio.addFile("script.sh", brief.id, png("1"));
+  studio.addFile("accent.png", studio.add("folder", "Été", brief.id).id, png("1"));
+  const { problems } = await run();
+  for (const name of ["up.png", "slash.png", "script.sh", "accent.png"]) assert.equal(problems.filter((p) => p.startsWith("Studio file") && p.includes(name)).length, 1, name);
+  assert.deepEqual([studio.downloads, readVersions(store, "checkout")["up.png"]], [[], undefined]);
+});
+
+test("the path the Studio gives back for an agent's ./x.png is taken without a change of the brief", async (t) => {
+  const { store, studio, brief, run, file, body } = fixture(t);
+  studio.addFile("x.png", brief.id, png("1"));
+  await run();
+  mkdirSync(dirname(file("PRD.md")), { recursive: true });
+  writeFileSync(file("PRD.md"), "![x](./x.png)\n");
+  assert.deepEqual((await run()).problems, []);
+  assert.equal(body("PRD.md"), "![x](x.png)\n");
+  assert.equal(readVersions(store, "checkout")["PRD.md"], undefined, "no version, so no ticket stopped");
+  studio.writes.length = 0;
+  studio.clock += SETTLE_MS;
+  await run();
+  assert.deepEqual(studio.writes, []);
+});

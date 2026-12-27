@@ -2,11 +2,13 @@
 // clés d'idempotence, à l'heure d'une horloge qu'on avance. Il sert le format d'échange (spec
 // 2026-12-25-studio-exchange-format-design.md) : `document` à la lecture avec `format=document` et dans la réponse
 // d'une écriture, sauf pour un diagramme ; à l'écriture, `document` avec une révision en JSON, dont il ne garde que le corps.
-import { randomUUID } from "node:crypto";
+// Un fichier (PDF, image) est un document `file` : son texte cité est gardé par l'adresse interne, servi par le chemin relatif.
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { TestContext } from "node:test";
+import { writeStudioFileOnHost } from "../../host/src/services/briefs/studio-files.ts";
 import { syncBriefOnHost } from "../../host/src/services/briefs/write.ts";
 import { createBriefSync } from "../../containers/control/src/studio/briefs.ts";
 import { bodyOf, studioReading } from "../../shared/src/ticket/envelope.ts";
@@ -15,6 +17,9 @@ const origin = "https://studio.example";
 export type SpecNode = {
   id: string; parentId: string | null; kind: "folder" | "document"; title: string; content: string | null; revision: string; updatedAt: string; trashed: boolean;
   docType?: string;
+  // Les octets d'un fichier ; `announced` : ce que le Studio en dit, quand un test le fait mentir.
+  bytes?: Buffer;
+  announced?: { size?: number; sha256?: string };
 };
 // Le corps d'un document reçu, lu comme le Studio le lit (sa règle est reprise dans envelope.ts, avec ses cas).
 const received = studioReading;
@@ -33,6 +38,9 @@ export class FakeStudio {
   gets: string[] = [];
   nodes: SpecNode[] = [];
   clock = Date.parse("2026-12-06T10:00:00.000Z");
+  // Les fichiers téléchargés, par nom ; `failFile` : le statut que rend le téléchargement d'un nom.
+  downloads: string[] = [];
+  failFile = new Map<string, number>();
   replays = new Map<string, string>();
   writes: string[] = [];
   // Une création enregistrée dont la réponse se perd, une fois.
@@ -48,6 +56,30 @@ export class FakeStudio {
     this.nodes.push(n);
     return n;
   }
+  addFile(title: string, parentId: string | null, bytes: Buffer): SpecNode {
+    const n = this.add("document", title, parentId);
+    return Object.assign(n, { docType: "file", bytes });
+  }
+  replaceFile(n: SpecNode, bytes: Buffer) {
+    n.bytes = bytes;
+    this.stamp(n);
+  }
+  // Le texte gardé, dont chaque adresse interne devient le chemin du fichier depuis le dossier du document ; et l'inverse.
+  served(n: SpecNode): string {
+    const from = posix.dirname(this.pathOf(n));
+    return (n.content ?? "").replace(/\/api\/files\/([0-9a-f-]{36})/g, (address, id) => {
+      const file = this.nodes.find((x) => x.id === id && !x.trashed);
+      return file === undefined ? address : posix.relative(from, this.pathOf(file));
+    });
+  }
+  stored(text: string, parentId: string | null): string {
+    const parent = this.nodes.find((x) => x.id === parentId);
+    return text.replace(/(\]\()([^)]+)(?=\))/g, (link, open, path) => {
+      const at = posix.join(parent === undefined ? "." : this.pathOf(parent), path);
+      const file = this.nodes.find((x) => x.docType === "file" && !x.trashed && this.pathOf(x) === at);
+      return file === undefined ? link : `${open}/api/files/${file.id}`;
+    });
+  }
   edit(n: SpecNode, content: string) {
     n.content = content;
     this.stamp(n);
@@ -61,13 +93,15 @@ export class FakeStudio {
   }
   document(n: SpecNode): string {
     const more = (this.extra.get(n.title) ?? []).map((l) => `${l}\n`).join("");
-    return `---\nstudio-id: ${n.id}\nstudio-type: ${n.docType ?? "page"}\nstudio-title: ${n.title}\nstudio-revision: ${n.revision}\nstudio-updated: ${n.updatedAt}\nstudio-backlog: PLAN\nstudio-path: ${this.pathOf(n)}\n${more}---\n${n.content ?? ""}`;
+    return `---\nstudio-id: ${n.id}\nstudio-type: ${n.docType ?? "page"}\nstudio-title: ${n.title}\nstudio-revision: ${n.revision}\nstudio-updated: ${n.updatedAt}\nstudio-backlog: PLAN\nstudio-path: ${this.pathOf(n)}\n${more}---\n${this.served(n)}`;
   }
   view(n: SpecNode, format = false) {
     return { id: n.id, parentId: n.parentId, kind: n.kind, title: n.title, updatedAt: n.updatedAt,
       ...(n.kind === "document" && { revision: n.revision, docType: n.docType ?? "page" }),
       // Avec `document`, `content` n'est pas rendu ; un diagramme garde sa forme d'avant, sans `document`.
-      ...(n.kind === "document" && (format && !this.old && n.docType !== "diagram" ? { document: this.document(n) } : { content: n.content ?? "" })) };
+      ...(n.kind === "document" && (format && !this.old && n.docType !== "diagram" ? { document: this.document(n) } : { content: this.served(n) })),
+      ...(n.bytes !== undefined && { file: { href: `/api/v1/files/${n.id}`,
+        size: n.announced?.size ?? n.bytes.length, sha256: n.announced?.sha256 ?? createHash("sha256").update(n.bytes).digest("hex") } }) };
   }
   send: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
@@ -84,7 +118,7 @@ export class FakeStudio {
       if (known) return json({ node: this.view(this.nodes.find((n) => n.id === known)!, true), replayed: true });
       const body = await request.json() as { kind: SpecNode["kind"]; title: string; content?: string; document?: string; docType?: string; parentId: string | null };
       this.bodies.push(body);
-      const n = this.add(body.kind, body.title, body.parentId, body.document !== undefined ? received(body.document) : body.content ?? null);
+      const n = this.add(body.kind, body.title, body.parentId, body.document !== undefined ? this.stored(received(body.document), body.parentId) : body.content ?? null);
       if (body.docType !== undefined) n.docType = body.docType;
       this.replays.set(key, n.id);
       this.writes.push(`POST ${body.title}`);
@@ -93,6 +127,14 @@ export class FakeStudio {
         throw new TypeError("connection reset");
       }
       return json({ node: this.view(n, true), replayed: false }, 201);
+    }
+    const wanted = url.pathname.match(/^\/api\/v1\/files\/([0-9a-f-]+)$/);
+    if (wanted) {
+      const file = this.nodes.find((x) => x.id === wanted[1] && !x.trashed && x.bytes !== undefined);
+      if (file === undefined) return json({ status: 404 }, 404);
+      this.downloads.push(file.title);
+      const status = this.failFile.get(file.title);
+      return status === undefined ? new Response(new Uint8Array(file.bytes!)) : json({ status }, status);
     }
     const m = url.pathname.match(/^\/api\/v1\/specs\/([0-9a-f-]+)$/);
     const n = m ? this.nodes.find((x) => x.id === m[1] && !x.trashed) : undefined;
@@ -109,7 +151,7 @@ export class FakeStudio {
       this.bodies.push(body);
       if (body.revision !== n.revision) return json({ currentRevision: n.revision }, 409);
       if (body.document !== undefined && body.content !== undefined) return json({ error: "content and document" }, 400);
-      this.edit(n, body.document !== undefined ? received(body.document) : body.content!);
+      this.edit(n, body.document !== undefined ? this.stored(received(body.document), n.parentId) : body.content!);
       this.writes.push(`PATCH ${n.title}`);
       return json({ node: this.view(n, true) });
     }
@@ -136,7 +178,10 @@ export function fixture(t: TestContext, opts: { lag?: number; dated?: boolean } 
     settings: { origin, backlog: "PLAN", epic: "PLAN-1", repository: "demo", credential, briefs: { folder: "Brief", set: "checkout" } },
     store, stateFile: join(dir, "studio-briefs.json"),
     // L'hôte, ses vraies fonctions sur ce dossier, à la place de l'API.
-    host: { syncBrief: async (set, path, text, expect) => syncBriefOnHost(store, set, path, text, expect) },
+    host: {
+      syncBrief: async (set, path, text, expect) => syncBriefOnHost(store, set, path, text, expect),
+      syncBriefFile: async (set, path, bytes, expect) => writeStudioFileOnHost(store, set, path, bytes, expect),
+    },
     noteChange: async (ticket, change, paths) => { notified.push({ ticket, change, paths }); },
     // `dated` : le Studio date ses réponses (en-tête Date) ; `lag` : l'horloge de l'hôte retarde d'autant.
     send: opts.dated ? async (input, init) => {
