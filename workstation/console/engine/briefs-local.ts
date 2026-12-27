@@ -75,7 +75,8 @@ export function readRegular(path: string, max: number, whole = false): Buffer | 
 function recordOf(dir: string, host: string, set: string): Record_ | null {
   try {
     const old = lstatSync(join(dir, RECORD), { throwIfNoEntry: false });
-    // readRecord reads the folder's own file only when it has none in forge's data; a link there is as if it were not.
+    // readRecord looks at `<dir>/.forge-briefs.json` (an old forge's record) when forge's data has none, and follows a link there. Given a path that has no such file, it
+    // reads only forge's own record: that is what a link in the old place gets.
     if (old !== undefined && !old.isFile()) return readRecord(join(dir, ".forge-no-record"), host, set);
     return readRecord(dir, host, set);
   } catch {
