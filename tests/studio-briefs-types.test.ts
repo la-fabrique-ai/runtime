@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { SETTLE_MS } from "../containers/control/src/studio/briefs.ts";
+import { HELD, SETTLE_MS } from "../containers/control/src/studio/briefs.ts";
 import { fixture } from "./lib/studio-briefs-fixture.ts";
 
 test("a document of a type the runtime does not read is neither read nor written, and stops nothing; the documents under it keep their paths", async (t) => {
@@ -65,7 +65,7 @@ test("a synced document whose type stops being read keeps its file and its pair,
   // L'orchestrateur n'écrit au journal qu'une ligne qu'il n'avait pas : la même ligne n'est dite qu'une fois.
   assert.deepEqual((await run()).problems, first);
   assert.equal(read("PRD.md"), kept);
-  assert.deepEqual(pair(), before);
+  assert.deepEqual(pair(), { ...before, updatedAt: HELD });
 
   // Ni un autre document renommé vers son chemin, ni un fichier changé puis retiré, n'y touchent.
   ux.title = "PRD";
@@ -97,6 +97,38 @@ test("a synced document whose type stops being read keeps its file and its pair,
   prd.trashed = true;
   await run();
   assert.equal(read("PRD.md"), null);
+});
+
+test("a type read again with no new date trashes and removes nothing: a file gone meanwhile comes back, one whose title was taken stays", async (t) => {
+  const { studio, brief, run, read, file } = fixture(t);
+  const prd = studio.add("document", "PRD", brief.id, "# PRD\n");
+  const ux = studio.add("document", "UX", brief.id, "# UX\n");
+  studio.clock += SETTLE_MS;
+  await run();
+  const kept = read("UX.md");
+  prd.docType = ux.docType = "board";
+  await run();
+  unlinkSync(file("PRD.md"));
+  const twin = studio.add("document", "UX", brief.id, "# Other\n");
+  studio.clock += SETTLE_MS;
+  await run();
+
+  // Ni `edit` ni `stamp` : la date et la révision des deux documents sont celles d'avant.
+  prd.docType = ux.docType = "page";
+  assert.match((await run()).problems.join("\n"), /several Studio documents/);
+  assert.deepEqual(studio.writes, []);
+  assert.equal(read("PRD.md"), studio.document(prd));
+  assert.equal(read("UX.md"), kept);
+
+  // Le titre rendu libre, la paire reprend.
+  twin.title = "Other";
+  studio.stamp(twin);
+  studio.clock += SETTLE_MS;
+  assert.deepEqual((await run()).problems, []);
+  assert.equal(read("UX.md"), kept);
+  writeFileSync(file("UX.md"), "# UX\n\nv2\n");
+  await run();
+  assert.equal(ux.content, "# UX\n\nv2\n");
 });
 
 test("a file of the set at the path of a document that is not read is not created a second time in the Studio", async (t) => {
