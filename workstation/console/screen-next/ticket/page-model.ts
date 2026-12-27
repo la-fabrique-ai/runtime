@@ -21,7 +21,7 @@ import { WORDS } from "../words.ts";
 
 export type TicketPageModel = {
   key: string;
-  /** `reading`: the list of the host is not read yet; `missing`: it is, and the ticket is not in it. */
+  /** `reading`: neither the list nor the detail has given the ticket; `ready`: one has; `missing`: the host said it does not know it. */
   frame: "reading" | "missing" | "ready";
   header: HeaderView | null;
   steps: StepView[];
@@ -59,8 +59,7 @@ export function ticketPageModel(store: TicketStore, now: number = Date.now(), au
   const list = store.list();
   const loaded = store.detail();
   const detail: IssueDetail | undefined = loaded.phase === "ready" ? loaded.value : undefined;
-  const listRead = list.length > 0 || summary !== undefined;
-  const frame = summary !== undefined ? "ready" : listRead ? "missing" : "reading";
+  const frame = summary !== undefined ? "ready" : store.missing() ? "missing" : "reading";
   return {
     key: open.key,
     frame,
