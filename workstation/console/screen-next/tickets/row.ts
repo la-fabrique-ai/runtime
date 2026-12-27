@@ -5,6 +5,7 @@
 import type { IssueSummary } from "../../engine/contract.ts";
 import { ageMs, ageWords } from "../state/since.ts";
 import type { Tone } from "../theme.ts";
+import { stageOf, stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import { reasonInfo } from "../you/reasons.ts";
 import { WORDS } from "../words.ts";
 import { categoryOf, type Category } from "./category.ts";
@@ -49,12 +50,12 @@ export function setsOf(issue: IssueSummary): string[] | null {
   return [...new Set(issue.briefs.map((path) => path.split("/")[0] ?? "").filter((name) => name !== ""))];
 }
 
-const STATE_TONES: Record<Exclude<Category, "other">, Tone> = { you: "held", running: "validate", waiting: "neutral", done: "merge", cancelled: "alert" };
+const STATE_TONES: Record<Exclude<Category, "other">, Tone> = { you: "held", running: "validate", waiting: "neutral", done: "merge", cancelled: "alert", unknown: "neutral" };
 
 function statePill(issue: IssueSummary, category: Category): Pill | null {
   if (category === "other") return null;
-  if (category === "you") return { text: issue.stateReason?.code === "paused" ? WORDS.tickets.state.paused : WORDS.tickets.state.you, tone: STATE_TONES.you };
-  if (category === "running") return { text: issue.ticketState === "replacement" ? WORDS.tickets.state.replacement : WORDS.tickets.state.running, tone: STATE_TONES.running };
+  if (category === "you") return { text: stateOf(issue).reason?.code === "paused" ? WORDS.tickets.state.paused : WORDS.tickets.state.you, tone: STATE_TONES.you };
+  if (category === "running") return { text: stateOf(issue).state === "replacement" ? WORDS.tickets.state.replacement : WORDS.tickets.state.running, tone: STATE_TONES.running };
   return { text: WORDS.tickets.state[category]!, tone: STATE_TONES[category] };
 }
 
@@ -76,12 +77,13 @@ function sentenceOf(issue: IssueSummary, category: Category, now: number): strin
   const progress = total > 0 ? WORDS.context.subtasks(counts!.done, total) : null;
   switch (category) {
     case "you": {
-      const age = ageMs(issue.stateSince, now);
-      return [reasonInfo(issue.stateReason).info.verb, age === null ? null : WORDS.since(ageWords(age))].filter((x) => x !== null).join(" · ");
+      const view = stateOf(issue);
+      const age = ageMs(view.since, now);
+      return [reasonInfo(view.reason).info.verb, age === null ? null : WORDS.since(ageWords(age))].filter((x) => x !== null).join(" · ");
     }
-    case "running": return issue.ticketState === "replacement" ? w.waits.replacement : progress ?? "";
+    case "running": return stateOf(issue).state === "replacement" ? w.waits.replacement : progress ?? "";
     case "waiting": {
-      const reason = issue.stateReason;
+      const reason = stateOf(issue).reason;
       if (reason?.code === "ticket" && reason.id !== undefined) return w.waits.ticket(reason.id);
       if (reason?.code === "mirror") return w.waits.mirror;
       if (reason?.code === "executor-free") return w.waits.executorFree;
@@ -92,7 +94,7 @@ function sentenceOf(issue: IssueSummary, category: Category, now: number): strin
       const date = issue.updatedAt === undefined ? null : dateWords(issue.updatedAt, now);
       return [date === null ? null : w.changed(date), typeof issue.pullRequests === "number" && issue.pullRequests > 0 ? w.pulls(issue.pullRequests) : null].filter((x) => x !== null).join(" · ");
     }
-    case "other": return "";
+    case "other": case "unknown": return "";
   }
 }
 
@@ -102,13 +104,14 @@ export function rowOf(issue: IssueSummary, now: number): TicketRow {
   const level = typeof issue.priority === "number" ? issue.priority : 0;
   const word = WORDS.tickets.priority[level];
   const sets = setsOf(issue);
+  const stage = stageOf(issue);
   const changed = issue.updatedAt === undefined ? NaN : Date.parse(issue.updatedAt);
   return {
     id: rowId(host, issue.key), host, key: issue.key, title: issue.title, category,
     priority: word === undefined ? null : { word, tone: PRIORITY_TONES[level]! },
     brief: sets === null ? { kind: "unknown" } : sets.length === 0 ? { kind: "none" } : { kind: "set", name: sets[0]!, more: sets.length - 1 },
     sentence: sentenceOf(issue, category, now),
-    stage: category === "done" || category === "cancelled" || issue.ticketStage === undefined ? null : WORDS.stage[issue.ticketStage] ?? issue.ticketStage,
+    stage: category === "done" || category === "cancelled" || stage === null ? null : WORDS.stage[stage] ?? stage,
     state: statePill(issue, category),
     changedAt: Number.isNaN(changed) ? null : changed,
     number: numberOf(issue.key),

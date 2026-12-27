@@ -2,6 +2,7 @@
 // code: it alone chooses the title, the colour and the gestures (the table of `you/reasons.ts` for what is known, the sentences of `words.ts`). A gesture
 // is there only when the host offers it (`MissionDetail.gestures`). What an agent or the host wrote (a question, the note of a version, a problem's
 // sentence, the forge's own phrase of a reason this table does not know) is carried apart in `quoted`: shown as a quote, deciding nothing.
+import { stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import type { IssueDetail, IssueSummary, MissionDetail } from "../../engine/contract.ts";
 import { ageMs, ageWords } from "../state/since.ts";
 import type { Tone } from "../theme.ts";
@@ -91,19 +92,19 @@ const problemTexts = (summary: IssueSummary, mission: MissionDetail | undefined)
 function nothingBlock(summary: IssueSummary, detail: IssueDetail | undefined, base: Omit<HeadBlock, "title" | "lines" | "quoted" | "gestures">): HeadBlock {
   const n = WORDS.follow.nothing;
   const stage = stageOf(summary);
-  const code = summary.stateReason?.code ?? null;
+  const code = stateOf(summary).reason?.code ?? null;
   const waiting = (summary.dependsOn ?? []).filter((d) => !d.satisfied).length;
   const working = (summary.working ?? []).map((w) => (w.executor === null ? w.subtask : `${w.subtask} (${w.executor})`)).slice(0, 4);
   const lines: string[] = [];
   if (stage === "done") lines.push(n.done);
   else if (stage === "cancelled") lines.push(n.cancelled);
-  else if (code === "ticket" || (summary.ticketState === "waiting" && waiting > 0)) lines.push(n.waitsTickets(Math.max(waiting, 1)));
+  else if (code === "ticket" || (stateOf(summary).state === "waiting" && waiting > 0)) lines.push(n.waitsTickets(Math.max(waiting, 1)));
   else if (code === "executor-free") lines.push(n.waitsExecutor);
   else if (code === "executor-paused") lines.push(n.waitsPaused);
   else if (code === "mirror") lines.push(n.waitsMirror);
-  else if (code === "by-program" || code === "by-agent" || summary.ticketState === "replacement") lines.push(n.replacement);
+  else if (code === "by-program" || code === "by-agent" || stateOf(summary).state === "replacement") lines.push(n.replacement);
   else if (working.length > 0) lines.push(n.workingOn(working));
-  else if (summary.ticketState === "running") lines.push(stage === "qa" ? n.qa : stage === "need" || stage === "spec" || stage === "plan" ? n.pilot : n.running);
+  else if (stateOf(summary).state === "running") lines.push(stage === "qa" ? n.qa : stage === "need" || stage === "spec" || stage === "plan" ? n.pilot : n.running);
   else lines.push(detail === undefined ? n.reading : n.unknown);
   return { ...base, asking: false, tone: "neutral", title: n.title, lines, quoted: [], gestures: [] };
 }
@@ -113,13 +114,13 @@ export function headBlockOf(summary: IssueSummary | undefined, detail: IssueDeta
   if (summary === undefined) return null;
   const mission = detail?.mission;
   const g = mission?.gestures;
-  const reason = summary.stateReason ?? null;
+  const reason = stateOf(summary).reason ?? null;
   const code = reason?.code ?? null;
-  const age = ageMs(summary.stateSince, now);
+  const age = ageMs(stateOf(summary).since, now);
   const { info, known } = reasonInfo(reason);
   const base = { code, known, tone: info.tone, asking: true, question: null as HeadQuestion | null, since: age === null ? null : WORDS.follow.head.since(ageWords(age)) };
   const h = WORDS.follow.head;
-  if (code === null || NOT_ASKING.has(code) || (summary.ticketState !== "you" && !known)) return nothingBlock(summary, detail, { ...base, question: null });
+  if (code === null || NOT_ASKING.has(code) || (stateOf(summary).state !== "you" && !known)) return nothingBlock(summary, detail, { ...base, question: null });
   const talk = one("talk", WORDS.follow.gestures.talk, false);
   switch (code) {
     case "question": case "answer": {

@@ -104,7 +104,13 @@ shared header, the page, a band for messages). « À vous » and « Tickets » a
 arrow (the same closed list as the switch, on the host the new console shows: the key `next.openOld`, which the old console reads: see « The target left for the old console » below).
 
 - **What the counts are.** The count of a host, of « À vous » and of the header is the number of tickets whose
-  computed state is « à vous » (`ticketState`), read with `issues.list` for each host; the header also says how
+  state is « à vous », read with `issues.list` for each host. The state is the host's (`ticketState`) when it gives one; a host that gives
+  neither `stage` nor `state` gets **the console's own fallback** (`stateOf`, `shared/src/console-engine/ticket-state.ts`, the one rule of the
+  counts, « À vous », the pills and the engine's search): « à vous » when forge says the ticket waits (`waits`) or a problem keeps it from moving,
+  as the old console's inbox does, with the `waits` word as the reason (the table of reasons knows it, else the generic « À regarder »); a state
+  « sans attente » when the status word gives the step; else **unknown**. Unknown is never read as « nothing waits »: « À vous » says the state of
+  N tickets is unknown instead of « Rien ne vous attend », the header adds it to its line, the pastille shows « n+ » (at least n wait) or a grey « ? »
+  when none is known to wait, and the page « Tickets » gives the line a pill « Inconnu ». With `ticketState` the fallback does not play; the header also says how
   many of them the human holds back (`paused`, `launch`) and since when the oldest waits. The Carnet shows the
   **observations waiting for a consolidation** (`pending` of `notebook.read`, read at most every 30 s); the
   « entrées à lire » of the mockup has no source and is not shown. The lists are read again every 6 s (a tick of
@@ -126,7 +132,7 @@ arrow (the same closed list as the switch, on the host the new console shows: th
 The page answers « what is waiting for me? ». It has a list on the left and « Pendant ce temps » on the right (below the list
 under 1200 px, where a row's gestures also go below its text).
 
-- **The rows.** One per ticket whose computed state is « à vous » (`ticketState`), in two groups: **what the forge asks** and
+- **The rows.** One per ticket whose state is « à vous » (the host's `ticketState`, else the fallback above), in two groups: **what the forge asks** and
   **what you hold back** (the reasons `paused` and `launch`, as `shared`'s `HELD_BY_HUMAN` says). The oldest first the
   first time they are shown (`stateSince`; a ticket with no date after the dated ones, « depuis : inconnu »); afterwards the
   order shown holds and a row that arrives is added after the others of its group, so a button under the cursor never moves.
@@ -174,7 +180,8 @@ plan, then the other tabs and the Pilot's panel (below).
 - **Which ticket opens.** Any ticket the page « Tickets » lists opens, a done or a cancelled one too, and the page opens first at start as well. The
   frame's list is read without `all` (the host leaves out the finished), so the page takes its line from that list when the ticket is in it, else from
   **the ticket's detail** (`issues.show`, already read on opening and every 6 s; an old one counts). That line has no sub-task counts, so they come from
-  the lines of its mission, or are not given (nothing is counted as zero). The page says « Ce ticket n'est pas dans la liste de l'hôte » only when the
+  the lines of its mission, or are not given (nothing is counted as zero). Its stage and state pills read the host's words, else the same fallback as the
+  counts (the stage from the status word, the state from `waits` and the problems). The page says « Ce ticket n'est pas dans la liste de l'hôte » only when the
   host answered « not found » to the read of the ticket (the engine tells it apart by the protocol's own code); any other failed read shows its cause
   and is read again at the next 6 s. The gestures of a finished or cancelled ticket are those the host lists, nothing more.
 - **The header.** Above the title, pills: the **stage** (the host's `ticketStage`; from its status word for an older host), the **state when it asks
@@ -402,7 +409,8 @@ The menu's « Tickets » opens the project's whole list, **done and cancelled ti
 - **Every line opens**, finished or cancelled (the page's own detail read stands in for the frame's list, see « Which ticket opens »).
 - **A line** (the whole line opens the ticket's page; « Retour » comes back here): the number, the title, the priority when it is urgent, high or low
   (normal and none say nothing), then the brief it comes from (the set's name, « sans brief » when the host says there is none, nothing for an older host
-  that does not say) and one sentence, then two pills of a fixed width, the stage and the state. A done or cancelled ticket has the one pill; the other's place
+  that does not say) and one sentence, then two pills of a fixed width, the stage and the state (the stage is the host's, else the one the status word
+  gives; the state is the host's, else the fallback, « Inconnu » when even that does not tell). A done or cancelled ticket has the one pill; the other's place
   stays empty. All lines of a width have the same height; the title and the sentence are cut by « … » (under 1200 px the sentence may take two lines, cut
   without a mark). **The sentence says only what the host gives**: what a ticket « à vous » asks (its reason) and since when; the sub-tasks done; what a
   waiting ticket waits for; for a done or cancelled one, **the date of its last change** and its pull requests count. The list gives **no merge date, no stage

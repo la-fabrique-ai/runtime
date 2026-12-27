@@ -8,26 +8,29 @@ import { HELD_REASONS } from "../state/held.ts";
 import { arrived, LOADING, missed, type Loadable } from "../state/loadable.ts";
 import { WORDS } from "../words.ts";
 import { keepOrder } from "../state/stable-order.ts";
+import { stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 
 export type Reader = (action: string, payload: unknown) => Promise<Reply>;
 
-/** What waits for the human on one host: the tickets whose computed state is « à vous », the ones the human holds back among them, and the oldest wait. */
-export type YouSummary = { count: number; held: number; oldest: string | null };
+/** What waits for the human on one host: the tickets whose state is « à vous » (the host's, else the console's fallback), the ones the human holds back among them, the oldest wait, and how many tickets have no state at all. */
+export type YouSummary = { count: number; held: number; oldest: string | null; unknown: number };
 
 const ENGINE_STALE = "projects-stale";
 export const POLL_EVERY = 2; // the lists are read again every second tick (the tick is 3 s)
 export const NOTEBOOK_EVERY_MS = 30_000;
 
 export function summarize(issues: IssueSummary[]): YouSummary {
-  let count = 0, held = 0, oldest: string | null = null;
+  let count = 0, held = 0, unknown = 0, oldest: string | null = null;
   for (const issue of issues) {
-    if (issue.ticketState !== "you") continue;
+    const view = stateOf(issue);
+    if (view.source === "unknown") unknown++;
+    if (view.state !== "you") continue;
     count++;
-    if (issue.stateReason && HELD_REASONS.has(issue.stateReason.code)) held++;
-    const since = issue.stateSince;
+    if (view.reason && HELD_REASONS.has(view.reason.code)) held++;
+    const since = view.since;
     if (since && !Number.isNaN(Date.parse(since)) && (oldest === null || Date.parse(since) < Date.parse(oldest))) oldest = since;
   }
-  return { count, held, oldest };
+  return { count, held, oldest, unknown };
 }
 
 export class ShellStore {
