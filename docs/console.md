@@ -420,7 +420,7 @@ shell already reads every 15 s (`store/you-store.ts`) and the titles come from t
   rebuilding (the step, or « à refaire, attend son tour » behind another). A free executor says it is prepared, with the version (the first seven characters of the fingerprint) and how long ago.
   A card of an executor that works on a ticket opens that ticket: a click anywhere on the card.
 - **An executor set aside or redone** says why (the host's closed reason: two missions lost in a row, or one lost after its rebuilding), what the forge does for it (it redoes it as soon as it is free;
-  redone, it has not finished a mission since; set aside for the human, it gets no mission) and that its lost missions do not count against their sub-tasks. A preparation that failed reads as set
+  redone, it has not finished a mission since; set aside for the human, it gets no mission) and, for the one the forge redoes (the two losses of a set-aside executor are set aside on their tickets, `docs/tickets.md`), that its lost missions do not count against their sub-tasks. A preparation that failed reads as set
   aside. What the host does not say is not said: where the mission went is not in what the host sends, so the card does not name it.
 - **What is left out, never made up.** « Depuis quand » is said only when the host gives a date for it (a set-aside, a rebuilding, a preparation); a mission and a CI run carry none. The title of a
   sub-task is not in the list: the card names the sub-task and the title of its ticket, and no title when the ticket is not in the list.

@@ -23,7 +23,7 @@ export function cardLines(card: ExecutorCard, now: number): CardLines {
     case "prepare-failed": return { title: W.prepareFailed, detail: join([W.prepareFailedDoes, age, extra]) };
     case "rebuilding": return { title: W.rebuilding, detail: join([d.step === null ? null : W.steps[d.step] ?? null, age, extra]) };
     case "queued": return { title: W.queued, detail: join([d.behind === null ? null : W.behind(cutTitle(d.behind, BRANCH_MAX)), age, extra]) };
-    case "aside": return { title: W.asideReasons[d.reason] ?? W.asideStates[d.state]!, detail: join([W.asideStates[d.state] ?? null, age, W.asideMission, extra]) };
+    case "aside": return { title: W.asideReasons[d.reason] ?? W.asideStates[d.state]!, detail: join([W.asideStates[d.state] ?? null, age, d.state === "redo" ? W.asideMission : null, extra]) };
     case "free": {
       const prepared = d.prepared;
       const at = prepared === null ? null : ageMs(prepared.at, now);
