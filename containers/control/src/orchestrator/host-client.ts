@@ -6,6 +6,7 @@ import { parseResearchQuestions, type ResearchQuestion } from "../../../../share
 import type { ConsolidationResult } from "../../../../shared/src/ticket/subjects.ts";
 import { isQuestionType } from "../../../../shared/src/ticket/model.ts";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
+import { BRIEF_FILE_PART } from "../../../../shared/src/ticket/brief-files.ts";
 import { BASE_CONTAINS_MAX, DEFECT_REASONS, NOTEBOOK_KINDS, STOP_LOSSES, type DefectReason, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
 import { DELIVERY_KINDS, type DeliveryKind } from "../../../../shared/src/container-api/qa-dossier.ts";
 import type { QaTour } from "../../../../shared/src/container-api/qa-tour.ts";
@@ -170,6 +171,9 @@ export interface HostApi {
   // Ce qu'un document du Studio met dans un jeu, ou retire (text null), si le
   // fichier a encore le hash `expect` (spec de la synchro des briefs, §5.4).
   syncBrief(set: string, path: string, text: string | null, expect: string | null): Promise<BriefSynced>;
+  // Un fichier du Studio (PDF, PNG, JPEG) mis dans un jeu, ou retiré (file null), aux mêmes conditions ; en morceaux,
+  // sous la borne d'une requête (host/src/container-api/brief-file.ts).
+  syncBriefFile(set: string, path: string, file: { bytes: Buffer; sha256: string } | null, expect: string | null): Promise<BriefSynced>;
   // Ce qu'a consommé la session Claude Code lancée sur `executor` avant `since` (le début
   // d'un passage) ; null : aucune (une autre session, un autre outil, pas de transcription).
   usage(executor: string, since: string): Promise<SessionUsage | null>;
@@ -197,7 +201,7 @@ export type BriefSynced = {
 
 function parseSynced(r: Obj): BriefSynced {
   if (!exact(r, ["ok", "outcome", "hash", "change"]) || !["written", "moved", "same"].includes(r.outcome as string) ||
-    !(r.hash === null || isStr(r.hash))) throw new Error("réponse brief-sync invalide");
+    !(r.hash === null || isStr(r.hash))) throw new Error("réponse brief-sync ou brief-file invalide");
   let change: BriefSynced["change"] = null;
   if (r.change !== null) {
     const c = r.change as Obj;
@@ -717,6 +721,18 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     spendOptions: (entries) => run({ op: "brief-options-spent", entries }, (r) => (typeof r.spent === "number" ? r.spent : 0)),
     checkNotebookEntry: (e) => run({ op: "notebook-check", title: e.title, text: e.text, files: e.files }, () => undefined),
     syncBrief: (set, path, text, expect) => run({ op: "brief-sync", set, path, text, expect }, parseSynced),
+    syncBriefFile: async (set, path, file, expect) => {
+      const at = { op: "brief-file", set, path, expect };
+      if (file === null) return run({ ...at, sha256: null, size: null, offset: null, data: null }, parseSynced);
+      const size = file.bytes.length;
+      let offset = 0;
+      for (; offset + BRIEF_FILE_PART < size; offset += BRIEF_FILE_PART) {
+        await run({ ...at, sha256: file.sha256, size, offset, data: file.bytes.toString("base64", offset, offset + BRIEF_FILE_PART) }, (r) => {
+          if (r.outcome !== "part") throw new Error("réponse brief-file invalide");
+        });
+      }
+      return run({ ...at, sha256: file.sha256, size, offset, data: file.bytes.toString("base64", offset) }, parseSynced);
+    },
     notify: (to, what, ticket, subtasks = []) => run({ op: "tell", to, what, ticket, subtasks }, (r) => r.told === true),
     usage: (executor, since) => run({ op: "usage", executor, since }, (r) => parseUsage(r.usage)),
     askPilot: (req) => run({ op: "tell", to: "pilot", what: "pilot-request", ticket: req.ticket, type: req.type, minRestMs: req.minRestMs, ...(req.resetStuck && { resetStuck: true }), ...(req.drain && { drain: true }), subtasks: [] }, parsePilotAsked),

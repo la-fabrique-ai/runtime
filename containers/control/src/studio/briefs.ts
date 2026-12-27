@@ -22,16 +22,18 @@
 // n'est, comme avant, jamais écrit dans le jeu.
 //
 // Seuls les types de `READ_TYPES` sont lus. Un document d'un autre type (une base, un fichier, un type à venir)
-// n'est ni lu ni écrit, et n'arrête rien ; les documents rangés sous lui gardent leur chemin. Une paire dont le type
+// n'est ni lu ni écrit ici (les fichiers sont reçus par brief-files.ts), et n'arrête rien ; les documents rangés sous lui gardent leur chemin. Une paire dont le type
 // a cessé d'être lu est gardée telle quelle, son fichier avec, jusqu'à ce qu'il le soit de nouveau.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { HostApi } from "../orchestrator/host-client.ts";
 import { briefFile, isBriefPath, isSetName, writeAtomic } from "../../../../shared/src/ticket/brief-links.ts";
-import { object, readStudioCredential, StudioError, studioRequest, type Obj } from "../../../../shared/src/studio-http.ts";
+import { object, readStudioCredential, studioBytes, StudioError, studioRequest, type Obj } from "../../../../shared/src/studio-http.ts";
 import { studioId, type BriefsStudio, type StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
 import { bodyOf, documentToSend, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
+import { sameButFileLinks } from "../../../../shared/src/ticket/file-links.ts";
+import { createBriefFiles, studioFileIds, studioFilePaths, studioFilesUnder } from "./brief-files.ts";
 import { StudioTooOld, tooOld } from "./format.ts";
 
 export const SETTLE_MS = 60_000;
@@ -72,7 +74,7 @@ export type BriefSyncDeps = {
   store: string;
   // Le fichier du relevé, dans l'état de l'orchestrateur.
   stateFile: string;
-  host: Pick<HostApi, "syncBrief">;
+  host: Pick<HostApi, "syncBrief" | "syncBriefFile">;
   // Un fichier lié à des tickets a changé : l'orchestrateur les arrête (brief-changed).
   noteChange: (ticket: string, change: number, paths: string[]) => Promise<void>;
   send?: typeof fetch;
@@ -227,6 +229,10 @@ export function createBriefSync(d: BriefSyncDeps) {
   const now = d.now ?? Date.now;
   const scope = `${origin} ${backlog} ${folder} ${set}`;
   const label = `Studio briefs (${folder === "" ? "root" : folder} ↔ ${set})`;
+  // Les PDF et les images du dossier (brief-files.ts), avec leur propre relevé à côté de celui des briefs.
+  const received = createBriefFiles({
+    store: d.store, set, scope, stateFile: join(dirname(d.stateFile), "studio-brief-files.json"), host: d.host, noteChange: d.noteChange, now,
+  });
   // Le Studio a montré, depuis le démarrage, qu'il sert le format : rien ne lui est écrit avant.
   let formatSeen = false;
 
@@ -326,11 +332,25 @@ export function createBriefSync(d: BriefSyncDeps) {
         save();
       }
 
-      const nodes = parseNodes((await api(`backlogs/${backlog}/specs`)).nodes);
+      const listed = (await api(`backlogs/${backlog}/specs`)).nodes;
+      const nodes = parseNodes(listed);
+      const fileIds = studioFileIds(listed);
       const folderId = findFolder(nodes, folder);
       if (folderId === undefined) throw new StudioError(`folder "${folder}" not found in ${backlog}'s specifications. Check project.briefs.studio.`);
       const { docs, unread, twins } = documentsUnder(nodes, folderId, problems);
       const files = listMarkdown(d.store, set);
+      // Dits après les briefs : le nombre de problèmes d'une passe est borné, et ceux des briefs passent d'abord.
+      const unreceived: string[] = [];
+      const studioFiles = studioFilesUnder(fileIds, nodes, folderId, (message) => unreceived.push(message));
+      // Un fichier renommé, déplacé ou retiré change le chemin servi dans les briefs qui le citent, à révision égale : leur
+      // en-tête est tenu pour non écrit, et la passe les relit au Studio.
+      const moved = received.changedNames(studioFilePaths(fileIds, nodes));
+      for (const pair of state.pairs) {
+        const text = files.get(pair.path)?.text;
+        if (pair.body !== undefined && text !== undefined && moved.cites(text)) pair.hash = UNWRITTEN;
+      }
+      save();
+      moved.done();
       const settled = (doc: Doc) => clock() - Date.parse(doc.updatedAt) >= SETTLE_MS;
       const conflict = (path: string) => report(problems,
         `Studio brief ${set}/${path}: changed in the Studio and in the set since the last sync. Make both texts equal to sync it again.`);
@@ -373,6 +393,8 @@ export function createBriefSync(d: BriefSyncDeps) {
           if (!(e instanceof StudioError && e.status === 409)) throw e;
         }
       };
+      // Les deux textes égaux ; le chemin d'un fichier cité peut y être écrit autrement (`./x.png`, rendu `x.png`).
+      const sameBody = (n: Read, local: Local, path: string) => sameButFileLinks(n.body, bodyOf(local.text), path);
       const fatal = (e: unknown) => e instanceof StudioTooOld || (e instanceof StudioError && [401, 429].includes(e.status));
       const failed = (path: string, e: unknown) => report(problems, `Studio brief ${set}/${path}: ${e instanceof Error ? e.message : String(e)}`);
 
@@ -447,7 +469,7 @@ export function createBriefSync(d: BriefSyncDeps) {
           }
           if (localChanged) {
             // Les deux textes rendus égaux : la paire reprend, et le fichier prend l'en-tête.
-            if (sha(n.body) === local.body && doc.path === pair.path) await rewrite(pair, local, n);
+            if (sameBody(n, local, pair.path) && doc.path === pair.path) await rewrite(pair, local, n);
             else conflict(pair.path);
             continue;
           }
@@ -488,7 +510,7 @@ export function createBriefSync(d: BriefSyncDeps) {
             // Des deux côtés sans relevé (la première passe) : jamais une copie.
             // Le relevé perdu se retrouve par le chemin, jamais par le `studio-id` du fichier.
             const n = await readDoc(doc.id);
-            if (sha(n.body) === local.body) {
+            if (sameBody(n, local, doc.path)) {
               const pair: Pair = { id: doc.id, path: doc.path, revision: n.revision, updatedAt: n.updatedAt, hash: UNWRITTEN, body: local.body };
               state.pairs.push(pair);
               await rewrite(pair, local, n);
@@ -567,6 +589,12 @@ export function createBriefSync(d: BriefSyncDeps) {
           save();
         }
       }
+      // Les fichiers en dernier : aucun de leurs échecs ne retient un brief.
+      for (const message of unreceived) report(problems, message);
+      await received.sync(studioFiles, {
+        api, report: (message) => report(problems, message), ...(signal && { signal }),
+        bytes: (path, size) => studioBytes(new URL(`/api/v1/${path}`, origin), token, dated, size, signal, "Brief sync"),
+      });
       return { problems, retryAfterMs: PASS_MS };
     } catch (error) {
       const issue = error instanceof StudioError ? error : new StudioError(error instanceof Error ? error.message : "unexpected error.");

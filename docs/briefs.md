@@ -238,7 +238,7 @@ studio-path: Brief/PRD
 - **Only the types forge reads are synced**: `page`, `brief`, `prd`, `adr`,
   `compte-rendu`, and a document of a Studio that gives no type. A document of
   another type (a database, a file, a type a later Studio adds) is neither
-  read nor written, and stops nothing; the documents placed under it are
+  read nor written as a brief (a file is received as said below), and stops nothing; the documents placed under it are
   synced, in a folder of its title. A new file you add to that folder goes to
   a Studio folder of the same title, not under the document. A file already
   synced whose document takes such a type is kept as it is, on both sides,
@@ -248,6 +248,41 @@ studio-path: Brief/PRD
   one of the two.
 - **A Studio that returns no `document`** for a type forge reads (a
   diagram aside) is too old: the pass writes nothing on either side and says so, with no fallback.
+
+**The files of that folder.** A PDF, a PNG or a JPEG the Studio keeps beside
+the briefs (4 MiB at most) is received in the set, so that an agent can open
+what a brief cites:
+
+- **Where it lands**: at the path the brief's relative link names, the titles of
+  the folders above it then its name (`captures/screen.png`). A file kept in a
+  base lands in the folder of that base's title. A link that leaves the synced
+  folder (`../…`) is left as it is, and its file is not received; when
+  that file is renamed or moved, the brief takes its new path all the same. A folder or a
+  base whose title cannot be a path of the set (an accent) is refused as for a
+  brief: `forge tickets` names each file concerned.
+- **One way, from the Studio to the set.** A file you, the Pilot or a push put in
+  the set is never sent to the Studio, and never replaced or removed by it:
+  when the Studio has a file for the same path, `forge tickets` says so and
+  yours stays. The same holds for a received file you changed since. A received
+  file you deleted comes back.
+- **What is followed**: the file's identifier and its fingerprint (`sha256`). A
+  new version, a rename and a move are followed, a file put in the Studio's
+  trash leaves the set, and an unchanged file is not downloaded again. A rename
+  or a move also changes the path the Studio serves in the briefs that cite the
+  file: they are read again, and that counts as a change of those briefs.
+- **What is checked**, by the orchestrator then again by the host before it
+  writes: the path, the size, the fingerprint, and the type, read in the bytes
+  and not only in the name. A file is never opened beyond that: what a PDF or an
+  image says is a text from outside, like a brief's.
+- **A refused file stops nothing else.** `forge tickets` names it with the
+  reason; it is tried again when it changes, or after ten minutes. A pass
+  downloads at most 20 files, the next one goes on.
+- A received file counts in its brief's version and stops the tickets that hold
+  it when it changes, as a changed text does. The Pilot is told a line only when
+  tickets are touched.
+- An agent may cite a file as `./screen.png`; the Studio gives back
+  `screen.png`. The host takes the Studio's writing without seeing a change of
+  the brief, as for a header.
 
 **Pushing and pulling that set.** A header the host wrote and your folder does
 not hold yet never stands in your way. A push is judged on the text: a file

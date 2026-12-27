@@ -183,6 +183,9 @@ export class FakeHost implements HostApi {
   async syncBrief(): Promise<BriefSynced> {
     return { outcome: "same", hash: null, change: null };
   }
+  async syncBriefFile(): Promise<BriefSynced> {
+    return { outcome: "same", hash: null, change: null };
+  }
   // Aucune session lue, par défaut (les passages d'agents du Studio).
   // T-109 : le total de jetons que la session « a consommé » ; `null` : aucune session lue.
   consumed: number | null = null;

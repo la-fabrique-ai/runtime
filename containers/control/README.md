@@ -31,7 +31,7 @@ A change to a critical file is said in the report and needs a human review.
   adapter (`adapter-protocol.ts`, `spawn.ts`); `src/markdown-adapter.ts` is the Markdown base run as
   an adapter.
 - `src/studio/`: the bridge to Le Studio (import, export, sub-tasks, published comments, agent
-  runs, and each task's journey: its steps, ways back and questions, and what happens inside a
+  runs, the briefs' folder and its files, and each task's journey: its steps, ways back and questions, and what happens inside a
   step: the plan, work rows, QA rows, fixes, a status sentence and each run's usage).
 - `src/human-client.ts`: the client of the reserved channel, which the host runs as `forge-orch` on a host not yet migrated to the orchestrator's container (the migrated host speaks to the socket itself).
 - `src/pilot-transcript.ts`: reads the Pilot tool's log; the host runs it in the control.

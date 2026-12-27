@@ -18,10 +18,11 @@ import {
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { entryHash } from "../../../../shared/src/ticket/brief-options.ts";
 import { bodyOf, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
+import { sameButFileLinks } from "../../../../shared/src/ticket/file-links.ts";
 
 export const BRIEF_TEXT_MAX = 1_048_576;
-const SET_FILES_MAX = 5000;
-const SET_BYTES_MAX = 209_715_200;
+export const SET_FILES_MAX = 5000;
+export const SET_BYTES_MAX = 209_715_200;
 const LINKS_MAX = 50;
 
 // Les fichiers et les dossiers de l'hôte s'écrivent lisibles par le groupe et
@@ -101,12 +102,13 @@ export type Synced = {
 // `studio-` bornées, sans caractère caché : studioHeaderOf) sur le même corps, et que le fichier d'avant n'avait pas
 // d'en-tête ou en avait un de cette sorte. Un en-tête d'une autre sorte, avant ou après, peut porter un texte que
 // des agents liront : l'écriture est alors un changement comme un autre, enregistré.
-function headerOnly(before: string, after: string): boolean {
+// Le même corps, à l'écriture de ses liens de fichier près : le Studio rend `x.png` pour le `./x.png` d'un agent.
+function headerOnly(before: string, after: string, path: string): boolean {
   const next = studioHeaderOf(after);
   if (next === null) return false;
   const old = studioHeaderOf(before);
   if (old === null && bodyOf(before) !== before) return false;
-  return (old === null ? before : old.body) === next.body;
+  return sameButFileLinks(old === null ? before : old.body, next.body, path);
 }
 
 export function syncBriefOnHost(store: string, set: unknown, path: unknown, text: unknown, expect: unknown): Synced {
@@ -143,7 +145,7 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
     // Le fichier a pu changer entre la lecture et le verrou : le hash attendu se relit ici.
     if (hashBrief(store, storePath) !== current) return { outcome: "moved" as const, hash: hashBrief(store, storePath), change: null };
     const held = briefFile(store, storePath);
-    if (held !== null && text !== null && headerOnly(readFileSync(held.file, "utf8"), text as string)) {
+    if (held !== null && text !== null && headerOnly(readFileSync(held.file, "utf8"), text as string, path)) {
       const options = entryHash(store, set, entryOf(path));
       writeAtomic(target, text as string);
       // Un en-tête n'est pas un texte du Pilote : il ne pose pas de marque (un dépôt n'est pas refusé pour lui, et

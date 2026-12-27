@@ -18,6 +18,7 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { studioFilesPath } from "../../../../shared/src/ticket/brief-files.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { RpcError } from "../../../../shared/src/workstation-api/envelope.ts";
 import { bumpVersions, withBriefsLock } from "../../services/briefs/versions.ts";
@@ -41,6 +42,7 @@ export function removeSet(store: string, set: string): void {
     const aside = join(store, `.removed-${set}-${randomUUID()}`);
     renameSync(join(store, set), aside);
     rmSync(pilotMarksPath(store, set), { force: true });
+    rmSync(studioFilesPath(store, set), { force: true });
     rmSync(aside, { recursive: true, force: true });
   }));
 }

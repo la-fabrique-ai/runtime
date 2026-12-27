@@ -85,6 +85,7 @@ import { controlTour, TourUncheckedError, type TourGit } from "./qa-tour.ts";
 import type { TourState } from "../../../shared/src/container-api/qa-tour-state.ts";
 import type { QaTour } from "../../../shared/src/container-api/qa-tour.ts";
 import { parseVerified } from "./qa-verified.ts";
+import { briefFileSummary, receiveBriefFile, type BriefFileRequest } from "./brief-file.ts";
 import { capturesRoot, commitCaptures, storeCapture, type Stored } from "./captures.ts";
 import { allDefects, BASE_CONTAINS_MAX, DEFECT_REASONS, INSTRUCTION_MAX, type DefectReason } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
@@ -237,6 +238,7 @@ export type MissionRequest =
   // Le contrôle des secrets pour ce que le Pilote dépose au carnet : la liste est à l'hôte, l'orchestrateur la lui demande.
   | { op: "notebook-check"; title: unknown; text: unknown; files: unknown }
   // Ce qu'un document du Studio met dans un jeu (spec de la synchro des briefs, §5.4).
+  | BriefFileRequest
   | { op: "brief-sync"; set: unknown; path: unknown; text: unknown; expect: unknown }
   // Ce qu'a consommé la session Claude Code d'un exécuteur qui tenait une mission
   // à l'instant `since` (le début d'un passage) : des totaux par modèle, jamais la
@@ -259,13 +261,14 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "split", "compare", "ci-run", "ci-result", "ci-setting", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell", "aside"],
+  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "split", "compare", "ci-run", "ci-result", "ci-setting", "align", "refresh", "base", "seen", "brief-write", "brief-file", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell", "aside"],
   executor: ["done", "capture", "status", "ask", "no-object", "interim"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: ["marks", "ci"], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions", "captures"], capture: ["data", "label", "fresh"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
+  "brief-file": ["set", "path", "expect", "sha256", "size", "offset", "data"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], aside: ["to", "action", "reason"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -687,6 +690,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "brief-links", ticket: json.ticket, briefs: json.briefs };
     case "notebook-check":
       return { op: "notebook-check", title: json.title, text: json.text, files: json.files };
+    case "brief-file":
+      return { op: "brief-file", set: json.set, path: json.path, expect: json.expect, sha256: json.sha256, size: json.size, offset: json.offset, data: json.data };
     case "brief-sync":
       return { op: "brief-sync", set: json.set, path: json.path, text: json.text, expect: json.expect };
     case "usage": {
@@ -1526,6 +1531,17 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "brief-write": {
       const r = writeBriefOnHost(briefsDir(p), req.set, req.path, req.text);
       return { reply: () => ({ ok: true, tickets: r.tickets, bytes: r.bytes }) };
+    }
+    case "brief-file": {
+      const r = receiveBriefFile(briefsDir(p), req);
+      if (r.outcome === "part") return { reply: () => ({ ok: true, ...r }), quiet: true };
+      // Une ligne au Pilote seulement quand des tickets sont touchés : un dossier d'images en ferait autant que
+      // d'images, et la file des lignes est courte. Un brief qui les cite a déjà la sienne.
+      if (r.change !== null) {
+        const what = req.expect === null ? "arrived" : req.sha256 === null ? "removed" : "changed";
+        void notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change)).catch(() => undefined);
+      }
+      return { reply: () => ({ ok: true, ...r }), note: briefFileSummary(req) };
     }
     case "brief-sync": {
       const r = syncBriefOnHost(briefsDir(p), req.set, req.path, req.text, req.expect);
