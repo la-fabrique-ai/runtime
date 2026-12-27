@@ -11,11 +11,15 @@ import { cmdBriefs } from "../src/commands/briefs/index.ts";
 import { readRecord, writeRecord } from "../src/services/briefs/local.ts";
 import { saveHost } from "../src/services/host/state.ts";
 
+const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+
 test("the column values of rows not edited here come back; the edited row and the version seen stay", async (t) => {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "forge-pull-columns-")));
-  const home = process.env.FORGE_HOME;
+  // Sans quoi l'hôte de ce test s'écrirait dans la config commune des autres fichiers, là où la CI pose XDG_CONFIG_HOME.
+  const saved = ENV.map((k) => [k, process.env[k]] as const);
+  for (const k of ENV) delete process.env[k];
   t.after(() => {
-    if (home === undefined) delete process.env.FORGE_HOME; else process.env.FORGE_HOME = home;
+    for (const [k, v] of saved) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     rmSync(tmp, { recursive: true, force: true });
   });
   process.env.FORGE_HOME = tmp;
