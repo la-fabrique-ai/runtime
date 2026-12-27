@@ -17,8 +17,7 @@ import {
 } from "../../../../shared/src/ticket/brief-links.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { entryHash } from "../../../../shared/src/ticket/brief-options.ts";
-import { bodyOf, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
-import { sameColumns, splitColumns } from "../../../../shared/src/ticket/studio-columns.ts";
+import { bodyOf, sameColumnsIn, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
 
 export const BRIEF_TEXT_MAX = 1_048_576;
 const SET_FILES_MAX = 5000;
@@ -115,11 +114,7 @@ function headerOnly(before: string, after: string): boolean {
 // changée ne monte pas son numéro, ne pose pas de marque et n'est pas dite au Pilote, sinon chaque ligne qui bouge
 // refuserait les dépôts de toutes les autres. Mais ces lignes sont un texte que quelqu'un a écrit et que des agents
 // lisent : les tickets qui viennent de ce fichier l'apprennent, et les options envoyées avec le brief ne valent plus.
-// Un fichier sans en-tête retrouve le sien : rien n'a changé.
-function columnsMoved(before: string, after: string): boolean {
-  const old = studioHeaderOf(before), next = studioHeaderOf(after);
-  return old !== null && next !== null && !sameColumns(splitColumns(old.fields).columns, splitColumns(next.fields).columns);
-}
+// Un fichier sans en-tête retrouve le sien : aucun ticket n'est arrêté, mais les options tombent, si des colonnes viennent avec.
 
 export function syncBriefOnHost(store: string, set: unknown, path: unknown, text: unknown, expect: unknown): Synced {
   if (!isSetName(set)) throw new ForgeError("brief-sync: set must be a brief set name (lower-case words and dashes)");
@@ -157,8 +152,9 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
     const held = briefFile(store, storePath);
     const before = held === null ? null : readFileSync(held.file, "utf8");
     if (before !== null && text !== null && headerOnly(before, text as string)) {
-      const moved = columnsMoved(before, text as string);
-      const options = moved ? null : entryHash(store, set, entryOf(path));
+      const seen = sameColumnsIn(before, text as string);
+      const moved = !seen && studioHeaderOf(before) !== null;
+      const options = !seen ? null : entryHash(store, set, entryOf(path));
       // L'avant est gardé avant d'écrire ; les liens gardent le numéro du brief, qui ne bouge pas.
       const record = moved ? recordChange(store, set, join(store, set), { changed: [path], removed: [] }, new Map([[path, next!]]), readVersions(store, set)) : null;
       writeAtomic(target, text as string);

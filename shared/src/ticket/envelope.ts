@@ -12,7 +12,7 @@
 // docs/superpowers/specs/2026-12-25-studio-exchange-format-vectors.json.
 
 import { stripHidden } from "../safe-text/title.ts";
-import { columnsAccepted, columnsBytes, splitColumns } from "./studio-columns.ts";
+import { columnsAccepted, columnsBytes, sameColumns, splitColumns } from "./studio-columns.ts";
 
 export class EnvelopeError extends Error {}
 
@@ -149,6 +149,12 @@ export function studioHeaderOf(text: string): Envelope | null {
     if (!STUDIO_KEY.test(key) || bytes(value) > STUDIO_VALUE_BYTES || stripHidden(value) !== value || /[\u2028\u2029]/.test(value)) return null;
   }
   return read;
+}
+
+/** Ces deux fichiers portent-ils les mêmes colonnes ? Un fichier sans en-tête du Studio n'en porte aucune. */
+export function sameColumnsIn(a: string, b: string): boolean {
+  const columns = (text: string) => splitColumns(studioHeaderOf(text)?.fields ?? []).columns;
+  return sameColumns(columns(a), columns(b));
 }
 
 // --- Le corps d'un brief, que son en-tête se lise ou non ---

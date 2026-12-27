@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { recordChange } from "./changes.ts";
 import { bumpVersions, entryOf, readVersions, withBriefsLock } from "./versions.ts";
 import { briefFile } from "../../../../shared/src/ticket/brief-links.ts";
-import { bodyOf, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
+import { bodyOf, sameColumnsIn, studioHeaderOf } from "../../../../shared/src/ticket/envelope.ts";
 import { splitColumns } from "../../../../shared/src/ticket/studio-columns.ts";
 
 // Le corps d'un fichier de l'hôte qui porte un en-tête du Studio (des lignes `studio-` bornées, sans caractère
@@ -81,7 +81,10 @@ function restoreAside(store: string, set: string): void {
 export type PushedEntry = { version: number; outcome: "pushed" | "same" };
 // `recreated` : les briefs reçus que l'hôte avait supprimés (leur numéro reste, sans fichier) et que ce dépôt
 // recrée ; absent quand il n'y en a aucun (un poste plus ancien l'ignore).
-export type Pushed = Received & { entries: Record<string, PushedEntry>; recreated?: string[] };
+export type Pushed = Received & { entries: Record<string, PushedEntry>; recreated?: string[]; unseen?: string[] };
+
+// `unseen` : les briefs où le fichier gardé par l'hôte porte des colonnes que l'envoi n'avait pas : l'humain ne les a
+// peut-être pas lues, aucune option de l'envoi ne vaut pour eux.
 
 // La version qu'un poste dit avoir vue de chaque brief qu'il pousse : un numéro, ou null (il n'en a jamais vu).
 export type Seen = Record<string, number | null>;
@@ -126,11 +129,14 @@ export function pushEntries(store: string, set: string, archive: string, seen: S
       // pas changé : seul l'en-tête diffère (le poste n'a pas encore rapporté celui que la synchro a écrit). Le
       // fichier de l'hôte prend sa place dans ce qui est reçu : rien n'est enregistré, aucun numéro ne monte.
       const marked = readPilotMarks(store, set);
+      const unseen = new Set<string>();
       for (const f of after) {
         const host = hostFiles.find((h) => h.path === f.path);
         if (host === undefined || host.hash === f.hash) continue;
         const body = studioBody(store, `${set}/${f.path}`, set === studioSet && !Object.hasOwn(marked, f.path));
-        if (body === null || bodyOf(readFileSync(join(staging, f.path), "utf8")) !== body) continue;
+        const received = body === null ? "" : readFileSync(join(staging, f.path), "utf8");
+        if (body === null || bodyOf(received) !== body) continue;
+        if (!sameColumnsIn(received, readFileSync(join(current, f.path), "utf8"))) unseen.add(entryOf(f.path));
         copyFileSync(join(current, f.path), join(staging, f.path));
         Object.assign(f, { hash: host.hash, bytes: host.bytes });
       }
@@ -176,7 +182,7 @@ export function pushEntries(store: string, set: string, archive: string, seen: S
       // Un brief que l'hôte avait supprimé (un numéro, plus de fichier) et qu'un dépôt recrée : accepté, mais dit.
       const recreated = changedNames.filter((n) => (versions[n] ?? 0) > 0 && !hostFiles.some((f) => entryOf(f.path) === n));
       return {
-        ...d, ...(recreated.length > 0 ? { recreated } : {}), change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) },
+        ...d, ...(recreated.length > 0 ? { recreated } : {}), ...(unseen.size > 0 ? { unseen: [...unseen] } : {}), change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) },
         entries: Object.fromEntries(names.map((n) => [n, changedNames.includes(n)
           ? { version: bumped[n]!, outcome: "pushed" as const } : { version: versions[n] ?? 0, outcome: "same" as const }])),
       };
