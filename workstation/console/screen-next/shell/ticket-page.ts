@@ -69,7 +69,7 @@ function body(view: TicketView) {
   const { page } = view;
   const notes: ReturnType<typeof div>[] = [];
   if (page.frame === "missing") notes.push(div().text_size(13).text_color(COLORS.warning).child(WORDS.ticket.notFound));
-  if (page.detail === "failed") notes.push(div().text_size(12.5).text_color(COLORS.warning).child(`${WORDS.ticket.unreadable} ${page.detailError ?? ""}`));
+  if (page.detail === "failed" && page.frame !== "missing") notes.push(div().text_size(12.5).text_color(COLORS.warning).child(`${WORDS.ticket.unreadable} ${page.detailError ?? ""}`));
   if (page.detail === "stale") notes.push(div().text_size(12.5).text_color(COLORS.warning).child(`${WORDS.ticket.staleDetail}`));
   return v_flex().id("ticket-body").flex_1().min_h_0().overflow_y_scrollbar().p(24).gap(12)
     .children(notes)

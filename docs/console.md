@@ -171,6 +171,12 @@ plan, then the other tabs and the Pilot's panel (below).
 
 - **The rule: the screen shows what exists.** What the host gives or does is shown; what it does not is not, and is not invented (see « What the
   page does not have » below).
+- **Which ticket opens.** Any ticket the page « Tickets » lists opens, a done or a cancelled one too, and the page opens first at start as well. The
+  frame's list is read without `all` (the host leaves out the finished), so the page takes its line from that list when the ticket is in it, else from
+  **the ticket's detail** (`issues.show`, already read on opening and every 6 s; an old one counts). That line has no sub-task counts, so they come from
+  the lines of its mission, or are not given (nothing is counted as zero). The page says « Ce ticket n'est pas dans la liste de l'hôte » only when the
+  host answered « not found » to the read of the ticket (the engine tells it apart by the protocol's own code); any other failed read shows its cause
+  and is read again at the next 6 s. The gestures of a finished or cancelled ticket are those the host lists, nothing more.
 - **The header.** Above the title, pills: the **stage** (the host's `ticketStage`; from its status word for an older host), the **state when it asks
   something** (« À vous », « Attend n tickets », « Replacement », « En pause »), and the **priority**, which opens a list of the five levels
   and is changed by `tickets.priority` (always offered, the engine's action; the host's adapter may refuse, and its sentence is said). Then the
@@ -393,6 +399,7 @@ The menu's « Tickets » opens the project's whole list, **done and cancelled ti
   leaves out the done and the cancelled, and the captures cache is pruned only then. Nothing is added to the host, the connector or the protocol. The
   engine carries two more values of the host's list line, already given there: `updatedAt` (the last change, kept only when it is a date) and the count of
   `prs` (`pullRequests`).
+- **Every line opens**, finished or cancelled (the page's own detail read stands in for the frame's list, see « Which ticket opens »).
 - **A line** (the whole line opens the ticket's page; « Retour » comes back here): the number, the title, the priority when it is urgent, high or low
   (normal and none say nothing), then the brief it comes from (the set's name, « sans brief » when the host says there is none, nothing for an older host
   that does not say) and one sentence, then two pills of a fixed width, the stage and the state. A done or cancelled ticket has the one pill; the other's place
@@ -1220,7 +1227,7 @@ console of its own, never the person's:
 - the sample engine (`workstation/console/sample/`): it answers the reads the
   page makes at its start (`projects.list`, `issues.list`, `issues.show`,
   `missions.list`, `missions.show`, `team.list`, `host.size`, `agents.read`,
-  `notebook.read`, `pilot.messages`) from invented tickets (`data.ts`), built by
+  `notebook.read`, `pilot.messages`; `issues.show` answers for any ticket, finished ones too) from invented tickets (`data.ts`), built by
   the pure functions of `engine/from-runtime.ts` and served by `serve()` of
   `engine/daemon.ts`. It imports neither `engine.ts`, `forge.ts` nor `rpc.ts`, so
   no SSH, no `hosts.json`, no token and no host is reachable from it, and every

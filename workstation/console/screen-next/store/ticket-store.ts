@@ -4,7 +4,7 @@
 // the engine is reached through `Reader` and `Writer`, so a test drives it with stand-ins. What is kept between pages goes out through `keep`.
 import type { IssueDetail, IssueSummary, TicketOption } from "../../engine/contract.ts";
 import { Writes } from "../engine/writes.ts";
-import { arrived, missed, type Loadable } from "../state/loadable.ts";
+import { arrived, missed, valueOf, type Loadable } from "../state/loadable.ts";
 import { isTab, type Tab } from "../ticket/tabs.ts";
 import { waitsOf } from "../ticket/waits.ts";
 import { plusEntries, type PlusEntry, type PlusKind } from "../ticket/plus.ts";
@@ -58,6 +58,8 @@ export class TicketStore {
   busy: string | null = null;
   private details = new Map<string, { loadable: Loadable<IssueDetail>; at: number }>();
   private reading = new Map<string, Promise<void>>();
+  /** The tickets whose last read the host answered « not found » to: only that says the ticket is missing. */
+  private unknown = new Set<string>();
   readonly writes = new Writes();
   /** What a panel read from the host before its gesture (the effect of « faire passer »): kept for the confirmation. */
   private passRead: { host: string; key: string } | null = null;
@@ -122,7 +124,22 @@ export class TicketStore {
     const o = this.open;
     if (o === null) return undefined;
     const list = this.shell.issues.get(o.host);
-    return list?.phase === "ready" ? list.value.find((i) => i.key === o.key) : undefined;
+    const listed = list?.phase === "ready" ? list.value.find((i) => i.key === o.key) : undefined;
+    // The frame's list leaves out a finished or cancelled ticket: its detail (an issue too, read or old) stands in, without the list's counts.
+    if (listed !== undefined) return listed;
+    const read = valueOf(this.details.get(rowId(o.host, o.key))?.loadable);
+    if (read === undefined || read.subtasks !== undefined) return read;
+    // The detail has no counts of sub-tasks (a list's field): the lines of its mission give them, and without those none is made up.
+    const lines = read.mission?.subtaskLines;
+    if (lines === undefined) return read;
+    const n = (s: string) => lines.filter((l) => l.status === s).length;
+    return { ...read, subtasks: { ready: n("ready"), inDev: n("in-dev"), done: n("done"), cancelled: n("cancelled") } };
+  }
+
+  /** Whether the host said it does not know the open ticket (its last read of it). */
+  missing(): boolean {
+    const o = this.open;
+    return o !== null && this.unknown.has(rowId(o.host, o.key));
   }
 
   list(): readonly IssueSummary[] {
@@ -158,8 +175,10 @@ export class TicketStore {
   private async fetchDetail(host: string, key: string, id: string, held: Loadable<IssueDetail> | undefined): Promise<void> {
     try {
       const reply = await this.read("issues.show", { host, key });
+      if ("data" in reply || reply.error.code !== "ticket_not_found") this.unknown.delete(id); else this.unknown.add(id);
       this.details.set(id, { loadable: "data" in reply ? arrived(reply.data as IssueDetail) : missed(held, reply.error.message), at: this.now() });
     } catch (error) {
+      this.unknown.delete(id);
       this.details.set(id, { loadable: missed(held, failure(error)), at: this.now() });
     }
     this.changed();

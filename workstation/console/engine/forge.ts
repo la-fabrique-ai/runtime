@@ -93,7 +93,11 @@ export async function tickets(forge: Forge, statuses?: Params<"tickets.list">["s
 }
 
 export async function ticket(forge: Forge, id: string): Promise<TicketWhole> {
-  const whole = (await call(forge.host, "ticket.read", { id })).data as unknown as TicketWhole;
+  // The host's own « not-found » is told apart from a read that failed: the screen says « missing » only for the first.
+  const whole = (await call(forge.host, "ticket.read", { id }).catch((error: unknown) => {
+    if (protocolCode(error) === "not-found") throw new CommandError("L’hôte ne connaît pas ce ticket.", "ticket_not_found");
+    throw error;
+  })).data as unknown as TicketWhole;
   if (!whole.ticket || !Array.isArray(whole.subtasks) || !Array.isArray(whole.requests) || !Array.isArray(whole.comments) || !whole.mission) throw outdated();
   if (!whole.requests.every(r => r && typeof r.id === "string" && (r.answer === null || typeof r.answer === "string"))) throw outdated();
   // A ticket prepared on a screen: absent from an older host, null for a ticket of the terminal.
