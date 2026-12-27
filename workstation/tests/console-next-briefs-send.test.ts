@@ -108,3 +108,27 @@ test("« Voir ce qui change » reads the differences of one modified brief and a
   await p.s.showChange("mod.md");
   assert.equal(p.s.change, null);
 });
+
+test("an unknown outcome stays with the first brief when the order of the ticked briefs changes before the read-back: that one is told, not the next", async () => {
+  let mode: "ok" | "unreadable" | "known" = "ok";
+  const local = () => {
+    if (mode === "unreadable") return { host: "a", status: "unreachable" };
+    return { ...LOCAL, entries: mode === "known" ? LOCAL.entries.slice(1) : LOCAL.entries };
+  };
+  const p = page({ "briefs.push": () => refused("outcome_unknown") }, local);
+  p.s.open(); await settle(); p.s.model();
+  await p.s.sendSelection(); // one.md: unknown
+  assert.deepEqual(p.s.sent.map((r) => r.name), ["one.md", "two.md"]);
+  p.s.toggle("one.md"); p.s.toggle("one.md"); // now the order is two.md, one.md
+  p.s.model();
+  mode = "unreadable";
+  await p.s.sendSelection(); // two.md goes first: one.md's attempt is read back, and cannot be
+  assert.deepEqual(pushed(p), ["one.md"], "nothing new is sent while the doubt stands");
+  assert.equal(p.s.sent.find((r) => r.name === "two.md")?.ok, false);
+  mode = "known"; // the host did get one.md
+  await p.s.sendSelection();
+  const one = p.s.sent.find((r) => r.name === "one.md");
+  assert.equal(one?.ok, true, "the brief that was in doubt is the one told as sent");
+  assert.equal(p.s.sent.find((r) => r.name === "two.md")?.ok, false, "the other was not sent");
+  assert.deepEqual(pushed(p), ["one.md"]);
+});

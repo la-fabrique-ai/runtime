@@ -249,7 +249,11 @@ export class BriefsStore {
           break;
         }
         case "refused": results.push({ name, ok: false, text: outcome.message }); map.set(name, true); break;
-        case "unknown": this.unsettled = name; results.push({ name, ok: false, text: WORDS.briefs.unknown }); map.set(name, true); stopped = WORDS.briefs.notSentAfter; break;
+        case "unknown":
+          // The doubt stays with the first brief: when an earlier one is still unsettled, this one was not sent (its turn only read the earlier one back).
+          if (this.unsettled === null) { this.unsettled = name; results.push({ name, ok: false, text: WORDS.briefs.unknown }); }
+          else results.push({ name, ok: false, text: WORDS.briefs.notSentAfter });
+          map.set(name, true); stopped = WORDS.briefs.notSentAfter; break;
         case "settled": {
           // An earlier deposit's outcome was read back: it is told for that brief, and this one waits for the next click.
           const earlier = this.unsettled ?? name;
