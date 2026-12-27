@@ -73,8 +73,18 @@ export type Called<V extends VerbName> = { data: Result<V>; warnings: Warning[] 
 // A host that did not answer is not read again at once, and a host's reads do not start in the same second: the
 // screen's ticks read every 3 s, and each failed ssh counts against this machine's address on a public host
 // (fail2ban). Writes are the human's gestures: they always go out.
-const gate = new HostGate();
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let gate = new HostGate();
+let sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * The tests' door (tests/console-engine-host.ts), and only theirs: a fresh gate, with the spacing and the sleep the test wants.
+ * Nothing in the engine's entry points (cli.ts, one-shot.ts, daemon.ts) calls it, and it reads no environment, no argument and
+ * no answer: a process the console starts always keeps SPACING_MS (tests/console-engine-spacing.test.ts).
+ */
+export function useGateForTests(spacingMs: number, wait: (ms: number) => Promise<void>): void {
+  gate = new HostGate(Date.now, spacingMs);
+  sleep = wait;
+}
 
 /** One call of a verb on a host of this checkout's hosts.json; a failure is a CommandError. */
 export async function call<V extends VerbName>(host: string, verb: V, params: Params<V>, opts: { pilot?: boolean } = {}): Promise<Called<V>> {

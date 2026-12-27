@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
+import { callEngine } from "./console-engine-host.ts";
 
 export function subtask(id: string, status: string, more: object = {}) {
   return { id, repository: "web", position: Number(id.split(".")[1]), rank: 1, status, kind: "implementation", fixes: null, reason: null,
@@ -27,65 +28,10 @@ export type Request = { host: string; verb: string; params: Record<string, unkno
 // Without a file: tickets.list and status read `tickets.json` and `status.json`, ticket.read
 // reads `ticket-<id>.json` (else not-found), pilot.start answers it started the Pilot, the
 // other pilot.* answer ok, a gesture answers ok with no data of note.
+// The `ssh` of a process (the fake is written once, tests/console-fake-ssh.ts, which the engine's own process also loads).
 const FAKE_SSH = (home: string, hosts: string[]) => `#!${process.execPath}
-import fs from "node:fs";
-import { text } from "node:stream/consumers";
-const home = ${JSON.stringify(home)};
-const hosts = ${JSON.stringify(hosts)};
-const args = process.argv.slice(2);
-// The shared connection is always there (the door asks, src/services/host/gate.ts).
-if (args.includes("-O")) process.exit(0);
-const dash = args.indexOf("--");
-const host = args[dash - 1];
-const session = args.some((a) => /rpc.*--session/.test(a));
-const dir = hosts.length === 1 ? home : home + "/" + host;
-const gate = () => {
-  if (!hosts.includes(host) || fs.existsSync(dir + "/offline")) process.exit(255);
-  if (fs.existsSync(dir + "/outdated")) { console.error(session ? "Error: Unknown option '--session'" : "Error: unknown command 'rpc'"); process.exit(1); }
-};
-const file = (name) => dir + "/" + name + ".json";
-const read = (name) => JSON.parse(fs.readFileSync(file(name), "utf8"));
-const ok = (data) => ({ v: 1, ok: true, data });
-// One request: record it, answer it (a session answers each line, an isolated request its only one).
-const serve = (req, before = () => {}) => {
-  fs.appendFileSync(home + "/calls", JSON.stringify({ host, verb: req.verb, params: req.params ?? {}, ...(req.by ? { by: req.by } : {}), forward: args.includes("-A") }) + "\\n");
-  before();
-  let answer;
-  if (fs.existsSync(file(req.verb))) {
-    answer = read(req.verb);
-    if (Array.isArray(answer)) {
-      const n = Number(fs.existsSync(file(req.verb + ".n")) ? fs.readFileSync(file(req.verb + ".n"), "utf8") : "0");
-      fs.writeFileSync(file(req.verb + ".n"), String(n + 1));
-      answer = answer[Math.min(n, answer.length - 1)];
-    }
-    if (answer && typeof answer === "object" && !("v" in answer) && !("exit" in answer)) answer = ok(answer);
-  } else if (req.verb === "project.read") answer = ok({ project: { repositories: {}, executors: { count: 1, memory: null }, control: { memory: null } },
-    vm: false, host: { memoryBytes: 1, cpus: 1, reserveBytes: 0 }, bases: {}, read: {}, studio: null });
-  else if (req.verb === "tickets.list") answer = ok(read("tickets"));
-  else if (req.verb === "status") answer = ok(read("status"));
-  else if (req.verb === "ticket.read") {
-    answer = fs.existsSync(file("ticket-" + req.params.id)) ? ok(read("ticket-" + req.params.id))
-      : { v: 1, ok: false, error: { code: "not-found", message: "ticket not found: " + req.params.id } };
-  } else if (req.verb === "pilot.start") answer = ok({ running: false });
-  else if (req.verb.startsWith("pilot.")) answer = ok({});
-  else answer = ok({ ticket: req.params.id ?? "T-1", already: false, phase: null, pilot: null });
-  return answer;
-};
-if (session) {
-  gate();
-  const rl = (await import("node:readline")).createInterface({ input: process.stdin });
-  for await (const l of rl) {
-    const req = JSON.parse(l);
-    const answer = serve(req);
-    if ("exit" in answer) { if (answer.stderr) console.error(answer.stderr); process.exit(answer.exit); }
-    console.log(JSON.stringify({ ...answer, id: req.id }));
-  }
-} else {
-  const req = JSON.parse(await text(process.stdin));
-  const answer = serve(req, gate);
-  if ("exit" in answer) { if (answer.stderr) console.error(answer.stderr); process.exit(answer.exit); }
-  console.log(JSON.stringify(answer));
-}
+import { runFakeSsh } from ${JSON.stringify(join(import.meta.dirname, "console-fake-ssh.ts"))};
+await runFakeSsh({ home: ${JSON.stringify(home)}, hosts: ${JSON.stringify(hosts)} }, process.argv.slice(2));
 `;
 
 const HOST = (name: string) => ({ name, kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
@@ -121,7 +67,14 @@ console.log("Briefs sent.");
     put(prefix + "tickets", { tickets: [], problems: [] });
     put(prefix + "status", { members: [{ name: "agent-control", kind: "control", present: true, mission: null, session: "idle" }], problems: null, tickets: null });
   }
-  const action = (name: string, payload: object = { issueKey: "T-3" }) => new Promise<any>((resolve, reject) => {
+  // The engine runs in this process (tests/console-engine-host.ts), as a new one for each gesture (what the process per gesture was): its environment is the test's, set for the call, and the
+  // tests of a file run one after the other (node:test, no concurrency) so that none reads another's. The ambient variables the
+  // engine reads are cleared, as the child of the old helper had none.
+  const env = { FORGE_CONSOLE_HOME: home, XDG_CONFIG_HOME: path("config"), FORGE_HOME: home, PATH: path("bin") + ":/usr/bin:/bin",
+    MISSION_CONTROL_HOME: undefined, HERDR_APP_HOME: undefined, FORGE_REPO_DIR: undefined, FORGE_INVOKED_AS: undefined };
+  const action = (name: string, payload: object = { issueKey: "T-3" }) => callEngine(env, { home, hosts }, name, payload);
+  // The engine as a process of its own, as the console starts it (engine.sh): for a test whose proof is the process.
+  const processAction = (name: string, payload: object = { issueKey: "T-3" }) => new Promise<any>((resolve, reject) => {
     const child = execFile(process.execPath, [join(import.meta.dirname, "../console/engine/cli.ts"), name],
       { cwd: home, env: { FORGE_CONSOLE_HOME: home, XDG_CONFIG_HOME: path("config"), FORGE_HOME: home, PATH: path("bin") + ":/usr/bin:/bin" } }, (error, stdout) => {
         try { resolve(JSON.parse(stdout)); } catch (cause) { reject(error ?? cause); }
@@ -132,5 +85,5 @@ console.log("Briefs sent.");
     existsSync(path("calls")) ? readFileSync(path("calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
   const forgeCalls = (): string[][] =>
     existsSync(path("forge-calls")) ? readFileSync(path("forge-calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
-  return { path, put, action, calls, forgeCalls };
+  return { path, put, action, processAction, calls, forgeCalls };
 }
