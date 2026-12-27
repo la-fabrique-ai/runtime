@@ -93,7 +93,7 @@ function ambiguousName(names: string[], held: Map<string, unknown>): string | nu
   for (const n of names) {
     const same = alike(n, held);
     if (same.length < 2 || (held.has(nfc(n)) && shownName(n) !== n)) continue;
-    return `${same.length} columns of this database read as ${line(n, 100)}, nothing is written: ${same.map((s) => `"${escaped(s)}"`).join(", ")}. Write in the Studio, or give a name with its hidden characters escaped as here`;
+    return `${same.length} columns of this database read as ${line(n, 100)}, nothing is written: ${same.map((s) => `"${escaped(s)}"`).join(", ")}. Write in the Studio, or give on stdin, as JSON, a name with its hidden characters escaped as here`;
   }
   return null;
 }
