@@ -2,6 +2,7 @@
 // the oldest first the first time they are shown, and in the order already shown afterwards (a new row is added after the others of its group).
 // What a row says comes from the reason code and from numbers; a title or a context sentence is shown as data and decides nothing.
 import type { IssueDetail, IssueSummary } from "../../engine/contract.ts";
+import { stageOf, stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import { type Loadable } from "../state/loadable.ts";
 import { ageMs, ageWords } from "../state/since.ts";
 import { keepOrder } from "../state/stable-order.ts";
@@ -37,7 +38,7 @@ export type YouRow = {
 export type YouRows = { asked: YouRow[]; held: YouRow[]; order: { asked: string[]; held: string[] } };
 
 export const rowId = (host: string, key: string): string => `${host}/${key}`;
-export const isYou = (issue: IssueSummary): boolean => issue.ticketState === "you";
+export const isYou = (issue: IssueSummary): boolean => stateOf(issue).state === "you";
 
 /** One line of data, short: whitespace folded, cut at a fixed length (the engine already cleaned it). */
 function short(text: string): string {
@@ -81,15 +82,16 @@ function contextState(code: string | undefined, issue: IssueSummary, detail: Loa
 
 function rowOf(issue: IssueSummary, detail: Loadable<IssueDetail> | undefined, now: number): YouRow {
   const host = issue.host ?? "";
-  const { info, known } = reasonInfo(issue.stateReason);
+  const view = stateOf(issue);
+  const { info, known } = reasonInfo(view.reason);
   const read = detail?.phase === "ready" ? detail.value : undefined;
-  const age = ageMs(issue.stateSince, now);
+  const age = ageMs(view.since, now);
   return {
     id: rowId(host, issue.key), host, key: issue.key, title: issue.title, verb: info.verb, tone: info.tone, icon: info.icon, known, group: info.group,
-    stage: issue.ticketStage ?? null,
+    stage: stageOf(issue),
     since: age === null ? WORDS.sinceUnknown : WORDS.since(ageWords(age)),
     long: age !== null && age >= LONG_WAIT_MS,
-    context: contextState(issue.stateReason?.code, issue, detail),
+    context: contextState(view.reason?.code, issue, detail),
     gestures: gesturesFor(info, read),
     version: versionOf(read),
   };
@@ -97,7 +99,7 @@ function rowOf(issue: IssueSummary, detail: Loadable<IssueDetail> | undefined, n
 
 /** The oldest first; a ticket with no date after the dated ones, in the order the host gave them. */
 function byAge(issues: IssueSummary[]): IssueSummary[] {
-  const dated = (issue: IssueSummary): number => { const at = issue.stateSince ? Date.parse(issue.stateSince) : NaN; return Number.isNaN(at) ? Infinity : at; };
+  const dated = (issue: IssueSummary): number => { const since = stateOf(issue).since; const at = since ? Date.parse(since) : NaN; return Number.isNaN(at) ? Infinity : at; };
   return issues.map((issue, index) => ({ issue, index })).sort((a, b) => dated(a.issue) - dated(b.issue) || a.index - b.index).map(({ issue }) => issue);
 }
 

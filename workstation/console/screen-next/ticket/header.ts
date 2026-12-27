@@ -1,6 +1,7 @@
 // The header of a ticket's page: the pills above the title (stage, the state that asks something, the priority), the title, the line (number, the
 // brief it comes from, the sensitivity when the host says it, who waits for this ticket) and the buttons: « Pilote », « Plus », and a third only
 // for the gesture of the stage. What is said comes from numbers and the host's closed words; a title is shown as data and decides nothing.
+import { stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import type { IssueDetail, IssueSummary } from "../../engine/contract.ts";
 import type { Tone } from "../theme.ts";
 import { WORDS } from "../words.ts";
@@ -33,11 +34,11 @@ export function briefName(briefs: readonly string[] | undefined): string | null 
   return briefs!.length > 1 ? `${name} + ${briefs!.length - 1}` : name;
 }
 
-const TONE_OF_STATE: Record<string, Tone> = { you: "validate", paused: "held", replacement: "validate", waiting: "neutral" };
+const TONE_OF_STATE: Record<string, Tone> = { you: "validate", paused: "held", replacement: "validate", waiting: "neutral", unknown: "neutral" };
 
 /** The open tickets of the list that wait for this one (`dependsOn`, not yet satisfied), at most three keys. */
 export function waitersOf(list: readonly IssueSummary[], key: string): string[] {
-  return list.filter((t) => t.key !== key && !["done", "cancelled"].includes(t.ticketStage ?? "") && (t.dependsOn ?? []).some((d) => d.key === key && !d.satisfied)).map((t) => t.key).slice(0, 3);
+  return list.filter((t) => t.key !== key && !["done", "cancelled"].includes(stageOf(t) ?? "") && (t.dependsOn ?? []).some((d) => d.key === key && !d.satisfied)).map((t) => t.key).slice(0, 3);
 }
 
 /** A QA that ended well: the last pass of the ticket says `ok`. Read from the passes, never from a text. */
@@ -46,7 +47,7 @@ export const qaPassed = (detail: IssueDetail | undefined): boolean => detail?.mi
 export function headerOf(summary: IssueSummary, detail: IssueDetail | undefined, list: readonly IssueSummary[]): HeaderView {
   const stage = stageOf(summary);
   const unsatisfied = (summary.dependsOn ?? []).filter((d) => !d.satisfied).length;
-  const state = summary.ticketState;
+  const state = stateOf(summary).state;
   const word = state === undefined ? undefined : WORDS.ticket.state[state];
   const stateText = typeof word === "function" ? word(unsatisfied) : word;
   const gestures = detail?.mission?.gestures;

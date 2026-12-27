@@ -53,6 +53,7 @@ function list(view: YouView) {
   ];
   const group = (key: "asked" | "held", rows: YouRow[]) => rows.length === 0 ? [] : [heading(WORDS.groups[key], rows.length), ...rows.map((row) => youRow(row, view.widths.gesturesBelow, view.rows))];
   const body = page.reading ? Array.from({ length: SKELETON_ROWS }, () => skeletonRow(view.widths.gesturesBelow))
+    : page.empty && page.unreadable === null && page.unknown > 0 ? [v_flex().flex_none().px(20).pt(28).gap(6).child(div().text_size(15).font_semibold().text_color(COLORS.text).child(WORDS.unknownState(page.unknown))).child(div().text_size(13).text_color(COLORS.muted).child(WORDS.unknownStateHint))]
     : page.empty && page.unreadable === null ? [v_flex().flex_none().px(20).pt(28).gap(6).child(div().text_size(15).font_semibold().text_color(COLORS.text).child(WORDS.empty)).child(div().text_size(13).text_color(COLORS.muted).child(WORDS.emptyHint))]
     : [...group("asked", page.rows.asked), ...group("held", page.rows.held)];
   return v_flex().flex_1().min_w_0().children([...notes, ...naming(view), ...body]);

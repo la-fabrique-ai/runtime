@@ -36,7 +36,7 @@ export const WORDS = {
       filter: { title: "Aucun ticket ne correspond à ce filtre.", hint: "Un autre filtre, ou tous les tickets, en montre davantage.", gesture: "Retirer le filtre" },
       search: { title: "Aucun ticket ne ressemble à cette recherche.", hint: "Le numéro, le titre et le nom du brief sont les seuls textes cherchés.", gesture: "Effacer la recherche" },
     },
-    state: { you: "À vous", paused: "En pause", running: "En cours", replacement: "Replacement", waiting: "Attend", done: "Terminé", cancelled: "Annulé" } as Record<string, string>,
+    state: { you: "À vous", paused: "En pause", running: "En cours", replacement: "Replacement", waiting: "Attend", done: "Terminé", cancelled: "Annulé", unknown: "Inconnu" } as Record<string, string>,
     priority: { 1: "urgente", 2: "haute", 4: "basse" } as Record<number, string>,
     noBrief: "sans brief",
     brief1: (name: string, more: number) => `brief « ${name} »${more > 0 ? ` +${more}` : ""}`,
@@ -83,6 +83,8 @@ export const WORDS = {
   sinceUnknown: "depuis : inconnu",
   empty: "Rien ne vous attend.",
   emptyHint: "Ce qui demandera votre attention apparaîtra ici.",
+  unknownState: (n: number) => (n > 1 ? `L’état de ${n} tickets est inconnu.` : "L’état d’un ticket est inconnu."),
+  unknownStateHint: "L’hôte ne dit pas ce qu’ils attendent : ils ne sont pas comptés comme « à vous ».",
   context: {
     version: (n: number) => `version ${n}`,
     subtasks: (done: number, total: number) => `${done} sous-tâche${total > 1 ? "s" : ""} faite${done > 1 ? "s" : ""} sur ${total}`,
@@ -134,7 +136,7 @@ export const WORDS = {
     brief: (name: string) => `issu du brief « ${name} »`, changeBrief: "décider du brief changé", waitsForThis: (keys: string[]) => `${keys.join(", ")} ${keys.length > 1 ? "attendent" : "attend"} ce ticket`,
     sensitivity: (word: string) => `sensibilité ${word}`,
     notFound: "Ce ticket n’est pas dans la liste de l’hôte.", unreadable: "Ce ticket n’a pas pu être lu.", staleDetail: "Le ticket n’a pas pu être relu : l’écran date de la dernière lecture réussie.",
-    state: { you: "À vous", paused: "En pause", replacement: "Replacement", waiting: (n: number) => (n > 0 ? `Attend ${n} ticket${n > 1 ? "s" : ""}` : "En attente") } as Record<string, string | ((n: number) => string)>,
+    state: { you: "À vous", paused: "En pause", replacement: "Replacement", waiting: (n: number) => (n > 0 ? `Attend ${n} ticket${n > 1 ? "s" : ""}` : "En attente"), unknown: "État inconnu" } as Record<string, string | ((n: number) => string)>,
     priority: ["Sans priorité", "Priorité urgente", "Priorité haute", "Priorité normale", "Priorité basse"] as readonly string[],
     priorityTitle: "Changer la priorité (compte à la prochaine distribution)", priorityChosen: (word: string) => `Priorité : ${word}`, priorityBusy: "Changement de priorité…",
     steps: {
@@ -386,5 +388,6 @@ export const WORDS = {
     waiting: (n: number) => (n === 0 ? "rien ne vous attend" : n === 1 ? "1 chose vous attend" : `${n} choses vous attendent`),
     split: (asked: number, held: number) => `${asked} demandée${asked > 1 ? "s" : ""} par la forge, ${held} que vous retenez`,
     oldest: (age: string) => `la plus ancienne depuis ${age}`,
+    unknown: (n: number) => (n === 1 ? "l’état d’1 ticket est inconnu" : `l’état de ${n} tickets est inconnu`),
   },
 } as const;

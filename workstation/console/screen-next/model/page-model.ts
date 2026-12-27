@@ -1,7 +1,7 @@
 // What the page area holds. The first launch (no host) sends the human to the old console for now; a host that cannot be read is told on its
 // page without emptying the rest (the rail keeps the other hosts, the column keeps what it read).
 import { noRows, type YouRows } from "../you/rows.ts";
-import type { ShellStore } from "../store/shell-store.ts";
+import { summarize, type ShellStore } from "../store/shell-store.ts";
 import type { TicketStore } from "../store/ticket-store.ts";
 import type { YouStore } from "../store/you-store.ts";
 import type { TicketsStore } from "../store/tickets-store.ts";
@@ -13,7 +13,7 @@ export type PageModel =
   | { state: "engine-unreadable"; error: string }
   | { state: "ticket" }
   | { state: "tickets"; model: TicketsModel }
-  | { state: "you"; reading: boolean; unreadable: string | null; stale: string | null; rows: YouRows; empty: boolean };
+  | { state: "you"; reading: boolean; unreadable: string | null; stale: string | null; rows: YouRows; empty: boolean; unknown: number };
 
 export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now()): PageModel {
   const { projects } = store;
@@ -24,8 +24,8 @@ export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore
   if (tickets !== undefined && tickets.active) return { state: "tickets", model: tickets.model(now) };
   const host = store.host;
   const issues = host === null ? undefined : store.issues.get(host);
-  if (issues === undefined || issues.phase === "loading") return { state: "you", reading: true, unreadable: null, stale: null, rows: noRows, empty: false };
-  if (issues.phase === "failed") return { state: "you", reading: false, unreadable: issues.error, stale: null, rows: noRows, empty: false };
+  if (issues === undefined || issues.phase === "loading") return { state: "you", reading: true, unreadable: null, stale: null, rows: noRows, empty: false, unknown: 0 };
+  if (issues.phase === "failed") return { state: "you", reading: false, unreadable: issues.error, stale: null, rows: noRows, empty: false, unknown: 0 };
   const rows = you.rows();
-  return { state: "you", reading: false, unreadable: null, stale: issues.stale ? issues.error ?? "" : null, rows, empty: rows.asked.length + rows.held.length === 0 };
+  return { state: "you", reading: false, unreadable: null, stale: issues.stale ? issues.error ?? "" : null, rows, empty: rows.asked.length + rows.held.length === 0, unknown: summarize(issues.value).unknown };
 }

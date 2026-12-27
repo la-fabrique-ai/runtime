@@ -7,6 +7,7 @@ import { Writes } from "../engine/writes.ts";
 import { arrived, LOADING, missed, valueOf, type Loadable } from "../state/loadable.ts";
 import { WORDS } from "../words.ts";
 import { versionOf } from "../you/gestures.ts";
+import { stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import type { Reader, ShellStore } from "./shell-store.ts";
 
 /** At most this many tickets « à vous » of the shown host have their detail read, the oldest first: the others show their row without a context sentence and with the gestures that only open. */
@@ -82,7 +83,7 @@ export class YouStore {
   }
 
   private oldestYou(list: IssueSummary[]): IssueSummary[] {
-    const dated = (i: IssueSummary): number => { const at = i.stateSince ? Date.parse(i.stateSince) : NaN; return Number.isNaN(at) ? Infinity : at; };
+    const dated = (i: IssueSummary): number => { const since = stateOf(i).since; const at = since ? Date.parse(since) : NaN; return Number.isNaN(at) ? Infinity : at; };
     return list.filter(isYou).map((issue, index) => ({ issue, index })).sort((a, b) => dated(a.issue) - dated(b.issue) || a.index - b.index).map(({ issue }) => issue).slice(0, DETAIL_BOUND);
   }
 
@@ -175,7 +176,7 @@ export class YouStore {
   }
 }
 
-const sigOf = (issue: IssueSummary): string => `${issue.stateReason?.code ?? ""}|${issue.stateReason?.id ?? ""}|${issue.stateSince ?? ""}`;
+const sigOf = (issue: IssueSummary): string => { const view = stateOf(issue); return `${view.reason?.code ?? ""}|${view.reason?.id ?? ""}|${view.since ?? ""}`; };
 
 function offers(kind: "start" | "resume", detail: IssueDetail): boolean {
   return kind === "start" ? detail.mission?.offers?.launch === true : detail.mission?.ticketOffers?.resume === true;

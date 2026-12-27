@@ -4,6 +4,7 @@
 // decides it (the order of `shared/src/ticket/stage-state.ts`, kept in `stages.ts`; no time threshold, no « green CI »: the host does not give a CI).
 // Nothing an agent wrote reaches a word here: a title is carried apart as data. What the host cannot do (a threshold per line, a branch lent to one line
 // among several, a change of the waits of a launched ticket) is not drawn.
+import { stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import type { IssueDetail, IssueSummary } from "../../engine/contract.ts";
 import { ageMs, ageWords } from "../state/since.ts";
 import { WORDS } from "../words.ts";
@@ -83,7 +84,7 @@ export function waitsOf(summary: IssueSummary | undefined, detail: IssueDetail |
   const w = WORDS.follow.waits;
   const lent = summary.startsFrom;
   const chain = chainOf(summary, detail);
-  const cancelledOf = (key: string): boolean => (byKey.get(key)?.ticketStage ?? null) === "cancelled" || waits.find((d) => d.key === key)?.status === WORDS.stage.cancelled;
+  const cancelledOf = (key: string): boolean => (((s) => (s === undefined ? null : stageOf(s)))(byKey.get(key))) === "cancelled" || waits.find((d) => d.key === key)?.status === WORDS.stage.cancelled;
   const ok = accepts(summary, detail, waits.some((d) => !d.satisfied && cancelledOf(d.key)));
   const order = (key: string): number => { const s = byKey.get(key); const at = s === undefined ? null : stageOf(s); return at === null ? -1 : STAGE_ORDER.indexOf(at); };
   const pending = waits.filter((d) => !d.satisfied && !cancelledOf(d.key));
@@ -102,7 +103,7 @@ export function waitsOf(summary: IssueSummary | undefined, detail: IssueDetail |
     const cancelled = cancelledOf(d.key);
     return {
       key: d.key, title: listed?.title ?? null, where: parts.join(" · "), satisfied: d.satisfied, cancelled, until: lends ? "qa" : "merge", lends,
-      asksYou: listed?.ticketState === "you", canStop: !d.satisfied && ok.stop(cancelled),
+      asksYou: (listed !== undefined && stateOf(listed).state === "you"), canStop: !d.satisfied && ok.stop(cancelled),
       rank: furthestKey === null || d.satisfied || cancelled ? null : d.key === furthestKey ? "furthest" : "far",
       implication: lends ? (chain?.state === "on" ? w.lendsOn(d.key) : chain?.state === "off" ? w.lendsOff(d.key) : w.lendsUnknown(d.key)) : null,
     };
@@ -112,9 +113,9 @@ export function waitsOf(summary: IssueSummary | undefined, detail: IssueDetail |
   const does = open === 0 ? w.allMerged
     : lent !== undefined ? (chain?.state === "on" ? w.startsFromQa(lent) : chain?.state === "off" ? w.startsFromDelivery(lent) : w.startsFromUnknown(lent))
       : waits.length === 1 && first !== undefined ? w.waitsMergeOne(first) : w.waitsMergeAll;
-  const state = summary.ticketState;
+  const state = stateOf(summary).state;
   const word = state === "waiting" ? WORDS.ticket.state.waiting : undefined;
-  const age = ageMs(summary.stateSince, now);
+  const age = ageMs(stateOf(summary).since, now);
   return {
     rows, unsatisfied: open, pill: typeof word === "function" ? word(open) : null,
     since: state === "waiting" && age !== null ? WORDS.follow.head.since(ageWords(age)) : null,

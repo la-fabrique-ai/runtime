@@ -1,5 +1,6 @@
 // What « Suivi » draws, as data: the head block, the sub-tasks, the journal and « Commenter ». At the pull-request stage and in the replacement, « Suivi » loses
 // the sub-tasks, the journal and « Commenter » (the mock-ups of those two steps show the head block alone): the model says so by leaving them out.
+import { stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import type { IssueDetail, IssueSummary } from "../../engine/contract.ts";
 import { headBlockOf, type HeadBlock } from "./head-block.ts";
 import { fateRows, type FateRow } from "./plan-change.ts";
@@ -33,7 +34,7 @@ export type FollowModel = {
 
 export function followModel(summary: IssueSummary | undefined, detail: IssueDetail | undefined, now: number, list: readonly IssueSummary[] = []): FollowModel {
   const stage = stageOf(summary ?? ({} as IssueSummary));
-  const replacement = summary?.ticketState === "replacement" || (detail?.mission?.replacement !== undefined && detail.mission.replacement.state !== "none");
+  const replacement = (summary !== undefined && stateOf(summary).state === "replacement") || (detail?.mission?.replacement !== undefined && detail.mission.replacement.state !== "none");
   const plain = stage === "pull-request" || replacement;
   const head = headBlockOf(summary, detail, now);
   const waits = plain ? null : waitsOf(summary, detail, list, now);

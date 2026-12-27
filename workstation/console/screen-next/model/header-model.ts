@@ -4,7 +4,7 @@ import type { ShellStore } from "../store/shell-store.ts";
 import type { TicketsModel } from "../tickets/list-model.ts";
 
 export type HeaderTitle = "you" | "tickets";
-export type HeaderModel = { title: HeaderTitle; summary: { kind: "reading"; project: string | null } | { kind: "none" } | { kind: "count"; project: string | null; count: number; held: number; oldestAge: string | null } | { kind: "tickets"; project: string | null; open: number; done: number; cancelled: number } | { kind: "unreadable"; project: string | null } };
+export type HeaderModel = { title: HeaderTitle; summary: { kind: "reading"; project: string | null } | { kind: "none" } | { kind: "count"; project: string | null; count: number; held: number; unknown: number; oldestAge: string | null } | { kind: "tickets"; project: string | null; open: number; done: number; cancelled: number } | { kind: "unreadable"; project: string | null } };
 
 export function headerModel(store: ShellStore, now: number, tickets?: TicketsModel): HeaderModel {
   const host = store.host;
@@ -18,7 +18,7 @@ export function headerModel(store: ShellStore, now: number, tickets?: TicketsMod
   const you = store.you.get(host);
   if (you?.phase === "ready") {
     const age = ageMs(you.value.oldest, now);
-    return { title: "you", summary: { kind: "count", project, count: you.value.count, held: you.value.held, oldestAge: age === null ? null : ageWords(age) } };
+    return { title: "you", summary: { kind: "count", project, count: you.value.count, held: you.value.held, unknown: you.value.unknown, oldestAge: age === null ? null : ageWords(age) } };
   }
   if (you?.phase === "failed") return { title: "you", summary: { kind: "unreadable", project } };
   return { title: "you", summary: { kind: "reading", project } };

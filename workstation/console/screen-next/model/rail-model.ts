@@ -1,8 +1,8 @@
 // The rail of the hosts: one item per host, its initials, its count of what waits, whether it is the one shown, whether it can be read.
 import type { ShellStore } from "../store/shell-store.ts";
 
-/** A count as the shell draws it: not known yet (grey shape, same size), a number (nothing waits is no pastille), or the host is not readable. */
-export type CountView = { kind: "loading" } | { kind: "n"; n: number } | { kind: "unreadable" };
+/** A count as the shell draws it: not known yet (grey shape, same size), a number (nothing waits is no pastille, unless tickets of unknown state remain: a discreet « ? » or « n+ » says it), or the host is not readable. */
+export type CountView = { kind: "loading" } | { kind: "n"; n: number; unknown: number } | { kind: "unreadable" };
 
 export type RailItem = { host: string; name: string; initials: string; count: CountView; chosen: boolean; unreadable: boolean; old: boolean };
 export type RailModel =
@@ -15,7 +15,7 @@ export const initialsOf = (name: string): string => [...name.trim()].slice(0, 2)
 
 export function countOf(store: ShellStore, host: string): CountView {
   const you = store.you.get(host);
-  if (you?.phase === "ready") return { kind: "n", n: you.value.count };
+  if (you?.phase === "ready") return { kind: "n", n: you.value.count, unknown: you.value.unknown };
   if (you?.phase === "failed") return { kind: "unreadable" };
   return { kind: "loading" };
 }
