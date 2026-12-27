@@ -48,7 +48,7 @@ function pinHostKey(r: Rig, host: LaptopHost): string {
 const describe = (cert: string, r: Rig): string => {
   const f = join(r.dir, "cert.pub");
   writeFileSync(f, `${cert}\n`);
-  return execFileSync("ssh-keygen", ["-L", "-f", f]).toString();
+  return execFileSync("ssh-keygen", ["-L", "-f", f], { env: { ...process.env, TZ: "UTC" } }).toString();
 };
 
 for (const type of ["ed25519", "rsa"]) {
