@@ -37,7 +37,7 @@ import { panelHost, pilotPanelModel } from "./ticket/pilot-model.ts";
 import type { TicketView } from "./shell/ticket-page.ts";
 import type { HeadGesture } from "./ticket/head-block.ts";
 import { YouStore } from "./store/you-store.ts";
-import { parseOldTarget } from "./switch/old-target.ts";
+import { parseOldTarget, type OldPage } from "./switch/old-target.ts";
 import { switchToOld } from "./switch/to-old.ts";
 import type { Gesture } from "./you/gestures.ts";
 import type { YouRow } from "./you/rows.ts";
@@ -132,13 +132,20 @@ export default class NextConsole extends View {
 
   private onMenu = (entry: MenuEntry): void => {
     const s = this.stores;
-    if (entry.opens.kind === "old") return switchToOld({ page: entry.opens.page });
+    if (entry.opens.kind === "old") return this.toOldPage(entry.opens.page);
     if (s === null) return;
     // « À vous » and « Tickets » are the pages without a ticket; the line under « Tickets » opens the ticket last opened on this host.
     if (entry.opens.page === "you") { s.tickets.close(); return s.ticket.close(); }
     if (entry.opens.page === "tickets") { s.ticket.close(); s.tickets.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
     const host = s.shell.host, last = s.ticket.lastOf(host);
     if (host !== null && last !== null) s.ticket.openTicket(host, last);
+  };
+
+  /** A page of the old console, on the host shown here; with no host to show, the old console opens as it was (never a guessed host). */
+  private toOldPage = (page: OldPage): void => {
+    const host = this.stores?.shell.host ?? null;
+    if (host === null) return switchToOld();
+    switchToOld({ host, page });
   };
 
   /** A gesture of a ticket's page: the old console takes what this page does not take over (the target is a closed value: host alias and ticket key). */
@@ -178,7 +185,7 @@ export default class NextConsole extends View {
     const s = this.stores;
     if (s === null) return;
     if (gesture.where === "here") { if (gesture.kind === "start" || gesture.kind === "resume") void s.you.gesture(row, gesture.kind); return; }
-    if (gesture.where === "old-pilot") return switchToOld({ page: "pilot" });
+    if (gesture.where === "old-pilot") return this.toOldPage("pilot");
     // Only « Ouvrir le ticket » opens the page of the new console for now: the gestures of a reason (answer, validate, review…) still go where they
     // are done, in the old console, until the tabs of the page take them over.
     if (gesture.kind === "open") return s.ticket.openTicket(row.host, row.key);
@@ -241,7 +248,7 @@ export default class NextConsole extends View {
       pilotField: this.pilotPanelField,
       pilotPanel: {
         onClose: () => t.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT),
-        onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTerminal: () => switchToOld({ page: "pilot" }),
+        onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.toOldPage("pilot"),
       },
       qa: { onTest: (ticket, dossier, index) => qa.toggle(ticket, dossier, index), onProposal: (id) => qa.togglePr(id), onTour: () => t.setTab("review") },
       review: this.reviewHandlers(page, t, chat, review, decide),
@@ -329,7 +336,7 @@ export default class NextConsole extends View {
       pilot: !pilotOpen ? null : {
         model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending),
         field: this.pilotPanelField,
-        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => switchToOld({ page: "pilot" }) },
+        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.toOldPage("pilot") },
       },
     };
   }
@@ -341,7 +348,7 @@ export default class NextConsole extends View {
     return {
       onStep: (i) => review.goTo(id, i, total), onSlide: (first) => review.slideTo(id, first),
       onFile: (key, open) => review.toggleFile(id, key, open), onMore: (key) => review.moreLines(id, key),
-      onBanner: () => review.toggleBanner(), onMode: (mode) => review.setMode(mode), onReadHere: () => review.acceptMoved(id), onProject: () => switchToOld({ page: "project" }),
+      onBanner: () => review.toggleBanner(), onMode: (mode) => review.setMode(mode), onReadHere: () => review.acceptMoved(id), onProject: () => this.toOldPage("project"),
       onPrev: () => review.goTo(id, now - 1, total),
       onMark: () => { if (m?.commit != null) { review.markSeen(id, m.commit, now); review.goTo(id, now + 1, total); } },
       onFixes: () => { t.askFixes(); this.readChat(chat); }, fixes: page.header?.buttons.includes("fixes") === true,
@@ -407,11 +414,11 @@ export default class NextConsole extends View {
         widths: widthsFor(this.width ?? viewportWidth()),
         rows: { onGesture: this.onGesture, onOpen: (row) => ticket.openTicket(row.host, row.key), busy: you.busy },
         column: {
-          onOpen: (page) => switchToOld({ page }),
+          onOpen: (page) => this.toOldPage(page),
           pilotBox: {
             field: this.pilotField, sending: pilot.sending, consent: pilot.consent !== null && pilot.consent.host === host && pilot.consent.slot === "you",
             onSend: () => this.sendToPilot(false), onConsent: () => this.sendToPilot(true), onKeep: () => { pilot.keep(); this.cx?.notify(); },
-            onFallback: () => switchToOld({ page: "pilot" }),
+            onFallback: () => this.toOldPage("pilot"),
           },
         },
         brief: { state: brief.state, field: this.nameField, onName: () => void brief.name(this.nameField?.value() ?? ""), onCancel: () => brief.cancelNaming() },

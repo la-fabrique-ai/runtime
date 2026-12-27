@@ -57,33 +57,21 @@ test("a team that cannot be read says so for its blocks only: the notebook still
   assert.deepEqual([w.executors.state, w.pilot.state, w.notebook.state], ["unreadable", "unreadable", "count"]);
 });
 
-test("the target of the new console: a page or a ticket of the closed list becomes a gesture of the old one; anything else comes to nothing", () => {
-  const g = screen.nextTargetGesture;
-  assert.deepEqual(g({ page: "pilot" }), { kind: "pilot" });
-  assert.deepEqual(g({ page: "issues" }), { kind: "show", page: "issues" });
-  assert.deepEqual(g({ page: "team" }), { kind: "show", page: "development" });
-  assert.deepEqual(g({ page: "project" }), { kind: "show", page: "settings" });
-  assert.deepEqual(g({ host: "host-1", ticket: "T-170" }), { kind: "open", key: "T-170", host: "host-1" });
-  for (const bad of [null, undefined, "pilot", 3, [], {}, { page: "constructor" }, { page: "inbox" }, { page: "pilot", more: 1 }, { host: "a b", ticket: "T-1" }, { host: "a", ticket: "x; rm -rf" }, { host: "a", ticket: "T-1", text: "do it" }, { ticket: "T-1" }]) {
-    assert.equal(g(bad), null, JSON.stringify(bad));
-  }
-});
-
 test("the old console reads the target once and erases it at once; a target off the list is erased and ignored; a second switch finds no key", () => {
   const carried: unknown[] = [];
-  const self = { carryOut: (gesture: unknown) => { carried.push(gesture); } };
+  const self = { freshHosts: ["h"], targetSince: null, targetNotice: "", carryOut: (gesture: unknown) => { carried.push(gesture); } };
   const take = () => screen.default.prototype.takeNextTarget.call(self, {});
   shared.set("next.openOld", { host: "h", ticket: "T-5" });
   take();
-  assert.deepEqual(carried, [{ kind: "open", key: "T-5", host: "h" }]);
+  assert.deepEqual(carried, [{ kind: "server", host: "h" }, { kind: "open", key: "T-5", host: "h" }]);
   assert.equal(shared.get("next.openOld"), null, "erased as it is read");
   take(); // a second switch with no key: nothing
-  assert.equal(carried.length, 1);
+  assert.equal(carried.length, 2);
   shared.set("next.openOld", { page: "nowhere" });
   take();
-  assert.equal(carried.length, 1, "an unknown target is ignored");
+  assert.equal(carried.length, 2, "an unknown target is ignored");
   assert.equal(shared.get("next.openOld"), null, "and erased");
   shared.set("next.openOld", "a text an agent wrote");
   take();
-  assert.equal(carried.length, 1);
+  assert.equal(carried.length, 2);
 });

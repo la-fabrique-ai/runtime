@@ -174,7 +174,7 @@ test("the menu: « À vous » and « Tickets » are pages of the new console («
   assert.deepEqual(entries.map((e) => [e.key, e.opens.kind === "here" ? "here" : e.opens.page]), [
     ["you", "here"], ["tickets", "here"], ["team", "team"], ["notebook", "notebook"], ["briefs", "briefs"], ["pilot", "pilot"], ["project", "project"],
   ]);
-  for (const entry of entries) if (entry.opens.kind === "old") assert.deepEqual(parseOldTarget({ page: entry.opens.page }), { page: entry.opens.page }, "what the menu asks of the old console is on the closed list");
+  for (const entry of entries) if (entry.opens.kind === "old") assert.deepEqual(parseOldTarget({ host: "h", page: entry.opens.page }), { host: "h", page: entry.opens.page }, "what the menu asks of the old console is on the closed list");
   assert.deepEqual(entries[0]!.count, { kind: "n", n: 8 });
   assert.equal(entries.filter((e) => e.selected).map((e) => e.key).join(), "you");
 });

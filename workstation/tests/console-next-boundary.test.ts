@@ -73,9 +73,9 @@ test("the switch to the old console is the layout.switch command by the old cons
 });
 
 test("what the old console may be asked to open: a page of a closed list, or a ticket by host alias and key; nothing an agent wrote", () => {
-  for (const page of OLD_PAGES) assert.deepEqual(parseOldTarget({ page }), { page });
+  for (const page of OLD_PAGES) assert.deepEqual(parseOldTarget({ host: "forge-a", page }), { host: "forge-a", page });
   assert.deepEqual(parseOldTarget({ host: "forge-a", ticket: "T-170" }), { host: "forge-a", ticket: "T-170" });
-  for (const bad of [null, "pilot", [], {}, { page: "settings" }, { page: "pilot", more: 1 }, { host: "h", ticket: "T-1; ls" }, { host: "h", ticket: "Ticket 1" }, { host: "", ticket: "T-1" }, { host: "h", ticket: 1 }]) assert.equal(parseOldTarget(bad), null, JSON.stringify(bad));
+  for (const bad of [null, "pilot", [], {}, { page: "pilot" }, { host: "h", page: "settings" }, { host: "h", page: "pilot", more: 1 }, { host: "h", ticket: "T-1; ls" }, { host: "h", ticket: "Ticket 1" }, { host: "", ticket: "T-1" }, { host: "h", ticket: 1 }]) assert.equal(parseOldTarget(bad), null, JSON.stringify(bad));
 });
 
 test("the layout names of the module are the ones the installer writes", () => {
