@@ -16,7 +16,7 @@ export async function previewCommand(
 ): Promise<number> {
   if (action !== "run" && opts.ports !== undefined) throw new ForgeError(`--ports only goes with preview run\n${TEAM_USAGE}`);
   if (action === "run") {
-    if (what === undefined) throw new ForgeError(`forge team preview run takes a ticket\n${TEAM_USAGE}`);
+    if (what === undefined) throw new ForgeError(`forge team preview run takes a ticket or --main\n${TEAM_USAGE}`);
     return previewRun(ctx, cfg, what, opts.ports, opts.run);
   }
   if (action === "pipe") return previewPipe(ctx, what);

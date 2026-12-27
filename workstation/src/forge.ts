@@ -77,7 +77,7 @@ const FROM_HERE: Record<string, string> = {
 };
 
 type LaptopOptions = {
-  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; reinstall?: boolean; fingerprint?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
+  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; reinstall?: boolean; fingerprint?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean; main?: boolean;
   // forge init.
   agent?: string;
   // forge call.
@@ -138,7 +138,7 @@ async function dispatch(
       return cmdReview(ctx, a, { host: laptop.host });
     case "preview":
       if (a === "forget") return cmdPreviewForget(ctx, b, { host: laptop.host, yes: laptop.yes });
-      return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
+      return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes, main: laptop.main });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project":
       if (a === "prepare") return cmdPrepare(ctx, positionals.slice(2), { host: laptop.host, json: args.json, yes: laptop.yes });
@@ -272,7 +272,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
       "bounded-pilot": { type: "boolean" }, captures: { type: "boolean" }, "no-captures": { type: "boolean" },
       "approve-spec": { type: "boolean" }, "approve-plan": { type: "boolean" }, launch: { type: "boolean" }, chain: { type: "boolean" },
-      "ask-again": { type: "boolean" }, reinstall: { type: "boolean" }, fingerprint: { type: "boolean" }, yes: { type: "boolean" },
+      "ask-again": { type: "boolean" }, reinstall: { type: "boolean" }, fingerprint: { type: "boolean" }, yes: { type: "boolean" }, main: { type: "boolean" },
       agent: { type: "string" },
       by: { type: "string" },
       model: { type: "string" }, effort: { type: "string" }, "small-model": { type: "string" },
@@ -344,6 +344,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
   if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh) || (cmd === "project" && (positionals[1] === "app-remove" || (positionals[1] === "prepare" && positionals[2] === "remove"))))) throw new ForgeError("--yes only goes with preview (and preview forget), pilot --fresh, start --fresh, project app-remove and project prepare remove: forge preview <ticket> --yes, forge pilot --fresh --yes, forge project app-remove --yes, forge project prepare remove --yes");
+  if (values.main && cmd !== "preview") throw new ForgeError("--main only goes with preview: forge preview --main [--yes] [--host <name>]");
   if (values.watch && !["sync", "tickets", "team"].includes(cmd)) throw new ForgeError("--watch only goes with sync, tickets and team status: forge sync --watch 10, forge tickets --watch, forge team status --watch");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
@@ -361,7 +362,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   const laptop = {
     reinstall: values.reinstall === true, fingerprint: values.fingerprint === true,
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
-    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent,
+    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent, main: values.main === true,
     by: values.by, paramsFile: values["params-file"],
     approveSpec: values["approve-spec"] === true, approvePlan: values["approve-plan"] === true, launch: values.launch === true, chain: values.chain === true,
   };
