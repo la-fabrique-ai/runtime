@@ -129,8 +129,8 @@ test("a ticket in qa whose base moved but merges cleanly gets its QA, no rebase"
   assert.ok(stack !== undefined);
 });
 
-// T-190 : en `pr-review`, un conflit n'est plus replacé seul (orchestrator-tick-no-conflict.test.ts).
-for (const status of ["human-review"] as const) {
+// T-199 : un ticket livré en conflit suit le même chemin.
+for (const status of ["human-review", "pr-review"] as const) {
   test(`a ticket in ${status} with a branch that conflicts goes back to dev, its bottom sub-task to rebase, with one comment`, async () => {
     const { tickets, host, cursor } = await finished(status);
     host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });

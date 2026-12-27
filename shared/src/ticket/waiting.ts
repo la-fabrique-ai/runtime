@@ -36,11 +36,11 @@ export function awaitsOf(status: string, waiting: number, held: boolean): Awaits
 const SHIP_LINE = /^\[forge ship\] /;
 export const shipText = (prs: number): string => `[forge ship] ${prs} pull request${prs === 1 ? "" : "s"}\n`;
 
-const byOrchestrator = (c: Comment, line: RegExp): boolean =>
+const byOrchestrator = (c: { author: string; kind: string; text: string }, line: RegExp): boolean =>
   c.author === VERDICT_AUTHOR && c.kind === "note" && line.test(c.text.split("\n", 1)[0] ?? "");
 
 // Une note de livraison (`forge ship`) est dans le ticket.
-export const shippedOnce = (comments: Comment[]): boolean => comments.some((c) => byOrchestrator(c, SHIP_LINE));
+export const shippedOnce = (comments: readonly { author: string; kind: string; text: string }[]): boolean => comments.some((c) => byOrchestrator(c, SHIP_LINE));
 
 // La dernière étape de forge qui change le statut d'un ticket : un verdict de
 // QA ou une livraison. Une étape plus ancienne n'est pas celle qui l'a mis où

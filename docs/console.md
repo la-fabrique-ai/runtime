@@ -485,7 +485,8 @@ directory for both settings and observations. For a host named
 {
   "runtimeHost": "forge-local",
   "hosts": [{ "host": "forge-local", "name": "Workshop" }],
-  "forge": "/opt/agent-forge/cli/forge"
+  "forge": "/opt/agent-forge/cli/forge",
+  "autoPreview": true
 }
 ```
 
@@ -493,6 +494,18 @@ directory for both settings and observations. For a host named
   the screen starts in a terminal (`fetch`, `ship`, `preview`). It defaults to
   `cli/forge` in this checkout. Everything else goes to the host through the
   protocol (below), not through this executable.
+- `autoPreview` (a product owner's setting, [the preview](preview.md)): when the
+  console opens, the preview of the project's base branch starts (`Lancer main`);
+  when a ticket reaches Validation, its **Voir** starts. It never pauses an
+  executor: a preview that lacks memory is refused, with the numbers. While
+  another preview runs on the same host, the console asks before ending it
+  (« Une preview tourne déjà… L'arrêter et lancer… ? »): a yes replaces it, a no
+  starts nothing. One preview runs at a time per host (the host's lock), so the
+  project page's header shows a chip (« Aperçu en cours : T-24 », or `main`)
+  next to `Lancer main` while one lives — a click reopens its terminal, and
+  « Arrêter » asks (« Arrêter l'aperçu de T-24 ? ») before ending it: a yes
+  ends the terminal and waits for its process, a no ends nothing. Only the
+  previews this console started are known to the chip.
 - `hosts` gives each project a display name in the sidebar. The alias is the
   default name. Select a project to see its issues and missions. A ticket
   belongs to its host, even when another host uses the same ticket ID.
@@ -896,7 +909,7 @@ the preceding verdict. A report awaiting a verdict is visible on its own.
 **Replace a reviewed ticket's stack.** **Replacer la pile**, beside **Priority** in the header of a ticket in
 review (`À relire`, `PR à fusionner`), asks first (`Replacer T-7 ? …`) and, on **Oui, replacer**, sends
 `ticket.replace`: the stack is replaced on its base, an agent reads what arrived, then the QA runs again. **Non** sends nothing. forge leaves
-a reviewed ticket where it is when its base moved without a text conflict, and a delivered ticket in conflict waits for this gesture (T-190); this is the human's way to ask for the replacement, and Pilot has no such gesture.
+a reviewed ticket where it is when its base moved without a text conflict, and a delivered ticket in text conflict is replaced without it (T-199); this is the human's way to ask for the replacement, and Pilot has no such gesture.
 
 **Pass a ticket now.** The console has no screen for this gesture yet: it is `forge ticket <id> pass on|off`
 ([the order of the queue](queue-order.md#pass-now-the-gesture-of-the-human)), capability `ticket.pass`. When

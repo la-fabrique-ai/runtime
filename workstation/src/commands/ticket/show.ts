@@ -16,6 +16,8 @@ import { recordLinesText } from "../../../../shared/src/ticket/qa-record-reading
 import { ticketText } from "../../../../shared/src/ticket/dossier-text.ts";
 import { itemFateLine, summaryLines } from "../../../../shared/src/ticket/plan-summary.ts";
 import { planView } from "../../services/host/plan-view.ts";
+import { REPLACING_LINE, replacedAfterShip, RESHIP_LINE } from "../../../../shared/src/ticket/delivered.ts";
+import { shippedOnce } from "../../../../shared/src/ticket/waiting.ts";
 import { replacementLine, replacementOf, replacementsOf, waitsLine } from "../../../../shared/src/ticket/replacement.ts";
 
 const p = (s: string) => printableText(s);
@@ -200,7 +202,9 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   ctx.out("Sub-tasks:");
   const { waits, replacement } = replacementOf(t.status, reply.subtasks);
   const replacing = replacementLine(replacement);
-  if (replacing !== null) ctx.out(`  ${p(replacing)}`);
+  // T-199 : un ticket livré replacé après un conflit avec main le dit ; et, de retour à l'humain, « à relivrer » (même raison d'état `review`).
+  if (replacing !== null) ctx.out(`  ${p(replacing)}${shippedOnce(reply.comments) ? ` · ${REPLACING_LINE}` : ""}`);
+  if (t.status === "human-review" && replacedAfterShip(reply.comments)) ctx.out(`  ${RESHIP_LINE(t.id)}`);
   if (reply.subtasks.length === 0) ctx.out("  none yet");
   for (const s of [...reply.subtasks].sort((a, b) => a.rank - b.rank)) {
     const kind = s.kind === "fix" ? `fix of ${s.fixes ?? "?"}` : s.kind;
