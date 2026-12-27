@@ -28,7 +28,9 @@ export function stateOf(issue: Stated): StateView {
     return { state: issue.ticketState, source: "host", ...(issue.stateReason ? { reason: issue.stateReason } : {}), ...(issue.stateSince ? { since: issue.stateSince } : {}) };
   }
   // The reason is the `waits` word: the screen's table of reasons knows it or shows the generic line.
-  if (issue.waits || (issue.problems?.length ?? 0) > 0) {
+  // A finished ticket waits for nothing: the category (`categoryOf`) puts it in done or cancelled first, so the counts must agree with it.
+  const finished = stageOf(issue) === "done" || stageOf(issue) === "cancelled";
+  if (!finished && (issue.waits || (issue.problems?.length ?? 0) > 0)) {
     return { state: "you", source: "waits", ...(issue.waits ? { reason: { code: issue.waits } } : {}), ...(issue.waitingSince ? { since: issue.waitingSince } : {}) };
   }
   if (issue.phase !== undefined || issue.missionStage !== undefined || issue.ticketStage !== undefined) return { state: "idle", source: "idle" };

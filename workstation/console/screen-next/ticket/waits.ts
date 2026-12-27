@@ -84,7 +84,7 @@ export function waitsOf(summary: IssueSummary | undefined, detail: IssueDetail |
   const w = WORDS.follow.waits;
   const lent = summary.startsFrom;
   const chain = chainOf(summary, detail);
-  const cancelledOf = (key: string): boolean => (byKey.get(key)?.ticketStage ?? null) === "cancelled" || waits.find((d) => d.key === key)?.status === WORDS.stage.cancelled;
+  const cancelledOf = (key: string): boolean => (((s) => (s === undefined ? null : stageOf(s)))(byKey.get(key))) === "cancelled" || waits.find((d) => d.key === key)?.status === WORDS.stage.cancelled;
   const ok = accepts(summary, detail, waits.some((d) => !d.satisfied && cancelledOf(d.key)));
   const order = (key: string): number => { const s = byKey.get(key); const at = s === undefined ? null : stageOf(s); return at === null ? -1 : STAGE_ORDER.indexOf(at); };
   const pending = waits.filter((d) => !d.satisfied && !cancelledOf(d.key));
