@@ -450,8 +450,8 @@ export default class NextConsole extends View {
       consent: pilot.consent !== null && pilot.consent.host === (panelHost(ticket.open, host)) && pilot.consent.slot === PANEL_SLOT, sending: pilot.sending,
     });
     if (ticketPage !== null) this.driveReview(ticketPage, ticket, s.review);
-    const pilotModel = pilotPageModel({ session: s.chat.of(host)?.session ?? null, live: liveStateOf(host), control: s.pilotPage.controlOf(host), issues: host === null ? null : (() => { const l = store.issues.get(host); return l?.phase === "ready" ? l.value : null; })() });
-    const pilotExists = pilotModel.state !== "none" && pilotModel.state !== "reading";
+    const pilotModel = listed0.state !== "pilot" ? null : pilotPageModel({ session: s.chat.of(host)?.session ?? null, live: liveStateOf(host), control: s.pilotPage.controlOf(host), issues: host === null ? null : (() => { const l = store.issues.get(host); return l?.phase === "ready" ? l.value : null; })() });
+    const pilotExists = pilotModel !== null && pilotModel.state !== "none" && pilotModel.state !== "reading";
     return shell({
       widths: widthsFor(this.width ?? viewportWidth()),
       rail: railModel(store),
@@ -459,7 +459,7 @@ export default class NextConsole extends View {
       header: headerModel(store, now, listed, briefsListed),
       page: listed0,
       tickets: listed === undefined ? null : this.ticketsView(listed, s),
-      pilot: listed0.state !== "pilot" ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, onOpenTicket: (key) => { if (host !== null) ticket.openTicket(host, key); }, onToggleColumn: () => s.pilotPage.toggleColumn(), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
+      pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, onOpenTicket: (key) => { if (host !== null) ticket.openTicket(host, key); }, onToggleColumn: () => s.pilotPage.toggleColumn(), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
       ticket: ticketPage === null ? null : this.ticketView(ticketPage, ticket, s.follow, s.docs, s.chat, s.qa, s.review, s.decide),
       you: {
         whileModel: whileModel(store, you),
