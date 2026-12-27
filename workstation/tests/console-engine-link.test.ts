@@ -287,7 +287,7 @@ test("`engine.sh serve` starts a detached engine that answers the screen's link 
   const r = runtime(t);
   const dir = join(realpathSync(tmpdir()), `mc-serve-${process.pid}-${Date.now()}`);
   const engine = join(import.meta.dirname, "../console/engine.sh");
-  const env = { FORGE_CONSOLE_HOME: r.path(), XDG_CONFIG_HOME: r.path("config"), FORGE_HOME: r.path(), PATH: r.path("bin") + ":/usr/bin:/bin:" + process.execPath.replace(/\/node$/, "") };
+  const env = { FORGE_CONSOLE_HOME: r.path(), XDG_CONFIG_HOME: r.path("config"), FORGE_HOME: r.path(), PATH: r.path("bin") + ":" + process.execPath.replace(/\/node$/, "") + ":/usr/bin:/bin" };
   const start = () => new Promise<string>((resolve, reject) => execFile("sh", [engine, "serve", dir], { env }, (e, out) => e ? reject(e) : resolve(out)));
   t.after(() => {
     try { process.kill(JSON.parse(readFileSync(join(dir, FILES.pid), "utf8")).pid); } catch { /* already stopped */ }
