@@ -40,6 +40,7 @@ import {
   saveDeclined, saveHost, selectHost, validHostName, type InstallStep, type LaptopHost, type Question,
 } from "../../services/host/state.ts";
 import { hasProject } from "../team/up.ts";
+import { clearRedo } from "../../services/host/last-update.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 import { ensureHostCertificate, takesCertificate, trustAuthority, writeCertificateVars } from "../../services/install/host-cert.ts";
 import { certifyingKey } from "../../services/install/host-key.ts";
@@ -240,6 +241,8 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
     const what = QUESTION_LABELS.filter(([q]) => declined.has(q)).map(([, l]) => l).join(", ");
     ctx.out(`  declined: ${what} (forge install --ask-again asks again)`);
   }
+  // forge install did what the list of the last forge update asked: that list is empty now (the rest of the file stays).
+  clearRedo(host.name);
   printNextSteps(ctx, [await nextAction(ctx, host)]);
   return 0;
 }

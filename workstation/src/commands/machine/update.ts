@@ -14,6 +14,7 @@ import { ensureConnection } from "../../services/host/connection.ts";
 import { saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { checkoutHead, INSTALL_STEPS, playbook, resumeCommand } from "./install.ts";
 import { hostForgeCommit, relation, short } from "../../services/host/behind.ts";
+import { captureOutput, writeLastUpdate, type LeftInstance } from "../../services/host/last-update.ts";
 import { up } from "../team/up.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
@@ -119,7 +120,10 @@ export async function requireIncusBeforeDeploy(ctx: Context, host: LaptopHost): 
   }
 }
 
-async function update(ctx: Context, host: LaptopHost, checkout: string, now: Date, force: boolean): Promise<number> {
+async function update(realCtx: Context, host: LaptopHost, checkout: string, now: Date, force: boolean): Promise<number> {
+  // What the command says is kept (bounded) in last-update.json, once it has run to its end.
+  const captured = captureOutput(realCtx);
+  const ctx = captured.ctx;
   await requireIncusBeforeDeploy(ctx, host);
   // What the host runs: what it says (a second machine never deployed it), else what this machine deployed.
   const asked = await hostForgeCommit(ctx, host);
@@ -207,8 +211,17 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
     if (image === "build") install(`${name} is older than what builds it in this release`, `rebuilds ${name}: long`);
     else if (image === "ask") install(`${name} was built from a commit this checkout does not know`, `asks whether to rebuild ${name}`);
   }
-  const code = await up(ctx, host, todo);
+  const left: LeftInstance[] = [];
+  const code = await up(ctx, host, todo, left);
   for (const l of lines) ctx.out(l);
+  // A command that stopped before here (a refusal, a host that does not answer) wrote nothing: the old file stays.
+  if (code === 0) {
+    try {
+      writeLastUpdate(host.name, { at: now, from: old, to: head || undefined, redo: todo, left, output: captured.lines });
+    } catch (e) {
+      realCtx.err(`NOTE: what this update left could not be kept on this computer (${(e as Error).message}).`);
+    }
+  }
   printNextSteps(ctx, todo);
   return code;
 }

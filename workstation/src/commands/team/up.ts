@@ -7,6 +7,7 @@ import { missingMachines, syncMachines } from "../../services/herdr/machines.ts"
 import { prepareMirrors, staleMessage } from "../../services/git/mirror-levels.ts";
 import { answered, banHint, HostUnreachable, remoteAttach, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import type { LeftInstance } from "../../services/host/last-update.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
@@ -56,7 +57,8 @@ function parseMembers(stdout: string): StatusRow[] | null {
 // runs it too, after deploying forge.
 // `todo`: where what is left to do goes, for the caller's final block (forge
 // update adds its own); without it, up writes its own block.
-export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): Promise<number> {
+// `left`: où vont les VM que l'hôte a laissées en attente d'un redémarrage (nom, raison), pour ce que `forge update` garde.
+export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[], left?: LeftInstance[]): Promise<number> {
   const mine: NextAction[] = [];
   await checkLocalHc(ctx);
   // Which containers exist before the host converges: the ones that appear were
@@ -101,6 +103,7 @@ export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): P
   // A VM that holds a mission waits for a restart: the host does it once the mission is released, and
   // `forge team up` is what restarts it at once if it is free by then.
   (todo ?? mine).push(...restartActions(host, rows));
+  left?.push(...rows.filter((r) => typeof r.restart === "string").map((r) => ({ name: r.name, reason: `waits for a restart (${r.restart})` })));
   if (todo === undefined) printNextSteps(ctx, mine);
   return 0;
 }
