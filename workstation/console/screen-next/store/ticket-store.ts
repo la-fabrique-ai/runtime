@@ -119,7 +119,10 @@ export class TicketStore {
   /** Whether the ticket shown is still `o`: a gesture started for it is not sent once the screen shows another. */
   private is(o: { host: string; key: string }): boolean { return this.open !== null && this.open.host === o.host && this.open.key === o.key; }
 
-  closeMenus(): void { this.plusOpen = false; this.priorityOpen = false; }
+  /** What closes the approval menu (the chain's, `store/chain-store.ts`): the page keeps one menu open. */
+  onCloseChainMenu: (() => void) | null = null;
+
+  closeMenus(): void { this.plusOpen = false; this.priorityOpen = false; this.onCloseChainMenu?.(); }
 
   // ---- what is read -------------------------------------------------------------------------------------------------------------
 
@@ -206,8 +209,8 @@ export class TicketStore {
 
   // ---- the menus ----------------------------------------------------------------------------------------------------------------
 
-  togglePlus(): void { this.priorityOpen = false; this.plusOpen = !this.plusOpen; this.plusIndex = 0; this.changed(); }
-  togglePriority(current: number | null): void { this.plusOpen = false; this.priorityOpen = !this.priorityOpen; this.priorityIndex = current ?? 0; this.changed(); }
+  togglePlus(): void { this.priorityOpen = false; this.onCloseChainMenu?.(); this.plusOpen = !this.plusOpen; this.plusIndex = 0; this.changed(); }
+  togglePriority(current: number | null): void { this.plusOpen = false; this.onCloseChainMenu?.(); this.priorityOpen = !this.priorityOpen; this.priorityIndex = current ?? 0; this.changed(); }
 
   // ---- the Pilot's panel (its content comes with a later piece: here it opens, closes and keeps its state) ---------------------------
 

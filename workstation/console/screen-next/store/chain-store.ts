@@ -26,14 +26,14 @@ export class ChainStore {
   private t: TicketStore;
   private follow: FollowStore;
 
-  constructor(ticket: TicketStore, follow: FollowStore) { this.t = ticket; this.follow = follow; }
+  constructor(ticket: TicketStore, follow: FollowStore) { this.t = ticket; this.follow = follow; ticket.onCloseChainMenu = () => { this.menuOpen = false; }; }
 
   /** The only entry of the menu for the file shown: the plan's « Approuver seulement », the spec's « sans moi ». */
   entries(file: "spec" | "split"): MenuEntry[] {
     return file === "split" ? [{ id: "only", label: WORDS.chain.only }] : [{ id: "auto", label: WORDS.chain.auto }];
   }
 
-  toggleMenu(): void { if (this.t.busy !== null) return; this.menuOpen = !this.menuOpen; this.menuIndex = 0; this.t.changed(); }
+  toggleMenu(): void { if (this.t.busy !== null) return; const open = !this.menuOpen; this.t.closeMenus(); this.menuOpen = open; this.menuIndex = 0; this.t.changed(); }
   closeMenu(): void { if (!this.menuOpen) return; this.menuOpen = false; this.t.changed(); }
 
   /** A key of the open menu; returns the entry it chose, if any. */
