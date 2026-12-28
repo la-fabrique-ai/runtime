@@ -116,7 +116,7 @@ test("the schema bounds the values: a CI command of one line, a time from 1 to 7
   const sOk = (over: Record<string, unknown>) => VERBS["project.read"].result.safeParse(settings(over)).success;
   assert.equal(sOk({}), true);
   assert.equal(sOk({ tickets: { connector: "other", prefix: "T", gitIdentity: null } }), false);
-  assert.equal(sOk({ tickets: { connector: "markdown", prefix: "x".repeat(100), gitIdentity: null } }), false);
+  assert.equal(sOk({ tickets: { connector: "markdown", prefix: "x".repeat(101), gitIdentity: null } }), false);
   assert.equal(sOk({ executors: { strict: false, egressExceptions: -1 } }), false);
   assert.equal(sOk({ repositories: { web: { lfs: true, specDir: "x".repeat(201) } } }), false);
   // A host older than the capability gives no `settings`: the answer stays valid.

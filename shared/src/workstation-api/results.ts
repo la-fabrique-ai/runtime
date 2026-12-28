@@ -96,12 +96,12 @@ export const projectReadResult = z.looseObject({
   // Jamais un jeton, une clé, un chemin de clé ou de connecteur, ni la liste des exceptions de sortie (leur nombre seulement).
   settings: z.looseObject({
     repositories: z.record(str, z.looseObject({ lfs: z.boolean(), specDir: z.string().max(200).nullable() })),
-    executors: z.looseObject({ strict: z.boolean(), egressExceptions: z.number().int().min(0).max(1000) }),
+    executors: z.looseObject({ strict: z.boolean(), egressExceptions: z.number().int().min(0).max(200) }),
     tickets: z.looseObject({
-      connector: z.enum(["markdown", "studio", "adapter"]), prefix: z.string().min(1).max(20),
-      gitIdentity: z.looseObject({ name: z.string().max(200), email: z.string().max(200) }).nullable(),
+      connector: z.enum(["markdown", "studio", "adapter"]), prefix: z.string().min(1).max(100),
+      gitIdentity: z.looseObject({ name: z.string().max(500), email: z.string().max(500) }).nullable(),
     }),
-    briefs: z.looseObject({ dir: z.string().max(500), studio: z.looseObject({ folder: z.string().max(500), set: z.string().max(200) }).optional() }),
+    briefs: z.looseObject({ dir: z.string().max(4096), studio: z.looseObject({ folder: z.string().max(1000), set: z.string().max(200) }).optional() }),
   }).optional(),
 });
 
