@@ -487,8 +487,9 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
 // `notebook.read` (T-113) : les entrées du carnet, lues dans l'état de l'orchestrateur par le canal de l'humain, jamais par
 // celui du Pilote ni par le contrôle. Une entrée est un texte d'agent : rendue telle quelle, sans rien en faire ; la forme est
 // revérifiée par le schéma du verbe avant de partir pour le poste.
-export async function readNotebook(ctx: Context): Promise<Result<"notebook.read">> {
-  const reply = await humanCall(ctx, { op: "notebook" });
+export async function readNotebook(ctx: Context, params: { offset?: number; limit?: number } = {}): Promise<Result<"notebook.read">> {
+  // Les deux entrées de la suite (T-212.1) ne partent que si elles sont données : sans elles, la même requête qu'avant.
+  const reply = await humanCall(ctx, { op: "notebook", ...(params.offset === undefined ? {} : { offset: params.offset }), ...(params.limit === undefined ? {} : { limit: params.limit }) });
   if (!Array.isArray(reply.entries) || typeof reply.truncated !== "boolean") throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
   // `notReturned` (T-128) : combien d'entrées la lecture n'a pas rendues ; absent d'un orchestrateur d'avant.
   // Le deuxième étage (T-128.3), tel que l'orchestrateur le rend ; la forme est revérifiée par le schéma du verbe.

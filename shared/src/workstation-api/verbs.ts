@@ -178,9 +178,10 @@ export const VERBS = {
   // La priorité d'un ticket, de 0 (aucune) à 4 (1 la plus urgente) ; refusée si l'adaptateur du gestionnaire ne la change pas.
   "ticket.priority": write(30_000, z.strictObject({ id: ticketId, priority: z.number().int().min(0).max(4) }), r.gestureResult, GESTURE),
   // Le carnet (T-113) : les entrées déposées par les QA et la revue de l'humain, urgentes d'abord puis les plus récentes ; lu par
+  // T-212.1 : `offset` et `limit` (la suite des observations) sont optionnels, annoncés par la capacité `notebook.read-page` ; sans eux, la première page.
   // le canal de l'humain seulement, annoncé par la capacité `notebook.read`. Aucun verbe d'écriture : rien de ce que contient le carnet
   // ne devient du travail par ce protocole.
-  "notebook.read": read(30_000, z.strictObject({}), r.notebookReadResult, CONTROL),
+  "notebook.read": read(30_000, z.strictObject({ offset: z.number().int().min(0).max(100_000).optional(), limit: z.number().int().min(1).max(100).optional() }), r.notebookReadResult, CONTROL),
   // T-128.3 : « Consolider maintenant », annoncé par la capacité `notebook.consolidate` : la consolidation du carnet prend le premier
   // exécuteur libre, devant tous les rangs ; refusé sans observation en attente. Rien du carnet ne devient du travail par là.
   "notebook.consolidate": write(30_000, z.strictObject({}), r.notebookConsolidateResult, [...CONTROL, "refused"]),

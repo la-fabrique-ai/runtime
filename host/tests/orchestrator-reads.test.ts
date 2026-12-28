@@ -196,6 +196,15 @@ test("the host announces the notebook read, and the notebook is read from the hu
   assert.equal(pilotAsked, false);
 });
 
+test("the notebook read passes the page entries on to the channel only when they are given", async () => {
+  ensureSocketDir();
+  let asked = "";
+  await serve(humanSocketPath(), (l, s) => { asked = l; reply({ ok: true, entries: [], truncated: false })(l, s); });
+  const { readNotebook } = await import("../src/workstation-api/reads.ts");
+  await readNotebook(fakeContext(), { offset: 100, limit: 50 });
+  assert.deepEqual(JSON.parse(asked), { op: "notebook", offset: 100, limit: 50 });
+});
+
 test("an answer of the notebook that is not a list of entries is unreadable, never passed on", async () => {
   ensureSocketDir();
   await serve(humanSocketPath(), reply({ ok: true, entries: "x" }));

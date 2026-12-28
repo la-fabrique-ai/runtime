@@ -224,7 +224,7 @@ const HUMAN_VERBS: VerbSet = {
   // Cocher ou décocher une option du ticket (T-133) : seul l'humain, jamais le Pilote ni un exécuteur.
   option: { need: ["id", "option", "on"], may: ["by"] },
   // Le carnet (T-113) : l'humain le lit, seul ; le Pilote n'a aucun verbe de lecture (voir `notebook-add` plus bas).
-  notebook: { need: [] },
+  notebook: { need: [], may: ["offset", "limit"] },
   // T-128.3 : « Consolider maintenant » : la consolidation du carnet prend le premier exécuteur libre (au moins une observation en attente).
   consolidate: { need: [] },
   // Créer un ticket depuis un écran (décisions 96 et 97) : aucun id, le geste le reconnaît.
@@ -1099,7 +1099,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return { ok: true };
     }
     case "notebook":
-      return readNotebook(d);
+      return readNotebook(d, req);
     case "consolidate":
       return consolidateNow(d);
     case "notebook-add":
@@ -2460,24 +2460,33 @@ export const NOTEBOOK_READ_MAX = 100;
 export const NOTEBOOK_SUBJECTS_MAX = 200;
 export const NOTEBOOK_ASIDE_MAX = 500;
 const IMPORTANCE_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 };
-function readNotebook(d: ChannelDeps): ChannelReply {
+function pageInput(v: unknown, name: string, min: number, max: number, dflt: number): number {
+  if (v === undefined) return dflt;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw new ChannelError(`notebook: ${name} must be an integer from ${min} to ${max}`);
+  return v;
+}
+function readNotebook(d: ChannelDeps, req: Obj): ChannelReply {
   if (d.notebook === undefined) throw new ChannelError("the notebook is not kept here", "refused");
   const all = d.notebook.list();
   // `list` met les urgentes en tête : la borne ne les coupe jamais.
-  const urgent = all.filter((e) => e.urgent).length;
-  const entries = all.slice(0, Math.max(NOTEBOOK_READ_MAX, urgent));
+  // T-212.1 : la page demandée (`offset`, `limit` ; sans eux la première), plus toutes les urgentes et le texte de toutes les
+  // observations en attente ; l'ordre est celui de `list`, donc stable d'une page à l'autre.
+  const offset = pageInput(req.offset, "offset", 0, 100_000, 0);
+  const limit = pageInput(req.limit, "limit", 1, NOTEBOOK_READ_MAX, NOTEBOOK_READ_MAX);
+  const pendingIds = new Set(pendingOf(all, d.notebook.subjects(), d.notebook.asides()).map((e) => e.id));
+  const entries = all.filter((e, i) => e.urgent || pendingIds.has(e.id) || (i >= offset && i < offset + limit));
   // Le deuxième étage (T-128) : les sujets (urgents d'abord, puis l'importance, le nombre de fois vu, le plus récent), les
   // observations en attente (leur nombre, et les identifiants : leur texte est dans `entries`), ce qui est mis de côté avec sa raison.
   const subjects = d.notebook.subjects().sort((a, b) =>
     Number(b.urgent) - Number(a.urgent) || (IMPORTANCE_RANK[a.importance] ?? 3) - (IMPORTANCE_RANK[b.importance] ?? 3) ||
     b.observations.length - a.observations.length || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   const asides = d.notebook.asides().sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-  const pending = pendingOf(all, d.notebook.subjects(), d.notebook.asides());
+  const pending = [...pendingIds];
   const state = d.consolidation?.read();
   return {
     ok: true, entries, truncated: entries.length < all.length, notReturned: all.length - entries.length,
     subjects: subjects.slice(0, NOTEBOOK_SUBJECTS_MAX), subjectsNotReturned: Math.max(0, subjects.length - NOTEBOOK_SUBJECTS_MAX),
-    pending: pending.map((e) => e.id), setAside: asides.slice(0, NOTEBOOK_ASIDE_MAX), setAsideNotReturned: Math.max(0, asides.length - NOTEBOOK_ASIDE_MAX),
+    pending: pending, setAside: asides.slice(0, NOTEBOOK_ASIDE_MAX), setAsideNotReturned: Math.max(0, asides.length - NOTEBOOK_ASIDE_MAX),
     // `stopped` : deux échecs de suite, elle ne repart plus seule ; `requested` sans `running` : elle attend un exécuteur libre.
     consolidation: {
       requested: state?.requested != null, running: state?.running === true, failures: state?.failures ?? 0,
