@@ -398,6 +398,7 @@ export const WORDS = {
   gesture: {
     changed: "Le ticket a changé depuis ce que vous voyiez : rien n’est parti. Relisez la ligne.",
     findInOld: (key: string) => `Cherchez ${key} dans l’ancienne console (Tickets).`,
+    moved: "Un autre ticket est ouvert : la suite n’est pas envoyée.",
     unreadable: "Le ticket n’a pas pu être relu avant le geste : rien n’est parti.",
     done: (what: string, key: string) => `${what} : ${key}.`,
     unknown: "Forge n’a pas confirmé le geste : la console relit le ticket avant tout autre geste.",

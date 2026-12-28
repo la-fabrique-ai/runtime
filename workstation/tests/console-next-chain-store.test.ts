@@ -147,3 +147,16 @@ test("at the spec, a version that arrived since sends no option at all; « Appro
   await s.chain.approveOnly("spec", 2);
   assert.deepEqual(s.sends(), ["spec.validate"]);
 });
+
+test("another ticket opened between the two sends: nothing more is sent, at the plan and at the spec", async () => {
+  const plan = setup({ spec: undefined, split: 2, launch: false, launchable: true, options: [] }, { "plan.launch": () => { plan.order.push("plan.launch"); plan.host.launch = true; plan.ticket.openTicket("a", "T-42"); return null; } });
+  await plan.open();
+  await plan.chain.approveAndStart(2);
+  assert.deepEqual(plan.sends(), ["plan.launch"]);
+  assert.equal(plan.ticket.busy, null);
+  const spec = setup({ spec: 3, split: undefined, launch: false, launchable: false, options: [] }, { "plan.option": (p: any) => { spec.order.push(`option:${p.option}`); spec.host.options.push(p.option); spec.ticket.openTicket("a", "T-42"); return null; } });
+  await spec.open();
+  await spec.chain.approveAuto(3);
+  assert.deepEqual(spec.sends(), ["option:approve-plan"]);
+  assert.equal(spec.ticket.busy, null);
+});

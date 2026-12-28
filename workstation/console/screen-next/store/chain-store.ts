@@ -69,6 +69,7 @@ export class ChainStore {
     if (o === null) return;
     try {
       if (!(await this.follow.approve("split", shown, HELD))) return;
+      if (!this.stillOpen(o)) return;
       const after = await this.t.reread(o.host, o.key).catch(() => null);
       if (after === null) { this.t.notice(WORDS.chain.unreadable, "warning"); this.left = { key: o.key, what: "start" }; return; }
       // The host offers the start or the plan's approval, never both: no start is sent unless it is offered now (an older host launches on approval).
@@ -76,6 +77,7 @@ export class ChainStore {
         if (after.mission?.launchable === true) { this.left = { key: o.key, what: "start" }; this.t.notice(WORDS.chain.startLeft, "warning"); }
         return;
       }
+      if (!this.stillOpen(o)) return;
       if (!(await this.follow.start(HELD))) this.left = { key: o.key, what: "start" };
     } finally { this.end(); }
   }
@@ -89,6 +91,7 @@ export class ChainStore {
       let sent = 0;
       for (const { option, done } of OPTIONS) {
         if (posed.has(option)) continue;
+        if (!this.stillOpen(o)) return;
         const ok = await this.t.runGesture("option", (fresh: IssueDetail, at) => fresh.mission?.gestures?.approve?.spec !== shown ? "changed" : {
           action: "plan.option", payload: { host: at.host, issueKey: at.key, option, on: true },
           happened: (d) => (d.mission?.options ?? []).some((x) => x.option === option), done: WORDS.chain.optionDone(done),
@@ -96,13 +99,23 @@ export class ChainStore {
         if (!ok) { if (sent > 0) this.left = { key: o.key, what: "options" }; return; }
         sent++;
       }
+      if (!this.stillOpen(o)) return;
       const fresh = await this.t.reread(o.host, o.key).catch(() => null);
       if (fresh === null) { this.t.notice(WORDS.chain.unreadable, "warning"); return; }
       const have = new Set((fresh.mission?.options ?? []).map((x) => x.option));
       if (!OPTIONS.every((x) => have.has(x.option))) { this.t.notice(WORDS.chain.optionsMissing, "warning"); return; }
+      if (!this.stillOpen(o)) return;
       if (await this.follow.approve("spec", shown, HELD)) this.t.notice(WORDS.chain.autoDone, "info");
       else this.left = { key: o.key, what: "approve" };
     } finally { this.end(); }
+  }
+
+  /** The chain acts on the ticket clicked: once another one is open (or none), nothing more is sent. */
+  private stillOpen(o: { host: string; key: string }): boolean {
+    const now = this.t.open;
+    if (now !== null && now.host === o.host && now.key === o.key) return true;
+    this.t.notice(WORDS.chain.moved, "warning");
+    return false;
   }
 
   private begin(): { host: string; key: string } | null {
