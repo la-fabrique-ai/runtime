@@ -96,7 +96,7 @@ export function bandsOf(all: readonly IssueSummary[], unfolded: ReadonlySet<numb
   for (const depth of [...rawBands.keys()].sort((a, b) => a - b)) {
     const keys = [...rawBands.get(depth)!].sort((a, b) => {
       const ea = byKey.get(a)!, eb = byKey.get(b)!;
-      const above = (k: string): number => Math.min(...(holders.get(k) ?? []).filter((h) => depthOf(h) === depth - 1).map((h) => place.get(h)!), Infinity);
+      const above = (k: string): number => Math.min(...(holders.get(k) ?? []).filter((h) => depthOf(h) === depth - 1).map((h) => place.get(h)!), 1e9);
       return urgency(ea.priority) - urgency(eb.priority) || above(a) - above(b) || order.get(a)! - order.get(b)!;
     });
     keys.forEach((k, i) => place.set(k, i));
