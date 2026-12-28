@@ -30,6 +30,11 @@ export class PilotLayoutDriver {
     }
   }
 
+  /** A part asks to leave the page: the page's child is selected whatever this copy knows of the layout (a part has no machine of its own; the page's copy reconciles at its beat). */
+  back(): void {
+    try { run("layout.select", { stack: STACK, child: CHILDREN.page }); } catch { /* no stack: the page is already the one shown */ }
+  }
+
   /** The column over the terminal: open while the human asked for it and the block is up in a narrow window; closed otherwise. */
   column(want: boolean, engine: string, place: { width: number; height: number; at: { x: number; y: number } }): void {
     if (!want || !this.mode.block) {

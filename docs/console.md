@@ -603,18 +603,18 @@ The page's copy brings the layout to the blocks **at run time, from the module**
   `layout.select` of the Pilot's child; coming out is a `layout.select` of the page's child, **without losing anything**. A new `layout.set` is made only when the tree changes (another
   address after a restart, the banner, another band of width). The machine is `pilot/layout-mode.ts` (pure, tested); `shell/pilot-layout.ts` runs its actions. Its beat is one second:
   a click in a part is applied, and the layout follows, within about a second.
-- **The way out is the page's.** Leaving the Pilot's page (another menu entry, a ticket of its column) puts the page back at the next beat; the page's copy keeps running under the
+- **The way out is the page's.** A click of a part that leaves the Pilot's page (another menu entry, a ticket of its column) selects the page's child at once, from the part's own copy, and the page's copy applies the click at its next beat; any other way out puts the page back at that beat; the page's copy keeps running under the
   blocks, and it is the one that applies the parts' clicks. The way out to the old console (« Ouvrir dans l'ancienne console », the host button of the rail) stays.
 - **The fallback is the window of T-200, never removed.** When there is no address for the terminal, or when `layout.set` is refused (it throws), the page keeps the terminal in its
   window over the page and says so (« Herdr n'a pas accepté de poser le terminal dans la page… » under the terminal's place when it was refused). A refusal is not tried again at every
-  beat; it is forgotten when the page is left, so the next visit tries again. If the block is up and the terminal is gone, the page is put back. No state leaves the screen without
+  beat; it is forgotten when the page is left, so the next visit tries again (a tree that changes meanwhile, by a banner or another band of width, is tried again at once). If the block is up and the terminal is gone, the page is put back. No state leaves the screen without
   a menu: both children of the stack carry one.
 - **A `layout.set` or `layout.switch` closes Herdr's windows**: the page forgets the terminal's window when it sets the tree, and never opens that window while a tree is about to be set.
 - **Narrow (under 1200 px, 960 px included)**: the tree has no column block, so the terminal keeps the whole width; « File et session » in the head opens the column as a window at the
   right of the body (the same part, `column`), as on T-200's page.
-- **The keyboard.** The page says it as a line under the head: a click in the terminal gives it the keyboard; a click outside the terminal (the menu, that line) gives it back to the
-  console. This follows Herdr's types (a click on a terminal block of the layout focuses it) and is **not seen**. For the fallback window, « Revenir à la console » in its bar closes it
+- **The keyboard.** The page says it as a line under the head: click outside the terminal (the menu, that line) to give the keyboard back to the console. This follows Herdr's types (a click on a terminal block of the layout focuses it) and is **not seen**. For the fallback window, « Revenir à la console » in its bar closes it
   (the terminal goes on), as before.
+- **An assumption that is not seen**: the page's copy keeps running (its timers, its stores) while the Pilot's child of the stack is the one shown; the way out and the clicks of the parts rely on it. A click of a part that leaves the page selects the page's child by itself, but the rest of the click is applied by the page's copy.
 - **Not seen, to validate by hand on a real Herdr App** (the repository has neither Herdr App nor a tool that clicks; `check:module` loads the module once and `shot.sh` does not click):
   typing in the terminal in its block; changing page and coming back without losing anything (the open ticket, the search, the host); giving the keyboard back to the console; 960 px
   (the column over the terminal); the fallback when the layout is refused; the way out to the old console; and whether Herdr accepts `layout.set` for this layout.

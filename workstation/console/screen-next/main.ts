@@ -249,6 +249,8 @@ export default class NextConsole extends View {
     const intent = nextIntent(Math.max(last, this.lastIntent), kind, arg);
     this.lastIntent = intent.seq;
     setShared(PILOT_INTENT, intent);
+    // The way out does not wait for the page's copy: a click that leaves the Pilot's page puts the page's block back at once (the copy then applies the click itself).
+    if ((kind === "menu" && arg !== "pilot") || kind === "ticket") this.layoutDriver.back();
   };
 
   /** The window of the Pilot's terminal follows the page: opened once for a live terminal while the page « Pilote » is the one shown, closed when it is not. The timer's beat; never from a drawing. */
