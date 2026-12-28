@@ -4,7 +4,7 @@
 - **Where it runs:** on the human's machine (macOS or Linux), in the repository's checkout, as the
   human.
 - **What it may import:** `shared/`, `node:*` and `@clack/prompts`, imported by `src/ui/clack-prompt.ts`
-  alone (`tests/import-rule.test.ts`); `fuse.js`, the fuzzy search of the console's page « Tickets », imported by `console/engine/ticket-search.ts` alone (the screen imports no package); and `rolldown`, which assembles the new console's screen, imported by
+  alone (`tests/import-rule.test.ts`); `fuse.js`, the fuzzy search of the console's page « Tickets », imported by `console/engine/ticket-search.ts` and `console/engine/briefs-search.ts` alone (the screen imports no package); and `rolldown`, which assembles the new console's screen, imported by
   `console/assemble-screen.ts` alone (run by `console/install.ts` in a process of its own).
 - **Critical files to review:**
   - `src/commands/project/contributor-journey.ts` — the guided contributor-mode path of `forge project` (protocol verbs `contributor.*`; resumes at the first step not done; asks before erasing the key).
@@ -12,6 +12,7 @@
   - `src/services/captures/` (T-181.2) — what the console writes on this machine from the host's images: the cache writes only in its own folder, from a verified identifier, bounded, erased with the ticket; what the host sends is checked again (id, weight, signature).
   - `src/services/captures/ship-captures.ts`, `src/commands/git/ship-captures.ts` (T-181.3) — the one gesture that publishes an image: asks first, uploads to the ticket's pull requests with `gh pr edit --attach`, adds the `Captures` section after the checks of the text, puts the text back when GitHub does not hold the images.
   - `console/engine/git-read.ts` (T-180.2) — the one place where the console's engine runs `git` in the maintainer's clone, on branches an agent wrote: argument lists and never a shell, an environment built from nothing, hooks, filters, diff drivers, the file-system monitor and the pager turned off on the command line, refs checked against `agent/<sub-task>` and given to git as commit ids, paths after `--`, a fetch that writes review references only. `console/engine/code-read.ts` decides what it is asked; `tests/console-code-boundary.test.ts` holds the frontier (a clone armed with hooks, filters and drivers).
+  - `console/engine/briefs-local.ts`, `console/engine/briefs-push.ts` (T-196) — the one place where the console's engine reads the maintainer's briefs folder: the folder is the host's `briefs.folder` of `hosts.json`, never a path received; every entry is `lstat`ed, a link or a file that is not regular is neither followed, hashed nor opened, no `git` runs, the bounds of a push are checked before any hash, and the single brief sent is a validated name of the folder's root. `tests/console-briefs-local.test.ts` holds the frontier.
   - `src/services/git/` — the human's clone and GitHub.
   - `src/services/install/ssh-config.ts` — forge's block in `~/.ssh/config.d/`.
   - `src/services/install/host-cert.ts` — signs the host key with the human's key through the agent, and writes the

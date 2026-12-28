@@ -474,6 +474,28 @@ The review tab of the new console reads a ticket's code from **the clone this ma
 - A **ref** is a full `refs/remotes/<remote>/…` name of a fixed shape, and only `agent/<sub-task id>` exactly is accepted for a sub-task's branch; git resolves it to a commit id and is then given **the id**, so it cannot be an option and a tag cannot take its place. A **path** comes from git, goes after `--`, is taken literally (`--literal-pathspecs`) and is refused if it starts with a dash or holds a control character. The fetch address is built from the host alias and the team name, or is the clone's own GitHub `origin`: never a text of an agent.
 - The tests (`tests/console-code-boundary.test.ts`) arm a real clone with a hook, a filter, a text conversion, a diff driver, an external diff, a file-system monitor, a pager and a credential helper, each writing a marker, prove by plain git that they are live, and show that fetching and reading run none of them.
 
+### The engine reads the briefs folder of this machine (T-196)
+
+The page « Briefs » of the new console (the screen is the next sub-task) is served by new actions of the engine. **`briefs.local` reads files of the maintainer's machine** (`console/engine/briefs-local.ts`, a critical file):
+
+- **Which folder.** The `briefs.folder` of the host in `hosts.json` (`loadHosts` checks it as the commands do: an absolute path and a set name), never a path from the screen, the host or a text. Without one the answer is `no-folder`, with the command that sets it (`forge project --host <host>`); a folder that is missing, not a folder or a link is `folder-missing` (`why`: `absent`, `not-a-folder`, `link`); a host that cannot compare (no `briefs.protocol`) is `host-outdated`. None is an error.
+- **How it reads.** The folder is listed by the engine itself, with no `git` and no program. Every entry is `lstat`ed: a link, or anything that is not a regular file, is **neither followed, nor hashed, nor opened** (the entry says `problem: "not-a-file"`); `.git` and `.forge` are left out; the bounds of a push (5 000 files, 25 MiB a file, 200 MiB the set) are checked **before** any file is hashed, and a folder past one answers `too-big` with the bound. A file is opened (for the beginning of its main text, 64 KiB, to find a title) only without following a link and after `fstat` says regular. `.gitignore` rules are not read: if `forge briefs push` would not send what the list shows, the push says so.
+- **How it compares.** With `standings` and the record of the last push, the command's own rule: an entry is `new` (the host has no such brief), `modified` (changed here, the host at the version this machine saw), `behind` (the host holds a version this machine has not seen, or both sides changed, or this machine has no record: a push would be refused; `why`: `host-newer`, `both`, `no-record`), or `current` (only counted). A `modified` entry carries `retains`: the unfinished tickets that cite it (null when the host's tickets could not be read, never an empty list then).
+- **Texts.** Names, titles and ticket titles leave through `cleanLine` (control and invisible characters removed, bidirectional marks included, bounded to 120 characters): the title of a brief is its first `# ` line, else its name.
+
+| Engine action | Payload | Reply in `data` | Reads |
+|---|---|---|---|
+| `briefs.local` | `{ host }` | `{ host, status, folder?, set?, entries?, current? }` | the folder of `hosts.json`, `briefs.versions`, `tickets.list` |
+| `briefs.deposited` | `{ host }` | `{ host, entries: [{ key, set, name, kind, files, title, version, modified?, tickets, summary }], sets, failed, unread, versions }` | `briefs.list`, `brief.read`, `briefs.versions`, `tickets.list` |
+| `briefs.search` | `{ host, text }` | `{ text, local, deposited, counts: { all, toSend, awaits, running, done, none } }` | what the page last read (read first when nothing was) |
+| `briefs.diff` | `{ host, brief }` | `{ host, set, brief, files: [{ path, side, kind, hunks?, added?, removed? }], more }` | the folder, `briefs.versions`, `brief.read` |
+
+`briefs.push` takes an optional `brief` (one entry of the root of the host's briefs folder, checked as in `briefs.remove`): it runs `forge briefs push --brief <brief> --host <host>`, with no folder and no set, which are the host's in `hosts.json` (`folder` or `name` given with it are refused). The result is the exit code: done; refused with the command's reason when it can be read; `brief_stale`; or an unknown outcome, which is settled by reading `briefs.versions` back and comparing the files with this machine's. Without `brief` the action is what it was. `briefs.tickets` also gives, for each ticket, what the rule of « À vous » reads (`ticketStage`, `ticketState`, `stateReason`, `waits`, `problems` as a count, `phase`, `missionStage`), and the texts of `briefs.file`, `briefs.tickets`, `briefs.entries`, `briefs.versions` and `briefs.remove` are cleaned.
+
+What a brief became (`shared/src/console-engine/brief-summary.ts`): one category, in this order, `awaits` (a ticket that the rule of « À vous » says is the human's, the T-192 fallback included), `running` (a ticket not finished), `done` (at least one, all finished or cancelled), `none`; with the count by stage. A ticket whose place is not known is counted `unknown`: it never makes a brief `done` and never reads as « nothing waits ». The date of a deposited brief is the most recent `modified` of its files when the host gives it (capability `briefs.dates`); otherwise it is absent and the page sorts by the last ticket's number. « Voir ce qui change » compares this machine's text with the host's **current** text (the host keeps no older one): lines compared by the engine, 1 MiB a file, 20 000 lines; a file that is not UTF-8 text is named, not shown; a bound passed is said (`kind`), never cut in silence.
+
+The search is Fuse.js, in `console/engine/briefs-search.ts` beside the page « Tickets »'s, over three closed fields (name, title, numbers and titles of the tickets), the text typed a plain pattern.
+
 ### The target left for the old console
 
 Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`{host, page}`: `pilot`, `issues`,
@@ -1248,7 +1270,7 @@ console of its own, never the person's:
 - the sample engine (`workstation/console/sample/`): it answers the reads the
   page makes at its start (`projects.list`, `issues.list`, `issues.show`,
   `missions.list`, `missions.show`, `team.list`, `host.size`, `agents.read`,
-  `notebook.read`, `pilot.messages`) from invented tickets (`data.ts`), built by
+  `notebook.read`, `pilot.messages`, and the briefs of `sample/briefs.ts`: `briefs.local`, `briefs.deposited`, `briefs.search`, `briefs.diff`) from invented tickets (`data.ts`), built by
   the pure functions of `engine/from-runtime.ts` and served by `serve()` of
   `engine/daemon.ts`. It imports neither `engine.ts`, `forge.ts` nor `rpc.ts`, so
   no SSH, no `hosts.json`, no token and no host is reachable from it, and every
@@ -1354,7 +1376,7 @@ including hc’s default 60-second draft wait, startup retries and identity chec
 
 | Engine action | Payload | Successful reply in `data` | Host budget |
 |---|---|---|---:|
-| `briefs.push` | `{ host, folder, name? }` | `{ host, set, pilotNotified?: false }` | 180 s including verification |
+| `briefs.push` | `{ host, folder, name? }`, or `{ host, brief }` (T-196) | `{ host, set, brief?, pilotNotified?: false }` | 180 s including verification |
 | `briefs.list` | `{ host, set }` | `{ host, set, files: [{ path, bytes, text, modified? }] }` | 30 s |
 | `missions.create` | `{ host, issueKey, fresh? }` | Mission with `host`, `issueKey`, `title`, and `stage` | 180 s, then two reads |
 

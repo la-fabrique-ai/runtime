@@ -23,7 +23,8 @@ import { pilotConversation } from "../../../shared/src/workstation-api/pilot-rea
 import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 import { SUBTASK_STATUSES, TICKET_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
 import { CommandError, type BriefEntryView, type BriefFolder, type BriefTicket, type Project, type Results } from "./contract.ts";
-import { notebookOf } from "./from-runtime.ts";
+import { issueOf, notebookOf } from "./from-runtime.ts";
+import { cleanLine, cleanText } from "./brief-text.ts";
 import { call, hostMessage, outdated, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
 
 export { REFUSED };
@@ -368,20 +369,29 @@ export async function briefFile(forge: Forge, path: string): Promise<Results["br
   const { data } = await call(forge.host, "brief.read", { path });
   const reply = data as { path?: unknown; bytes?: unknown; text?: unknown };
   if (reply.path !== path || !Number.isSafeInteger(reply.bytes) || (reply.bytes as number) < 0 || (reply.text !== null && typeof reply.text !== "string")) throw outdated();
-  return { host: forge.host, path, bytes: reply.bytes as number, text: reply.text as string | null };
+  return { host: forge.host, path, bytes: reply.bytes as number, text: reply.text === null ? null : cleanText(reply.text) };
 }
 
 /**
  * The tickets that come from brief files, from the list of tickets itself (its `briefs`). A line without the field
  * comes from an older host: it is counted as unread, never read as a ticket without briefs.
  */
-export function briefTicketsOf(lines: (Pick<TicketLine, "id" | "title" | "status"> & { briefs?: unknown })[]): { tickets: BriefTicket[]; unread: number } {
+export function briefTicketsOf(lines: (Pick<TicketLine, "id" | "title" | "status"> & Partial<Omit<TicketLine, "briefs">> & { briefs?: unknown })[]): { tickets: BriefTicket[]; unread: number } {
   const found: BriefTicket[] = [];
   let unread = 0;
   for (const line of lines) {
     if (!Array.isArray(line.briefs)) { unread += 1; continue; }
     const paths = line.briefs.filter((path): path is string => isBriefPath(path));
-    if (paths.length > 0) found.push({ key: line.id, title: line.title, status: line.status, paths });
+    if (paths.length === 0) continue;
+    // What the rule of « À vous » reads (T-196), as the list of tickets itself reads it (`issueOf`): the host's own words, then the console's fallback. Cleaned like any host text.
+    const said = issueOf({ ...line, problems: line.problems ?? [], briefs: undefined } as Parameters<typeof issueOf>[0]);
+    const reason = said.stateReason === undefined ? undefined : { code: cleanLine(said.stateReason.code, 60), ...(said.stateReason.id === undefined ? {} : { id: cleanLine(said.stateReason.id, 60) }) };
+    found.push({
+      key: cleanLine(line.id, 40), title: cleanLine(line.title, 200), status: cleanLine(line.status, 40), paths,
+      ...(said.ticketStage === undefined ? {} : { ticketStage: cleanLine(said.ticketStage, 60) }), ...(said.ticketState === undefined ? {} : { ticketState: cleanLine(said.ticketState, 60) }),
+      ...(reason === undefined ? {} : { stateReason: reason }), ...(said.waits === undefined ? {} : { waits: cleanLine(said.waits, 60) }),
+      problems: said.problems?.length ?? 0, phase: cleanLine(line.status, 40), ...(said.missionStage === undefined ? {} : { missionStage: cleanLine(said.missionStage, 60) }),
+    });
   }
   return { tickets: found, unread };
 }
@@ -493,7 +503,7 @@ export async function writeLaunchList(forge: Forge, repository: string, launch: 
  */
 export function entriesOf(set: string, files: { path: string; bytes: number; text: boolean }[], tickets: BriefTicket[], unread: number): { entries: BriefEntryView[]; gone: { key: string; entry: string }[] } {
   const found = briefEntries(files);
-  const citing = tickets.map((t) => ({ ...t, title: printable(t.title) }));
+  const citing = tickets.map((t) => ({ ...t, title: cleanLine(t.title, 200) }));
   return {
     entries: found.map((e) => ({
       name: e.name, kind: e.kind, files: e.files, main: e.main, annexes: e.annexes,

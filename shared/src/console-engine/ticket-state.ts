@@ -46,3 +46,6 @@ export function stageOf(issue: Pick<Stated, "ticketStage" | "phase" | "missionSt
   if (issue.ticketStage !== undefined) return issue.ticketStage;
   return (issue.phase === undefined ? undefined : FROM_PHASE[issue.phase]) ?? (issue.missionStage === undefined ? undefined : FROM_MISSION_STAGE[issue.missionStage]) ?? null;
 }
+
+/** Whether a status word of the list is one this console knows (an older or newer host may give another: the ticket's place is then not told). */
+export const isKnownStatus = (status: unknown): boolean => typeof status === "string" && Object.hasOwn(FROM_PHASE, status);

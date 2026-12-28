@@ -30,7 +30,7 @@ export type BriefStanding = {
 };
 
 /** What the host says of a set's briefs, checked as a deposit's names are: null when it is not a well-formed answer. */
-function parseEntries(entries: unknown): HostBriefs | null {
+export function parseEntries(entries: unknown): HostBriefs | null {
   if (typeof entries !== "object" || entries === null || Array.isArray(entries)) return null;
   const out: HostBriefs = Object.create(null);
   for (const [name, e] of Object.entries(entries as Record<string, { version?: unknown; files?: unknown }>)) {
