@@ -88,7 +88,8 @@ test("the picker: closed, open (each folder says what it is), only a clone is of
   assert.equal(model(s).repositories.cards[0]!.picker, null);
   await s.edits.openPicker("web");
   const picker = () => model(s).repositories.cards[0]!.picker!;
-  assert.deepEqual(picker().body.kind === "list" && picker().body.entries.map((e) => [e.name, e.state, e.choosable]), [["web", "clone", true], ["web-wt", "worktree", false], ["studio", "other", false], ["notes", "not-git", false]]);
+  const body = picker().body;
+  assert.deepEqual(body.kind === "list" && body.entries.map((e) => [e.name, e.state, e.choosable]), [["web", "clone", true], ["web-wt", "worktree", false], ["studio", "other", false], ["notes", "not-git", false]]);
   for (const name of ["web-wt", "studio", "notes"]) {
     s.edits.select(name);
     assert.equal(picker().canChoose, false, name);
