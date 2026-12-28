@@ -143,6 +143,16 @@ export interface TeamMember {
    * checks. It gets no mission, and is never "free". Absent otherwise, and from an older host.
    */
   ci?: { repository: string; branch: string };
+  /**
+   * An executor set aside because it loses its missions (T-183, host capability `executors.set-aside`): `redo` (the host redoes it once it is free), `redone`
+   * (redone, and it has finished no mission since) or `human` (set aside for the human, no mission); `reason`: a closed code of the orchestrator; `since`: when.
+   * Absent otherwise, and from an older host.
+   */
+  aside?: { state: "redo" | "redone" | "human"; reason: "lost-twice" | "lost-after-redo"; since: string };
+  /** An executor paused, or waiting for its rest to be (T-30): since when, and by whom. Absent otherwise, and from an older host. */
+  pause?: { state: "pausing" | "paused"; by: "human" | "preview"; since: string };
+  /** An executor whose mission forge stops (T-132): since when. Absent otherwise, and from an older host. */
+  stopping?: { since: string };
   /** The control only: its Pilot's session runs on old instructions (kept at the last update): the console offers to restart it. */
   pilotStale?: true;
   /**

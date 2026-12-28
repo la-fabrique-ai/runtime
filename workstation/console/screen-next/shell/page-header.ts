@@ -18,6 +18,7 @@ export function summaryLine(model: HeaderModel): string | null {
   const project = s.project === null ? [] : [s.project];
   if (s.kind === "unreadable") return [...project, WORDS.unreadableSummary].join(" · ");
   if (s.kind === "briefs") return [...project, WORDS.briefs.summary(s.toSend, s.deposited)].filter((x) => x !== "").join(" · ");
+  if (s.kind === "executors") return [...project, WORDS.team.summary(s.count)].join(" · ");
   if (s.kind === "tickets") return [...project, WORDS.tickets.summary(s.open, s.done, s.cancelled)].join(" · ");
   const parts = [...project, ...(s.count === 0 && s.unknown > 0 ? [] : [WORDS.summary.waiting(s.count)])];
   if (s.count > 0 && s.held > 0) parts.push(WORDS.summary.split(s.count - s.held, s.held));

@@ -15,7 +15,7 @@ import { consoleTicketText, qaSummaryOf } from "../engine/ticket-text.ts";
 import { searchTickets } from "../engine/ticket-search.ts";
 import type { FilterId } from "../../../shared/src/console-engine/ticket-category.ts";
 import { sampleFetch, sampleRead } from "./code-diff.ts";
-import { HOST, LINES, PROJECT, TEAM, WHOLES } from "./data.ts";
+import { crewMore, HOST, LINES, PROJECT, TEAM, WHOLES } from "./data.ts";
 import { searchBriefs } from "../engine/briefs-search.ts";
 import { DEPOSITED, DIFF, LOCAL } from "./briefs.ts";
 import { samplePage, samplePageFile } from "./briefs-page.ts";
@@ -44,6 +44,11 @@ const AGENTS: AgentsView = { host: HOST, roles: { pilot: profile, dev: profile, 
 const crew = [...TEAM.map(({ name, kind, present, session, mission, orchestrator }) => ({ name, kind, present, session,
   mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null, ...(orchestrator ? { orchestrator } : {}) })),
   ...EXECUTORS.map((e) => ({ name: e.name, kind: "executor", present: true, session: "idle", mission: null, prepare: prepared(e.state) }))];
+{
+  const more = crewMore();
+  for (const m of crew as Record<string, unknown>[]) if (m.name === more.prepared.name) m.prepare = more.prepared.prepare;
+  (crew as unknown[]).push(...more.members);
+}
 
 // The QA's captures of T-2, through the real engine's own function and cache (in the test console's folder); the images are drawn in captures.ts.
 async function captures(key: string) {

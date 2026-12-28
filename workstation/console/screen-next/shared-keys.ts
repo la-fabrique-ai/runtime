@@ -9,8 +9,10 @@ export const HOST = `${KEY_PREFIX}host`;
 export const TICKET = `${KEY_PREFIX}ticket`;
 export const TABS = `${KEY_PREFIX}tabs`;
 export const PILOT_PANEL = `${KEY_PREFIX}pilotPanel`;
-/** The page shown when the console starts: `"tickets"` for the page « Tickets », `"briefs"` for « Briefs », `"pilot"` for « Pilote », else « À vous » (a value that is not one of them is ignored). */
+/** The page shown when the console starts: `"tickets"` for the page « Tickets », `"briefs"` for « Briefs », `"team"` for « Équipe », `"pilot"` for « Pilote », else « À vous » (a value that is not one of them is ignored). */
 export const PAGE = `${KEY_PREFIX}page`;
+/** The view of the queue on the page « Équipe »: `"priority"` (« Par priorité »), later `"dependencies"` (« Dépendances »); a value that is not one of them is ignored. */
+export const TEAM_VIEW = `${KEY_PREFIX}teamView`;
 /** The boxes the human ticks on the « QA » tab (T-180.1): `{ ["host/key"]: { dossier, done } }`, for this machine and this human alone: they go to no host, decide no gesture and are no proof of a review. */
 export const QA_CHECKS = `${KEY_PREFIX}qaChecks`;
 /** The steps of the walkthrough the human has seen (T-180.3): `{ ["host/key"]: { commit, seen } }`, by ticket and by the commit of the walkthrough, for this machine and this human alone: they go to no host, decide no gesture and are no proof of a review. */

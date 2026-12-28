@@ -21,3 +21,6 @@ STATES["next-pilot"] = { layout: "console-next", "next.page": "pilot" };
 STATES["next-brief"] = { layout: "console-next", "next.page": "brief:notes/exports" };
 // The new console on the Project page (T-205.3): the sample project, read only.
 STATES["next-project"] = { layout: "console-next", "next.page": "project" };
+
+// The page « Équipe » (the shared key `next.page`): the cards of the sample team, one set aside. Reached with no click.
+STATES["next-team"] = { layout: "console-next", "next.page": "team" };

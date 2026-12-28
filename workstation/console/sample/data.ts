@@ -29,6 +29,9 @@ export const LINES: TicketLine[] = [
     repository: "web", repositories: ["web"], awaits: "merge", updatedAt: "2026-01-02T04:00:00Z" },
   { id: "T-8", title: "Basket totals", status: "dev", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 1, 2), stage: "development", state: "replacement", stateReason: { code: "by-agent" }, stateSince: "2026-01-02T03:00:00Z",
     working: [{ subtask: "T-8.2", executor: "executor-2", kind: "rebase" }], repository: "web", repositories: ["web"], updatedAt: "2026-01-02T03:00:00Z" },
+  // Waits for T-5 (a plan the human has to approve): the page « Équipe » shows its banner and a held line.
+  { id: "T-37", title: "Order history export", status: "spec", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "development", state: "waiting", stateSince: "2026-01-02T01:00:00Z",
+    dependsOn: [{ id: "T-5", status: "plan", satisfied: false }], retained: true, repository: "web", repositories: ["web"], updatedAt: "2026-01-02T01:00:00Z" },
   // Its detail is slow to come (sample-engine.ts): the page of this one is seen while it loads.
   { id: "T-9", title: "Slow ticket", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 0, 0), stage: "development", state: "running",
     repository: "web", repositories: ["web"], updatedAt: "2026-01-02T02:00:00Z" },
@@ -82,7 +85,8 @@ export const WHOLES: Record<string, TicketWhole> = {
   "T-8": whole(LINES[7]!, "Compute the totals of the basket in steps.", [
     subtask("T-8.1", "done", "Count the steps\n\nOne total per step."), subtask("T-8.2", "in-dev", "Show the basket\n\nThe steps on the page.", { reason: "rebase" }), subtask("T-8.3", "done", "Totals\n\nThe grand total."),
   ]),
-  "T-9": whole(LINES[8]!, "A ticket whose reading is slow.", [subtask("T-9.1", "ready", "Slow thing\n\nWaits.")]),
+  "T-9": whole(LINES.find((l) => l.id === "T-9")!, "A ticket whose reading is slow.", [subtask("T-9.1", "ready", "Slow thing\n\nWaits.")]),
+  "T-37": whole(LINES.find((l) => l.id === "T-37")!, "Let a person export the orders they placed.", []),
 };
 
 Object.assign(WHOLES["T-2"]!, T2_FOLDER);
@@ -93,3 +97,18 @@ export const TEAM: Member[] = [
   { name: "executor-1", kind: "executor", present: true, mission: { kind: "dev", ticket: "T-1", subtask: "T-1.2" }, session: "working" },
   { name: "executor-2", kind: "executor", present: true, mission: null, session: "idle" },
 ] as Member[];
+
+/**
+ * What the sample host's `team.list` says besides `TEAM`, as the host sends it (T-202.2): a free executor prepared with a version, one set aside (it lost two missions in a row),
+ * one running the CI of a ticket's branch. Dates are relative to the start of the engine, so the ages read the same whenever the capture is taken.
+ */
+export const crewMore = (now: number = Date.now()) => {
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  return {
+    prepared: { name: "executor-2", prepare: { state: "prepared", fingerprint: "b606e3548f84".padEnd(64, "0"), at: ago(180), seconds: 95 } },
+    members: [
+      { name: "executor-3", kind: "executor", present: true, session: "none", mission: null, aside: { state: "redo", reason: "lost-twice", since: ago(3) } },
+      { name: "executor-4", kind: "executor", present: true, session: "none", mission: null, ci: { repository: "web", branch: "agent/T-1.3" } },
+    ],
+  };
+};
