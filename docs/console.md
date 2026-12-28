@@ -1569,7 +1569,8 @@ the host, which reads `status` and can save the aliases (above).
 | `briefs.tickets` | `{ host }` | `{ host, tickets: [{ key, title, status, paths }], unread }` | `tickets.list` |
 | `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart?, pilotStale?, pilotRestart? }]` | `status` (and `hello`, for the capability) |
 | `agents.dropRestart` | `{ host }` | `{ dropped }` | `pilot.restart-drop` |
-| `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio? }` | `project.read` |
+| `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio?, settings?, command }` | `project.read` |
+| `prepare.state` | `{ host }` | `{ host, supported, script, executors?, local }` | `hello`, `status`, and the command `forge project prepare show` |
 
 `briefs.entries` has no verb of its own: it joins the set's files and the tickets
 by the rule shared with `forge briefs entries` (`state` is `none`, `open` or
@@ -1587,7 +1588,27 @@ asks for the tickets in every status, done and cancelled included; each of
 field (an older host): the list may then be short. A ticket the host only
 names in its `problems` is not counted. In `team.list`, the control's `mission` is always `null`.
 In `host.size`, `null` in `executors` or `control` means forge leaves the value
-to its default, or does not give it (a forge installed without a project). On a host that does not know one of these verbs, the engine
+to its default, or does not give it (a forge installed without a project).
+From T-205 the reply carries what the Project page reads, all of it optional and none of it invented: each repository may
+have `ci` (`{ command, timeoutSeconds? }`, from a host that announces `project.ci`), `lfs` and `specDir` (`null`: none), and the reply
+`settings` (from a host that announces `project.settings`): `executors` `{ strict?, egressExceptions? }` (the number of exceptions,
+never the list), `tickets` `{ connector?, prefix?, gitIdentity? }` (`gitIdentity` `{ name, email }`, or `null`) and `briefs`
+`{ dir?, studio? { folder, set } }`. Each field is kept alone, and only when it has the shape the host documents (a value out of it is
+absent, never corrected); the texts are cleaned of control and invisible characters and bounded (a name 100, an email 200, a specs folder
+200, the briefs folder 4096, the Studio folder 1000 characters). A host without the capability gives none of them, and nothing is read in its place: no token, key or egress entry
+ever comes out of the host (docs/reading.md, `project.read`). `command` is the argv of the Project page's « Ouvrir forge project »:
+exactly `[<the console's forge>, "project", "--host", <alias>]`, written by the engine and checked again by the screen
+(`terminal-argv.ts`, kind `project`: no ticket, no other word; one `forge project` terminal at a time).
+
+`prepare.state` reads the project's preparation script (T-169) and writes nothing. `script` is the version the host keeps
+(`{ fingerprint, files }`, `null` for none; `supported: false` from a host without `project.prepare`). `executors`, absent when the team
+cannot be read, counts the executors present (`present`) and how many played that version (`played`), failed it (`failed`) or are marked to
+redo it (`redo`), and lists the rebuilds (`rebuilding`: `{ executor, state: "rebuilding", step, since }` or `{ executor, state: "queued",
+behind, since }`). `local` says whether the `.runtime/prepare/` folder of a clone on this machine is that version: the clone's path is the one
+`hosts.json` holds (`clones`, written by `forge install`, never here), the first clone by repository name that has the folder; `state` is
+`no-clone` (none registered), `no-folder`, `unreadable` (a link, a path or a size the host would refuse: the folder is read as `forge project
+prepare send` reads it, never followed through a link, never run) or `read` (`fingerprint`, and `same` when the host keeps a script).
+The engine runs no `git` for it. On a host that does not know one of these verbs, the engine
 says to run `forge update --host`.
 
 For `briefs.list`, `path` is relative to the set, `bytes` is the file size,
