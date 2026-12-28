@@ -2486,7 +2486,7 @@ function readNotebook(d: ChannelDeps, req: Obj): ChannelReply {
   return {
     ok: true, entries, truncated: entries.length < all.length, notReturned: all.length - entries.length,
     subjects: subjects.slice(0, NOTEBOOK_SUBJECTS_MAX), subjectsNotReturned: Math.max(0, subjects.length - NOTEBOOK_SUBJECTS_MAX),
-    pending: pending, setAside: asides.slice(0, NOTEBOOK_ASIDE_MAX), setAsideNotReturned: Math.max(0, asides.length - NOTEBOOK_ASIDE_MAX),
+    pending, setAside: asides.slice(0, NOTEBOOK_ASIDE_MAX), setAsideNotReturned: Math.max(0, asides.length - NOTEBOOK_ASIDE_MAX),
     // `stopped` : deux échecs de suite, elle ne repart plus seule ; `requested` sans `running` : elle attend un exécuteur libre.
     consolidation: {
       requested: state?.requested != null, running: state?.running === true, failures: state?.failures ?? 0,
