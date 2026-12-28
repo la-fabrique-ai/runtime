@@ -49,7 +49,7 @@ export async function writeRepositoryCi(ctx: Context, params: Params<"project.ci
     };
     await writeProject(ctx, path, JSON.stringify(project));
     const written = (await readProject(ctx, path)).project?.repositories[repository]?.ci;
-    return { repository, ci: written === undefined ? null : { command: written.command, timeoutSeconds: written.timeoutSeconds ?? DEFAULT_CI_TIMEOUT_SECONDS } };
+    return { repository, ci: written == null ? null : { command: written.command, timeoutSeconds: written.timeoutSeconds ?? DEFAULT_CI_TIMEOUT_SECONDS } };
   } catch (e) {
     if (e instanceof RpcError) throw e;
     if (e instanceof ForgeError) throw new RpcError("internal", e.message);
