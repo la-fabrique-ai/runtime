@@ -46,7 +46,7 @@ function row(view: LocalView, r: LocalRow) {
 }
 
 /** The differences of a modified brief, under its line: the files whose text differs, with a few lines of each (the engine bounded and cleaned them). */
-function changes(view: LocalView) {
+export function changes(view: Pick<LocalView, "change">) {
   const open = view.change;
   if (open === null) return [];
   const read = open.read;

@@ -27,6 +27,8 @@ import { ticketTabs } from "./ticket-tabs.ts";
 export type TicketView = {
   page: TicketPageModel;
   widths: ShellWidths;
+  /** The word of « Retour »: the page the ticket was opened from. */
+  back: string;
   header: TicketHeaderHandlers;
   panel: PanelHandlers;
   panelField: TextareaState | null;
@@ -81,7 +83,7 @@ function body(view: TicketView) {
 export function ticketPage(view: TicketView) {
   const { page } = view;
   const priorityLines = PRIORITIES.map((p) => ({ id: String(p), label: WORDS.ticket.priority[p]!, selected: page.header?.priority === p }));
-  const header = ticketHeader(page.header, page.key, { pilotOpen: page.pilot.open, plusOpen: page.plus.open, priorityOpen: page.priority.open, busy: page.busy, plusReading: page.plus.reading }, view.widths, view.header);
+  const header = ticketHeader(page.header, page.key, { pilotOpen: page.pilot.open, plusOpen: page.plus.open, priorityOpen: page.priority.open, busy: page.busy, plusReading: page.plus.reading, back: view.back }, view.widths, view.header);
   // The menus hang under their buttons, placed absolutely in a box of the header's own size: opening one moves nothing.
   const menus = [
     ...(page.plus.open ? [listMenu("plus-menu", page.plus.entries.map((e) => ({ id: e.kind, label: e.label, group: e.group, danger: e.kind === "cancel" })), page.plus.index, view.menuFocus, { top: 74, right: 24 },

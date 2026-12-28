@@ -16,3 +16,6 @@ STATES["next-tickets-pilot"] = { layout: "console-next", "next.page": "tickets",
 // The page « Briefs » of the new console (T-196): the sample folder compared with the sample host, and the briefs the host holds. Reached with no click (`next.page`).
 STATES["next-briefs"] = { layout: "console-next", "next.page": "briefs" };
 STATES["next-pilot"] = { layout: "console-next", "next.page": "pilot" };
+
+// The page of a deposited brief (T-197): the folder « exports » of the sample set, opened with no click (`next.page` holds `brief:<set>/<entry>`).
+STATES["next-brief"] = { layout: "console-next", "next.page": "brief:notes/exports" };

@@ -38,6 +38,9 @@ import { launcher } from "./shell/delivery-terminal.ts";
 import { TicketStore } from "./store/ticket-store.ts";
 import { TicketsStore } from "./store/tickets-store.ts";
 import { BriefsStore } from "./store/briefs-store.ts";
+import { BriefPageStore, parsePageKey } from "./store/brief-page-store.ts";
+import { briefPageModel } from "./briefs/brief-page-model.ts";
+import type { BriefPageView } from "./shell/brief-page.ts";
 import type { BriefsView } from "./shell/briefs-page.ts";
 import { SORTS, type MenuKind } from "./tickets/list-model.ts";
 import type { TicketsView } from "./shell/tickets-page.ts";
@@ -68,7 +71,7 @@ const CODE_OLDER = "code-older";
 const PILOT_NOTICE = "pilot-line";
 const BRIEF_NOTICE = "brief";
 
-type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; tickets: TicketsStore; briefs: BriefsStore; pilotPage: PilotPageStore; pilotSession: PilotSessionStore; newTicket: NewTicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat; qa: QaStore; review: ReviewStore; decide: DecideStore };
+type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; tickets: TicketsStore; briefs: BriefsStore; briefPage: BriefPageStore; pilotPage: PilotPageStore; pilotSession: PilotSessionStore; newTicket: NewTicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat; qa: QaStore; review: ReviewStore; decide: DecideStore };
 const PANEL_SLOT = "panel";
 const TICKET_NOTICE_ID = "ticket-gesture";
 
@@ -127,9 +130,11 @@ export default class NextConsole extends View {
     const tickets = new TicketsStore(shellStore, read, () => Date.now(), notify, shared(PAGE) === "tickets", (active) => { setShared(PAGE, active ? "tickets" : "you"); },
       (ms, fn) => { const task = cx.timer.after(ms, fn); return () => task.cancel(); });
     // The page « Briefs »: shown again when it was the page the console closed on; it shares the key `next.page` with « Tickets » (one page at a time).
-    const briefs = new BriefsStore(shellStore, read, write, () => Date.now(), notify, shared(PAGE) === "briefs", (active) => { setShared(PAGE, active ? "briefs" : "you"); },
+    const briefs = new BriefsStore(shellStore, read, write, () => Date.now(), notify, shared(PAGE) === "briefs" || parsePageKey(shared(PAGE)) !== null, (active) => { setShared(PAGE, active ? "briefs" : "you"); },
       (ms, fn) => { const task = cx.timer.after(ms, fn); return () => task.cancel(); });
     const pilotPage = new PilotPageStore(shellStore, read, () => Date.now(), notify, shared(PAGE) === "pilot", (active) => { if (active) setShared(PAGE, "pilot"); else if (shared(PAGE) === "pilot") setShared(PAGE, "you"); });
+    // The page of a deposited brief (T-197): a line of « Déposés » opens it, over the list; it keeps the shared key `next.page` as `brief:<set>/<entry>`, and « Retour » puts « briefs » back.
+    const briefPage = new BriefPageStore(shellStore, read, write, () => Date.now(), notify, (key) => { setShared(PAGE, key ?? "briefs"); }, () => briefs.readHostNow());
     // « Nouveau ticket »: created through the engine's `tickets.new` only; the page of the created ticket opens, and the list is read again.
     const newTicket = new NewTicketStore(write, () => shellStore.host, () => Date.now(), (host, key) => { ticket.openTicket(host, key); }, notify);
     this.newTitleField = InputState.new({ placeholder: WORDS.newTicket.titlePlaceholder });
@@ -143,7 +148,7 @@ export default class NextConsole extends View {
     const follow = new FollowStore(ticket, () => Date.now());
     this.answers = new AnswerDrafts(() => TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 }), (q, text) => follow.answer(q, text));
     const pilotSession = new PilotSessionStore(write, notify, () => { if (this.stores !== null) this.readChat(this.stores.chat); this.pilotWindowTick(); });
-    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, briefs, pilotPage, pilotSession, newTicket, follow, docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
+    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, briefs, briefPage, pilotPage, pilotSession, newTicket, follow, docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
       review: new ReviewStore(read, shared(TOUR_SEEN), (kept) => { setShared(TOUR_SEEN, kept); }, notify), decide: new DecideStore(launcher, () => home(), notify) };
     this.filterField = InputState.new({ placeholder: WORDS.review.filterPlaceholder });
     this.filterField.on("change", () => { const o = ticket.open; if (o !== null) this.stores?.review.setFilter(`${o.host}/${o.key}`, this.filterField?.value() ?? ""); });
@@ -165,13 +170,16 @@ export default class NextConsole extends View {
     // The parts' beat: what they share, what they asked, the layout and the window follow within a second (a click in a part is not left waiting for the slow beat).
     cx.timer.every(PARTS_MS, () => { this.partsTick(); this.pilotWindowTick(); });
     cx.timer.every(CODE_CHECK_MS, watch);
-    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); pilotPage.tick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
+    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); briefPage.tick(); pilotPage.tick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
     // The Pilot's conversation is named by its own reading, so a text typed for it is bound to the conversation it was typed under.
     cx.timer.every(PILOT_READ_MS, () => { const host = shellStore.host; if (host !== null) void pilot.refresh(host); });
+    // What the console closed on, read before « Briefs » opens (opening writes the shared key).
+    const restored = parsePageKey(shared(PAGE));
     watch();
     shellStore.tick();
     // The console closed on « Briefs »: the page is read as if it were opened (the host may not be known yet: the timer reads then).
     if (briefs.active) briefs.open();
+    if (restored !== null) this.stores?.briefPage.restore(restored.set, restored.entry);
   }
 
   private onMenu = (entry: MenuEntry): void => {
@@ -179,12 +187,13 @@ export default class NextConsole extends View {
     if (entry.opens.kind === "old") return this.toOldPage(entry.opens.page);
     if (s === null) return;
     // « À vous » and « Tickets » are the pages without a ticket; the line under « Tickets » opens the ticket last opened on this host.
+    // The shared key `next.page` holds one page: the one closed first writes « you », the one opened after writes its own.
     // Leaving the page « Pilote » first: it clears its key, so the page opened next is the one the key keeps.
     if (entry.opens.page !== "pilot") { s.pilotPage.close(); s.pilotSession.leave(); this.pilotWindow.leave(); }
     if (entry.opens.page === "pilot") return this.openPilotPage(s);
-    if (entry.opens.page === "you") { s.tickets.close(); s.briefs.close(); return s.ticket.close(); }
-    if (entry.opens.page === "tickets") { s.briefs.close(); s.ticket.close(); s.tickets.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
-    if (entry.opens.page === "briefs") { s.tickets.close(); s.ticket.close(); s.briefs.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
+    if (entry.opens.page === "you") { s.briefPage.close(); s.tickets.close(); s.briefs.close(); return s.ticket.close(); }
+    if (entry.opens.page === "tickets") { s.briefPage.close(); s.briefs.close(); s.ticket.close(); s.tickets.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
+    if (entry.opens.page === "briefs") { s.briefPage.close(); s.tickets.close(); s.ticket.close(); s.briefs.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
     const host = s.shell.host, last = s.ticket.lastOf(host);
     if (host !== null && last !== null) s.ticket.openTicket(host, last);
   };
@@ -410,6 +419,8 @@ export default class NextConsole extends View {
         onChoice: (q, text) => this.answers?.choose(q, text), onSend: (q) => void this.answers?.send(q),
       },
       page, widths: widthsFor(this.width ?? viewportWidth()), panelField: field, menuFocus: this.menuFocus,
+      // « Retour » says the page the ticket was opened from (the page of a brief, « Tickets », « Briefs », else « À vous »).
+      back: this.stores?.briefPage.open != null ? WORDS.briefs.page.back : this.stores?.tickets.active ? WORDS.menu.tickets : this.stores?.briefs.active ? WORDS.briefs.page.back : WORDS.ticket.back,
       follow: {
         now: Date.now(), answerField: headQuestion === null ? null : this.answers?.field(headQuestion) ?? null, commentField: this.commentField,
         head: { onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => { if (headQuestion !== null) this.answers?.choose(headQuestion, text); } }, stack: { onOpenUrl: (url) => this.cx?.open_url(url) },
@@ -499,8 +510,44 @@ export default class NextConsole extends View {
         onToggle: (name) => b.toggle(name), onChange: (name) => void b.showChange(name), onReread: () => b.reread(), onSend: () => void b.sendSelection(),
         onTab: (id) => b.setTab(id), onSort: (next) => b.setSort(next), onClearSearch: () => { this.briefsSearchField?.set_value(""); b.clearSearch(); },
         onPilot: () => { s.ticket.togglePilot(); if (s.ticket.pilot.open) this.readChat(s.chat); },
+        onOpenBrief: (row) => { if (host !== null) s.briefPage.openBrief(host, row.set, row.name); },
       },
       search: { field: this.briefsSearchField, error: b.searchError },
+      pilot: !pilotOpen ? null : {
+        model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending),
+        field: this.pilotPanelField,
+        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.toOldPage("pilot") },
+      },
+    };
+  }
+
+  /** The page of a deposited brief: the model's data and the handlers that send a click to its stores. */
+  private briefPageView(model: BriefPageView["model"], s: Stores): BriefPageView {
+    const b = s.briefPage, host = s.shell.host;
+    const pilotOpen = s.ticket.pilot.open;
+    const files = model.state === "ready" ? model.files : null;
+    const key = (keystroke: string): void => {
+      const lines = b.fileMenu ? files?.list.length ?? 0 : model.state === "ready" && model.removable ? 1 : 0;
+      const result = listKey(keystroke, b.menuIndex, lines);
+      b.menuIndex = result.index;
+      if (result.action === "close") b.closeMenus();
+      if (result.action === "choose") {
+        if (b.fileMenu) { const f = files?.list[b.menuIndex]; if (f !== undefined) b.chooseFile(f.path); } else { b.closeMenus(); b.askRemove(); }
+      }
+      this.cx?.notify();
+    };
+    return {
+      model, widths: widthsFor(this.width ?? viewportWidth()), change: s.briefs.change, pilotOpen,
+      menu: { file: b.fileMenu, plus: b.plusMenu, index: b.menuIndex, focus: this.menuFocus },
+      handlers: {
+        onOpenTicket: (ticketKey) => { if (b.open !== null) s.ticket.openTicket(b.open.host, ticketKey); }, onPrepare: () => void b.prepareNext(), onOption: (option, on) => b.askOption(option, on),
+        onChange: () => { if (b.open !== null) void s.briefs.showChange(b.open.entry); }, onToggleCard: (id) => b.toggleCard(id),
+        onFileMenu: () => { b.toggleFileMenu(files?.index ?? 0); this.menuFocus?.focus(); }, onFileChoose: (path) => b.chooseFile(path), onFileClose: () => { b.closeMenus(); this.cx?.notify(); }, onFileKey: key,
+        onYes: () => void b.accept(), onNo: () => b.decline(), onPick: () => {},
+        onBack: () => b.close(), onPilot: () => { s.ticket.togglePilot(); if (s.ticket.pilot.open) this.readChat(s.chat); },
+        onPlus: () => { b.togglePlus(); this.menuFocus?.focus(); }, onPlusChoose: (id) => { b.closeMenus(); if (id === "remove") b.askRemove(); },
+        onPlusClose: () => { b.closeMenus(); this.cx?.notify(); }, onPlusKey: key,
+      },
       pilot: !pilotOpen ? null : {
         model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending),
         field: this.pilotPanelField,
@@ -564,7 +611,9 @@ export default class NextConsole extends View {
     }
     const host = store.host;
     const width = this.width ?? viewportWidth();
-    const listed0 = pageModel(store, you, ticket, s.tickets, now, s.briefs, s.pilotPage.active);
+    const bp = s.briefPage;
+    const briefModel = bp.open === null ? null : briefPageModel({ page: bp.loaded, shown: bp.shown, read: bp.shown === null ? undefined : bp.fileRead(bp.shown), card: bp.card, busy: bp.busy, confirm: bp.confirm, said: bp.said, refusal: bp.refusal, now });
+    const listed0 = pageModel(store, you, ticket, s.tickets, now, s.briefs, s.pilotPage.active, briefModel);
     const listed = listed0.state === "tickets" ? listed0.model : undefined;
     const briefsListed = listed0.state === "briefs" ? listed0.model : undefined;
     const ticketPage = ticket.open === null ? null : ticketPageModel(ticket, now, {
@@ -583,6 +632,7 @@ export default class NextConsole extends View {
       tickets: listed === undefined ? null : this.ticketsView(listed, s),
       briefs: briefsListed === undefined ? null : this.briefsView(briefsListed, s),
       pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, layoutRefused: this.layoutDriver.mode.refused, onOpenTicket: (key) => { if (host !== null) { this.pilotWindow.leave(); ticket.openTicket(host, key); } }, onToggleColumn: () => s.pilotPage.toggleColumn(), actions: this.pilotActions(s, pilotModel), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
+      brief: listed0.state === "brief" ? this.briefPageView(listed0.model, s) : null,
       ticket: ticketPage === null ? null : this.ticketView(ticketPage, ticket, s.follow, s.docs, s.chat, s.qa, s.review, s.decide),
       you: {
         whileModel: whileModel(store, you),

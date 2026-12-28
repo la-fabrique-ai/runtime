@@ -14,6 +14,7 @@ import type { TicketView } from "./ticket-page.ts";
 import type { PilotPageView } from "./pilot-page.ts";
 import type { TicketsView } from "./tickets-page.ts";
 import type { BriefsView } from "./briefs-page.ts";
+import type { BriefPageView } from "./brief-page.ts";
 import type { YouView } from "./you-page.ts";
 import { WORDS } from "../words.ts";
 import { pageHeader } from "./page-header.ts";
@@ -35,6 +36,8 @@ export type ShellView = {
   briefs?: BriefsView | null;
   /** The page « Pilote », when it is the page shown (its own header replaces the shell's). */
   pilot?: PilotPageView | null;
+  /** The page of a deposited brief, when one is open (its own header replaces the shell's). */
+  brief?: BriefPageView | null;
   /** « Déposer un brief »: pressed, and whether a deposit is under way. */
   onBrief(): void;
   briefBusy: boolean;
@@ -69,7 +72,7 @@ export function shell(view: ShellView) {
     .child(rail(view.rail, widths.railPx, { onChoose: view.onChoose, onHosts: view.onHosts }))
     .child(menu(view.menu, widths.menuPx, widths.menuIcons, { onOpen: view.onMenu }))
     .child(v_flex().flex_1().min_w_0().h_full()
-      .children(view.page.state === "ticket" || view.page.state === "pilot" ? [] : [pageHeader(view.header, headerGestures(view), !widths.sideBeside)])
-      .child(pageArea(view.page, view.you, view.ticket, view.tickets, view.briefs ?? null, view.pilot ?? null))
+      .children(view.page.state === "ticket" || view.page.state === "pilot" || view.page.state === "brief" ? [] : [pageHeader(view.header, headerGestures(view), !widths.sideBeside)])
+      .child(pageArea(view.page, view.you, view.ticket, view.tickets, view.briefs ?? null, view.pilot ?? null, view.brief ?? null))
       .child(messageSlot(view.message)));
 }

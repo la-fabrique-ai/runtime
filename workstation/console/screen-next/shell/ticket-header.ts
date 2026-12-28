@@ -14,7 +14,7 @@ import { shape } from "./skeleton.ts";
 export type TicketHeaderHandlers = {
   onPriority(): void; onPilot(): void; onPlus(): void; onWatch(): void; onFixes(): void; onOldConsole(): void; onBack(): void;
 };
-export type TicketHeaderState = { pilotOpen: boolean; plusOpen: boolean; priorityOpen: boolean; busy: string | null; plusReading: boolean };
+export type TicketHeaderState = { pilotOpen: boolean; plusOpen: boolean; priorityOpen: boolean; busy: string | null; plusReading: boolean; back: string };
 
 const pill = (text: string, fg: `#${string}`, bg: `#${string}`) => h_flex().flex_none().h(22).px(8).rounded(6).items_center().text_size(12).font_semibold().text_color(fg).bg(bg).child(text);
 
@@ -53,7 +53,7 @@ export function ticketHeader(view: HeaderView | null, key: string, state: Ticket
     .child(button("ticket-plus", WORDS.ticket.more, { primary: state.plusOpen }, handlers.onPlus));
   const text = v_flex().flex_1().min_w_0().gap(6)
     .child(h_flex().h(22).gap(6).items_center()
-      .child(h_flex().id("ticket-back").flex_none().h(22).gap(4).items_center().cursor_pointer().text_size(12).text_color(COLORS.faint).hover((style) => style.text_color(COLORS.muted)).on_click(() => handlers.onBack()).child(div().child(`‹ ${WORDS.ticket.back}`)))
+      .child(h_flex().id("ticket-back").flex_none().h(22).gap(4).items_center().cursor_pointer().text_size(12).text_color(COLORS.faint).hover((style) => style.text_color(COLORS.muted)).on_click(() => handlers.onBack()).child(div().child(`‹ ${state.back}`)))
       .children(view === null ? [shape(86, 22), shape(70, 22), shape(110, 22)] : pills(view, state, handlers)))
     .child(view === null ? shape(320, 22) : div().min_h(26).text_size(20).font_semibold().text_color(COLORS.text).child(view.title))
     .child(view === null ? shape(420, 14) : line(view, handlers));

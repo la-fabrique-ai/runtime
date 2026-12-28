@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import type { InputState, TextareaState } from "gpui-base";
 import { v_flex } from "gpui-base";
-import type { BriefsModel, BlockId, SortId, TabId } from "../briefs/page-model.ts";
+import type { BriefsModel, BlockId, DepositedRow, SortId, TabId } from "../briefs/page-model.ts";
 import type { PilotPanelModel } from "../ticket/pilot-model.ts";
 import type { ShellWidths } from "../state/widths.ts";
 import { COLORS } from "../theme.ts";
@@ -17,7 +17,7 @@ import { pilotPanel, type PilotPanelHandlers } from "./pilot-panel.ts";
 import type { Loadable } from "../state/loadable.ts";
 import type { Change } from "../store/briefs-store.ts";
 
-export type BriefsHandlers = LocalHandlers & { onTab(id: TabId): void; onSort(next: SortId): void; onClearSearch(): void; onPilot(): void };
+export type BriefsHandlers = LocalHandlers & { onTab(id: TabId): void; onSort(next: SortId): void; onClearSearch(): void; onPilot(): void; onOpenBrief(row: DepositedRow): void };
 export type BriefsView = {
   model: BriefsModel;
   widths: ShellWidths;
@@ -39,7 +39,7 @@ export function briefsPage(view: BriefsView) {
   const phrase = model.searching ? WORDS.briefs.result(found, model.view.search) : model.deposited.kind === "reading" && model.local.kind === "reading" ? WORDS.briefs.reading : "";
   const blocks: Record<BlockId, () => ReturnType<typeof v_flex>> = {
     local: () => localBlock({ block: model.local, sent: model.sent, sending: model.sending, rereading: view.rereading, change: view.change, narrow, handlers }),
-    deposited: () => depositedBlock({ block: model.deposited, sort: model.view.sort, searching: model.searching, narrow, empty: null }),
+    deposited: () => depositedBlock({ block: model.deposited, sort: model.view.sort, searching: model.searching, narrow, empty: null, onOpen: handlers.onOpenBrief }),
   };
   const notes = view.search.error !== null ? [note(`${WORDS.briefs.searchFailed} ${view.search.error}`)] : [];
   const body = v_flex().id("briefs-list").flex_1().min_h_0().overflow_y_scrollbar().px(24).pb(24).gap(20).children(notes).children(model.shown.map((id) => blocks[id]()));
