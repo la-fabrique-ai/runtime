@@ -11,5 +11,6 @@ export const BRIEF_REQUEST_NOTE_RAW_MAX = 1200;
  * (`BRIEF_REQUEST_NOTE_MAX` characters) is for the caller to say: a note too long is refused, never cut.
  */
 export function cleanRequestNote(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/[<>`[\]]/g, "").replace(/\s+/g, " ").trim();
+  // Les caractères invisibles (format : largeur nulle, bidi ; étiquettes U+E0000) sont retirés : l'humain lit ce que le Pilote lit.
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/[\p{Cf}\u{E0000}-\u{E007F}]/gu, "").replace(/[<>`[\]]/g, "").replace(/\s+/g, " ").trim();
 }

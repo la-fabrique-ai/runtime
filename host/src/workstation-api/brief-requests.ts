@@ -16,7 +16,7 @@ import { writeBriefOptions } from "../services/briefs/options.ts";
 import { addRequest, expiredRequests, findRequest, readRequests, removeRequest, type BriefRequest } from "../services/briefs/requests.ts";
 import { sessionInfo } from "../services/sessions/hc-session.ts";
 import { lineBrief } from "../services/sessions/pilot-lines.ts";
-import { dropNotice, queueLine, queuedNotices, TELL_SETTLE_MS } from "../services/sessions/pilot-queue.ts";
+import { dropNotice, NOTICE_MAX_CHARS, queueLine, queuedNotices, TELL_SETTLE_MS } from "../services/sessions/pilot-queue.ts";
 import { CONTROL } from "../services/project/project.ts";
 import { readControl } from "./control.ts";
 
@@ -56,6 +56,7 @@ export async function requestTickets(ctx: Context, p: ProjectConfig, params: Par
   if (entryHash(briefsDir(p), set, entry) === null) throw new RpcError("not-found", `${brief} is not a brief this host holds`);
   if ((await ticketLines(ctx)).some((t) => cites(t.briefs, set, entry))) throw new RpcError("refused", `${brief} already has tickets`);
   const line = requestTicketsLine(brief, note);
+  if (line.length > NOTICE_MAX_CHARS) throw new RpcError("usage", "the note is too long for this brief name: shorten it");
   const kept = findRequest(set, entry);
   if (kept !== undefined && (await state(ctx, kept, Date.now())) !== "done") throw new RpcError("refused", `a request for ${brief} is already waiting or under way`);
   // La même ligne ne se met pas deux fois en file ; l'enregistrement a déjà refusé un second envoi, quel que soit le mot.

@@ -10,6 +10,7 @@ import { optionsOfBriefs, readSetOptions, entryHash } from "../../shared/src/tic
 import type { ProjectConfig } from "../../shared/src/config/project-config.ts";
 import { declaredCapabilities } from "../src/workstation-api/capabilities.ts";
 import { HANDLERS } from "../src/workstation-api/handlers.ts";
+import { cleanRequestNote } from "../../shared/src/workstation-api/brief-request.ts";
 import { requestTicketsLine } from "../src/workstation-api/brief-requests.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { configPath } from "../src/services/config/paths.ts";
@@ -88,6 +89,7 @@ test("a hostile note is cleaned onto one line without control or markup, or refu
   assert.equal(note, "one two 31m bthree/b four forge five");
   assert.ok(!/[\u0000-\u001f<>`[\]]/.test(note));
   assert.ok(line!.length <= 600);
+  assert.equal(cleanRequestNote("a\u200Bb\u202Ec\u{E0041}d"), "abcd");
   dropNotice(line!);
   const f = findRequest("shop", "a.md")!;
   assert.equal(f.note, note);

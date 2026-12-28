@@ -6,8 +6,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { apiDataDir } from "../config/paths.ts";
-import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
-import { isBriefPath } from "../../../../shared/src/ticket/brief-links.ts";
+import { isBriefPath, isSetName } from "../../../../shared/src/ticket/brief-links.ts";
 import { BRIEF_REQUEST_NOTE_MAX } from "../../../../shared/src/workstation-api/brief-request.ts";
 
 export const REQUESTS_MAX = 200;
