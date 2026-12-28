@@ -152,13 +152,15 @@ export async function readBriefPageFile(forge: Forge, params: { set: unknown; en
   }
   const bytes = reply.bytes as number;
   const base = { host: forge.host, set, path, shown: cleanLine(path, 400), bytes };
-  if (typeof reply.text === "string") return { ...base, kind: "text", text: cleanText(reply.text) };
+  // The host's own bound for a text is 1 MiB; a longer one is not given as a text (a host that sent it anyway is not obeyed).
+  if (typeof reply.text === "string") return Buffer.byteLength(reply.text, "utf8") > TEXT_BYTES ? { ...base, kind: "other", why: "too-big" } : { ...base, kind: "text", text: cleanText(reply.text) };
   if (reply.image !== undefined) {
     const checked = checkImage(reply.image, bytes);
     if (checked === null || bytes > CAPTURE_BYTES_MAX) return { ...base, kind: "other", why: "image-refused" };
     // The cache is a folder of its own under the app's, one per host; the screen gets the path under the app's folder, or null.
     const root = join(appRoot ?? home, "briefs", forge.host);
-    const kept = new BriefImageCache(root).put(checked);
+    // Without the app's folder the screen could not draw the image: nothing is written.
+    const kept = appRoot === null ? null : new BriefImageCache(root).put(checked);
     return { ...base, kind: "image", image: kept === null || appRoot === null ? null : under(appRoot, kept), format: checked.format, width: checked.width, height: checked.height };
   }
   return { ...base, kind: "other", why: bytes > TEXT_BYTES ? "too-big" : "not-text" };
