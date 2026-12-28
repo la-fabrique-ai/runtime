@@ -8,6 +8,7 @@ import type { TicketsStore } from "../store/tickets-store.ts";
 import type { TicketsModel } from "../tickets/list-model.ts";
 import type { BriefsStore } from "../store/briefs-store.ts";
 import type { BriefsModel } from "../briefs/page-model.ts";
+import type { BriefPageModel } from "../briefs/brief-page-model.ts";
 
 export type PageModel =
   | { state: "reading" }
@@ -17,14 +18,17 @@ export type PageModel =
   | { state: "tickets"; model: TicketsModel }
   | { state: "briefs"; model: BriefsModel }
   | { state: "pilot" }
+  | { state: "brief"; model: BriefPageModel }
   | { state: "you"; reading: boolean; unreadable: string | null; stale: string | null; rows: YouRows; empty: boolean; unknown: number };
 
-export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now(), briefs?: BriefsStore, pilotActive = false): PageModel {
+export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now(), briefs?: BriefsStore, pilotActive = false, brief?: BriefPageModel | null): PageModel {
   const { projects } = store;
   if (projects.phase === "loading") return { state: "reading" };
   if (projects.phase === "failed") return { state: "engine-unreadable", error: projects.error };
   if (projects.value.length === 0) return { state: "no-host" };
   if (ticket !== undefined && ticket.open !== null) return { state: "ticket" };
+  // The page of a deposited brief sits over the list of briefs it was opened from (« Retour » goes back to it).
+  if (brief !== undefined && brief !== null) return { state: "brief", model: brief };
   if (tickets !== undefined && tickets.active) return { state: "tickets", model: tickets.model(now) };
   if (briefs !== undefined && briefs.active) return { state: "briefs", model: briefs.model() };
   if (pilotActive) return { state: "pilot" };

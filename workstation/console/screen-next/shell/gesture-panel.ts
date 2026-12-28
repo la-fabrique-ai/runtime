@@ -10,8 +10,10 @@ import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 
 export type PanelHandlers = { onYes(): void; onNo(): void; onPick(id: string): void };
+/** What the panel draws of a gesture: the ticket page's `Panel` is one, and the page of a brief (T-197) gives the same form from its own store. */
+export type PanelView = Pick<Panel, "title" | "lines" | "choices" | "chosen" | "text" | "yes" | "phase"> & { kind: string };
 
-export function gesturePanel(panel: Panel, field: TextareaState | null, handlers: PanelHandlers) {
+export function gesturePanel(panel: PanelView, field: TextareaState | null, handlers: PanelHandlers) {
   const danger = panel.kind === "cancel" || panel.kind === "cancel-subtask";
   const sending = panel.phase !== "asking";
   const choices = panel.choices.map((c) => h_flex().id(`panel-choice-${c.id}`).h(30).px(10).gap(8).items_center().rounded(6).cursor_pointer()

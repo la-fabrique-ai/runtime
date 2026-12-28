@@ -80,6 +80,9 @@ export class BriefsStore {
     this.refreshHost(false);
   }
 
+  /** The host's list is read now (after a brief was removed from its page). */
+  readHostNow(): void { this.refreshHost(true); }
+
   /** « Relire le poste ». */
   reread(): void { this.readFolder(); }
 

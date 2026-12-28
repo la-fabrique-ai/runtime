@@ -5,7 +5,7 @@
 import type { IssueSummary } from "../../engine/contract.ts";
 import { ageMs, ageWords } from "../state/since.ts";
 import type { Tone } from "../theme.ts";
-import { stageOf, stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
+import { stageOf, stateOf, type Stated } from "../../../../shared/src/console-engine/ticket-state.ts";
 import { reasonInfo } from "../you/reasons.ts";
 import { WORDS } from "../words.ts";
 import { categoryOf, type Category } from "./category.ts";
@@ -52,7 +52,7 @@ export function setsOf(issue: IssueSummary): string[] | null {
 
 const STATE_TONES: Record<Exclude<Category, "other">, Tone> = { you: "held", running: "validate", waiting: "neutral", done: "merge", cancelled: "alert", unknown: "neutral" };
 
-function statePill(issue: IssueSummary, category: Category): Pill | null {
+export function statePill(issue: Stated, category: Category): Pill | null {
   if (category === "other") return null;
   if (category === "you") return { text: stateOf(issue).reason?.code === "paused" ? WORDS.tickets.state.paused : WORDS.tickets.state.you, tone: STATE_TONES.you };
   if (category === "running") return { text: stateOf(issue).state === "replacement" ? WORDS.tickets.state.replacement : WORDS.tickets.state.running, tone: STATE_TONES.running };
