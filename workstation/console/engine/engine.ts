@@ -20,7 +20,7 @@ import { readDeposited } from "./briefs-deposited.ts";
 import { pushOneBrief } from "./briefs-push.ts";
 import { searchBriefs } from "./briefs-search.ts";
 import { cleanLine } from "./brief-text.ts";
-import { call, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
+import { call, forgetReadsInFlight, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
 import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { consoleTicketText, qaSummaryOf } from "./ticket-text.ts";
@@ -128,6 +128,7 @@ export function forgetEngineState(): void {
   shownLists.clear();
   launchSeen.clear();
   announced.clear();
+  forgetReadsInFlight();
 }
 
 export async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<A>> {
@@ -269,9 +270,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       }
       return mission;
     };
-    const show = async (key: string): Promise<MissionDetail> => {
+    const show = async (key: string, fresh = false): Promise<MissionDetail> => {
       // The ticket and the team do not wait for each other; a team that fails is said by the mission, not thrown.
-      const [read, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
+      const [read, team] = await Promise.all([ticket(forge, id(key), fresh), members(forge, fresh).catch(() => undefined)]);
       return missionOf_(key, read, team);
     };
     // Un geste de l'humain sur un ticket ouvert, puis le ticket tel que l'hôte l'a. `done` dit, d'après la lecture, que le geste a eu lieu.
@@ -285,10 +286,10 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const code = protocolCode(error), said = hostMessage(error);
         if ((code === "refused" || code === "usage") && said) throw new CommandError(said);
         if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
-        const raw = await ticket(forge, ticketKey).catch(() => undefined);
+        const raw = await ticket(forge, ticketKey, true).catch(() => undefined);
         if (raw === undefined || !done(raw)) throw new CommandError(UNKNOWN, "outcome_unknown");
       }
-      const after = await show(ticketKey).catch(() => undefined);
+      const after = await show(ticketKey, true).catch(() => undefined);
       if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
       return { data: after, ...(warnings.length > 0 ? { warnings } : {}) };
     };
@@ -340,14 +341,14 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       } catch (error) {
         if (protocolCode(error) === "stale") throw new CommandError(NEWER, "stale");
         if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
-        const raw = await ticket(forge, ticketKey).catch(() => undefined);
+        const raw = await ticket(forge, ticketKey, true).catch(() => undefined);
         const done = change ? raw?.comments.some((c) => c.gesture === tag)
           : raw?.preparation?.[file].revisions.some((r) => r.revision === revision && r.approvedAt !== null);
         if (!done) throw new CommandError(UNKNOWN, "outcome_unknown");
       }
       // The reply is the mission alone (the screen reads a success of another form as an unknown outcome). Done but not
       // read back: the screen reads the ticket again, as after an outcome it does not know.
-      const after = await show(ticketKey).catch(() => undefined);
+      const after = await show(ticketKey, true).catch(() => undefined);
       if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
       return { data: after };
     };
@@ -410,9 +411,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         if (all === true) wholeLists.set(host, { at: nowMs(), lines });
         return { data: lines, problems: list.problems };
       },
-      "issues.show": async ({ key }) => {
+      "issues.show": async ({ key, fresh }) => {
         // One `ticket.read` and one `status`, started together: the issue and, when the ticket has a mission, the mission too.
-        const [whole, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
+        const [whole, team] = await Promise.all([ticket(forge, id(key), fresh === true), members(forge, fresh === true).catch(() => undefined)]);
         const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
         const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, stage: whole.stage, state: whole.state, stateReason: whole.stateReason, stateSince: whole.stateSince, briefs: whole.briefs?.map((b) => b.path), sensitivity: whole.tour?.sensitivity ?? undefined, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
@@ -634,10 +635,10 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
           await gesture(forge, "ticket.launch", { id: ticketKey });
         } catch (error) {
           if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
-          const raw = await ticket(forge, ticketKey).catch(() => undefined);
+          const raw = await ticket(forge, ticketKey, true).catch(() => undefined);
           if (raw?.preparation?.phase !== "launched") throw new CommandError(UNKNOWN, "outcome_unknown");
         }
-        const after = await show(ticketKey).catch(() => undefined);
+        const after = await show(ticketKey, true).catch(() => undefined);
         if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
         return { data: after };
       },
@@ -650,10 +651,10 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
           await gesture(forge, "ticket.option", { id: ticketKey, option, on });
         } catch (error) {
           if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
-          const raw = await ticket(forge, ticketKey).catch(() => undefined);
+          const raw = await ticket(forge, ticketKey, true).catch(() => undefined);
           if (raw === undefined || (raw.ticket.options ?? []).some((o) => o.option === option) !== on) throw new CommandError(UNKNOWN, "outcome_unknown");
         }
-        const after = await show(ticketKey).catch(() => undefined);
+        const after = await show(ticketKey, true).catch(() => undefined);
         if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
         return { data: after };
       },

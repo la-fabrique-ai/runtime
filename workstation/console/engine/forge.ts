@@ -93,9 +93,9 @@ export async function tickets(forge: Forge, statuses?: Params<"tickets.list">["s
   return { tickets, problems: problems.filter((text) => text.trim()).map((text) => `${forge.host}: ${text}`) };
 }
 
-export async function ticket(forge: Forge, id: string): Promise<TicketWhole> {
+export async function ticket(forge: Forge, id: string, fresh = false): Promise<TicketWhole> {
   // The host's own « not-found » is told apart from a read that failed: the screen says « missing » only for the first.
-  const whole = (await call(forge.host, "ticket.read", { id }).catch((error: unknown) => {
+  const whole = (await call(forge.host, "ticket.read", { id }, fresh ? { fresh } : {}).catch((error: unknown) => {
     if (protocolCode(error) === "not-found") throw new CommandError("L’hôte ne connaît pas ce ticket.", "ticket_not_found");
     throw error;
   })).data as unknown as TicketWhole;
@@ -124,13 +124,13 @@ function preparationOk(p: NonNullable<TicketWhole["preparation"]>): boolean {
 }
 
 /** The containers and their sessions. */
-export async function members(forge: Forge): Promise<Member[]> {
-  return (await teamStatus(forge)).members;
+export async function members(forge: Forge, fresh = false): Promise<Member[]> {
+  return (await teamStatus(forge, fresh)).members;
 }
 
 /** `status` whole: the members, and whether the Pilot's session runs on old instructions (a host that does not say it says no). */
-export async function teamStatus(forge: Forge): Promise<{ members: Member[]; pilotStale: boolean; pilotRestart?: NonNullable<ProjectStatus["pilotRestart"]> }> {
-  const { data } = await call(forge.host, "status", {});
+export async function teamStatus(forge: Forge, fresh = false): Promise<{ members: Member[]; pilotStale: boolean; pilotRestart?: NonNullable<ProjectStatus["pilotRestart"]> }> {
+  const { data } = await call(forge.host, "status", {}, fresh ? { fresh } : {});
   return { members: data.members as unknown as Member[], pilotStale: data.pilotStale === true, ...(data.pilotRestart ? { pilotRestart: data.pilotRestart } : {}) };
 }
 

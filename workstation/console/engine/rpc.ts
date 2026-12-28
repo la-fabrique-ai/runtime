@@ -86,8 +86,56 @@ export function useGateForTests(spacingMs: number, wait: (ms: number) => Promise
   sleep = wait;
 }
 
-/** One call of a verb on a host of this checkout's hosts.json; a failure is a CommandError. */
-export async function call<V extends VerbName>(host: string, verb: V, params: Params<V>, opts: { pilot?: boolean } = {}): Promise<Called<V>> {
+// T-209.2. The reads under way, and only they: the key is the host, the verb, the parameters (keys sorted) and `pilot`. A second
+// identical read, asked while the first has not come back, gets the first's promise and sends nothing. The entry goes when the read
+// arrives, answer or error: this is a table of what is in flight, not a cache. Per process.
+const inFlight = new Map<string, Promise<Called<VerbName>>>();
+
+/** The tests' door, and `forgetEngineState()`'s: the reads under way are forgotten (their promises still settle for those who hold them). */
+export function forgetReadsInFlight(): void {
+  inFlight.clear();
+}
+
+/** Keys sorted at every depth, so that two equal parameters give one text whatever the order they were written in. */
+function stable(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v);
+}
+
+/** An error of one asker's own: the same message and fields as the one the read raised, never the same object. */
+function ownError(e: unknown): unknown {
+  if (!(e instanceof CommandError)) return e;
+  const own = new CommandError(e.message, e.code);
+  const { protocol, hostMessage: said } = e as { protocol?: string; hostMessage?: string };
+  if (protocol !== undefined) Object.assign(own, { protocol });
+  if (said !== undefined) Object.assign(own, { hostMessage: said });
+  return own;
+}
+
+/**
+ * One call of a verb on a host of this checkout's hosts.json; a failure is a CommandError. A read already under way for the same
+ * host, verb, parameters and `pilot` is joined, not sent again; each asker has its own copy of the data and its own error.
+ * `fresh`: this read is the human's check before or after a gesture: it starts its own and never joins another, so that no
+ * read started earlier decides a gesture. A write, and a verb that forwards the agent, are never joined.
+ */
+export async function call<V extends VerbName>(host: string, verb: V, params: Params<V>, opts: { pilot?: boolean; fresh?: boolean } = {}): Promise<Called<V>> {
+  const def = VERBS[verb];
+  if (def.kind !== "read" || def.forwardAgent === true || opts.fresh === true) return callOnce(host, verb, params, opts);
+  const key = stable([host, verb, params, opts.pilot === true]);
+  let shared = inFlight.get(key) as Promise<Called<V>> | undefined;
+  if (shared === undefined) {
+    const own: Promise<Called<V>> = callOnce(host, verb, params, opts).finally(() => { if (inFlight.get(key) === own) inFlight.delete(key); });
+    inFlight.set(key, own as Promise<Called<VerbName>>);
+    shared = own;
+  }
+  try {
+    return structuredClone(await shared);
+  } catch (e) {
+    throw ownError(e);
+  }
+}
+
+async function callOnce<V extends VerbName>(host: string, verb: V, params: Params<V>, opts: { pilot?: boolean } = {}): Promise<Called<V>> {
   const known = loadHosts().find((h) => h.name === host);
   if (!known) throw new CommandError("Hôte inconnu.");
   const read = VERBS[verb].kind !== "write";
