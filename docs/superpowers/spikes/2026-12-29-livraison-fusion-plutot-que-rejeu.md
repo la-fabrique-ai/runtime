@@ -757,7 +757,7 @@ original (no conflict), so the view of 6.6 survives the recreation. With the
 SSH key: `gpgsig -----BEGIN SSH SIGNATURE-----`, `%G?` is `G` (with an
 `allowedSignersFile`), the rest identical. The command works on objects only:
 no worktree, no checkout, no merge to redo (the tree is taken, not computed),
-so it cannot conflict.
+so there is no merge to conflict (no conflict occurred in any run).
 
 ### 4.4 The cascade recreated bottom up: the second parent is the recreated one below
 
@@ -868,7 +868,7 @@ $ git log --format='  %h %s' -2 b1;  git log --format='  %h %s' origin/main..ori
       767a75c b1: second    658504d b1: first          (GitHub, new ids)
 ```
 
-Adopting is `git branch -f b1 origin/b1` (no compare, no merge). Then b2 still
+Adopting is moving the team's b1 to GitHub's (`git branch -f b1 origin/b1`, run by the script, not printed): no compare, no merge. Then b2 still
 holds the old b1:
 
 ```
@@ -1073,9 +1073,9 @@ $ the oldest: 0m0.018s;   200 merges, one process each: 0m1.017s
 ```
 
 A single admission is ten milliseconds; a hundred merges in one branch is a
-second, about as much with a commit-graph. Not a cost to design around, and
-`git rev-list --merges --parents <base>..<tip>` lists exactly the merges to
-look at in one command.
+second, about as much with a commit-graph (1.0 s; the single oldest check went from 10 to 18 ms). Not a cost to design around, and
+`git rev-list --merges --parents HEAD` lists the merges with their parents in
+one command (014 ms for 200; a `<base>..<tip>` range was not timed).
 
 ### 6.3 What it changes for the design (6.5)
 
