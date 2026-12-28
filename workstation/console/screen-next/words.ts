@@ -42,7 +42,7 @@ export const WORDS = {
   },
   // The page « Carnet » (T-212): the subjects, the observations and the consolidation. Every title, text, file and reason is an agent's, drawn as text; the words here are the page's own.
   notebookPage: {
-    summary: (subjects: number, pending: number, last: string | null) => [`${subjects} sujet${subjects > 1 ? "s" : ""} ouvert${subjects > 1 ? "s" : ""}`, pending === 0 ? "rien en attente" : `${pending} observation${pending > 1 ? "s" : ""} pas encore consolidée${pending > 1 ? "s" : ""}`, last === null ? "jamais consolidé" : `dernière consolidation ${last}`].join(" · "),
+    summary: (subjects: number, pending: number, last: string | null) => [`${subjects} sujet${subjects > 1 ? "s" : ""} ouvert${subjects > 1 ? "s" : ""}`, pending === 0 ? "rien en attente" : `${pending} observation${pending > 1 ? "s" : ""} pas encore consolidée${pending > 1 ? "s" : ""}`, last === null ? "jamais consolidé" : `dernière consolidation il y a ${last}`].join(" · "),
     reading: "Lecture du carnet…", failed: "Le carnet n’a pas pu être lu.",
     old: (error: string) => (error === "" ? "Lecture ancienne : la dernière réponse date d’avant." : `Lecture ancienne : ${error}`),
     outdated: "Cet hôte ne connaît pas encore le carnet : lancez forge update --host depuis cette machine.",

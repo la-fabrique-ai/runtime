@@ -25,7 +25,7 @@ export function headerModel(store: ShellStore, now: number, tickets?: TicketsMod
     if (notebook.state === "reading") return { title: "notebook", summary: { kind: "reading", project } };
     if (notebook.state !== "ready") return { title: "notebook", summary: { kind: "unreadable", project } };
     const h = notebook.header;
-    return { title: "notebook", summary: { kind: "text", text: WORDS.notebookPage.summary(h.subjects, h.pending, h.lastAge === null ? null : `il y a ${h.lastAge}`) } };
+    return { title: "notebook", summary: { kind: "text", text: WORDS.notebookPage.summary(h.subjects, h.pending, h.lastAge) } };
   }
   // The page « Équipe » counts the executors it shows (nothing is counted before the team is read).
   if (team !== undefined) {
