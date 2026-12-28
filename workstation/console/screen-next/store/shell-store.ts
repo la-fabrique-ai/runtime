@@ -131,12 +131,13 @@ export class ShellStore {
   tick(): void {
     const first = this.ticks === 0;
     this.ticks++;
-    if (first || this.ticks % POLL_EVERY === 0) void this.refresh();
+    if (first || this.ticks % POLL_EVERY === 0) void this.refresh(true);
     const host = this.host;
     if (host !== null && this.now() - (this.notebookAt.get(host) ?? -Infinity) >= NOTEBOOK_EVERY_MS) void this.readNotebook(host);
   }
 
-  async refresh(): Promise<void> {
+  /** `onTick`: the timer's turn, which may leave to the page « Tickets » the list it feeds; a gesture's refresh always reads, since it decides on what it reads. */
+  async refresh(onTick = false): Promise<void> {
     if (this.reading.projects) return;
     this.reading.projects = true;
     try {
@@ -157,14 +158,14 @@ export class ShellStore {
     if (this.projects.phase !== "ready") return;
     const hosts = this.projects.value.map((p) => p.host);
     for (const gone of [...this.you.keys()]) if (!hosts.includes(gone)) { this.you.delete(gone); this.issues.delete(gone); this.notebook.delete(gone); this.notebookAt.delete(gone); }
-    await Promise.all(hosts.map((host) => this.readYou(host)));
+    await Promise.all(hosts.map((host) => this.readYou(host, onTick)));
     const host = this.host;
     if (host !== null && !this.notebook.has(host)) await this.readNotebook(host);
   }
 
-  private async readYou(host: string): Promise<void> {
+  private async readYou(host: string, onTick: boolean): Promise<void> {
     if (this.reading.you.has(host)) return;
-    if (host === this.host && this.wholeFed()) return; // the page « Tickets » reads this host's whole list every 6 s and feeds it
+    if (onTick && host === this.host && this.wholeFed()) return; // the page « Tickets » reads this host's whole list every 6 s and feeds it
     this.reading.you.add(host);
     try {
       const reply = await this.read("issues.list", { host });

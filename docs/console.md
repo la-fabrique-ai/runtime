@@ -639,7 +639,14 @@ action of the button.
 the host for every ticket) answers the menu, the counters and the missions. It is
 read every six seconds while the console page is in front, every fifteen while
 Pilot or a browser is in front (the menu goes on), and at once when the page
-comes back in front. A ticket's page, and Suivi's team, are read every six
+comes back in front. While the page Tickets is shown, it reads the whole list
+(`all: true`) every six seconds and the frame's open list is derived from that
+one: a turn sends one list, not two, with the same six seconds of age at most. A
+gesture's refresh always reads the list itself, since it decides on what it reads;
+only the timer's turn leaves it to the page. Two screens that ask the same read at
+the same moment send one: the second joins the first and gets its answer (the
+join lasts only while the read is in flight; a read kept in memory never decides a
+gesture). A ticket's page, and Suivi's team, are read every six
 seconds and only while they are on screen: a ticket behind Pilot, or Suivi once
 left, reads nothing. Opening a ticket is one reading (`ticket.read`, and one
 `status` for the team, started together, whose answer also feeds the page's
