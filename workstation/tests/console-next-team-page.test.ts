@@ -40,13 +40,13 @@ test("the page opens from the store, is kept by it, and gives a card per executo
   const kept: boolean[] = [];
   const { shell, you } = await opened([member("control"), member("ex-1", { session: "working", mission: { kind: "dev", ticket: "T-7", subtask: "T-7.2" } }), member("ex-2")]);
   const page = new TeamPageStore((active) => kept.push(active), () => {});
-  assert.equal(pageModel(shell, you, undefined, undefined, 0, undefined, false, page).state, "you");
+  assert.equal(pageModel(shell, you, undefined, undefined, 0, undefined, false, undefined, page).state, "you");
   page.open(); page.open();
   page.close();
   page.close();
   assert.deepEqual(kept, [true, false], "a second open or close changes nothing");
   page.open();
-  const cards = cardsOf(pageModel(shell, you, undefined, undefined, 0, undefined, false, page));
+  const cards = cardsOf(pageModel(shell, you, undefined, undefined, 0, undefined, false, undefined, page));
   assert.deepEqual(cards.map((c) => [c.name, c.badge, c.opens]), [["ex-1", "working", "T-7"], ["ex-2", "free", null]]);
   assert.equal((cards[0]!.doing as any).ticketTitle, "Page Équipe", "the title of the ticket comes from the list the frame reads");
 });
@@ -56,21 +56,21 @@ test("before the team is read the page reads (skeleton), a failed read with noth
   await t.shell.refresh();
   const page = new TeamPageStore(() => {}, () => {});
   page.open();
-  assert.equal((pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, page) as any).model.phase, "reading");
+  assert.equal((pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, undefined, page) as any).model.phase, "reading");
   t.you.tick();
   await flush();
-  assert.equal((pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, page) as any).model.phase, "failed");
+  assert.equal((pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, undefined, page) as any).model.phase, "failed");
   const ok = await opened([member("ex-1")]);
   ok.advance(20_000);
   (ok as any).you.team.set("a", { phase: "ready", value: [member("ex-1")], stale: true, error: "plus de réponse" });
-  const m = (pageModel(ok.shell, ok.you, undefined, undefined, 0, undefined, false, ok.page) as any).model;
+  const m = (pageModel(ok.shell, ok.you, undefined, undefined, 0, undefined, false, undefined, ok.page) as any).model;
   assert.deepEqual([m.phase, m.stale, m.cards.length], ["ready", "plus de réponse", 1]);
 });
 
 test("an executor that changes state keeps its place: free, then working, then set aside, then a new one after the others", async () => {
   let team: unknown[] = [member("ex-1"), member("ex-2"), member("ex-3")];
   const t = await opened(team, { "team.list": () => team });
-  const names = () => cardsOf(pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, t.page)).map((c) => `${c.name}:${c.badge}`);
+  const names = () => cardsOf(pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, undefined, t.page)).map((c) => `${c.name}:${c.badge}`);
   assert.deepEqual(names(), ["ex-1:free", "ex-2:free", "ex-3:free"]);
   const read = async () => { t.advance(16_000); t.you.tick(); await flush(); };
   team = [member("ex-3"), member("ex-2", { mission: { kind: "dev", ticket: "T-7", subtask: "T-7.1" } }), member("ex-1", { aside: { state: "redo", reason: "lost-twice", since: at } }), member("ex-4")];
@@ -86,15 +86,15 @@ test("the page names the same states as the card model: preparing, CI, rebuild a
     member("a", { prepare: { state: "redo", fingerprint: null, at, seconds: 0 } }), member("b", { ci: { repository: "runtime", branch: "agent/T-7.2" } }),
     member("c", { rebuild: { state: "rebuilding", step: "clones", since: at } }), member("d", { prepare: { state: "failed", fingerprint: null, at, seconds: 3 } }),
   ]);
-  assert.deepEqual(cardsOf(pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, t.page)).map((c) => [c.badge, c.doing.kind]), [["working", "preparing"], ["working", "ci"], ["working", "rebuilding"], ["aside", "prepare-failed"]]);
+  assert.deepEqual(cardsOf(pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, undefined, t.page)).map((c) => [c.badge, c.doing.kind]), [["working", "preparing"], ["working", "ci"], ["working", "rebuilding"], ["aside", "prepare-failed"]]);
 });
 
 test("the other pages do not change: with the page « Tickets » shown, or a ticket open, the team page is not the one shown; the header names the team", async () => {
   const t = await opened([member("ex-1")]);
   const tickets = new TicketsStore(t.shell, t.reader, () => 0, () => {}, true);
-  assert.equal(pageModel(t.shell, t.you, undefined, tickets, 0, undefined, false, t.page).state, "tickets");
-  assert.equal(pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, undefined).state, "you");
-  const model = pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, t.page) as any;
+  assert.equal(pageModel(t.shell, t.you, undefined, tickets, 0, undefined, false, undefined, t.page).state, "tickets");
+  assert.equal(pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, undefined, undefined).state, "you");
+  const model = pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, undefined, t.page) as any;
   const header = headerModel(t.shell, 0, undefined, undefined, model.model);
   assert.deepEqual([header.title, header.summary.kind], ["team", "executors"]);
 });
