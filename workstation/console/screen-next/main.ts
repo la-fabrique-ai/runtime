@@ -537,7 +537,7 @@ export default class NextConsole extends View {
       this.cx?.notify();
     };
     return {
-      model, widths: widthsFor(this.width ?? viewportWidth()), change: s.briefs.change, pilotOpen,
+      model, widths: widthsFor(this.width ?? viewportWidth()), change: s.briefs.change !== null && b.open !== null && s.briefs.change.name === b.open.entry ? s.briefs.change : null, pilotOpen,
       menu: { file: b.fileMenu, plus: b.plusMenu, index: b.menuIndex, focus: this.menuFocus },
       handlers: {
         onOpenTicket: (ticketKey) => { if (b.open !== null) s.ticket.openTicket(b.open.host, ticketKey); }, onPrepare: () => void b.prepareNext(), onOption: (option, on) => b.askOption(option, on),

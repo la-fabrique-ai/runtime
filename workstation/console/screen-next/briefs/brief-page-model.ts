@@ -98,7 +98,9 @@ function optionsView(page: BriefPage): OptionsCardView {
     const b = card.options[option];
     return { option, name: W.options.names[option]!, note: W.options.notes[option]!, check: b.state, on: b.on.length, total: b.on.length + b.off.length };
   });
-  return { kind: "ready", version: page.version, boxes, scope: W.options.scope(card.tickets, page.version), apart: card.apart.length === 0 ? null : W.options.apart(card.apart) };
+  // The version the card speaks of is the one its tickets were created from, not the brief's current one.
+  const versions = [...new Set(card.tickets.flatMap((k) => { const v = page.tickets.find((t) => t.key === k)?.version; return v === null || v === undefined ? [] : [v]; }))].sort((a, b) => a - b);
+  return { kind: "ready", version: versions.length === 1 ? versions[0]! : null, boxes, scope: W.options.scope(card.tickets, versions), apart: card.apart.length === 0 ? null : W.options.apart(card.apart) };
 }
 
 function confirmOf(c: Confirm | null, page: BriefPage): ReadyModel["confirm"] {

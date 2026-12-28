@@ -63,6 +63,14 @@ test("the options card: all, none, some, nothing left to tick, no ticket, and a 
   assert.ok(apart.kind === "ready" && apart.apart !== null && apart.boxes[2]!.total === 1);
 });
 
+test("the options card says the version its tickets were created from, not the brief's current one", () => {
+  const view = (tickets: any[]) => ready(pageOf(tickets)).options.view;
+  const old = view([ticket("T-1", { version: 1 })]);
+  assert.ok(old.kind === "ready" && old.version === 1 && old.scope.includes("version 1") && !old.scope.includes("version 2"));
+  const mixed = view([ticket("T-1", { version: 1 }), ticket("T-2", { version: 2 })]);
+  assert.ok(mixed.kind === "ready" && mixed.version === null && mixed.scope.includes("versions 1 et 2"));
+});
+
 test("the versions card: the current one, the versions the tickets come from when they differ (with the open change of brief), the alert of this machine", () => {
   const m = ready(pageOf([ticket("T-1", { version: 1, changingBrief: true }), ticket("T-2", { version: 2 }), ticket("T-3", { version: null })], { local: "modified" }));
   assert.equal(m.versions.view.current, 2);
