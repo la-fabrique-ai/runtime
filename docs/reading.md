@@ -1523,6 +1523,34 @@ host's memory, the control's answer and the mirrors are read on every read, and 
 verbs, fields and capabilities do not change. The aim for `tickets.list` is under 0.7 s in median, measured by the maintainer
 against a real host with `measure.sh` (the split's `tickets.list`); the figures above are from before.
 
+**The trace of a `tickets.list` read (T-208.2).** Outside the protocol (no verb, field or capability), the host times its own
+stages on every `tickets.list` and writes **one line** when the read lasts **1000 ms or more** (`TRACE_THRESHOLD_MS`). The line
+holds only stage names, durations in milliseconds and whole numbers, never a ticket id or title, a path, an executor's name or
+a piece of configuration:
+
+```
+tickets.list trace: total=2312ms control=1500ms mirrors=40ms members=300ms memory=120ms disk=250ms assembly=3ms executors=3 repositories=2 tickets=190 skipped=0
+```
+
+- `control`: the whole read of the control container, one figure (what happens in it, its call to `host.status` included, cannot be
+  told apart from the host); `mirrors`: the git mirrors' tips; `members`: the instance list and the members' state; `memory` and
+  `disk`: the two problem reads, which start together (their sum can exceed the time they took); `assembly`: building the
+  answer. The stages that run one after the other add up to `total` within a few ms.
+- `executors` (running), `repositories` (mirrors read) and `tickets` (lines read) are counts; `skipped` is how many slow reads
+  wrote no line since the last one, because **at most one line a second** is written.
+- **Where it goes**: the host's journal for reads, which is `ctx.err` (the stderr of `forge-host rpc`; over `ssh` it goes back to the
+  caller) and, so that someone can read it later, a file of the host, `~/.local/share/agent-forge/tickets-list-trace.log` (each line
+  after its UTC time; it starts again from empty at 64 KiB).
+- **To force it for a measure**, even under the threshold and past the one-a-second bound: create the file
+  `~/.local/share/agent-forge/tickets-list-trace.force` on the host (`touch`), or set `FORGE_TRACE_TICKETS_LIST=1` in the
+  environment of `forge-host rpc`; remove the file afterwards.
+- **To read it**: `touch ~/.local/share/agent-forge/tickets-list-trace.force`, run
+  `workstation/console/measure.sh <host-alias> --ticket <id> --rounds 5 --rest 0` from your machine, then
+  `ssh <host-alias> tail -n 20 .local/share/agent-forge/tickets-list-trace.log` (the path is relative to the forge user's home;
+  adjust if `XDG_DATA_HOME` is set), and `rm` the force file. The biggest figure says what weighs; the control's part is only
+  touched after this measure.
+- The durations have not been measured against a real host yet.
+
 To look at a step apart: `time ssh <host> true` (the connection already shared: the SSH channel and shell),
 `time ssh <host> -- forge-host rpc <<< '{"v":1,"verb":"hello","params":{}}'` (plus the launcher, Node and the
 modules; run it twice to see the compile cache), the same with `status` (plus the control container), then the same

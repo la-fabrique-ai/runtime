@@ -56,6 +56,7 @@ import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/re
 import { humanCall, readControl } from "./control.ts";
 import { keptDiskProblems } from "../services/project/disk-state.ts";
 import { currentMemoryProblems } from "../services/project/memory-state.ts";
+import { startTrace, type TraceDeps } from "./list-trace.ts";
 
 const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
 import { pausedFor, PAUSED_KEY, DRAIN_KEY, readDrain, readPaused } from "../container-api/pause-marks.ts";
@@ -236,37 +237,42 @@ export async function readStatus(ctx: Context, p: ProjectConfig): Promise<Result
 }
 
 // `tickets.list` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.
-export async function readTickets(ctx: Context, p: ProjectConfig, params: Params<"tickets.list">): Promise<Result<"tickets.list">> {
+export async function readTickets(ctx: Context, p: ProjectConfig, params: Params<"tickets.list">, traceDeps?: TraceDeps): Promise<Result<"tickets.list">> {
+  // T-208.2 : la durée de chaque étape, dans le journal de l'hôte quand la lecture est lente (list-trace.ts) ; elle ne change aucun résultat.
+  const trace = startTrace(traceDeps);
   const raw = params.statuses ?? [];
   const statuses = raw.length > 0 ? raw : TICKET_STATUSES.filter((s) => s !== "done" && s !== "cancelled");
-  const r = await readControl(ctx, { op: "tickets", ...(statuses.length > 0 ? { status: statuses } : {}) });
+  const r = await trace.time("control", () => readControl(ctx, { op: "tickets", ...(statuses.length > 0 ? { status: statuses } : {}) }));
   const { tickets, problems } = r as { tickets: Record<string, unknown>[]; problems: string[] };
   // Une seule commande git par miroir répond pour tous les tickets, au lieu d'un `git rev-parse` par ticket.
   const wanted = tickets.map(({ stack, rebasing }) => baseWanted(p, stack, rebasing === true));
   const asked = new Map<string, Set<string>>();
   for (const w of wanted) if (w.tip) (asked.get(w.tip.mirror) ?? asked.set(w.tip.mirror, new Set()).get(w.tip.mirror)!).add(w.tip.ref);
   const tips = new Map<string, Map<string, string>>();
-  await Promise.all([...asked].map(async ([mirror, refs]) => { tips.set(mirror, await mirrorTips(ctx, mirror, [...refs])); }));
+  await trace.time("mirrors", () => Promise.all([...asked].map(async ([mirror, refs]) => { tips.set(mirror, await mirrorTips(ctx, mirror, [...refs])); })));
   // Une seule lecture d'instances pour les membres, la mémoire et le disque (T-208.1) ; si elle échoue, [] comme avant (une sonde).
-  const instances = await listInstances(ctx);
+  const instances = await trace.time("members", () => listInstances(ctx));
   // Une annotation : si la lecture des exécuteurs échoue, la liste des tickets se lit quand même.
-  const seen = await memberStatuses(ctx, p, null, undefined, { marks: true, instances }).then((r) => r.members, () => []);
+  const seen = await trace.time("members", () => memberStatuses(ctx, p, null, undefined, { marks: true, instances }).then((r) => r.members, () => []));
   const pauses = pauseLines(seen);
-  const lines = tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
+  const lines = trace.time("assembly", () => tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
     const w = wanted[i]!;
     const paused = pauses.get(String(line.id));
     // La pause d'un exécuteur (T-131) : le contrôle ne la voit pas, l'hôte la pose sur l'état que le canal a calculé.
     const placed = paused === undefined || line.state === undefined ? {} : stageFields(withPauses(
       { stage: (line.stage ?? null) as Stage | null, state: line.state as State | null, reason: (line.stateReason ?? null) as StateReason | null, since: (line.stateSince ?? null) as string | null }, paused));
     return { ...line, ...placed, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(paused === undefined ? {} : { paused }) };
-  });
+  }));
   // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
   // T-134 : combien de tickets attendent la revue de l'humain (`awaits: "review"`, retenus après deux QA compris) : c'est ce nombre qui
   // règle le débit, le travail en cours n'a pas de limite. Sur les tickets lus : une lecture filtrée par statut ne compte que les siens.
   const awaitingReview = lines.filter((l) => (l as { awaits?: unknown }).awaits === "review").length;
   // La mémoire se relit à chaque lecture ; le disque se garde 5 s par session (keptDiskProblems). Les deux partent ensemble.
-  const [memory, disk] = await Promise.all([currentMemoryProblems(ctx, instances), keptDiskProblems(ctx, instances)]);
-  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], awaitingReview, problems: [...memory, ...disk, ...pauseProblems(seen), ...problems] };
+  const [memory, disk] = await Promise.all([trace.time("memory", () => currentMemoryProblems(ctx, instances)), trace.time("disk", () => keptDiskProblems(ctx, instances))]);
+  const answer = trace.time("assembly", () => ({ tickets: lines as unknown as Result<"tickets.list">["tickets"], awaitingReview, problems: [...memory, ...disk, ...pauseProblems(seen), ...problems] }));
+  const running = new Set(instances.filter((i) => i.status === "Running").map((i) => i.name));
+  trace.finish(ctx, { executors: projectMembers(p).filter((m) => m.kind === "executor" && running.has(m.name)).length, repositories: asked.size, tickets: tickets.length });
+  return answer;
 }
 
 // L'état de la base d'un ticket (conflits, §5.5) : `rebasing` pendant un rebase ;
