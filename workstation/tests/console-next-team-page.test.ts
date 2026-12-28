@@ -95,6 +95,6 @@ test("the other pages do not change: with the page « Tickets » shown, or a tic
   assert.equal(pageModel(t.shell, t.you, undefined, tickets, 0, undefined, false, undefined, undefined, t.page).state, "tickets");
   assert.equal(pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, undefined, undefined).state, "you");
   const model = pageModel(t.shell, t.you, undefined, undefined, 0, undefined, false, undefined, undefined, t.page) as any;
-  const header = headerModel(t.shell, 0, undefined, undefined, model.model);
+  const header = headerModel(t.shell, 0, undefined, undefined, undefined, model.model);
   assert.deepEqual([header.title, header.summary.kind], ["team", "executors"]);
 });
