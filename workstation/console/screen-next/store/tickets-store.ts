@@ -42,6 +42,7 @@ export class TicketsStore {
 
   constructor(shell: ShellStore, read: Reader, now: () => number, changed: () => void, active = false, keep: (active: boolean) => void = () => {}, later: Later = () => () => {}) {
     this.shell = shell; this.read = read; this.now = now; this.changed = changed; this.active = active; this.keep = keep; this.later = later;
+    this.shell.feedFrom?.(() => this.active);
   }
 
   /** The page opens (the menu's « Tickets »): the list is read at once. */
@@ -75,9 +76,16 @@ export class TicketsStore {
     this.readAt.set(host, this.now());
     try {
       const reply = await this.read("issues.list", { host, all: true });
-      this.lists.set(host, "data" in reply ? arrived(reply.data as IssueSummary[]) : missed(this.lists.get(host), reply.error.message));
+      if ("data" in reply) {
+        this.lists.set(host, arrived(reply.data as IssueSummary[]));
+        this.shell.takeWhole?.(host, reply.data as IssueSummary[]); // the frame's open list comes from this one: one read a turn
+      } else {
+        this.lists.set(host, missed(this.lists.get(host), reply.error.message));
+        this.shell.missedWhole?.(host, reply.error.message);
+      }
     } catch (error) {
       this.lists.set(host, missed(this.lists.get(host), failure(error)));
+      this.shell.missedWhole?.(host, failure(error));
     } finally {
       this.reading.delete(host);
     }

@@ -114,7 +114,9 @@ arrow (the same closed list as the switch, on the host the new console shows: th
   many of them the human holds back (`paused`, `launch`) and since when the oldest waits. The Carnet shows the
   **observations waiting for a consolidation** (`pending` of `notebook.read`, read at most every 30 s); the
   « entrées à lire » of the mockup has no source and is not shown. The lists are read again every 6 s (a tick of
-  3 s, every second tick). Nothing needed a new engine datum.
+  3 s, every second tick); while the page « Tickets » is shown, the frame's list of open tickets is not read at all: it is derived, as each whole list
+  arrives, from the whole list that page reads (the tickets whose `phase` is neither `done` nor `cancelled`), so one list a turn leaves for the host.
+  Nothing needed a new engine datum.
 - **Nothing jumps.** A block that waits keeps its place and size (grey shapes, a pastille that holds its size); a
   refresh keeps what is shown until the new data arrive, and a read that fails keeps it, marked old; a host that
   cannot be read says so and leaves the others as they are; a host that arrives is added after the ones shown.
@@ -414,7 +416,7 @@ The menu's « Tickets » opens the project's whole list, **done and cancelled ti
 
 - **What it reads.** `issues.list` with `all: true` (an optional field of the engine's action, sent only by this page, while it is shown, every 6 s):
   the engine then asks the host's `tickets.list` for **every status** (the verb's own `statuses`); without `all` the call is the host's default, which
-  leaves out the done and the cancelled, and the captures cache is pruned only then. Nothing is added to the host, the connector or the protocol. The
+  leaves out the done and the cancelled, and the captures cache is pruned on the open tickets of the answer (all of it without `all`, the tickets whose `phase` is not `done` or `cancelled` with it). The frame's own open list (the pastilles, « À vous ») is read only off this page; on it, it comes from this list, with the same 6 s of age at most, and a failed read keeps the earlier one, marked old. Nothing is added to the host, the connector or the protocol. The
   engine carries two more values of the host's list line, already given there: `updatedAt` (the last change, kept only when it is a date) and the count of
   `prs` (`pullRequests`).
 - **Every line opens**, finished or cancelled (the page's own detail read stands in for the frame's list, see « Which ticket opens »).
