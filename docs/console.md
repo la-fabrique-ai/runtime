@@ -940,12 +940,12 @@ its mission, or **Libre**. Click a ticket to open it.
   --yes` (the engine's `prepare.remove`, which waits up to 30 minutes: redoing
   executors takes minutes). A reply that does not come, or a command that says nothing
   readable, is an unknown outcome and the page reads the host again; it is never a refusal.
-- **Sending stays at the command**, `forge project prepare send <folder>`, which the
-  row says. The console's way of sending briefs (a folder picker, then the command)
-  does not hold here: sending redoes executors, which takes longer than any request of
-  the screen (a VM alone starts in about three minutes), and the effect (how many are
-  redone, what is lost) is said in the terminal before it acts. That
-  is a choice of this ticket, not a limit of the host.
+- **Sending goes through the command**, `forge project prepare send <folder>`. The
+  console's way of sending briefs (a folder picker, then the command) does not hold
+  here: sending redoes executors, which takes longer than any request of the screen (a VM
+  alone starts in about three minutes), so the engine's `prepare.send` (T-206.2, below) runs
+  the command, says first what would go, and gives the host's answer when the command ends.
+  A reply that does not come is an unknown outcome. That is a choice of this ticket, not a limit of the host.
 - Older workstation or host: an older console never reads the `prepare` field of a
   member (it is optional), and shows an executor out of service as it shows one that
   gets no mission today (an unknown session, no mission); the gestures above exist only
@@ -1597,6 +1597,9 @@ the host, which reads `status` and can save the aliases (above).
 | `agents.dropRestart` | `{ host }` | `{ dropped }` | `pilot.restart-drop` |
 | `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio?, settings?, command }` | `project.read` |
 | `prepare.state` | `{ host }` | `{ host, supported, script, executors?, local }` | `hello`, `status`, and the command `forge project prepare show` |
+| `folders.list` | `{ host, repository, path? }` | `{ host, repository, repo, path, shown, parent, entries: [{ name, state, choosable }], truncated }` | `project.read` (the repository's name), and `git` in the folders listed |
+| `clone.choose` | `{ host, repository, path }` | `{ host, repository, path, shown }` | `project.read`, `git`; writes `clones` of `hosts.json` |
+| `prepare.send` | `{ host, repository, confirm?, fingerprint? }` | `{ host, repository, sent, folder, fingerprint, files, executors? }` | `hello`, and the command `forge project prepare send` |
 
 `briefs.entries` has no verb of its own: it joins the set's files and the tickets
 by the rule shared with `forge briefs entries` (`state` is `none`, `open` or
@@ -1636,6 +1639,29 @@ behind, since }`). `local` says whether the `.runtime/prepare/` folder of a clon
 prepare send` reads it, never followed through a link, never run) or `read` (`fingerprint`, and `same` when the host keeps a script).
 The engine runs no `git` for it. On a host that does not know one of these verbs, the engine
 says to run `forge update --host`.
+
+**The clone on this machine (T-206.2).** `folders.list` is the picker of the Project page: it lists **one** folder at a time, from the home
+folder (`path` omitted) or from a folder named by its absolute path, and nothing else. The path must be absolute, without a control
+character, and its real path (`realpath`) must stay under the home folder: a link that leaves it is refused as a `path` and left out of
+a listing (a link that stays is followed to its real folder). `entries` holds only folders, at most 200 by name order (`truncated` says
+there are more); a hidden name, one over 120 characters or with a control or invisible character is left out, never cut. Each entry has a
+`state`: `clone` (the top of a working tree whose `origin` names the project's repository, compared without regard to case: the main
+working tree), `worktree` (another working tree of that repository), `other` (a repository with another or no GitHub origin) or `not-git`;
+`choosable` is true for `clone` only. `repo` is the repository's GitHub name as the host's `project.read` gives it (`repository` must be one
+of the project's). The picker opens no file: `lstat` looks for a `.git` in the folder itself (one inside a repository is not one), then git
+is started with fixed arguments, `rev-parse --show-toplevel` (the top must be that folder) and `config --get remote.origin.url`, under the
+options and the empty environment of `git-read.ts` (no hook, no file-system monitor, no pager, no filter, no `insteadOf`), with a time and
+an output bound. `clone.choose` checks the folder again, on its own and whatever the screen showed (the same rules, and it must not be the
+home folder itself): only a `clone` is recorded, as its real path, in `clones` of `hosts.json` (`setClone`: mode 0600, written atomically,
+the rest of the file kept). Any other state is refused with a sentence, and nothing is written.
+
+**Sending a version (T-206.2).** `prepare.send` sends the `.runtime/prepare/` folder of this machine's clone of `repository`
+(the one `hosts.json` holds) by `forge project prepare send <folder> --json --host <alias>`, with the capability `project.prepare`. In two
+steps: without `confirm` it reads the folder (as `forge project prepare send` does: no link, bounded, never run) and says what would go
+(`folder`, `fingerprint`, the number of `files`; `sent: false`) without sending; with `confirm: true` and the `fingerprint` the maintainer was
+shown, it reads the folder again and refuses with `stale` when its version is no longer that one, and otherwise sends and gives what the
+host did with each executor (`executors`: the executors are redone one by one, those holding a mission when they are free). A command that
+gives no line, or does not end, is an `outcome_unknown`. Nothing under `.runtime/` is written.
 
 For `briefs.list`, `path` is relative to the set, `bytes` is the file size,
 and `text` is a boolean. An empty set returns `files: []`. Omitting `set`

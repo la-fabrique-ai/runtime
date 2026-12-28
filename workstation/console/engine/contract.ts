@@ -34,6 +34,10 @@ export interface Project {
   connection?: "connected" | "unreachable" | "awaiting-human";
 }
 
+/** T-206.2: what a folder is to the repository of the project: its clone (the main working tree), another working tree of it, another repository (or one with no GitHub origin), or no git working tree. */
+export type FolderState = "clone" | "worktree" | "other" | "not-git";
+export interface FolderEntry { name: string; state: FolderState; /** Only a `clone` can be chosen. */ choosable: boolean }
+
 interface OnHost {
   /** Installed forge host. May be omitted when exactly one host is installed. */
   host?: string;
@@ -989,6 +993,15 @@ export interface Payloads {
   /** The forge's size: its executors, its control and its machine (forge project --json). Reads only. */
   "host.size": OnHost;
   "prepare.state": OnHost;
+  /** T-206.2: one folder of this machine for the clone picker, from the home folder (`path`, absolute, omitted: the home folder): its sub-folders' names and what each is to `repository`. Reads names and origins only. */
+  "folders.list": OnHost & { repository: string; path?: string };
+  /** T-206.2: record the folder as this machine's clone of `repository` (`hosts.json`). The engine checks it again: only a clone of the project's repository (its main working tree) under the home folder is taken. */
+  "clone.choose": OnHost & { repository: string; path: string };
+  /**
+   * T-206.2: send the `.runtime/prepare/` folder of this machine's clone of `repository` as the project's preparation script (`forge project prepare send`). Without `confirm` it only says what would go (nothing is
+   * sent). With `confirm`, `fingerprint` is the version the maintainer was shown: the folder is read again and nothing is sent if it is no longer that one (`stale`). The executors are then redone, one by one, when free.
+   */
+  "prepare.send": OnHost & { repository: string; confirm?: true; fingerprint?: string };
   /** Validate the current proposal of a question. */
   "questions.validate": OfMission & { questionId: string; revision: number };
   /** Record a free-text answer through request.answer. `revision`: the question's, as the screen showed it. */
@@ -1124,6 +1137,9 @@ export interface Results {
   "team.list": TeamMember[];
   "host.size": HostSize;
   "prepare.state": PrepareOverview;
+  "folders.list": { host: string; repository: string; repo: string; path: string; shown: string; parent: string | null; entries: FolderEntry[]; truncated: boolean };
+  "clone.choose": { host: string; repository: string; path: string; shown: string };
+  "prepare.send": { host: string; repository: string; sent: boolean; folder: string; fingerprint: string; files: number; executors?: { executor: string; effect: string }[] };
   "prepare.read": { host: string; supported: boolean; script: { fingerprint: string; files: number } | null };
   "prepare.output": { host: string; executor: string; state: PrepareView["state"] | null; fingerprint: string | null; at: string | null; seconds: number | null; text: string; bytes: number };
   "prepare.remove": { host: string; removed: true; executors: { executor: string; effect: string }[] };

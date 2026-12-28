@@ -26,6 +26,8 @@ import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { consoleTicketText, qaSummaryOf } from "./ticket-text.ts";
 import { readPrepareOverview } from "./prepare-state.ts";
+import { chooseClone, listFolder } from "./folder-picker.ts";
+import { prepareSend } from "./prepare-send.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { capturesOf } from "./captures-view.ts";
 import { CapturesCache } from "../../src/services/captures/cache.ts";
@@ -355,6 +357,12 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       return { data: after };
     };
     const nowMs = (): number => Date.now();
+    /** T-206.2: the GitHub name of a repository the project declares (the host's list, never the screen's word). */
+    const repoOf = async (name: unknown): Promise<string> => {
+      const one = (await readSize(forge)).repositories.find((r) => r.name === name);
+      if (one === undefined) throw new CommandError("Ce dépôt n’est pas dans le projet.");
+      return one.repo;
+    };
     const handlers: Handlers = {
       ...local,
       "pilot.messages": async () => ({ data: await pilotMessages(forge) }),
@@ -632,6 +640,14 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data: await readPrepareOutput(forge, executor) };
       },
       "prepare.remove": async () => { liftHumanWait({ name: forge.host }); return { data: await removePrepare(forge) }; },
+      // T-206.2: the clone on this machine (a folder picker whose every folder is checked by the engine, git-read.ts) and « Envoyer une version » (two steps: what would go, then the send).
+      "folders.list": async ({ repository, path }) => ({ data: await listFolder(forge.host, repositoryOf(repository), await repoOf(repository), path) }),
+      "clone.choose": async ({ repository, path }) => ({ data: await chooseClone(forge.host, repositoryOf(repository), await repoOf(repository), path) }),
+      "prepare.send": async ({ repository, confirm, fingerprint }) => {
+        const name = repositoryOf(repository);
+        if (confirm === true) liftHumanWait({ name: forge.host });
+        return { data: await prepareSend(forge, name, confirm, fingerprint) };
+      },
       "host.size": async () => ({ data: await readSize(forge) }),
       "missions.create": async ({ issueKey, details = [], fresh = false }) => {
         // The runtime has no command that adds a detail to a ticket: saying it beats losing it silently.

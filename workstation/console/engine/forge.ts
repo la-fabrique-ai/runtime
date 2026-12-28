@@ -678,3 +678,19 @@ export async function removePrepare(forge: Forge): Promise<Results["prepare.remo
     .map((e) => ({ executor: printable(e.executor as string), effect: printable(e.effect as string) }));
   return { host: forge.host, removed: true, executors };
 }
+
+/**
+ * T-206.2: send the folder as the project's script (`forge project prepare send <folder> --json`): the human's gesture, already confirmed on the screen and checked by the caller (prepare-send.ts).
+ * It redoes the executors, which takes minutes. A command that gives no line, or a timeout, is an unknown outcome, never a refusal: the screen reads the host again.
+ */
+export async function sendPrepare(forge: Forge, folder: string): Promise<{ executors: { executor: string; effect: string }[] }> {
+  const r = await createContext().exec([forge.bin, "project", "prepare", "send", folder, "--json", "--host", forge.host], { timeoutMs: PREPARE_REMOVE_TIMEOUT_MS });
+  const unknown = new CommandError("Forge n’a pas confirmé l’envoi : la console relit l’état de la forge.", "outcome_unknown");
+  if (r.timedOut) throw unknown;
+  let v: { executors?: unknown } | undefined;
+  try { v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? ""); } catch { /* no line: unknown */ }
+  // An executor whose preparation failed makes the command exit 1 with its line: the script was sent all the same.
+  if ((r.code !== 0 && r.code !== 1) || v === undefined || v === null || !Array.isArray(v.executors)) throw unknown;
+  return { executors: (v.executors as { executor?: unknown; effect?: unknown }[]).filter((e) => e && typeof e.executor === "string" && typeof e.effect === "string")
+    .map((e) => ({ executor: printable(e.executor as string).slice(0, 80), effect: printable(e.effect as string).slice(0, 40) })) };
+}
