@@ -73,6 +73,9 @@ const read = <P extends z.ZodType, R extends z.ZodType>(budgetMs: number, params
 const write = <P extends z.ZodType, R extends z.ZodType>(budgetMs: number, params: P, result: R, errors: readonly ErrorCode[]) =>
   ({ kind: "write" as const, budgetMs, params, result, errors });
 
+// Une commande de CI telle que l'écran l'envoie ou l'a lue : l'hôte en vérifie les bornes, pas le schéma.
+const ciInput = z.strictObject({ command: z.string().max(4000), timeoutSeconds: z.number().max(1e6).optional() });
+
 export const VERBS = {
   "hello": read(5_000, z.strictObject({}), r.helloResult, BASE),
   "status": read(30_000, z.strictObject({}), r.statusResult, CONTROL),
@@ -102,6 +105,13 @@ export const VERBS = {
   "briefs.sent": write(30_000, z.strictObject({ set: setName, files: z.array(sentFile).max(BRIEF_BOUNDS.files) }), r.briefsSentResult, [...BASE, "not-found"]),
   "briefs.versions": read(30_000, z.strictObject({ set: setName }), r.briefsVersionsResult, BASE),
   "project.read": read(30_000, z.strictObject({}), r.projectReadResult, BASE),
+  // La CI d'UN dépôt du projet, posée ou retirée (T-206.1, capacité `project.ci-write`) : le chemin d'écriture de `forge-host team
+  // project-write`, `ci` seul (ni clé de déploiement, ni dépôt, ni exécuteurs). `ci: null` la retire ; `from` est la CI que l'écran a lue
+  // (null : aucune) et l'hôte refuse (`stale`) sans rien écrire si elle a changé. Les bornes (`isCiCommand`, `isCiTimeout`) sont celles de
+  // l'hôte, vérifiées là (`usage`) : le schéma ne borne que la taille de la requête. Le canal de l'humain seul : aucun container, ni le Pilote,
+  // ni l'orchestrateur ne l'atteint. Un dépôt que l'hôte ne déclare pas : `not-found`.
+  "project.ci-write": write(30_000, z.strictObject({ repository: repositoryName, ci: ciInput.nullable(), from: ciInput.nullable() }),
+    r.projectCiWriteResult, [...BASE, "not-found", "stale"]),
   // La branche du clone d'un exécuteur (ce qu'un refus d'attribution « has commits that … and the reverse » nomme), et
   // le geste qui l'abandonne : executor.abandon ne fait que ce que `tip` (lu par executor.branch) dit, jamais sur une
   // branche qui a bougé (`stale`). Irréversible : l'écran demande d'abord.

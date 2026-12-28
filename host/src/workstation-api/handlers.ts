@@ -50,6 +50,7 @@ export const HANDLERS: Handlers = {
   "notebook.read": async (ctx) => (await reads()).readNotebook(ctx),
   "notebook.consolidate": async (ctx) => (await reads()).consolidateNotebook(ctx),
   "project.read": async (ctx) => (await reads()).readProjectVerb(ctx),
+  "project.ci-write": async (ctx, _p, params) => (await import("./project-ci.ts")).writeRepositoryCi(ctx, params),
   // Le clone d'un exécuteur : ce qu'il porte, et l'abandon de sa branche (irréversible, sur la pointe lue).
   "executor.branch": async (ctx, p, params) => (await executors()).readExecutorBranch(ctx, p, params),
   "executor.prepare-output": async (ctx, p, params) => (await executors()).readExecutorPrepareOutput(ctx, p, params),

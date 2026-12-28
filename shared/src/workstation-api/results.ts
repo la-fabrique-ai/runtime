@@ -77,6 +77,11 @@ export const briefsVersionsResult = z.looseObject({
 // l'usage). `deployKey` dit seulement qu'une clé est déclarée. Aucun jeton, aucun chemin de clé.
 // La commande de CI : une ligne sans caractère de contrôle, 1000 octets au plus (`isCiCommand`, shared/src/config/project-config.ts).
 const projectCiCommand = z.string().refine((v) => isCiCommand(v), "a one-line command of at most 1000 bytes");
+// Ce que rend project.ci-write : la CI du dépôt relue dans la config de l'hôte (null : aucune), jamais autre chose.
+export const projectCiWriteResult = z.looseObject({
+  repository: repositoryName,
+  ci: z.looseObject({ command: projectCiCommand, timeoutSeconds: z.number().int().min(1).max(7200) }).nullable(),
+});
 export const projectReadResult = z.looseObject({
   project: z.looseObject({
     repositories: z.record(str, z.looseObject({
