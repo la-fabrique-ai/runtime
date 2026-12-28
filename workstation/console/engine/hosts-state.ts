@@ -11,6 +11,7 @@ import { printable } from "../../../shared/src/safe-text/printable.ts";
 import { INVISIBLE } from "../../../shared/src/safe-text/title.ts";
 import { REPO_NAME } from "../../../shared/src/config/project-config.ts";
 import { forgeHome, repoRoot } from "../../src/services/install/paths.ts";
+import { LIMA_NAME } from "../../src/services/install/lima.ts";
 import { stampText } from "../../src/services/host/capability.ts";
 import { readLastUpdate } from "../../src/services/host/last-update.ts";
 import { loadHosts, validHostName, type LaptopHost } from "../../src/services/host/state.ts";
@@ -20,7 +21,6 @@ import type { HostCard, HostLastRead, HostsState, StationState } from "./contrac
 const FOLDER = "hosts-read";
 const COMMIT = /^[0-9a-f]{7,64}$/;
 const REPOSITORIES_MAX = 20;
-const LIMA_NAME = "forge-local";
 const LIMA_MS = 5_000;
 
 const one = (v: unknown, max: number): string | null => {
