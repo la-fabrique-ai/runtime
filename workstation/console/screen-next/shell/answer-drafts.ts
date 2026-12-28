@@ -12,24 +12,33 @@ const keyOf = (q: Asked): string => `${q.kind}\u0000${q.id}`;
 export class AnswerDrafts<F extends DraftField> {
   private fields = new Map<string, F>();
   private shown: string[] = [];
+  private forTicket: string | null = null;
   private make: () => F;
   private answer: (question: HeadQuestion, text: string) => Promise<boolean>;
 
   constructor(make: () => F, answer: (question: HeadQuestion, text: string) => Promise<boolean>) { this.make = make; this.answer = answer; }
 
-  field(q: Asked): F {
-    const key = keyOf(q);
-    let f = this.fields.get(key);
-    if (f === undefined) { f = this.make(); this.fields.set(key, f); }
-    return f;
+  /** The field of a question, or nothing when `ensure` has not made it yet. It never creates one: drawing calls it, and Herdr App refuses a state created while drawing. */
+  field(q: Asked): F | undefined { return this.fields.get(keyOf(q)); }
+
+  /** Makes the fields the questions lack, and only those. Called from an event handler (a reading arriving, a timer's beat), never from a drawing. */
+  ensure(questions: readonly Asked[]): void {
+    for (const q of questions) { const key = keyOf(q); if (!this.fields.has(key)) this.fields.set(key, this.make()); }
+  }
+
+  /** What a handler calls when the open ticket or its questions may have changed: another ticket (or none) empties the drafts first, then the fields the questions lack are made, so the next drawing finds them. */
+  prepare(ticketKey: string | null, questions: readonly Asked[]): void {
+    if (ticketKey !== this.forTicket) { this.forTicket = ticketKey; this.clear(); }
+    this.ensure(questions);
   }
 
   /** A proposal: the text goes into the field, nothing is sent. */
-  choose(q: Asked, text: string): void { this.field(q).set_value(text); }
+  choose(q: Asked, text: string): void { this.field(q)?.set_value(text); }
 
   /** « Envoyer »: the store's own gesture, with its guards; the field is emptied only when the answer went. */
   send(q: HeadQuestion): Promise<boolean> {
     const f = this.field(q);
+    if (f === undefined) return Promise.resolve(false);
     return this.answer(q, f.value()).then((done) => { if (done) f.set_value(""); return done; });
   }
 

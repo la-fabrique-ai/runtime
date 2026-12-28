@@ -28,6 +28,7 @@ function setup(show: () => unknown, handlers: Record<string, (p: any) => unknown
   const drafts = new AnswerDrafts(() => new Field(), (q, text) => follow.answer(q, text));
   return { ...t, ticket, follow, drafts };
 }
+const fieldOf = (s: ReturnType<typeof setup>, q: any): Field => { s.drafts.ensure([q]); return s.drafts.field(q)!; };
 const read = (s: ReturnType<typeof setup>): any => (s.ticket.detail() as any).value;
 const open = async (s: ReturnType<typeof setup>) => { await s.shell.refresh(); s.ticket.openTicket("a", "T-41"); await s.ticket.readDetail(true); };
 
@@ -61,27 +62,28 @@ test("sending sends the question drawn, with its revision for the Pilot's and no
   await open(s);
   const [q1, q2] = questionsModel(read(s)).open as any[];
   const r1 = questionsModel(read(s)).open[2]!;
-  s.drafts.field(q1).set_value("réponse 1");
-  s.drafts.field(q2).set_value("brouillon 2");
-  s.drafts.field(r1).set_value("réponse r1");
+  fieldOf(s, q1).set_value("réponse 1");
+  fieldOf(s, q2).set_value("brouillon 2");
+  fieldOf(s, r1).set_value("réponse r1");
   assert.equal(await s.drafts.send(q1), true);
-  assert.deepEqual([s.drafts.field(q1).value(), s.drafts.field(q2).value(), s.drafts.field(r1).value()], ["", "brouillon 2", "réponse r1"]);
+  assert.deepEqual([fieldOf(s, q1).value(), fieldOf(s, q2).value(), fieldOf(s, r1).value()], ["", "brouillon 2", "réponse r1"]);
   await s.drafts.send(r1);
   assert.deepEqual(s.calls.filter((c) => c.action === "questions.reply" || c.action === "requests.answer").map((c) => [c.action, c.payload]), [
     ["questions.reply", { host: "a", issueKey: "T-41", questionId: "q1", text: "réponse 1", revision: 2 }],
     ["requests.answer", { host: "a", issueKey: "T-41", requestId: "r1", text: "réponse r1" }],
   ]);
-  assert.equal(s.drafts.field(q2).value(), "brouillon 2", "the draft of a question not sent is as it was");
+  assert.equal(fieldOf(s, q2).value(), "brouillon 2", "the draft of a question not sent is as it was");
 });
 
 test("a proposal clicked fills the field and sends nothing; an empty field sends nothing", async () => {
   const s = setup(() => mission({ gestures: { answer: true }, questions: [pilotQ("q1")] }), { "questions.reply": () => null });
   await open(s);
   const q = questionsModel(read(s)).open[0]!;
+  s.drafts.ensure([q]);
   s.drafts.choose(q, "Oui");
-  assert.equal(s.drafts.field(q).value(), "Oui");
+  assert.equal(fieldOf(s, q).value(), "Oui");
   assert.equal(s.count("questions.reply"), 0);
-  s.drafts.field(q).set_value("  ");
+  fieldOf(s, q).set_value("  ");
   assert.equal(await s.drafts.send(q), false);
   assert.equal(s.count("questions.reply"), 0);
 });
@@ -91,12 +93,12 @@ test("one send at a time: a second answer while the first is sent is refused and
   const s = setup(() => mission({ gestures: { answer: true }, questions: [pilotQ("q1"), pilotQ("q2")] }), { "questions.reply": () => new Promise((resolve) => { release = () => resolve(null); }) });
   await open(s);
   const [q1, q2] = questionsModel(read(s)).open;
-  s.drafts.field(q1!).set_value("un");
-  s.drafts.field(q2!).set_value("deux");
+  fieldOf(s, q1!).set_value("un");
+  fieldOf(s, q2!).set_value("deux");
   const first = s.drafts.send(q1!);
   await new Promise((r) => setImmediate(r));
   assert.equal(await s.drafts.send(q2!), false);
-  assert.equal(s.drafts.field(q2!).value(), "deux");
+  assert.equal(fieldOf(s, q2!).value(), "deux");
   assert.equal(s.count("questions.reply"), 1);
   release();
   await first;
@@ -105,13 +107,16 @@ test("one send at a time: a second answer while the first is sent is refused and
 test("the drafts are emptied when another ticket opens; the tab keeps the order it showed, a new question comes last, an answered one leaves", () => {
   const d = new AnswerDrafts(() => new Field(), async () => true);
   const q = (id: string) => ({ kind: "question" as const, id });
-  d.field(q("a")).set_value("typed");
+  d.ensure([q("a")]);
+  d.field(q("a"))!.set_value("typed");
   assert.deepEqual(d.order([q("a"), q("b")]).map((x) => x.id), ["a", "b"]);
   assert.deepEqual(d.order([q("c"), q("b"), q("a")]).map((x) => x.id), ["a", "b", "c"], "what was shown stays where it was; the new one is last");
   assert.deepEqual(d.order([q("c"), q("a")]).map((x) => x.id), ["a", "c"]);
-  assert.equal(d.field(q("a")).value(), "typed");
+  assert.equal(d.field(q("a"))!.value(), "typed");
   d.clear();
-  assert.equal(d.field(q("a")).value(), "");
+  assert.equal(d.field(q("a")), undefined);
+  d.ensure([q("a")]);
+  assert.equal(d.field(q("a"))!.value(), "");
 });
 
 test("non-regression: the tab is yellow while a question waits and the count falls once the answer is read", async () => {
@@ -121,7 +126,7 @@ test("non-regression: the tab is yellow while a question waits and the count fal
   const tab = () => tabsOf(read(s)).find((t) => t.id === "questions")!;
   assert.deepEqual([tab().yellow, tab().note], [true, WORDS.ticket.tabOpenQuestions(1)]);
   const q = questionsModel(read(s)).open[0]!;
-  s.drafts.field(q).set_value("Oui");
+  fieldOf(s, q).set_value("Oui");
   await s.drafts.send(q);
   assert.deepEqual([tab().yellow, tab().note], [false, null]);
 });
