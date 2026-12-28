@@ -4,10 +4,11 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import type { Gesture, Row } from "../project/types.ts";
 import { COLORS, MONO } from "../theme.ts";
+import { ciEditor, type CiHandlers } from "./project-ci-field.ts";
 import { shape } from "./skeleton.ts";
 
 type Element = ReturnType<typeof div>;
-export type RowHandlers = { onGesture(gesture: Gesture): void };
+export type RowHandlers = { onGesture(gesture: Gesture): void; ci?: CiHandlers };
 
 const LABEL_PX = 150;
 const TONE = { normal: COLORS.text, missing: COLORS.warning, quiet: COLORS.muted } as const;
@@ -25,6 +26,7 @@ export function cardRow(row: Row, handlers: RowHandlers, last: boolean) {
     return line(h_flex().id(`row-${row.id}`).flex_none().min_h(56).px(16).py(10).gap(16).items_center())
       .child(label).child(v_flex().flex_1().gap(6).child(shape(220, 14)).child(shape(320, 10)));
   }
+  if (row.editor !== undefined && handlers.ci !== undefined) return line(h_flex().id(`row-${row.id}`).flex_none().min_h(56).px(16).py(10).gap(16).items_center()).child(label).child(ciEditor(row.editor, handlers.ci));
   const value = div().text_size(14).font_semibold().text_color(TONE[row.tone]).child(row.value);
   return line(h_flex().id(`row-${row.id}`).flex_none().min_h(56).px(16).py(10).gap(16).items_center())
     .child(label)
@@ -34,7 +36,8 @@ export function cardRow(row: Row, handlers: RowHandlers, last: boolean) {
 }
 
 /** The card: a frame and the rows under an optional head (a repository's name and pills). A line separates the rows, none under the last. */
-export function card(id: string, head: Element | null, rows: Row[], handlers: RowHandlers) {
+export function card(id: string, head: Element | null, rows: Row[], handlers: RowHandlers, under: { after: number; el: Element }[] = [], first: Element[] = []) {
+  const body = rows.flatMap((row, i) => [cardRow(row, handlers, i === rows.length - 1), ...under.filter((u) => u.after === i).map((u) => u.el)]);
   return v_flex().id(id).flex_none().rounded(12).border_1().border_color(COLORS.line).bg(COLORS.card).overflow_hidden()
-    .children(head === null ? [] : [head]).children(rows.map((row, i) => cardRow(row, handlers, i === rows.length - 1)));
+    .children(head === null ? [] : [head]).children(first).children(body);
 }

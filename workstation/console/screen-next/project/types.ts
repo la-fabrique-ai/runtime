@@ -17,7 +17,18 @@ export type Row = {
   reading?: true;
   /** The preparation row only: its facts, as numbers and closed words. */
   prepare?: PrepareFacts;
+  /** The CI row while it is being edited: the page draws a field in the place of the value (T-206.3). */
+  editor?: { kind: "ci"; changed: boolean; saving: boolean; error: string | null };
 };
+
+/** The folder picker of a clone, open under the clone row. `body.list`: the folder shown, its parent, its folders with their state; only `choosable` ones are offered « Choisir ce dossier ». */
+export type PickerModel = {
+  repo: string; shown: string | null; hasParent: boolean; choosing: boolean; error: string | null;
+  body: { kind: "reading" } | { kind: "failed"; error: string } | { kind: "list"; entries: { name: string; state: "clone" | "worktree" | "other" | "not-git"; choosable: boolean; selected: boolean }[]; truncated: boolean };
+  canChoose: boolean;
+};
+/** « Envoyer une version »: asked, with what would go. */
+export type SendModel = { repository: string; phase: "reading" | "asking" | "sending" | "done" | "failed"; folder: string | null; version: string | null; files: number | null; message: string | null };
 
 export type PrepareOutput = Results["prepare.output"];
 /** What the store keeps of « Voir la sortie »: whether it is open, the executor chosen, and the last reading of each executor's output. */
@@ -37,6 +48,9 @@ export type RepositoryCard = {
   folded: boolean;
   rows: Row[];
   gestures: Gesture[];
+  picker: PickerModel | null;
+  /** « Retirer » asks first: true while the question is open. */
+  removing: boolean;
 };
 
 export type ProjectModel = {
@@ -49,7 +63,7 @@ export type ProjectModel = {
   /** The argv of « Ouvrir forge project dans un terminal », as the engine wrote it; null when the host size is not read. */
   command: string[] | null;
   summary: string | null;
-  executors: { rows: Row[]; output: OutputModel | null };
+  executors: { rows: Row[]; output: OutputModel | null; send: SendModel | null };
   tickets: { rows: Row[] };
   repositories: { count: number; folded: boolean; cards: RepositoryCard[] };
 };

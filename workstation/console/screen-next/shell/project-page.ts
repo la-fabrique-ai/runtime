@@ -1,21 +1,28 @@
 // The Project page (T-205.3): « Exécuteurs », « Les tickets », « Dépôts », stacked, in that order, at every width (960 px is the same page with narrower values). Every line says what is in
-// place and has its gesture at its right; « › » means the gesture opens `forge project` in a terminal. The page only reads: nothing here changes the configuration, a key or an executor.
+// place and has its gesture at its right; « › » means the gesture opens `forge project` in a terminal. Three settings are changed here (the CI, the clone of this machine, the version of the
+// preparation), each with its own question or field; the key, a repository and the Studio stay at the terminal.
 // Nothing above moves when something opens: the output pushes the lower part of the page down, the notes close the page, a read keeps what is open, and a page being read has the shapes of its lines in the same frame.
 import { div } from "gpui-kit";
-import { v_flex } from "gpui-base";
+import { v_flex, type InputState } from "gpui-base";
 import type { Gesture, ProjectModel, Row } from "../project/types.ts";
 import type { ShellWidths } from "../state/widths.ts";
 import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { card } from "./project-card.ts";
+import { sendAsk, type RemoveHandlers, type SendHandlers } from "./project-asks.ts";
 import { outputPanel } from "./project-output.ts";
+import type { PickerHandlers } from "./project-picker.ts";
 import { repositoryCard } from "./project-repository.ts";
 import { section } from "./project-section.ts";
 
 const W = WORDS.projectPage;
-export type ProjectHandlers = { onGesture(gesture: Gesture): void; onToggleRepository(name: string): void; onPickExecutor(name: string): void };
-export type ProjectView = { model: ProjectModel; widths: ShellWidths; terminalFailed: boolean; handlers: ProjectHandlers };
+export type ProjectHandlers = {
+  onGesture(gesture: Gesture): void; onToggleRepository(name: string): void; onPickExecutor(name: string): void;
+  onCiSave(): void; onCiCancel(): void; picker: PickerHandlers; send: SendHandlers; remove: RemoveHandlers;
+};
+/** `ciField`: the console's field of the CI being edited (what is typed lives there). */
+export type ProjectView = { model: ProjectModel; widths: ShellWidths; terminalFailed: boolean; ciField: InputState | null; handlers: ProjectHandlers };
 
 const note = (id: string, text: string, color: `#${string}`) => div().id(id).flex_none().px(12).py(8).rounded(8).border_1().border_color(COLORS.line).bg(COLORS.menu).text_size(12.5).text_color(color).child(text);
 const reading = (id: string, label: string): Row => ({ id, label, value: "", mono: false, tone: "normal", detail: null, detailTone: "quiet", gestures: [], reading: true });
@@ -23,7 +30,7 @@ const READING_ROWS = { executors: ["size", "machine", "egress", "packages", "pre
 
 export function projectPage(view: ProjectView) {
   const { model, handlers } = view;
-  const rows = { onGesture: handlers.onGesture };
+  const rows = { onGesture: handlers.onGesture, ci: { field: view.ciField, onSave: handlers.onCiSave, onCancel: handlers.onCiCancel } };
   const notes = [
     ...(model.phase === "failed" ? [note("project-unreadable", `${W.unreadable} ${model.error ?? ""}`, COLORS.warning)] : []),
     ...(model.stale !== null ? [note("project-stale", `${W.stale} ${model.stale}`, COLORS.warning)] : []),
@@ -47,10 +54,11 @@ export function projectPage(view: ProjectView) {
     .child(section("project-executors", W.sections.executors, [div().child(W.sections.executorsSide)], [
       card("project-executors-card", null, model.executors.rows, rows),
       ...(model.executors.output === null ? [] : [outputPanel(model.executors.output, handlers.onPickExecutor)]),
+      ...(model.executors.send === null ? [] : [sendAsk(model.executors.send, handlers.send)]),
     ]))
     .child(section("project-tickets", W.sections.tickets, [], model.tickets.rows.length === 0 ? [] : [card("project-tickets-card", null, model.tickets.rows, rows)]))
     .child(section("project-repositories", `${W.sections.repositories} · ${repositories.count}`,
       repositoriesSide(),
-      repositories.cards.map((c) => repositoryCard(c, repositories.folded, { ...rows, onToggle: handlers.onToggleRepository }))))
+      repositories.cards.map((c) => repositoryCard(c, repositories.folded, { ...rows, onToggle: handlers.onToggleRepository, picker: handlers.picker, remove: handlers.remove }))))
     .children(notes);
 }

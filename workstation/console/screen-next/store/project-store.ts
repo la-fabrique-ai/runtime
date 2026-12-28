@@ -1,10 +1,11 @@
 // What the Project page knows (T-205.3): whether it is the page shown, what the engine read for the host on the rail (its size and settings, the preparation, the team) and what
-// the human opened (a folded repository, « Voir la sortie » and the executor whose output is read). All of it is reading: no action of this store writes. A read never empties the
+// the human opened (a folded repository, « Voir la sortie » and the executor whose output is read). This store only reads; the writes are `edits` (T-206.3). A read never empties the
 // page (the earlier value stays until the new one arrives, marked old when a read fails), and what is open stays open across a refresh. No Herdr in it.
 import type { HostSize, PrepareOverview, TeamMember } from "../../engine/contract.ts";
 import { arrived, missed, type Loadable } from "../state/loadable.ts";
 import { projectModel, summaryOf } from "../project/project-model.ts";
 import type { OutputState, PrepareOutput, ProjectModel } from "../project/types.ts";
+import { ProjectEdits } from "./project-edits-store.ts";
 import type { Reader, ShellStore } from "./shell-store.ts";
 
 const READ_EVERY_MS = 6_000;
@@ -25,9 +26,20 @@ export class ProjectStore {
   private now: () => number;
   private changed: () => void;
   private keep: (active: boolean) => void;
+  /** What the human has open and the writes it leads to (T-206.3). */
+  readonly edits: ProjectEdits;
 
-  constructor(shell: ShellStore, read: Reader, now: () => number, changed: () => void, active = false, keep: (active: boolean) => void = () => {}) {
+  constructor(shell: ShellStore, read: Reader, write: Reader, now: () => number, changed: () => void, active = false, keep: (active: boolean) => void = () => {}) {
     this.shell = shell; this.read = read; this.now = now; this.changed = changed; this.active = active; this.keep = keep;
+    this.edits = new ProjectEdits(shell, read, write, changed, {
+      ciOf: (host, repository) => {
+        const size = this.hosts.get(host)?.size;
+        if (size?.phase !== "ready" || size.value.ciWrite !== true) return undefined;
+        const one = size.value.repositories.find((r) => r.name === repository);
+        return one === undefined ? undefined : one.ci === undefined ? null : { command: one.ci.command, ...(one.ci.timeoutSeconds === undefined ? {} : { timeoutSeconds: one.ci.timeoutSeconds }) };
+      },
+      reload: () => { const host = shell.host; if (host !== null) { this.of(host).readAt = -Infinity; this.refresh(); } },
+    });
   }
 
   private of(host: string): HostState {
@@ -82,13 +94,13 @@ export class ProjectStore {
 
   private modelOf(host: string, one: HostState): ProjectModel {
     const project = this.shell.projects.phase === "ready" ? this.shell.projects.value.find((p) => p.host === host)?.name ?? null : null;
-    return projectModel({ size: one.size, prepare: one.prepare, team: one.team, output: this.outputState(one), expanded: one.expanded, project });
+    return projectModel({ size: one.size, prepare: one.prepare, team: one.team, output: this.outputState(one), expanded: one.expanded, project, edits: this.edits.edits() });
   }
 
   /** What the page draws: the model of the host on the rail. */
   model(): ProjectModel {
     const host = this.shell.host;
-    return host === null ? projectModel({ size: undefined, prepare: undefined, team: undefined, output: { open: false, executor: null, reads: new Map() }, expanded: new Set(), project: null }) : this.modelOf(host, this.of(host));
+    return host === null ? projectModel({ size: undefined, prepare: undefined, team: undefined, output: { open: false, executor: null, reads: new Map() }, expanded: new Set(), project: null, edits: this.edits.edits() }) : this.modelOf(host, this.of(host));
   }
 
   /** The line under the header's title; null until the size is read. */

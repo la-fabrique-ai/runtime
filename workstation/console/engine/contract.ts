@@ -185,6 +185,8 @@ export interface HostSize {
     tickets: { connector?: "markdown" | "studio" | "adapter"; prefix?: string; gitIdentity?: { name: string; email: string } | null };
     briefs: { dir?: string; studio?: { folder: string; set: string } };
   };
+  /** T-206.3: the host announces `project.ci-write`: the page may offer the field of the CI (else the terminal). */
+  ciWrite?: true;
   /** T-205.2: the argv of « Ouvrir forge project dans un terminal », written here and nowhere else: exactly `[forge, "project", "--host", <alias>]`. */
   command: string[];
 }
@@ -1002,6 +1004,11 @@ export interface Payloads {
    * sent). With `confirm`, `fingerprint` is the version the maintainer was shown: the folder is read again and nothing is sent if it is no longer that one (`stale`). The executors are then redone, one by one, when free.
    */
   "prepare.send": OnHost & { repository: string; confirm?: true; fingerprint?: string };
+  /**
+   * T-206.3: set (`ci`) or remove (`null`) the CI command of one repository (verb `project.ci-write`, capability of the same name). `from` is the CI the screen read (`null`: none): the host refuses, `stale`, if it
+   * changed since. The host checks the bounds. Nothing else is written.
+   */
+  "ci.write": OnHost & { repository: string; ci: { command: string; timeoutSeconds?: number } | null; from: { command: string; timeoutSeconds?: number } | null };
   /** Validate the current proposal of a question. */
   "questions.validate": OfMission & { questionId: string; revision: number };
   /** Record a free-text answer through request.answer. `revision`: the question's, as the screen showed it. */
@@ -1139,6 +1146,7 @@ export interface Results {
   "prepare.state": PrepareOverview;
   "folders.list": { host: string; repository: string; repo: string; path: string; shown: string; parent: string | null; entries: FolderEntry[]; truncated: boolean };
   "clone.choose": { host: string; repository: string; path: string; shown: string };
+  "ci.write": { host: string; repository: string; ci: { command: string; timeoutSeconds: number } | null };
   "prepare.send": { host: string; repository: string; sent: boolean; folder: string; fingerprint: string; files: number; executors?: { executor: string; effect: string }[] };
   "prepare.read": { host: string; supported: boolean; script: { fingerprint: string; files: number } | null };
   "prepare.output": { host: string; executor: string; state: PrepareView["state"] | null; fingerprint: string | null; at: string | null; seconds: number | null; text: string; bytes: number };

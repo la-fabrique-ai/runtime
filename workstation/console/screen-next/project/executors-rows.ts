@@ -26,8 +26,10 @@ function prepareRow(prepare: Loadable<PrepareOverview> | undefined): Row {
   const p = prepare.value;
   if (!p.supported) return row(id, W.rows.prepare, W.prepare.unsupported, { tone: "quiet", detail: W.prepare.unsupportedDetail });
   const local = p.local.state === "read" ? (p.local.same === undefined ? "unknown" : p.local.same ? "same" : "other") : p.local.state;
+  // « Envoyer une version »: the folder of this machine's clone is read, and it is not the version the host keeps.
+  const send: Gesture[] = p.local.state === "read" && p.local.same !== true && p.local.repository !== undefined ? [{ kind: "here", id: `send:${oneLine(p.local.repository, 40)}`, label: W.prepare.send }] : [];
   const version = hex(p.script?.fingerprint);
-  if (p.script === null || version === null) return row(id, W.rows.prepare, W.prepare.none, { tone: "quiet", detail: W.prepare.noneDetail, prepare: { version: null, played: null, present: null, local } });
+  if (p.script === null || version === null) return row(id, W.rows.prepare, W.prepare.none, { tone: "quiet", detail: W.prepare.noneDetail, prepare: { version: null, played: null, present: null, local }, gestures: send });
   const e = p.executors;
   const facts = { version, played: e?.played ?? null, present: e?.present ?? null, local } as const;
   const counts = e === undefined ? [] : [...(e.failed > 0 ? [W.prepare.failed(e.failed)] : []), ...(e.redo > 0 ? [W.prepare.redo(e.redo)] : []), ...(e.rebuilding.length > 0 ? [W.prepare.rebuilding(e.rebuilding.length)] : [])];
@@ -35,7 +37,7 @@ function prepareRow(prepare: Loadable<PrepareOverview> | undefined): Row {
   const where = local === "other" ? W.prepare.local.other(other) : W.prepare.local[local];
   return row(id, W.rows.prepare, W.prepare.version(version, facts.played, facts.present), {
     detail: [...counts, where].join(" · "), detailTone: local === "other" || counts.length > 0 ? "missing" : "quiet", prepare: facts,
-    gestures: e !== undefined && e.present > 0 ? [{ kind: "here", id: "output", label: W.prepare.showOutput }] : [],
+    gestures: [...(e !== undefined && e.present > 0 ? [{ kind: "here" as const, id: "output", label: W.prepare.showOutput }] : []), ...send],
   });
 }
 

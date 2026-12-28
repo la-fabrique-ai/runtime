@@ -4,6 +4,8 @@ import type { HostSize, PrepareOverview, TeamMember } from "../../engine/contrac
 import type { Loadable } from "../state/loadable.ts";
 import { WORDS } from "../words.ts";
 import { oneLine } from "./clean.ts";
+import { NO_EDITS, type Edits } from "./edit-types.ts";
+import { sendModel } from "./send-model.ts";
 import { executorRows, outputModel } from "./executors-rows.ts";
 import { FOLD_FROM, repositoryCard } from "./repository-card.ts";
 import { ticketRows } from "./tickets-rows.ts";
@@ -18,9 +20,11 @@ export type ProjectInput = {
   expanded: ReadonlySet<string>;
   /** The project's name on the rail, for the line under the title. */
   project: string | null;
+  /** What the human has open (the CI field, the folder picker, the questions); none when omitted. */
+  edits?: Edits;
 };
 
-const EMPTY = { rows: [], output: null };
+const EMPTY = { rows: [], output: null, send: null };
 
 /** The line under the title: the project, its mode when every repository has the same, how many repositories and executors. */
 export function summaryOf(size: HostSize, project: string | null): string {
@@ -35,6 +39,7 @@ export function projectModel(input: ProjectInput): ProjectModel {
   if (size === undefined || size.phase === "loading") return { phase: "reading", error: null, stale: null, ...none };
   if (size.phase === "failed") return { phase: "failed", error: oneLine(size.error, 300), stale: null, ...none };
   const s = size.value;
+  const edits = input.edits ?? NO_EDITS;
   const settings = s.settings !== undefined;
   const folded = s.repositories.length >= FOLD_FROM;
   return {
@@ -42,8 +47,8 @@ export function projectModel(input: ProjectInput): ProjectModel {
     omitted: !settings,
     command: s.command,
     summary: summaryOf(s, input.project),
-    executors: { rows: executorRows(s, input.prepare), output: outputModel(input.output, input.team) },
+    executors: { rows: executorRows(s, input.prepare), output: outputModel(input.output, input.team), send: sendModel(edits.send) },
     tickets: { rows: ticketRows(s) },
-    repositories: { count: s.repositories.length, folded, cards: s.repositories.map((one) => repositoryCard(one, settings, folded && !input.expanded.has(oneLine(one.name, 40)))) },
+    repositories: { count: s.repositories.length, folded, cards: s.repositories.map((one) => repositoryCard(one, settings, folded && !input.expanded.has(oneLine(one.name, 40)), edits, s.ciWrite === true)) },
   };
 }

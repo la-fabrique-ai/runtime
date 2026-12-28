@@ -657,20 +657,37 @@ The menu's « Projet » opens a page of the new console, in reading (`screen-nex
 the entry's target; « Revue »'s « no clone set » link now opens this page too. Three sections, in this order and at every width (at 960 px the same page, narrower; nothing is folded
 away): **Exécuteurs**, **Les tickets**, **Dépôts**. Each line says what is in place and has its gesture at its right; a gesture that ends with « › » opens
 `forge project` in a terminal (the one kind of terminal this page opens: `forge project --host <alias>`, the engine's argv checked again by `terminal-argv.ts` and the store, see `host.size`
-`command`), a gesture without it acts on the page. A button at the head of the page opens the same terminal. **Nothing on the page writes**: choosing a clone's folder, saving the CI,
-creating or showing a key and sending a preparation are the next ticket's (T-206); until then the lines that will take them have the terminal gesture or none.
+`command`), a gesture without it acts on the page. A button at the head of the page opens the same terminal. **Three settings are changed here** (T-206.3), each with its own field or question, and
+everything else stays at the terminal (below).
 
 - **Exécuteurs**: the size (count, container or VM, memory, CPUs, disk, the control's memory), the machine (and what is kept for the system), the network exit (strict mode and **the number**
   of exceptions, never the list), the added packages, and the **preparation**: the version played (the first seven characters of the script's fingerprint), on how many of the present
   executors (`prepare.state`), those that failed or are to be redone, a rebuild under way, and whether the `.runtime/prepare/` folder of the clone on this machine is the same version.
   **« Voir la sortie »** opens, under the card, the output of one executor at a time (the failed one first, a row of names to choose another; `prepare.output`): the last 200 lines, in a box
-  of fixed height. Opening it moves only what is below.
+  of fixed height. Opening it moves only what is below. When the clone's `.runtime/prepare/` is not the version the host keeps, **« Envoyer une version »** asks first (see below).
 - **Les tickets**: the connector (Markdown files, a Studio with its address, organisation and backlog, or the host's adapter), where the briefs come from (the host's folder, or the Studio's
   synchronised one), the prefix of the numbers (or « donnés par le Studio »), the identity of the commits (the host's, or the configured one).
 - **Dépôts**: one card per repository: the host's access (deployment key, read only, or none: orange), the mode, the base, the clone on this machine (`host.size` `clone`: the path
   `hosts.json` holds, the home folder as `~`; « aucun » in orange), the CI of forge (its command; « aucune » when the host announces its settings and the repository has none), and « Autres
   réglages » (the CI's delay, Git LFS, the specs folder). The head says whether the host can read it. **From four repositories** each one is a line (name, base, a pill for each thing it
   lacks) that « Déplier » opens; what is open stays open across a refresh.
+- **Changing a setting here (T-206.3).** What is open and what is typed is kept apart from what the engine read (`store/project-edits-store.ts`): a refresh never closes it nor puts the text back, and
+  everything that opens (the field, the picker, a question) pushes the lower part of the page, never the upper part.
+  - **The clone on this machine**: « Choisir un dossier » opens a picker under the row. It lists **one folder at a time** (`folders.list`, from the home folder; « Ouvrir » goes into a folder, « Dossier
+    parent » back up). Each folder says what it is to the repository: a **clone of it** (its origin is this repository, and it is the main working tree), **another working tree** of it, **another
+    repository**, **not a git repository**. The text says « Seul un clone de <repository> peut être choisi » and « Choisir ce dossier » is on for a clone only; the engine checks the folder again
+    (`clone.choose`) and refuses anything else, whatever the screen offered. It then writes `clones` of `hosts.json`, as `forge project` does.
+  - **The CI command**: « Modifier » turns the line into a field with « Enregistrer » and « Annuler ». Enregistrer sends the engine's `ci.write` (the host's verb `project.ci-write`) with the value read when the
+    field opened (`from`): the host refuses if the CI changed since (someone ran `forge project`), if the command is out of bounds (one line, 1000 bytes) or if the repository is not the project's.
+    A refusal is said in one sentence and **what is typed stays**. An empty field removes the CI. The delay is kept as it was. A host that does not announce `project.ci-write` (`host.size` has no `ciWrite`) gets no
+    field: the line keeps its « Modifier › » that opens the terminal.
+  - **« Envoyer une version »** (the preparation row, when the clone's folder is not the host's version): the page asks the engine what would go (`prepare.send` without `confirm`: the folder, the version, the
+    number of files) and says it, with that **the executors will be redone, one by one, when they are free** and the script will run on them. **Annuler** sends nothing; **Envoyer** sends the version that was shown,
+    and the engine reads the folder again and refuses if it is no longer that one. The answer (or the refusal) is said under the question.
+  - **« Retirer »** asks first: **Non** does nothing; **Oui** opens the terminal (`forge project`), where the removal is made.
+  - **What stays at the terminal, and why.** The **deployment key** (« Créer une clé » opens the terminal; no key, public or private, goes through the page, and `project.read` does not carry the public half on purpose;
+    whether the App will replace the key is not decided), **adding and removing a repository**, the **mode**, the **base** and the **Studio** (connect, change, disconnect): each needs the dialogue of
+    `forge project`, which checks the whole configuration. The only verb the page adds is the CI's.
 - **What is left out, and why.** A host that does not announce `project.settings` gives none of the settings: the network exit, the briefs, the prefix, the identity, the CI line and « Autres
   réglages » are left out and the page says so in one line (never a value made up; a Studio the project is connected to is still shown, `project.read` says it). Three things have no
   source and are never shown: the CI's last result, the Studio's synchronisation state and the date a script was sent. No secret reaches the page: no key, no Studio token, no list of exceptions.
@@ -940,7 +957,7 @@ its mission, or **Libre**. Click a ticket to open it.
   --yes` (the engine's `prepare.remove`, which waits up to 30 minutes: redoing
   executors takes minutes). A reply that does not come, or a command that says nothing
   readable, is an unknown outcome and the page reads the host again; it is never a refusal.
-- **Sending goes through the command**, `forge project prepare send <folder>`. The
+- **Sending goes through the command**, `forge project prepare send <folder>`, and the Project page of the new console sends from « Envoyer une version » (T-206.3, above). The
   console's way of sending briefs (a folder picker, then the command) does not hold
   here: sending redoes executors, which takes longer than any request of the screen (a VM
   alone starts in about three minutes), so the engine's `prepare.send` (T-206.2, below) runs
@@ -1595,10 +1612,11 @@ the host, which reads `status` and can save the aliases (above).
 | `briefs.tickets` | `{ host }` | `{ host, tickets: [{ key, title, status, paths }], unread }` | `tickets.list` |
 | `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart?, pilotStale?, pilotRestart? }]` | `status` (and `hello`, for the capability) |
 | `agents.dropRestart` | `{ host }` | `{ dropped }` | `pilot.restart-drop` |
-| `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio?, settings?, command }` | `project.read` |
+| `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio?, settings?, ciWrite?, command }` | `project.read` |
 | `prepare.state` | `{ host }` | `{ host, supported, script, executors?, local }` | `hello`, `status`, and the command `forge project prepare show` |
 | `folders.list` | `{ host, repository, path? }` | `{ host, repository, repo, path, shown, parent, entries: [{ name, state, choosable }], truncated }` | `project.read` (the repository's name), and `git` in the folders listed |
 | `clone.choose` | `{ host, repository, path }` | `{ host, repository, path, shown }` | `project.read`, `git`; writes `clones` of `hosts.json` |
+| `ci.write` | `{ host, repository, ci: { command, timeoutSeconds? } \| null, from: { command, timeoutSeconds? } \| null }` | `{ host, repository, ci }` | `project.ci-write` (capability of the same name) |
 | `prepare.send` | `{ host, repository, confirm?, fingerprint? }` | `{ host, repository, sent, folder, fingerprint, files, executors? }` | `hello`, and the command `forge project prepare send` |
 
 `briefs.entries` has no verb of its own: it joins the set's files and the tickets
@@ -1625,7 +1643,7 @@ never the list), `tickets` `{ connector?, prefix?, gitIdentity? }` (`gitIdentity
 `{ dir?, studio? { folder, set } }`. Each repository also has `clone` (T-205.3: the clone this machine registered in `hosts.json`, the home folder as `~`, cleaned and cut to 300 characters; absent when none; read, never written). Each field is kept alone, and only when it has the shape the host documents (a value out of it is
 absent, never corrected); the texts are cleaned of control and invisible characters and bounded (a name 100, an email 200, a specs folder
 200, the briefs folder 4096, the Studio folder 1000 characters). A host without the capability gives none of them, and nothing is read in its place: no token, key or egress entry
-ever comes out of the host (docs/reading.md, `project.read`). `command` is the argv of the Project page's « Ouvrir forge project »:
+ever comes out of the host (docs/reading.md, `project.read`). `ciWrite` (T-206.3) is `true` when the host announces `project.ci-write`: the page then edits the CI itself. `command` is the argv of the Project page's « Ouvrir forge project »:
 exactly `[<the console's forge>, "project", "--host", <alias>]`, written by the engine and checked again by the screen
 (`terminal-argv.ts`, kind `project`: no ticket, no other word; one `forge project` terminal at a time).
 

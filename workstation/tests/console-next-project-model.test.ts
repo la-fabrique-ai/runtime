@@ -36,16 +36,17 @@ test("what is missing is seen: no clone on this machine, no deployment key, no C
   assert.equal(rowOf(card!.rows, "repo:api:access")!.tone, "missing");
   assert.equal(rowOf(card!.rows, "repo:api:clone")!.tone, "missing");
   assert.equal(rowOf(card!.rows, "repo:api:ci")!.tone, "quiet");
-  // The key is made in the terminal for now; the clone has no gesture here (the folder picker is the next ticket's).
+  // The key is made in the terminal; the clone is chosen here, in the folder picker (T-206.3).
   assert.deepEqual(rowOf(card!.rows, "repo:api:access")!.gestures.map((g) => g.kind), ["terminal"]);
-  assert.deepEqual(rowOf(card!.rows, "repo:api:clone")!.gestures, []);
+  assert.deepEqual(rowOf(card!.rows, "repo:api:clone")!.gestures.map((g) => g.id), ["clone-pick:api"]);
 });
 
 test("a gesture that opens the terminal is told from one that acts here; nothing on the page writes", () => {
   const m = projectModel(input(size([repo("web")]), { prepare: arrived(overview()) }));
   const all = [...m.executors.rows, ...m.tickets.rows, ...m.repositories.cards.flatMap((c) => [...c.rows, { id: c.id, gestures: c.gestures }])].flatMap((r) => r.gestures);
   assert.ok(all.some((g) => g.kind === "terminal") && all.some((g) => g.kind === "here"));
-  assert.deepEqual(all.filter((g) => g.kind === "here").map((g) => g.id), ["output"]);
+  // The preparation is the same version as the clone's folder: nothing to send, only the output to read; the clone, the CI (the host does not announce the verb: the terminal) and « Retirer ».
+  assert.deepEqual(all.filter((g) => g.kind === "here").map((g) => g.id), ["output", "clone-pick:web", "remove:web"]);
   assert.deepEqual(m.command, ["/bin/forge", "project", "--host", "h"]);
 });
 
