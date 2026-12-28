@@ -195,11 +195,11 @@ export default class NextConsole extends View {
     if (entry.opens.page === "tickets") { s.briefPage.close(); s.briefs.close(); s.ticket.close(); s.tickets.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
     if (entry.opens.page === "briefs") { s.briefPage.close(); s.tickets.close(); s.ticket.close(); s.briefs.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
     const host = s.shell.host, last = s.ticket.lastOf(host);
-    if (host !== null && last !== null) s.ticket.openTicket(host, last);
+    if (host !== null && last !== null) { s.briefPage.close(); s.ticket.openTicket(host, last); }
   };
 
   /** The page « Pilote » of this console (the menu's entry, and the Pilot panel's « Terminal »). */
-  private openPilotPage(s: Stores): void { s.ticket.close(); s.tickets.close(); s.briefs.close(); s.pilotPage.open(); this.readChat(s.chat); }
+  private openPilotPage(s: Stores): void { s.briefPage.close(); s.ticket.close(); s.tickets.close(); s.briefs.close(); s.pilotPage.open(); this.readChat(s.chat); }
 
   private pilotModelOf(s: Stores, host: string | null): ReturnType<typeof pilotPageModel> {
     return pilotPageModel({ session: s.chat.of(host)?.session ?? null, live: liveStateOf(host), control: s.pilotPage.controlOf(host), issues: host === null ? null : (() => { const l = s.shell.issues.get(host); return l?.phase === "ready" ? l.value : null; })() });
