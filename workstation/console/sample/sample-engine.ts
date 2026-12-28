@@ -32,12 +32,12 @@ const NOTEBOOK = {
   ],
   truncated: false, notReturned: 0, pending: ["qa-5-0", "qa-4-0", "qa-3-1"],
   subjects: [
-    { id: "sj-1", title: "Un test attend une seconde réelle", kind: "old-defect", files: ["web/tests/wait.test.ts"], text: "Deux tickets ont vu le même test attendre une vraie seconde.", importance: "high", urgent: false, state: "open", observations: ["qa-2-0", "qa-1-0"], at: "2026-12-24T12:00:00.000Z" },
-    { id: "sj-2", title: "Un jeton dans les journaux", kind: "vulnerability", files: ["web/src/log.ts"], text: "Un jeton écrit par erreur.", importance: "medium", urgent: true, state: "open", observations: [], at: "2026-12-22T12:00:00.000Z" },
+    { id: "sj-1", title: "Un test attend une seconde réelle", kind: "old-defect", files: ["web/tests/wait.test.ts"], text: "Deux tickets ont vu le même test attendre une vraie seconde.", importance: "high", urgent: false, state: "open", event: "1", observations: ["qa-2-0", "qa-1-0"], at: "2026-12-24T12:00:00.000Z" },
+    { id: "sj-2", title: "Un jeton dans les journaux", kind: "vulnerability", files: ["web/src/log.ts"], text: "Un jeton écrit par erreur.", importance: "medium", urgent: true, state: "open", event: "1", observations: [], at: "2026-12-22T12:00:00.000Z" },
   ],
   setAside: [
-    { observation: "qa-0-0", reason: "covered", ref: "T-26", at: "2026-12-21T12:00:00.000Z" },
-    { observation: "qa-9-0", reason: "vague", ref: null, at: "2026-12-21T12:00:00.000Z" },
+    { observation: "qa-0-0", reason: "covered", ref: "T-26", event: "1", at: "2026-12-21T12:00:00.000Z" },
+    { observation: "qa-9-0", reason: "vague", ref: null, event: "1", at: "2026-12-21T12:00:00.000Z" },
   ],
   consolidation: { requested: true, running: false, failures: 0, stopped: false },
 };
