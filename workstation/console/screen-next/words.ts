@@ -189,7 +189,7 @@ export const WORDS = {
       local: { same: ".runtime/prepare/ de ce poste : la même version", other: (fingerprint: string) => `.runtime/prepare/ de ce poste : une autre version (${fingerprint})`,
         unknown: ".runtime/prepare/ de ce poste : lu, mais l’hôte ne garde aucun script à comparer", "no-clone": "aucun clone sur ce poste : rien à comparer",
         "no-folder": "le clone de ce poste n’a pas de .runtime/prepare/", unreadable: ".runtime/prepare/ de ce poste : illisible" },
-      showOutput: "Voir la sortie", hideOutput: "Masquer la sortie",
+      showOutput: "Voir la sortie", hideOutput: "Masquer la sortie", send: "Envoyer une version",
     },
     output: {
       none: "Aucun exécuteur n’a encore joué le script : il n’y a pas de sortie à lire.", reading: "Lecture de la sortie…", failed: "La sortie n’a pas pu être lue.",
@@ -207,7 +207,23 @@ export const WORDS = {
     access: { key: "Clé de déploiement, en lecture seule", keyDetail: "elle ne quitte pas l’hôte", noKey: "Aucune clé de déploiement", noKeyDetail: "l’hôte lit ce dépôt avec votre agent SSH, seulement quand vous êtes connecté" },
     modes: { supervised: "Supervisé", supervisedDetail: "vous livrez depuis ce poste, avec votre signature", contributor: "Contributeur", contributorDetail: "l’équipe du dépôt publie les pull requests" },
     base: { unknown: "non dite par l’hôte" },
-    clone: { none: "aucun", noneDetail: "sans clone, ce poste ne peut ni relire ni livrer ce dépôt" },
+    clone: {
+      none: "aucun", noneDetail: "sans clone, ce poste ne peut ni relire ni livrer ce dépôt", pick: "Choisir un dossier", close: "Fermer",
+      onlyClone: (repo: string) => `Seul un clone de ${repo} peut être choisi.`, choose: "Choisir ce dossier", choosing: "Enregistrement…", open: "Ouvrir", parent: "Dossier parent", truncated: "La liste est coupée : tous les dossiers ne sont pas montrés.",
+      reading: "Lecture du dossier…", readFailed: "Le dossier n’a pas pu être lu.", chooseFailed: "Le dossier n’a pas pu être choisi.",
+      states: { clone: "dépôt git · clone de ce dépôt", worktree: "arbre de travail du même dépôt", other: "dépôt git · un autre dépôt", "not-git": "pas un dépôt git" } as Record<string, string>,
+    },
+    ciField: { placeholder: "commande de la CI (vide : la retirer)", save: "Enregistrer", saving: "Enregistrement…", cancel: "Annuler", failed: "La CI n’a pas pu être enregistrée.", stale: "La CI a changé depuis votre lecture : rien n’est écrit. Annulez et relisez.", unknown: "Forge n’a pas confirmé l’écriture : la page relit la CI avant tout autre geste." },
+    send: {
+      title: (repository: string) => `Envoyer la version de ${repository}`, folder: (folder: string) => `Dossier : ${folder}`, version: (version: string, files: number) => `Version ${version} · ${files} fichier${files > 1 ? "s" : ""}`,
+      effect: "Les exécuteurs seront refaits, un par un, quand ils sont libres, et le script jouera chez eux.", confirm: "Envoyer", cancel: "Annuler", reading: "Lecture du dossier…", sending: "Envoi…",
+      done: (n: number | null) => n === null ? "Version envoyée." : `Version envoyée : ${n} exécuteur${n > 1 ? "s" : ""} concerné${n > 1 ? "s" : ""}.`, failed: "L’envoi n’a pas eu lieu.", close: "Fermer",
+      unknown: "Forge n’a pas confirmé l’envoi : relisez la préparation avant de recommencer.",
+    },
+    removeAsk: {
+      question: (name: string) => `Retirer ${name} du projet ?`, detail: "Le retrait se fait dans le terminal (forge project), où il est confirmé une dernière fois. Rien n’est retiré ici.",
+      yes: "Oui, ouvrir le terminal", no: "Non",
+    },
     ci: { none: "aucune", noneDetail: "rien n’est lancé avant la QA", timeout: (seconds: number) => `délai de la CI : ${seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`}` },
     other: { lfs: (on: boolean) => `Git LFS : ${on ? "oui" : "non"}`, specDir: (dir: string | null) => `dossier des specs : ${dir ?? "aucun"}` },
     pills: { unreadable: "illisible", "no-key": "pas de clé", "no-clone": "pas de clone", "no-ci": "pas de CI" } as Record<string, string>,

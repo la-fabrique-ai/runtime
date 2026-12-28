@@ -606,9 +606,9 @@ export async function consolidateNotebook(forge: Forge): Promise<Results["notebo
  * and the answer says to update it (`host_outdated`), instead of a silent failure. It never runs the `forge` command for them, and it never
  * wakes the Pilot: a verb here goes through `call`, not `gesture` (whose replay starts a stopped Pilot).
  */
-export type PlainVerb = "executor.prepare-output" | "ticket.chain" | "ticket.pass" | "ticket.merged" | "briefs.remove" | "briefs.sent" | "briefs.versions";
+export type PlainVerb = "executor.prepare-output" | "project.ci-write" | "ticket.chain" | "ticket.pass" | "ticket.merged" | "briefs.remove" | "briefs.sent" | "briefs.versions";
 export const CAPABILITY_OF: Record<PlainVerb, string> = {
-  "executor.prepare-output": "project.prepare",
+  "executor.prepare-output": "project.prepare", "project.ci-write": "project.ci-write",
   "ticket.chain": "ticket.chain", "ticket.pass": "ticket.pass", "ticket.merged": "ticket.merged",
   "briefs.remove": "briefs.protocol", "briefs.sent": "briefs.protocol", "briefs.versions": "briefs.protocol",
 };
@@ -693,4 +693,13 @@ export async function sendPrepare(forge: Forge, folder: string): Promise<{ execu
   if ((r.code !== 0 && r.code !== 1) || v === undefined || v === null || !Array.isArray(v.executors)) throw unknown;
   return { executors: (v.executors as { executor?: unknown; effect?: unknown }[]).filter((e) => e && typeof e.executor === "string" && typeof e.effect === "string")
     .map((e) => ({ executor: printable(e.executor as string).slice(0, 80), effect: printable(e.effect as string).slice(0, 40) })) };
+}
+
+/**
+ * T-206.3: the CI of one repository, set or removed (`project.ci-write`, capability of the same name). The host checks the bounds, the repository and `from` (the CI the screen read);
+ * a host without the capability is never sent the request. The answer is the CI the host read back. No key, no other setting goes through it.
+ */
+export async function writeCi(forge: Forge, repository: string, ci: { command: string; timeoutSeconds?: number } | null, from: { command: string; timeoutSeconds?: number } | null): Promise<Results["ci.write"]> {
+  const { data } = await plainVerb(forge, "project.ci-write", { repository, ci, from });
+  return { host: forge.host, repository: data.repository, ci: data.ci };
 }

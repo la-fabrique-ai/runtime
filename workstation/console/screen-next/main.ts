@@ -46,6 +46,7 @@ import { SORTS, type MenuKind } from "./tickets/list-model.ts";
 import { ProjectStore } from "./store/project-store.ts";
 import type { ProjectView } from "./shell/project-page.ts";
 import type { Gesture as ProjectGesture } from "./project/types.ts";
+import { projectHandlers } from "./store/project-handlers.ts";
 import type { TicketsView } from "./shell/tickets-page.ts";
 import { listKey } from "./state/list-keys.ts";
 import { ticketPageModel } from "./ticket/page-model.ts";
@@ -109,6 +110,9 @@ export default class NextConsole extends View {
   private newTitleField: InputState | null = null;
   private newNeedField: TextareaState | null = null;
   private briefsSearchField: InputState | null = null;
+  /** The field of the CI being edited on the Project page, and the repository it was last filled for. */
+  private ciField: InputState | null = null;
+  private ciFieldFor: string | null = null;
 
   init(_props: unknown, cx: Pick<Context, "timer" | "notify" | "focus_handle" | "open_url">) {
     if (checking()) return; // `herdr-app check` runs init() for real: nothing starts then (and no field initialiser has an effect either)
@@ -138,7 +142,7 @@ export default class NextConsole extends View {
     const pilotPage = new PilotPageStore(shellStore, read, () => Date.now(), notify, shared(PAGE) === "pilot", (active) => { if (active) setShared(PAGE, "pilot"); else if (shared(PAGE) === "pilot") setShared(PAGE, "you"); });
     // The page of a deposited brief (T-197): a line of « Déposés » opens it, over the list; it keeps the shared key `next.page` as `brief:<set>/<entry>`, and « Retour » puts « briefs » back.
     const briefPage = new BriefPageStore(shellStore, read, write, () => Date.now(), notify, (key) => { setShared(PAGE, key ?? "briefs"); }, () => briefs.readHostNow());
-    const project = new ProjectStore(shellStore, read, () => Date.now(), notify, shared(PAGE) === "project", (active) => { setShared(PAGE, active ? "project" : "you"); });
+    const project = new ProjectStore(shellStore, read, write, () => Date.now(), notify, shared(PAGE) === "project", (active) => { setShared(PAGE, active ? "project" : "you"); });
     // « Nouveau ticket »: created through the engine's `tickets.new` only; the page of the created ticket opens, and the list is read again.
     const newTicket = new NewTicketStore(write, () => shellStore.host, () => Date.now(), (host, key) => { ticket.openTicket(host, key); }, notify);
     this.newTitleField = InputState.new({ placeholder: WORDS.newTicket.titlePlaceholder });
@@ -163,6 +167,8 @@ export default class NextConsole extends View {
     this.searchField = InputState.new({ placeholder: WORDS.tickets.search });
     this.searchField.on("change", () => { tickets.typeSearch(this.searchField?.value() ?? ""); cx.notify(); });
     // The text of the briefs' search goes to its store alone, which bounds it and sends it to the engine after a short silence.
+    this.ciField = InputState.new({ placeholder: WORDS.projectPage.ciField.placeholder });
+    this.ciField.on("change", () => { project.edits.typeCi(this.ciField?.value() ?? ""); });
     this.briefsSearchField = InputState.new({ placeholder: WORDS.briefs.search });
     this.briefsSearchField.on("change", () => { briefs.typeSearch(this.briefsSearchField?.value() ?? ""); cx.notify(); });
     const watch = () => {
@@ -309,8 +315,7 @@ export default class NextConsole extends View {
   private onProjectGesture = (gesture: ProjectGesture): void => {
     const s = this.stores;
     if (s === null) return;
-    if (gesture.kind === "here") return s.project.toggleOutput();
-    this.openProjectTerminal();
+    projectHandlers(s.project, this.openProjectTerminal).onGesture(gesture);
   };
 
   private openProjectTerminal = (): void => {
@@ -322,7 +327,7 @@ export default class NextConsole extends View {
 
   private projectView(model: Extract<ReturnType<typeof pageModel>, { state: "project" }>["model"], s: Stores): ProjectView {
     return { model, widths: widthsFor(this.width ?? viewportWidth()), terminalFailed: s.decide.failed === "project",
-      handlers: { onGesture: this.onProjectGesture, onToggleRepository: (name) => s.project.toggleRepository(name), onPickExecutor: (name) => s.project.pickExecutor(name) } };
+      ciField: this.ciField, handlers: projectHandlers(s.project, this.openProjectTerminal) };
   }
 
   /** A page of the old console, on the host shown here; with no host to show, the old console opens as it was (never a guessed host). */
@@ -643,6 +648,9 @@ export default class NextConsole extends View {
       s.decide.leave();
     }
     const host = store.host;
+    // The CI field shows what was read when the edit opened, once: a refresh never puts the text back, and typing is never overwritten.
+    const editing = s.project.edits.edits().ci?.repository ?? null;
+    if (editing !== this.ciFieldFor) { this.ciFieldFor = editing; this.ciField?.set_value(s.project.edits.edits().ci?.text ?? ""); }
     const width = this.width ?? viewportWidth();
     const bp = s.briefPage;
     const briefModel = bp.open === null ? null : briefPageModel({ page: bp.loaded, shown: bp.shown, read: bp.shown === null ? undefined : bp.fileRead(bp.shown), card: bp.card, busy: bp.busy, confirm: bp.confirm, said: bp.said, refusal: bp.refusal, now });

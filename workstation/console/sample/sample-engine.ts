@@ -25,7 +25,7 @@ export const REFUSED = "Console d’essai : ce geste n’agit pas, les tickets s
 
 // The sample project (T-205.3): two repositories, one complete and one that lacks its key, its clone and its CI, so the Project page shows both; its settings, a preparation played on 2 of 3 executors.
 const SIZE: HostSize = {
-  executors: { count: 3, memory: "8GiB", cpu: 4, kind: "vm", disk: "40GiB" }, control: { memory: "4GiB" }, machine: { memoryBytes: 64 * 2 ** 30, cpus: 16, reserveBytes: 8 * 2 ** 30 }, vm: true,
+  executors: { count: 3, memory: "8GiB", cpu: 4, kind: "vm", disk: "40GiB" }, control: { memory: "4GiB" }, machine: { memoryBytes: 64 * 2 ** 30, cpus: 16, reserveBytes: 8 * 2 ** 30 }, vm: true, ciWrite: true,
   repositories: [
     { name: "web", repo: "example-org/web", base: "main", readable: true, deployKey: true, clone: "~/Workspace/web", ci: { command: "pnpm run check", timeoutSeconds: 1800 }, lfs: false, specDir: null },
     { name: "docs", repo: "example-org/docs", base: "main", readable: true, deployKey: false, lfs: false, specDir: null },

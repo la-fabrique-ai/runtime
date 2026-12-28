@@ -13,7 +13,7 @@ import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.t
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
-import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
+import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, writeCi, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { searchTickets } from "./ticket-search.ts";
 import { readDiff, readLocal } from "./briefs-local.ts";
 import { readDeposited } from "./briefs-deposited.ts";
@@ -648,7 +648,18 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         if (confirm === true) liftHumanWait({ name: forge.host });
         return { data: await prepareSend(forge, name, confirm, fingerprint) };
       },
-      "host.size": async () => ({ data: await readSize(forge) }),
+      "host.size": async () => ({ data: { ...(await readSize(forge)), ...(await hostAnnounces(forge, home, "project.ci-write") ? { ciWrite: true as const } : {}) } }),
+      // T-206.3: the CI of one repository; the repository is the host's own list (a name the host does not declare is refused by it), the bounds and `from` are checked by the host.
+      "ci.write": async ({ repository, ci, from }) => {
+        // The shape is checked here (the bounds are the host's): a command that is a string, a delay that is a number, both optional values `null` or such an object.
+        const value = (v: unknown): v is { command: string; timeoutSeconds?: number } | null =>
+          v === null || (typeof v === "object" && !Array.isArray(v) && Object.keys(v).every((k) => k === "command" || k === "timeoutSeconds")
+            && typeof (v as { command?: unknown }).command === "string" && ((v as { timeoutSeconds?: unknown }).timeoutSeconds === undefined || typeof (v as { timeoutSeconds?: unknown }).timeoutSeconds === "number"));
+        if (!value(ci) || !value(from)) throw new CommandError("Demande invalide.");
+        const name = repositoryOf(repository);
+        liftHumanWait({ name: forge.host });
+        return { data: await writeCi(forge, name, ci, from) };
+      },
       "missions.create": async ({ issueKey, details = [], fresh = false }) => {
         // The runtime has no command that adds a detail to a ticket: saying it beats losing it silently.
         if (details.length) throw new CommandError("Le runtime ne sait pas encore ajouter une précision à un ticket : donnez-la à Pilot dans son terminal.");

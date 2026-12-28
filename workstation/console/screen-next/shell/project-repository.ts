@@ -5,10 +5,12 @@ import type { RepositoryCard } from "../project/types.ts";
 import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { card, gestureLink, type RowHandlers } from "./project-card.ts";
+import { removeAsk, type RemoveHandlers } from "./project-asks.ts";
+import { pickerPanel, type PickerHandlers } from "./project-picker.ts";
 import { pill } from "./project-pill.ts";
 
 const W = WORDS.projectPage;
-export type RepositoryHandlers = RowHandlers & { onToggle(name: string): void };
+export type RepositoryHandlers = RowHandlers & { onToggle(name: string): void; picker: PickerHandlers; remove: RemoveHandlers };
 
 function head(c: RepositoryCard, foldable: boolean, handlers: RepositoryHandlers) {
   const readable = c.readable === null ? [] : [pill(c.readable.ok ? W.repository.readable : W.repository.unreadable, c.readable.ok ? "ok" : "missing")];
@@ -26,5 +28,9 @@ function head(c: RepositoryCard, foldable: boolean, handlers: RepositoryHandlers
 }
 
 export function repositoryCard(c: RepositoryCard, foldable: boolean, handlers: RepositoryHandlers) {
-  return card(c.id, head(c, foldable, handlers), c.rows, handlers);
+  // The clone row is the fourth: the picker opens right under it, the question of « Retirer » under the head; both push what is below.
+  const at = c.rows.findIndex((r) => r.id === `${c.id}:clone`);
+  const under = c.picker === null || at < 0 ? [] : [{ after: at, el: pickerPanel(c.picker, handlers.picker) }];
+  const asking = c.removing ? [removeAsk(c.name, handlers.remove)] : [];
+  return card(c.id, head(c, foldable, handlers), c.rows, handlers, under, asking);
 }
