@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { callEngine } from "./console-engine-host.ts";
+import { callEngine, inEngine } from "./console-engine-host.ts";
 
 export function subtask(id: string, status: string, more: object = {}) {
   return { id, repository: "web", position: Number(id.split(".")[1]), rank: 1, status, kind: "implementation", fixes: null, reason: null,
@@ -75,6 +75,8 @@ console.log("Briefs sent.");
   const action = (name: string, payload: object = { issueKey: "T-3" }) => callEngine(env, { home, hosts }, name, payload);
   // The same engine, without forgetting what the last gesture left in its memory: the daemon's case, one process for several gestures.
   const actionKeeping = (name: string, payload: object = { issueKey: "T-3" }) => callEngine(env, { home, hosts }, name, payload, true);
+  // The engine as one new process for all of `work`, which may start several calls at once.
+  const together = <T>(work: () => Promise<T>) => inEngine(env, { home, hosts }, work);
   // The engine as a process of its own, as the console starts it (engine.sh): for a test whose proof is the process.
   const processAction = (name: string, payload: object = { issueKey: "T-3" }) => new Promise<any>((resolve, reject) => {
     const child = execFile(process.execPath, [join(import.meta.dirname, "../console/engine/cli.ts"), name],
@@ -87,5 +89,5 @@ console.log("Briefs sent.");
     existsSync(path("calls")) ? readFileSync(path("calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
   const forgeCalls = (): string[][] =>
     existsSync(path("forge-calls")) ? readFileSync(path("forge-calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
-  return { path, put, action, actionKeeping, processAction, calls, forgeCalls };
+  return { path, put, action, actionKeeping, together, processAction, calls, forgeCalls };
 }

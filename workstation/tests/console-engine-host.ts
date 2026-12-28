@@ -29,8 +29,11 @@ export function freshEngine(): void {
 
 const setEnv = (key: string, value: string | undefined): void => { if (value === undefined) delete process.env[key]; else process.env[key] = value; };
 
-/** One gesture, in this process, on an engine that remembers nothing (a new process would not): the reply line, as one-shot.ts prints it. */
-export async function callEngine(env: Record<string, string | undefined>, host: FakeHost, action: string, payload: object, keepMemory = false): Promise<any> {
+/**
+ * The engine in this process, as a new one: `work` runs with the test's host standing behind `ssh` and the test's environment, and may start
+ * several calls at once (what `callEngine` cannot: it forgets the engine's memory at each call).
+ */
+export async function inEngine<T>(env: Record<string, string | undefined>, host: FakeHost, work: () => Promise<T>, keepMemory = false): Promise<T> {
   if (!keepMemory) freshEngine(); // keepMemory: a test of what a live engine remembers between two gestures (the daemon's case)
   stood = host;
   const cwd = process.cwd();
@@ -38,10 +41,15 @@ export async function callEngine(env: Record<string, string | undefined>, host: 
   const saved: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(env)) { saved[key] = process.env[key]; setEnv(key, value); }
   try {
-    return JSON.parse(JSON.stringify(await command(action as never, JSON.stringify(payload))));
+    return await work();
   } finally {
     stood = null;
     process.chdir(cwd);
     for (const [key, value] of Object.entries(saved)) setEnv(key, value);
   }
+}
+
+/** One gesture, in this process, on an engine that remembers nothing (a new process would not): the reply line, as one-shot.ts prints it. */
+export async function callEngine(env: Record<string, string | undefined>, host: FakeHost, action: string, payload: object, keepMemory = false): Promise<any> {
+  return inEngine(env, host, async () => JSON.parse(JSON.stringify(await command(action as never, JSON.stringify(payload)))), keepMemory);
 }

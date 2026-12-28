@@ -1410,6 +1410,16 @@ and sends the read again as a request of its own, which starts the new program. 
 client opens a new session on the new program. A session already open on a host that runs a program from before this check
 keeps its old program until its own end (at most 10 minutes); the update that installs the check is the last one that leaves them.
 
+### Two identical reads at once are one
+
+The console's engine (`workstation/console/engine/rpc.ts`, `call()`) keeps a table of the reads under way, and nothing else: the key is the host,
+the verb, the parameters (their keys sorted) and whether the call is the Pilot's. A second identical read asked while the first has not come back
+gets the first one's promise and sends no request. The entry goes when the read arrives, answer or error: it is not a cache, so the next read is sent.
+Each asker has its own copy of the data and its own error (same message, same `protocol` and `hostMessage`). Only a read is joined: never a gesture,
+never a verb that forwards the agent, and never a read the caller asks `fresh` (the engine's `issues.show` takes an optional `fresh`; the stores send it for
+the reading they do before a gesture and the one that checks what it did), so that no read started earlier decides a gesture. The table is per process
+and is emptied by `forgetEngineState()`. Nothing changes on the host, in the protocol or in `SPACING_MS`.
+
 ### The orchestrator's socket (`orchestrator.socket`)
 
 On a host that has the orchestrator's container (`agent-orchestrator`), `forge-host` reads the tickets and sends

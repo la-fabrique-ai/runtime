@@ -794,7 +794,8 @@ export interface Payloads {
   "issues.list": OnHost & { all?: boolean };
   /** T-178: the fuzzy search of the page « Tickets », over the number, the title and the brief's name of every ticket (never another field). `text` is the human's data: bounded (80 characters), never interpreted. `filter` and `brief` narrow the tickets found; the counts ignore the filter. */
   "issues.search": OnHost & { text: string; filter?: FilterId; brief?: string | null };
-  "issues.show": OnHost & { key: string };
+  /** `fresh`: the ticket is read for a gesture (before it, or to see what it did): the engine starts its own read, joined to no other. */
+  "issues.show": OnHost & { key: string; fresh?: boolean };
   /** The host's notebook (T-113): what the QAs and the human's review deposited, read as it is, never acted on. */
   "notebook.read": OnHost;
   /** "Consolider maintenant" (T-128): the host's consolidation takes the first free executor, ahead of every rank. Refused when no observation waits; an older host (no `notebook.consolidate` capability) answers `host_outdated`. */

@@ -188,7 +188,8 @@ export class TicketStore {
   }
 
   async reread(host: string, key: string): Promise<IssueDetail | null> {
-    const reply = await this.read("issues.show", { host, key });
+    // A reading for a gesture: the engine starts its own, joined to no read under way (T-209.2).
+    const reply = await this.read("issues.show", { host, key, fresh: true });
     if (!("data" in reply)) return null;
     this.details.set(rowId(host, key), { loadable: arrived(reply.data as IssueDetail), at: this.now() });
     return reply.data as IssueDetail;
