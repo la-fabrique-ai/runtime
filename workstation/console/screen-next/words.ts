@@ -270,7 +270,7 @@ export const WORDS = {
       deployed: (commit: string) => `dernier déploiement depuis ce poste : ${commit}`, notSaid: "version non dite par l’hôte", notSaidDetail: "l’hôte ne donne pas sa version : mettez-le à jour",
     },
     left: {
-      value: (n: number) => `${n} instance${n > 1 ? "s" : ""} non changée${n > 1 ? "s" : ""}`, more: (n: number) => `+${n}`,
+      value: (n: number) => `${n} instance${n > 1 ? "s" : ""} non changée${n > 1 ? "s" : ""}`, more: (n: number) => `+${n}`, none: "rien",
       unknown: "inconnu sur ce poste", unknownAttached: "cet hôte n’est pas mis à jour d’ici : le poste d’origine garde ce que la mise à jour laisse", unknownNever: "aucune mise à jour faite depuis ce poste n’a laissé de trace",
     },
     redo: { value: "à refaire", canWait: "peut attendre", cannotWait: "ne devrait pas attendre", unknown: "inconnu sur ce poste", unknownAttached: "cet hôte n’est pas mis à jour d’ici : le poste d’origine garde ce qui reste à faire", unknownNever: "aucune mise à jour faite depuis ce poste n’a laissé de trace" },

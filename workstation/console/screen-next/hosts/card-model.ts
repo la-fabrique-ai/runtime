@@ -80,17 +80,22 @@ function updateRows(input: CardInput, state: HostCardState): HostRow[] {
   }
   const update = card.update;
   const rows: HostRow[] = [];
+  // « Voir la sortie » sits on the first row of the two, and when the update left and asks nothing, on a row that says so: the output is there whenever the file was read.
+  const outputGesture: HostGesture[] = update.output.length === 0 ? [] : [{ kind: "here", id: "output", label: input.outputOpen ? W.hideOutput : W.showOutput }];
+  let outputPlaced = false;
+  const outputOn = (): HostGesture[] => { if (outputPlaced) return []; outputPlaced = true; return outputGesture; };
   if (update.left.length > 0) {
     const names = update.left.slice(0, SHOWN_LEFT).map((l) => `${oneLine(l.name, 80)} : ${oneLine(l.reason, 160)}`);
     const more = update.left.length - names.length;
-    rows.push(row("left", W.rows.left, W.left.value(update.left.length), { tone: "warning", old, detail: `${names.join(" · ")}${more > 0 ? ` ${W.left.more(more)}` : ""}`, gestures: update.output.length === 0 ? [] : [{ kind: "here", id: "output", label: input.outputOpen ? W.hideOutput : W.showOutput }] }));
+    rows.push(row("left", W.rows.left, W.left.value(update.left.length), { tone: "warning", old, detail: `${names.join(" · ")}${more > 0 ? ` ${W.left.more(more)}` : ""}`, gestures: outputOn() }));
   }
   if (update.redo.length > 0) {
     const why = [...new Set(update.redo.flatMap((r) => r.why.map((w) => oneLine(w, 160))))].filter((w) => w !== "").slice(0, 6);
     const canWait = update.redo.every((r) => r.canWait === true);
     rows.push(row("redo", W.rows.redo, update.redo.map((r) => oneLine(r.todo, 120)).filter((t) => t !== "").join(" · ") || W.redo.value,
-      { old, detail: [...why, canWait ? W.redo.canWait : W.redo.cannotWait].join(" · "), gestures: state === "answering" ? terminal("install", W.install, card.commands.install) : [] }));
+      { old, detail: [...why, canWait ? W.redo.canWait : W.redo.cannotWait].join(" · "), gestures: [...outputOn(), ...(state === "answering" ? terminal("install", W.install, card.commands.install) : [])] }));
   }
+  if (rows.length === 0 && outputGesture.length > 0) rows.push(row("left", W.rows.left, W.left.none, { tone: "quiet", old, gestures: outputOn() }));
   return rows;
 }
 

@@ -25,7 +25,7 @@ export function hostCard(card: HostCardModel, handlers: HostCardHandlers) {
   const body = card.rows.flatMap((row, i) => {
     const last = i === card.rows.length - 1;
     const after = [
-      ...(row.id === "left" && card.output !== null ? [hostOutput(card.host, card.output)] : []),
+      ...(row.gestures.some((g) => g.id === "output") && card.output !== null ? [hostOutput(card.host, card.output)] : []),
       ...(row.id === "connection" && card.note !== null ? [note(card.host, card.note)] : []),
     ];
     return [hostRow(scope, row, on, last && after.length === 0), ...after];
