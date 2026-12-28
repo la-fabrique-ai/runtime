@@ -16,7 +16,7 @@ const size = (repositories: HostSize["repositories"], more: Partial<HostSize> = 
     settings: SETTINGS, command: ["/bin/forge", "project", "--host", "h"], ...more });
 const NO_OUTPUT: OutputState = { open: false, executor: null, reads: new Map() };
 const input = (value: HostSize, more: Partial<ProjectInput> = {}): ProjectInput => ({ size: arrived(value), prepare: undefined, team: undefined, output: NO_OUTPUT, expanded: new Set(), project: "forge-runtime", ...more });
-const rowOf = (rows: { id: string }[], id: string) => rows.find((r) => r.id === id);
+const rowOf = <T extends { id: string }>(rows: T[], id: string): T | undefined => rows.find((r) => r.id === id);
 const overview = (more: Partial<PrepareOverview> = {}): PrepareOverview => ({ host: "h", supported: true, script: { fingerprint: FP, files: 2 }, executors: { present: 3, played: 2, failed: 1, redo: 0, rebuilding: [] }, local: { state: "read", repository: "web", fingerprint: FP, same: true }, ...more });
 
 test("a complete repository has nothing missing: its key, its clone and its CI are there, every row in its normal tone", () => {
