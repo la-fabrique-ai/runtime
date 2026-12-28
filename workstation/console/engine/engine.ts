@@ -40,6 +40,11 @@ const WHOLE_LIST_MS = 20_000;
 const wholeLists = new Map<string, { at: number; lines: IssueSummary[] }>();
 // T-196: what the page « Briefs » last read, per host, for its search.
 const briefsRead = new Map<string, { local?: BriefsLocal; deposited?: DepositedBrief[] }>();
+/** The list the page of a ticket takes its effective priority from (T-207.1): older than this, it is not used, and the own priority shows. */
+const SHOWN_LIST_MS = 60_000;
+// The last list `issues.list` read per host, with or without `all`: the open tickets give the same effective priority as the whole list. Only the display reads it,
+// never a gesture. At module level for the same reason as `wholeLists`; forgotten by `forgetEngineState()`.
+const shownLists = new Map<string, { at: number; tickets: Parameters<typeof shownEffective>[0] }>();
 interface Kept { opened?: true; seen?: Seen }
 
 const effectiveOf = (e: EffectivePriority | undefined) => (e === undefined || e.for === null ? {} : { effectivePriority: { priority: e.priority, for: e.for } });
@@ -120,6 +125,7 @@ function boundedVersion(text: string): string {
 /** The tests' door: what this process remembers between two gestures (the three caches above) is forgotten, as a new process would have it. */
 export function forgetEngineState(): void {
   wholeLists.clear();
+  shownLists.clear();
   launchSeen.clear();
   announced.clear();
 }
@@ -399,6 +405,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         // The effective priority (T-79), by the hand-out's own calculation, ; the list keeps the host's order (the screen orders it by sprint and rank).
         const effective = shownEffective(list.tickets);
         const lines = list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host, ...effectiveOf(effective.get(line.id)) }));
+        shownLists.set(host, { at: nowMs(), tickets: list.tickets });
         if (all === true) wholeLists.set(host, { at: nowMs(), lines });
         return { data: lines, problems: list.problems };
       },
@@ -409,8 +416,10 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
         const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, stage: whole.stage, state: whole.state, stateReason: whole.stateReason, stateSince: whole.stateSince, briefs: whole.briefs?.map((b) => b.path), sensitivity: whole.tour?.sensitivity ?? undefined, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         const mission = await missionOf_(key, whole, team).catch(() => undefined);
-        // Who waits for it is in the list, not in the ticket: a list that fails leaves the own priority.
-        const waited = await tickets(forge).then((l) => shownEffective(l.tickets).get(key), () => undefined);
+        // Who waits for it is in the list, not in the ticket: the list the engine already holds (never a read of its own, the page does not wait for it);
+        // without one, or an old one, the own priority shows and the next read of the page completes it.
+        const held = shownLists.get(host);
+        const waited = held !== undefined && nowMs() - held.at <= SHOWN_LIST_MS ? shownEffective(held.tickets).get(key) : undefined;
         return { data: { ...issueOf(line, kept(key).opened), host, ...effectiveOf(waited), description: consoleTicketText(t.description, whole.dossier), ...qaSummaryOf(whole.dossier), url: "", ...(mission ? { mission } : {}) } };
       },
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),

@@ -1440,6 +1440,19 @@ figure and does not judge it (before the orchestrator had its own container it w
 below). The first read after the console opens may cost up to a second (it opens the session). The script checks the
 page; a figure over its budget needs a reason said in the report, not a bigger budget.
 
+**What the page of a ticket cost, and what it aims at** (T-207.1). Measured by the brief on 28 December, against a real host:
+`hello` 12 ms, `ticket.read` 0.39 s, `status` 0.42 s, the two together 0.65 s, `tickets.list` 1.9 to 2.4 s, the list read 1.8 s,
+and the page of a ticket with the engine open **3.0 to 3.7 s**: `issues.show` read the whole list of open tickets after the
+ticket, only to compute the ticket's effective priority. It no longer does: the engine keeps, per host, the last list that
+`issues.list` read (with or without `all`; the open tickets give the same effective priority as the whole list), and
+`issues.show` takes the priority from it if it is **at most 60 s old** (`SHOWN_LIST_MS`). Without such a list (the engine has
+just started, or one process per gesture) the page shows the ticket's own priority at once and **never waits for a list**,
+nor starts one in the background; the next read of the page, 6 s later, completes it once the frame's list is in memory.
+That memory only serves the display of the effective priority, never a gesture. **The aim: the page of a ticket, engine open,
+under 1 s at the median** (`measure.sh <host-alias> --ticket <id> --rounds 5 --rest 0`); it has not been measured since the
+change, the maintainer measures it against a real host. What the screen shows is as fresh as before (`ticket.read` and
+`status` are read as often, at most 6 s behind the open page).
+
 **To measure it**, on your machine, against your host, with its alias (the shared connection open: `forge connection open`):
 
 ```
@@ -1447,7 +1460,7 @@ workstation/console/measure.sh <host-alias> [--ticket <id>] [--rounds 5] [--rest
 ```
 
 It reads only: the engine's own read actions (`issues.show`, which is one `ticket.read` and one `status`, what opening a
-ticket's page reads; and `issues.list`), and, on the host, `/proc/stat`. It sends no gesture and writes nothing on the
+ticket's page reads, and no `tickets.list`; and `issues.list`), and, on the host, `/proc/stat`. It sends no gesture and writes nothing on the
 host; its temporary files are on your machine and are removed at the end. It reads each twice over:
 
 - **cold**: one engine program per read (`engine.sh <action>`), what the console did before its engine stayed open;

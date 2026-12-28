@@ -30,8 +30,8 @@ export function freshEngine(): void {
 const setEnv = (key: string, value: string | undefined): void => { if (value === undefined) delete process.env[key]; else process.env[key] = value; };
 
 /** One gesture, in this process, on an engine that remembers nothing (a new process would not): the reply line, as one-shot.ts prints it. */
-export async function callEngine(env: Record<string, string | undefined>, host: FakeHost, action: string, payload: object): Promise<any> {
-  freshEngine();
+export async function callEngine(env: Record<string, string | undefined>, host: FakeHost, action: string, payload: object, keepMemory = false): Promise<any> {
+  if (!keepMemory) freshEngine(); // keepMemory: a test of what a live engine remembers between two gestures (the daemon's case)
   stood = host;
   const cwd = process.cwd();
   process.chdir(host.home); // the old process's working directory: a relative `forge` of the settings is read from it
