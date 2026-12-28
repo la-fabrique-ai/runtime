@@ -12,6 +12,7 @@ import { button } from "./button.ts";
 import { pageArea } from "./page-area.ts";
 import type { TicketView } from "./ticket-page.ts";
 import type { TicketsView } from "./tickets-page.ts";
+import type { BriefsView } from "./briefs-page.ts";
 import type { YouView } from "./you-page.ts";
 import { WORDS } from "../words.ts";
 import { pageHeader } from "./page-header.ts";
@@ -29,6 +30,8 @@ export type ShellView = {
   ticket: TicketView | null;
   /** The page « Tickets », when it is the page shown. */
   tickets: TicketsView | null;
+  /** The page « Briefs », when it is the page shown. */
+  briefs?: BriefsView | null;
   /** « Déposer un brief »: pressed, and whether a deposit is under way. */
   onBrief(): void;
   briefBusy: boolean;
@@ -48,6 +51,11 @@ function headerGestures(view: ShellView) {
       button("tickets-new", WORDS.tickets.newTicket, { primary: true, title: WORDS.tickets.newTicketTitle }, t.handlers.onNew),
     ];
   }
+  // « Briefs » has its own deposit (the list's block « Sur ce poste »): « Déposer un brief » is not offered on it, only the Pilot's panel is.
+  if (view.page.state === "briefs") {
+    const b = view.briefs ?? null;
+    return b === null ? [] : [button("briefs-pilot", WORDS.briefs.pilot, { primary: b.pilot !== null, title: WORDS.briefs.pilotTitle }, b.handlers.onPilot)];
+  }
   return [button("brief-deposit", view.briefBusy ? WORDS.brief.picking : WORDS.brief.button, { disabled: view.briefBusy }, view.onBrief)];
 }
 
@@ -59,6 +67,6 @@ export function shell(view: ShellView) {
     .child(menu(view.menu, widths.menuPx, widths.menuIcons, { onOpen: view.onMenu }))
     .child(v_flex().flex_1().min_w_0().h_full()
       .children(view.page.state === "ticket" ? [] : [pageHeader(view.header, headerGestures(view), !widths.sideBeside)])
-      .child(pageArea(view.page, view.you, view.ticket, view.tickets))
+      .child(pageArea(view.page, view.you, view.ticket, view.tickets, view.briefs ?? null))
       .child(messageSlot(view.message)));
 }

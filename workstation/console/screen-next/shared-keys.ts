@@ -9,7 +9,7 @@ export const HOST = `${KEY_PREFIX}host`;
 export const TICKET = `${KEY_PREFIX}ticket`;
 export const TABS = `${KEY_PREFIX}tabs`;
 export const PILOT_PANEL = `${KEY_PREFIX}pilotPanel`;
-/** The page shown when the console starts: `"tickets"` for the page « Tickets », else « À vous » (a value that is not one of them is ignored). */
+/** The page shown when the console starts: `"tickets"` for the page « Tickets », `"briefs"` for the page « Briefs », else « À vous » (a value that is not one of them is ignored). */
 export const PAGE = `${KEY_PREFIX}page`;
 /** The boxes the human ticks on the « QA » tab (T-180.1): `{ ["host/key"]: { dossier, done } }`, for this machine and this human alone: they go to no host, decide no gesture and are no proof of a review. */
 export const QA_CHECKS = `${KEY_PREFIX}qaChecks`;
