@@ -119,7 +119,7 @@ function ownError(e: unknown): unknown {
  * read started earlier decides a gesture. A write, and a verb that forwards the agent, are never joined.
  */
 export async function call<V extends VerbName>(host: string, verb: V, params: Params<V>, opts: { pilot?: boolean; fresh?: boolean } = {}): Promise<Called<V>> {
-  const def = VERBS[verb];
+  const def: { kind: "read" | "write"; forwardAgent?: true } = VERBS[verb];
   if (def.kind !== "read" || def.forwardAgent === true || opts.fresh === true) return callOnce(host, verb, params, opts);
   const key = stable([host, verb, params, opts.pilot === true]);
   let shared = inFlight.get(key) as Promise<Called<V>> | undefined;
