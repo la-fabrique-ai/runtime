@@ -4,6 +4,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import type { HostCardModel, HostGesture } from "../hosts/types.ts";
 import { COLORS, MONO } from "../theme.ts";
+import { WORDS } from "../words.ts";
 import { hostGesture, hostRow } from "./hosts-row.ts";
 import { hostOutput } from "./hosts-output.ts";
 import { pill } from "./project-pill.ts";
@@ -18,7 +19,7 @@ export function hostCard(card: HostCardModel, handlers: HostCardHandlers) {
   const head = h_flex().flex_none().min_h(48).px(16).py(10).gap(12).items_center().border_b_1().border_color(COLORS.lineSoft)
     .child(h_flex().flex_1().min_w_0().gap(8).items_center().flex_wrap()
       .child(div().flex_none().text_size(14).font_semibold().text_color(COLORS.text).child(card.name))
-      .children(card.kindText === "" ? [] : [div().text_size(12).text_color(COLORS.muted).child(card.alias === null ? card.kindText : `${card.kindText} · alias SSH`)])
+      .children(card.kindText === "" ? [] : [div().text_size(12).text_color(COLORS.muted).child(card.alias === null ? card.kindText : `${card.kindText} · ${WORDS.hostsPage.alias}`)])
       .children(card.alias === null ? [] : [div().text_size(12).font_family(MONO).text_color(COLORS.muted).child(card.alias)]))
     .child(h_flex().flex_none().gap(12).items_center().child(pill(card.pill, PILL[card.state])).children(card.gestures.map((g) => hostGesture(scope, g, on))));
   const body = card.rows.flatMap((row, i) => {
