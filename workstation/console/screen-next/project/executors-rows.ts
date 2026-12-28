@@ -13,7 +13,7 @@ const row = (id: string, label: string, value: string, more: Partial<Row> = {}):
 /** « 4GiB » as « 4 Go »: the sizes forge writes, in the words of the page. */
 export function memoryWords(text: string | null): string | null {
   if (text === null) return null;
-  const m = /^(\d+(?:\.\d+)?)\s*([KMGT])i?B$/.exec(text);
+  const m = text.match(/^(\d+(?:\.\d+)?)\s*([KMGT])i?B$/);
   return m === null ? oneLine(text, 24) : `${m[1]} ${m[2] === "G" ? "Go" : m[2] === "M" ? "Mo" : m[2] === "T" ? "To" : "Ko"}`;
 }
 const bytesWords = (bytes: number): string => `${Math.round((bytes / 2 ** 30) * 10) / 10} Go`;
