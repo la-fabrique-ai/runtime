@@ -1478,8 +1478,12 @@ host; its temporary files are on your machine and are removed at the end. It rea
   given apart, then `--rounds` more (median, min, max), compared with the 300 ms of the page;
 - **split**: each verb alone, over one kept session opened by the engine's own client (`hello`, which runs no program of
   the host's own and so is the floor of a read; `ticket.read`; `status`; `tickets.list`; and the page's two reads
-  together), with the median, min and max of each, how many sessions it opened (expected 1) and how many requests left the
-  session for a program of their own (expected 0). The protocol gives no time spent on the host: it is the verb's time
+  together), with the median, min and max of each, how many sessions it opened (expected 1) and how many reads left the
+  session for an `ssh … -- <command>` program of their own (expected 0: only that counts). Two other programs the client
+  runs around a session are not reads and are counted apart, under their own name: `ssh -O check <host>` (the gate's
+  look at the shared connection, once each time a session opens, so 1 beside "sessions opened: 1" is normal) and
+  `ssh-add -L` (the gate asking whether the agent holds a key that wants a gesture); the opening or closing of the shared
+  connection itself is "other connection programs". The protocol gives no time spent on the host: it is the verb's time
   less the `hello` floor;
 - **at rest** (`--rest <seconds>`, 0 skips it): the programs the host starts per minute, from the `processes` counter of
   `/proc/stat` over that time, less what the counting itself starts. **Leave the console open on a ticket page, and

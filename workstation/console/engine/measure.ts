@@ -131,6 +131,23 @@ function hostLoad(host: string): number | null {
   return r.status === 0 && load !== undefined && cores ? Math.round((load / cores) * 100) / 100 : null;
 }
 
+/** What a `ctx.exec` the split sees is: only `own` is a read that left the session (an `ssh … -- <command>` of its own). */
+export type ExecKind = "own" | "sshCheck" | "agentList" | "other";
+export type ExecCounts = Record<ExecKind, number>;
+
+/**
+ * `passGate` runs `ssh -O check <host>` each time a session opens and `ssh-add -L` when it asks the agent; neither carries a
+ * read. A read on its own program is remoteExec's `ssh -o BatchMode=yes … <host> -- <command>`. Anything else (opening or
+ * closing the shared connection) is counted as `other`.
+ */
+export function classifyExec(argv: string[]): ExecKind {
+  if (argv[0] === "ssh-add" && argv.includes("-L")) return "agentList";
+  if (argv[0] !== "ssh") return "other";
+  const o = argv.indexOf("-O");
+  if (o >= 0) return argv[o + 1] === "check" ? "sshCheck" : "other";
+  return argv.includes("--") ? "own" : "other";
+}
+
 /**
  * Each verb the page reads, alone, over one kept session (the engine's own client, rpc-client.ts + rpc-session.ts), with the
  * sessions this opened and the requests that fell back to a program of their own counted. `hello` runs no program on the host
@@ -140,8 +157,9 @@ export async function split(host: string, ticket: string, rounds: number): Promi
   const known = loadHosts().find((h) => h.name === host);
   if (!known) return `${host} is not in this checkout's hosts.json (forge hosts)`;
   const base = createContext();
-  let sessions = 0, fallbacks = 0;
-  const ctx = { ...base, stream: base.stream && ((argv: string[], on: Parameters<NonNullable<typeof base.stream>>[1]) => { sessions++; return base.stream!(argv, on); }), exec: (...a: Parameters<typeof base.exec>) => { fallbacks++; return base.exec(...a); } };
+  let sessions = 0;
+  const execs: ExecCounts = { own: 0, sshCheck: 0, agentList: 0, other: 0 };
+  const ctx = { ...base, stream: base.stream && ((argv: string[], on: Parameters<NonNullable<typeof base.stream>>[1]) => { sessions++; return base.stream!(argv, on); }), exec: (...a: Parameters<typeof base.exec>) => { execs[classifyExec(a[0])]++; return base.exec(...a); } };
   closeSession(host);
   const time = async (fn: () => Promise<{ ok: boolean }>): Promise<number | null> => { const t = performance.now(); const r = await fn(); return r.ok ? performance.now() - t : null; };
   const opening = await time(() => callHost(ctx, known, "hello", {}));
@@ -163,7 +181,7 @@ export async function split(host: string, ticket: string, rounds: number): Promi
     sessionOpenAndFirstReadMs: opening === null ? null : Math.round(opening),
     verbs: Object.fromEntries(Object.entries(rows).filter(([, v]) => v.length > 0).map(([k, v]) => [k, stats(v)])),
     failed: [...new Set(failed)],
-    sessionsOpened: sessions, requestsOnAProgramOfTheirOwn: fallbacks, requestsSent: requests,
+    sessionsOpened: sessions, requestsOnAProgramOfTheirOwn: execs.own, sshChecks: execs.sshCheck, agentListings: execs.agentList, otherPrograms: execs.other, requestsSent: requests,
   };
 }
 
@@ -236,12 +254,20 @@ const row = (name: string, s: Stats) => `${name.padEnd(28)} median ${String(Math
 
 function splitLines(v: unknown): string[] {
   if (typeof v === "string") return [`split: ${v}`];
-  const p = v as { sessionOpenAndFirstReadMs: number | null; verbs: Record<string, Stats>; failed: string[]; sessionsOpened: number; requestsOnAProgramOfTheirOwn: number; requestsSent: number };
+  const p = v as { sessionOpenAndFirstReadMs: number | null; verbs: Record<string, Stats>; failed: string[]; sessionsOpened: number; requestsOnAProgramOfTheirOwn: number; sshChecks: number; agentListings: number; otherPrograms: number; requestsSent: number };
   return [
     `split, over one kept session (hello runs nothing on the host: it is the floor, the rest of a read is the host's work):`,
     `${"  session open + first hello".padEnd(36)} ${p.sessionOpenAndFirstReadMs ?? "failed"} ms`,
     ...Object.entries(p.verbs).map(([k, s]) => `  ${k.padEnd(34)} median ${String(Math.round(s.median)).padStart(5)} ms   min ${String(Math.round(s.min)).padStart(5)}   max ${String(Math.round(s.max)).padStart(5)}`),
-    `  sessions opened: ${p.sessionsOpened} (expected 1); requests that left the session for a program of their own: ${p.requestsOnAProgramOfTheirOwn} (expected 0)${p.failed.length > 0 ? `; failed: ${p.failed.join(", ")}` : ""}`,
+    ...splitCountLines(p),
+  ];
+}
+
+/** The lines that say what the split's counts mean (the « expected 0 » is only a read that left the session). */
+export function splitCountLines(p: { sessionsOpened: number; requestsOnAProgramOfTheirOwn: number; sshChecks?: number; agentListings?: number; otherPrograms?: number; failed: string[] }): string[] {
+  return [
+    `  sessions opened: ${p.sessionsOpened} (expected 1); reads that left the session for an ssh program of their own: ${p.requestsOnAProgramOfTheirOwn} (expected 0)${p.failed.length > 0 ? `; failed: ${p.failed.join(", ")}` : ""}`,
+    `  not reads, counted apart: ssh -O check ${p.sshChecks ?? 0} (one each time a session opens), ssh-add -L ${p.agentListings ?? 0} (the agent asked for a gesture), other connection programs ${p.otherPrograms ?? 0}`,
   ];
 }
 
