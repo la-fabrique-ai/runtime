@@ -19,3 +19,5 @@ STATES["next-pilot"] = { layout: "console-next", "next.page": "pilot" };
 
 // The page of a deposited brief (T-197): the folder « exports » of the sample set, opened with no click (`next.page` holds `brief:<set>/<entry>`).
 STATES["next-brief"] = { layout: "console-next", "next.page": "brief:notes/exports" };
+// The new console on the Project page (T-205.3): the sample project, read only.
+STATES["next-project"] = { layout: "console-next", "next.page": "project" };

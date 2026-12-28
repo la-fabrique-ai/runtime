@@ -5,6 +5,7 @@
 // `briefs.push` alone still runs the console's `forge` (briefs push, §11 of the design).
 import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList, PreviewEnv } from "./contract.ts";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
 import { projectSettings, repositorySettings } from "./project-settings.ts";
@@ -404,6 +405,17 @@ export async function briefTickets(forge: Forge): Promise<Results["briefs.ticket
   return { host: forge.host, ...briefTicketsOf((await tickets(forge, [...TICKET_STATUSES])).tickets) };
 }
 
+/** T-205.3: the clone this machine registered for a repository (`hosts.json`, `clones`: a reading, never written, no `git`), as a short text for the Project page: the home folder written `~`, cleaned, bounded. */
+function cloneOf(host: string, repository: string): { clone?: string } {
+  const path = loadHosts().find((h) => h.name === host)?.clones?.[repository];
+  if (typeof path !== "string") return {};
+  const home = homedir();
+  const shown = [...printable(path).replace(INVISIBLE, "")].join("");
+  const short = shown === home ? "~" : shown.startsWith(`${home}/`) ? `~${shown.slice(home.length)}` : shown;
+  const clipped = [...short].slice(0, 300).join("");
+  return clipped === "" ? {} : { clone: clipped };
+}
+
 /**
  * The forge's size (`project.read`). Each field is kept only when it is of the kind forge documents; anything else
  * is said as not given.
@@ -424,7 +436,7 @@ export async function readSize(forge: Forge): Promise<HostSize> {
       const one = object(value), repo = typeof one.repo === "string" && /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/.test(one.repo) ? one.repo : null;
       const read = object(raw.read)[name];
       return repo === null || text(name) === null ? [] : [{ name, repo, base: text(object(raw.bases)[name]) ?? text(one.base), readable: typeof read === "boolean" ? read : null, deployKey: one.deployKey === true, contributor: one.contributor === true,
-        ...repositorySettings(one.ci, object(object(raw.settings).repositories)[name]) }];
+        ...repositorySettings(one.ci, object(object(raw.settings).repositories)[name]), ...cloneOf(forge.host, name) }];
     }),
     packages: Array.isArray(executors.packages) ? executors.packages.flatMap((one) => text(one) ?? []) : [],
     ...(typeof object(raw.studio).origin === "string" && /^https?:\/\/[A-Za-z0-9.:-]{1,120}$/.test(object(raw.studio).origin as string)

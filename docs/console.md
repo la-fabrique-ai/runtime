@@ -100,7 +100,7 @@ The new console is **one block** of its layout (no fixed width), so the width of
 left to right: the **rail of the hosts** (a mark, one item per host with its initials, a pastille with what waits for
 you on it, its name, the one shown lit, and the **Hôtes** button at the bottom, which opens the old console); the
 **project's menu** (À vous with its count, Tickets, Équipe, Carnet, Briefs, Pilote, Projet); the page column (the
-shared header, the page, a band for messages). « À vous », « Tickets » and « Briefs » are pages of the new console (below), and **every other entry opens its page of the old console**, marked by a small
+shared header, the page, a band for messages). « À vous », « Tickets », « Briefs » and « Projet » are pages of the new console (below), and **every other entry opens its page of the old console**, marked by a small
 arrow (the same closed list as the switch, on the host the new console shows: the key `next.openOld`, which the old console reads: see « The target left for the old console » below).
 
 - **What the counts are.** The count of a host, of « À vous » and of the header is the number of tickets whose
@@ -650,6 +650,32 @@ The page's copy brings the layout to the blocks **at run time, from the module**
 - **Not seen, to validate by hand on a real Herdr App** (the repository has neither Herdr App nor a tool that clicks; `check:module` loads the module once and `shot.sh` does not click):
   typing in the terminal in its block; changing page and coming back without losing anything (the open ticket, the search, the host); giving the keyboard back to the console; 960 px
   (the column over the terminal); the fallback when the layout is refused; the way out to the old console; and whether Herdr accepts `layout.set` for this layout.
+
+### The page « Projet » in the new console (T-205.3)
+
+The menu's « Projet » opens a page of the new console, in reading (`screen-next/project/`, `store/project-store.ts`, `shell/project-*.ts`). The page the old console had under that name is no longer
+the entry's target; « Revue »'s « no clone set » link now opens this page too. Three sections, in this order and at every width (at 960 px the same page, narrower; nothing is folded
+away): **Exécuteurs**, **Les tickets**, **Dépôts**. Each line says what is in place and has its gesture at its right; a gesture that ends with « › » opens
+`forge project` in a terminal (the one kind of terminal this page opens: `forge project --host <alias>`, the engine's argv checked again by `terminal-argv.ts` and the store, see `host.size`
+`command`), a gesture without it acts on the page. A button at the head of the page opens the same terminal. **Nothing on the page writes**: choosing a clone's folder, saving the CI,
+creating or showing a key and sending a preparation are the next ticket's (T-206); until then the lines that will take them have the terminal gesture or none.
+
+- **Exécuteurs**: the size (count, container or VM, memory, CPUs, disk, the control's memory), the machine (and what is kept for the system), the network exit (strict mode and **the number**
+  of exceptions, never the list), the added packages, and the **preparation**: the version played (the first seven characters of the script's fingerprint), on how many of the present
+  executors (`prepare.state`), those that failed or are to be redone, a rebuild under way, and whether the `.runtime/prepare/` folder of the clone on this machine is the same version.
+  **« Voir la sortie »** opens, under the card, the output of one executor at a time (the failed one first, a row of names to choose another; `prepare.output`): the last 200 lines, in a box
+  of fixed height. Opening it moves only what is below.
+- **Les tickets**: the connector (Markdown files, a Studio with its address, organisation and backlog, or the host's adapter), where the briefs come from (the host's folder, or the Studio's
+  synchronised one), the prefix of the numbers (or « donnés par le Studio »), the identity of the commits (the host's, or the configured one).
+- **Dépôts**: one card per repository: the host's access (deployment key, read only, or none: orange), the mode, the base, the clone on this machine (`host.size` `clone`: the path
+  `hosts.json` holds, the home folder as `~`; « aucun » in orange), the CI of forge (its command; « aucune » when the host announces its settings and the repository has none), and « Autres
+  réglages » (the CI's delay, Git LFS, the specs folder). The head says whether the host can read it. **From four repositories** each one is a line (name, base, a pill for each thing it
+  lacks) that « Déplier » opens; what is open stays open across a refresh.
+- **What is left out, and why.** A host that does not announce `project.settings` gives none of the settings: the network exit, the briefs, the prefix, the identity, the CI line and « Autres
+  réglages » are left out and the page says so in one line (never a value made up; a Studio the project is connected to is still shown, `project.read` says it). Three things have no
+  source and are never shown: the CI's last result, the Studio's synchronisation state and the date a script was sent. No secret reaches the page: no key, no Studio token, no list of exceptions.
+- **Reading.** The page reads `host.size`, `prepare.state` and `team.list` every 6 seconds while it is shown; a failed read keeps the page before, marked old, and a page being read has grey shapes
+  where its lines will be. The texts (a name, an identity, a folder, a command, an output) are cleaned and cut again by the page (`project/clean.ts`) and drawn as text.
 
 ### The target left for the old console
 
@@ -1593,7 +1619,7 @@ From T-205 the reply carries what the Project page reads, all of it optional and
 have `ci` (`{ command, timeoutSeconds? }`, from a host that announces `project.ci`), `lfs` and `specDir` (`null`: none), and the reply
 `settings` (from a host that announces `project.settings`): `executors` `{ strict?, egressExceptions? }` (the number of exceptions,
 never the list), `tickets` `{ connector?, prefix?, gitIdentity? }` (`gitIdentity` `{ name, email }`, or `null`) and `briefs`
-`{ dir?, studio? { folder, set } }`. Each field is kept alone, and only when it has the shape the host documents (a value out of it is
+`{ dir?, studio? { folder, set } }`. Each repository also has `clone` (T-205.3: the clone this machine registered in `hosts.json`, the home folder as `~`, cleaned and cut to 300 characters; absent when none; read, never written). Each field is kept alone, and only when it has the shape the host documents (a value out of it is
 absent, never corrected); the texts are cleaned of control and invisible characters and bounded (a name 100, an email 200, a specs folder
 200, the briefs folder 4096, the Studio folder 1000 characters). A host without the capability gives none of them, and nothing is read in its place: no token, key or egress entry
 ever comes out of the host (docs/reading.md, `project.read`). `command` is the argv of the Project page's « Ouvrir forge project »:

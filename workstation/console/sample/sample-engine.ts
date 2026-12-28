@@ -6,7 +6,7 @@ import { readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { serve } from "../engine/daemon.ts";
-import type { Action, AgentsView, HostSize, Reply } from "../engine/contract.ts";
+import type { Action, AgentsView, HostSize, PrepareOverview, Reply } from "../engine/contract.ts";
 import { issueOf, missionOf, observe, stageOf } from "../engine/from-runtime.ts";
 import { capturesOf } from "../engine/captures-view.ts";
 import { CapturesCache } from "../../src/services/captures/cache.ts";
@@ -23,12 +23,27 @@ import { samplePage, samplePageFile } from "./briefs-page.ts";
 /** What every action that is not a read answers: nothing is written, nothing runs. */
 export const REFUSED = "Console d’essai : ce geste n’agit pas, les tickets sont des exemples.";
 
-const SIZE: HostSize = { executors: { count: 2, memory: "4GiB", cpu: 2, kind: "vm", disk: "20GiB" }, control: { memory: "2GiB" }, vm: false, repositories: [{ name: "web", repo: "example-org/web", base: "main", readable: true, deployKey: false }], packages: [], command: ["forge", "project", "--host", HOST] };
+// The sample project (T-205.3): two repositories, one complete and one that lacks its key, its clone and its CI, so the Project page shows both; its settings, a preparation played on 2 of 3 executors.
+const SIZE: HostSize = {
+  executors: { count: 3, memory: "8GiB", cpu: 4, kind: "vm", disk: "40GiB" }, control: { memory: "4GiB" }, machine: { memoryBytes: 64 * 2 ** 30, cpus: 16, reserveBytes: 8 * 2 ** 30 }, vm: true,
+  repositories: [
+    { name: "web", repo: "example-org/web", base: "main", readable: true, deployKey: true, clone: "~/Workspace/web", ci: { command: "pnpm run check", timeoutSeconds: 1800 }, lfs: false, specDir: null },
+    { name: "docs", repo: "example-org/docs", base: "main", readable: true, deployKey: false, lfs: false, specDir: null },
+  ],
+  packages: ["ansible-lint", "chromium"],
+  settings: { executors: { strict: false, egressExceptions: 0 }, tickets: { connector: "markdown", prefix: "T", gitIdentity: null }, briefs: { dir: "~/briefs" } },
+  command: ["forge", "project", "--host", HOST],
+};
+const FINGERPRINT = "b606e3548f84" + "0".repeat(52);
+const PREPARE: PrepareOverview = { host: HOST, supported: true, script: { fingerprint: FINGERPRINT, files: 2 }, executors: { present: 3, played: 2, failed: 1, redo: 0, rebuilding: [] }, local: { state: "read", repository: "web", fingerprint: FINGERPRINT, same: true } };
+const prepared = (state: "prepared" | "failed") => ({ state, fingerprint: FINGERPRINT, at: "2026-12-26T11:04:08Z", seconds: 41 });
+const EXECUTORS = [{ name: "exec-1", state: "prepared" as const }, { name: "exec-2", state: "prepared" as const }, { name: "exec-3", state: "failed" as const }];
 const profile = { agent: "claude" as const, model: null, effort: null };
 const AGENTS: AgentsView = { host: HOST, roles: { pilot: profile, dev: profile, qa: profile }, tickets: {}, credentials: { claude: false, codex: false, opencode: false }, running: {} };
 
-const crew = TEAM.map(({ name, kind, present, session, mission, orchestrator }) => ({ name, kind, present, session,
-  mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null, ...(orchestrator ? { orchestrator } : {}) }));
+const crew = [...TEAM.map(({ name, kind, present, session, mission, orchestrator }) => ({ name, kind, present, session,
+  mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null, ...(orchestrator ? { orchestrator } : {}) })),
+  ...EXECUTORS.map((e) => ({ name: e.name, kind: "executor", present: true, session: "idle", mission: null, prepare: prepared(e.state) }))];
 
 // The QA's captures of T-2, through the real engine's own function and cache (in the test console's folder); the images are drawn in captures.ts.
 async function captures(key: string) {
@@ -93,6 +108,13 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
     }
     case "team.list": return { data: crew };
     case "host.size": return { data: SIZE };
+    case "prepare.state": return { data: PREPARE };
+    case "prepare.output": {
+      const one = EXECUTORS.find((e) => e.name === (payload as { executor?: string }).executor);
+      if (one === undefined) return { error: { code: "failed", message: "Exécuteur inconnu." } };
+      const text = one.state === "failed" ? "+ apt-get install -y chromium\nE: Unable to locate package chromium\nprepare.sh: exit 100\n" : "+ apt-get install -y chromium\nSetting up chromium\ndone\n";
+      return { data: { host: HOST, executor: one.name, state: one.state, fingerprint: FINGERPRINT, at: "2026-12-26T11:04:08Z", seconds: 41, text, bytes: text.length } };
+    }
     case "agents.read": return { data: AGENTS };
     case "notebook.read": return { data: { host: HOST, entries: [], truncated: false } };
     case "pilot.messages": return { data: { host: HOST, session: "idle", accepts: true, truncated: false, messages: [] } };
