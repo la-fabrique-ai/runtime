@@ -39,3 +39,18 @@ test("a question arriving while the ticket is open gets its field from the handl
   drafts.clear();
   assert.deepEqual(draw([q("q1")]), [undefined], "another ticket opened: nothing is kept");
 });
+
+test("opening a ticket whose detail is cached: the handler empties the old drafts then makes the new fields, and the next drawing finds them", () => {
+  const { drafts, draw } = setup();
+  drafts.prepare("A", [q("q1")]);
+  draw([q("q1")])[0]!.set_value("typed for A");
+  drafts.prepare("B", [q("q2")]); // one notify: the ticket changed and its detail is already there
+  assert.deepEqual(draw([q("q1")]), [undefined], "nothing typed for A is kept");
+  const [f] = draw([q("q2")]);
+  assert.ok(f, "B's field is there at the first drawing");
+  assert.equal(f.value(), "");
+  drafts.prepare("B", [q("q2")]);
+  assert.equal(draw([q("q2")])[0], f, "the same ticket again: the field and its text stay");
+  drafts.prepare(null, []);
+  assert.deepEqual(draw([q("q2")]), [undefined]);
+});

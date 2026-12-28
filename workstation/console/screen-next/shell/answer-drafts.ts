@@ -12,6 +12,7 @@ const keyOf = (q: Asked): string => `${q.kind}\u0000${q.id}`;
 export class AnswerDrafts<F extends DraftField> {
   private fields = new Map<string, F>();
   private shown: string[] = [];
+  private forTicket: string | null = null;
   private make: () => F;
   private answer: (question: HeadQuestion, text: string) => Promise<boolean>;
 
@@ -23,6 +24,12 @@ export class AnswerDrafts<F extends DraftField> {
   /** Makes the fields the questions lack, and only those. Called from an event handler (a reading arriving, a timer's beat), never from a drawing. */
   ensure(questions: readonly Asked[]): void {
     for (const q of questions) { const key = keyOf(q); if (!this.fields.has(key)) this.fields.set(key, this.make()); }
+  }
+
+  /** What a handler calls when the open ticket or its questions may have changed: another ticket (or none) empties the drafts first, then the fields the questions lack are made, so the next drawing finds them. */
+  prepare(ticketKey: string | null, questions: readonly Asked[]): void {
+    if (ticketKey !== this.forTicket) { this.forTicket = ticketKey; this.clear(); }
+    this.ensure(questions);
   }
 
   /** A proposal: the text goes into the field, nothing is sent. */

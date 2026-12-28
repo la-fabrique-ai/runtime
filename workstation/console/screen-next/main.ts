@@ -205,9 +205,11 @@ export default class NextConsole extends View {
   /** One field per question the open ticket asks (« Suivi »'s head and « Questions » share it): made when the questions arrive, so the drawing only reads. */
   private prepareAnswers(): void {
     const t = this.stores?.ticket;
-    if (this.answers === null || t === undefined || t.open === null) return;
-    const d = t.detail();
-    if (d.phase === "ready") this.answers.ensure(questionsModel(d.value).open);
+    if (this.answers === null || t === undefined) return;
+    // The ticket's change empties the drafts here, before the fields are made: a drawing clearing them would leave the new ticket's fields missing.
+    const key = t.open === null ? null : `${t.open.host}\u0000${t.open.key}`;
+    const d = t.open === null ? null : t.detail();
+    this.answers.prepare(key, d !== null && d.phase === "ready" ? questionsModel(d.value).open : []);
   }
 
   private onMenu = (entry: MenuEntry): void => {
@@ -660,7 +662,6 @@ export default class NextConsole extends View {
     const zonesKey = ticket.open === null ? null : `${ticket.open.host}\u0000${ticket.open.key}`;
     if (zonesKey !== this.zonesOf) {
       this.zonesOf = zonesKey;
-      this.answers?.clear();
       for (const f of [this.commentField, this.panelField, this.reasonField]) f?.set_value("");
       // The filter of « Fichiers » is kept by ticket: the field shows the one of the ticket now open.
       this.filterField?.set_value(ticket.open === null ? "" : s.review.filter(`${ticket.open.host}/${ticket.open.key}`));
