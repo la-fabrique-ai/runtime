@@ -299,7 +299,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       if (typeof n !== "string" || !/^[1-9][0-9]{0,8}$/.test(n)) throw new CommandError("Demande introuvable.");
       // A Pilot's question goes with the revision the screen saw; the host alone says whether it is still current.
       if (mode !== "request" && !(Number.isSafeInteger(revision) && revision! >= 0)) throw new CommandError("Demande introuvable.");
-      const before = await show(key);
+      const before = await show(key, true);
       const findTarget = (mission: MissionDetail) => mode === "request"
         ? mission.development?.requests.find(r => r.id === n)
         : mission.questions.find(q => q.id === n);
@@ -312,7 +312,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         : mode === "validate" ? { accept: true as const, revision: revision! }
         : { text, revision: revision! };
       const { receipt, warnings } = await answerTicket(forge, key, n, how);
-      const after = await show(key).catch(() => undefined);
+      const after = await show(key, true).catch(() => undefined);
       const extra = warnings.length > 0 ? { warnings } : {};
       if (receipt === "accepted") {
         if (after) return { data: after, ...extra };
@@ -617,13 +617,13 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const warnings = await openPilot(forge, id(issueKey), fresh);
         // Pilot has the ticket: what follows only reads it back, and never turns that into a failure.
         try { keep(issueKey, { ...kept(issueKey), opened: true }); } catch { /* the stage comes from the runtime at the next read */ }
-        const { title, stage } = await show(issueKey).catch(() => ({ title: issueKey, stage: "prepare" as const }));
+        const { title, stage } = await show(issueKey, true).catch(() => ({ title: issueKey, stage: "prepare" as const }));
         return { data: { issueKey, title, stage, host }, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       "questions.validate": ({ issueKey, questionId, revision }) => answer(issueKey, questionId, "validate", undefined, revision),
       "questions.reply": ({ issueKey, questionId, text, revision }) => answer(issueKey, questionId, "reply", text, revision),
       "requests.answer": ({ issueKey, requestId, text }) => answer(issueKey, requestId, "request", text),
-      "develop.start": async ({ issueKey }) => ({ data: await show(issueKey) }),
+      "develop.start": async ({ issueKey }) => ({ data: await show(issueKey, true) }),
       "spec.validate": ({ issueKey, revision }) => prepared(issueKey, "spec", revision),
       "spec.change": ({ issueKey, revision, text }) => prepared(issueKey, "spec", revision, text ?? ""),
       "plan.launch": ({ issueKey, revision }) => prepared(issueKey, "split", revision),
