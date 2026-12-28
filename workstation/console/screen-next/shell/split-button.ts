@@ -36,6 +36,6 @@ export function splitButton(id: string, view: SplitView, h: SplitHandlers) {
   const arrowPart = (view.busy ? arrow.opacity(0.5) : arrow.cursor_pointer().hover((s) => s.bg("#6E6EF5")).on_click(() => h.onArrow())).child(icon("chevron-down", 14, "#FFFFFF"));
   const row = h_flex().id(id).relative().flex_none().child(mainPart).child(arrowPart);
   return view.open && !view.busy
-    ? row.child(listMenu(`${id}-menu`, view.entries, view.index, view.focus, { top: 34, right: 0 }, { onChoose: h.onChoose, onClose: h.onClose, onKey: h.onKey }, ""))
+    ? row.child(listMenu(`${id}-menu`, view.entries, view.index, view.focus, { top: 34, right: 0, width: 300 }, { onChoose: h.onChoose, onClose: h.onClose, onKey: h.onKey }, ""))
     : row;
 }

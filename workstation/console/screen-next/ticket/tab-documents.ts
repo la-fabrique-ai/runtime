@@ -8,7 +8,8 @@ import { approvalWords } from "./approval.ts";
 import { parseDocument, type Block } from "./document.ts";
 
 export type DocTab = "need" | "spec" | "plan";
-export type DocGesture = { id: "approve" | "change" | "talk"; label: string; file?: "spec" | "split"; revision?: number; primary: boolean };
+/** `chain`: an approval drawn as the button in two parts (T-216), the version not being launched yet. `start`: « Donner le départ », on the plan only, when the host offers it. */
+export type DocGesture = { id: "approve" | "change" | "start" | "talk"; label: string; file?: "spec" | "split"; revision?: number; primary: boolean; chain?: boolean };
 export type DocModel = {
   tab: DocTab;
   /** null: the text is being read (grey shapes). */
@@ -84,7 +85,7 @@ function fileModel(file: "spec" | "split", detail: IssueDetail | undefined, read
   const empty = file === "spec" ? WORDS.docs.noSpec : WORDS.docs.noPlan;
   const addGestures = (): void => {
     const approve = g?.approve?.[file];
-    if (approve !== undefined) gestures.push({ id: "approve", label: WORDS.follow.gestures.approve(WORDS.ticket.options[file]!, approve), file, revision: approve, primary: true });
+    if (approve !== undefined) gestures.push({ id: "approve", label: WORDS.follow.gestures.approve(WORDS.ticket.options[file]!, approve), file, revision: approve, primary: true, chain: mission?.plan?.launched !== true });
     if (g?.change?.[file] !== undefined) gestures.push({ id: "change", label: WORDS.follow.gestures.change, file, revision: g.change[file], primary: false });
   };
   let blocks: Block[] | null = null;
@@ -111,6 +112,8 @@ function fileModel(file: "spec" | "split", detail: IssueDetail | undefined, read
     note = typeof n === "string" && n.trim() !== "" ? clip(n.trim(), 600) : null;
     addGestures();
   }
+  // The plan carries the start, as « Suivi » does, only when the host offers it (it never offers it with the plan's approval); the spec has none.
+  if (!old && file === "split" && g?.launch === true) gestures.push({ id: "start", label: WORDS.follow.gestures.start, primary: true });
   if (!old && detail !== undefined) gestures.push({ id: "talk", label: WORDS.follow.gestures.talk, primary: false });
   return {
     tab, blocks, versions, shown, current, old, wants, note, at, gestures,

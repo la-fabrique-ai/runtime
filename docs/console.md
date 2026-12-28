@@ -256,6 +256,17 @@ the size of what is coming hold the places.
     reminder of the option « approuver seul » when it is set (**for the next version only**; the screen never ticks or unticks it — it is set by « Plus »).
     For a plan changed after the launch the block adds what approving does, in the words of the forge's own table (`planChange`);
   - *the start*: the versions it names, each with how it was approved, and **« Donner le départ »** when the host offers `ticket.launch`;
+  - **the approval in two parts** (T-216), the same on this block and on the tabs « Spec » and « Plan », for a version not launched yet (a plan changed after
+    the launch keeps the plain « Approuver »). At the plan the main part is **« Approuver et donner le départ »**: it approves the version shown, reads the
+    ticket again, then sends the start only if the host offers it now (the host offers the approval or the start, never both). A small arrow at its right opens
+    a menu (the component of « Plus »: one menu in the screen) with **« Approuver seulement »**, which sends the approval alone. At the spec the main part stays
+    **« Approuver la spec »** and the menu offers **« Approuver, plan et départ sans moi »**: it ticks the two options of the ticket (approve the plan, launch)
+    for the next version, checks they are ticked, then approves the spec; forge approves and starts the plan the Pilot files next, as with the options ticked by
+    hand. The screen ticks an option only by this click. One busy state covers both sends (the buttons are inactive); the main part has the width of the
+    longest label of any step, so nothing moves from one step to the next and the open menu moves nothing. If the second gesture fails, the page says what
+    is done and what is left (« Plan approuvé, le départ reste à donner. » and the button becomes « Donner le départ »; at the spec, the options are ticked and
+    the approval refused), and nothing is undone. A ticket held by a dependency has no label of its own: the reason of its wait stays in the waits block, and a
+    start refused for it is the case above. No new gesture of the host;
   - *the pause*: since when, who, what is kept, **« Reprendre »**; *the review*: « Lire le compte rendu » when there is one; *the merge*; *a refused review*
     and *a held ticket* (the defects of the last QA round, quoted); *a problem* (the host's sentences, quoted, **« Réessayer »** when offered); *a change
     open* (who asked, on what; **« Retirer le changement »** and **« Décider du brief changé »** only when offered);
@@ -320,7 +331,8 @@ the size of what is coming hold the places.
   « v1 » by default). With two or more versions a row of versions lets the human **read an older one** (`ticket.revision`, read only: it changes nothing,
   and no gesture acts on it; a version the host cannot give is said unreadable, never shown as read). The choice is not kept. The gestures of the step
   are the host's offers on the current version: « Approuver la spec v2 » (named, sent with that version; refused and re-read if it changed), « Demander
-  un changement », « En parler au Pilote ». The option that acts on the next version is said where it acts.
+  un changement », « En parler au Pilote ». The approval is the button in two parts (see « Suivi »). **« Plan » carries « Donner le départ »** (`ticket.launch`)
+  when the host offers it (at the step « Prêt »), as « Suivi » does; « Spec » has none. The option that acts on the next version is said where it acts.
 - **QA** is the QA's folder (T-180.1), as the mock-up draws it: at the head the **verdict** (from the pass's `verdict` field, never from a text; « QA
   réussie au 2ᵉ tour »: the pass count is the host's), how many sub-tasks and files (the files are the walkthrough's, counted once) on how many
   repositories, the commit of the walkthrough, the **sensitivity** (the host's own word, `sensitivity`) and « Ouvrir la visite guidée » (it opens the

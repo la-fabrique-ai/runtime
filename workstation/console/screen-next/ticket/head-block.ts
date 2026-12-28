@@ -14,7 +14,7 @@ import type { Tab } from "./tabs.ts";
 
 export type HeadGestureId = "answer" | "talk" | "read" | "approve" | "change" | "start" | "resume" | "retry" | "withdraw" | "brief";
 /** `file` and `revision`: the version the gesture goes with, as the host named it when the block was drawn. */
-export type HeadGesture = { id: HeadGestureId; label: string; primary: boolean; tab?: Tab; file?: "spec" | "split"; revision?: number };
+export type HeadGesture = { id: HeadGestureId; label: string; primary: boolean; tab?: Tab; file?: "spec" | "split"; revision?: number; chain?: boolean };
 export type HeadQuestion = { kind: "question" | "request"; id: string; revision: number | null; text: string; context: string; choices: string[]; canAnswer: boolean };
 export type HeadBlock = {
   /** The host's code, or null when none was given. */
@@ -66,7 +66,7 @@ function approvalBlock(file: "spec" | "split", detail: IssueDetail | undefined, 
     if (typeof note === "string" && note.trim() !== "") { lines.push(w.why); quoted.push(clip(note.trim())); }
   }
   const gestures: HeadGesture[] = [one("read", file === "spec" ? WORDS.follow.gestures.readSpec : WORDS.follow.gestures.readPlan, false, { tab: file === "spec" ? "spec" : "plan" })];
-  if (revision !== undefined) gestures.push(one("approve", WORDS.follow.gestures.approve(WORDS.ticket.options[file]!, revision), true, { file, revision }));
+  if (revision !== undefined) gestures.push(one("approve", WORDS.follow.gestures.approve(WORDS.ticket.options[file]!, revision), true, { file, revision, chain: change === undefined && mission?.plan?.launched !== true }));
   // « Demander un changement » is not offered while a change is open: the host offers « retirer » then, and the page says why.
   if (g?.change?.[file] !== undefined) gestures.push(one("change", WORDS.follow.gestures.change, false, { file }));
   else if (g?.withdrawChange === true) { gestures.push(one("withdraw", WORDS.follow.gestures.withdraw, false)); lines.push(WORDS.follow.head.changeNoMore); }
