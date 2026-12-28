@@ -1144,7 +1144,11 @@ sets show as before.
  "host": {"memoryBytes": 17179869184, "cpus": 4, "reserveBytes": 671088640, "rootDisk": "50GiB"},
  "bases": {"web": "main"},
  "read": {"web": true},
- "studio": null}
+ "studio": null,
+ "settings": {"repositories": {"web": {"lfs": false, "specDir": null}},
+              "executors": {"strict": false, "egressExceptions": 0},
+              "tickets": {"connector": "markdown", "prefix": "T", "gitIdentity": null},
+              "briefs": {"dir": "~/.local/share/agent-forge/briefs"}}}
 ```
 
 - `project`: `null` when the host has none (the verb answers without a
@@ -1154,7 +1158,8 @@ sets show as before.
   [contributor mode](contributor.md); optional, absent from a host older than the capability
   `contributor.setting`, read as false) and `ci` (`{command, timeoutSeconds}`, the command the repository's CI runs
   and its time in seconds, see [the project](project.md#the-ci-command); optional, absent when the repository has none or
-  from a host older than the capability `project.ci`); `executors.count`, `memory`, `kind`, `disk`
+  from a host older than the capability `project.ci`; until T-205.1 the verb dropped it although `forge team project-read` gave it:
+  the command is one line of at most 1000 bytes, the time 1 to 7200); `executors.count`, `memory`, `kind`, `disk`
   and `packages`; `control.memory`. A size is `null` when the profile's limit
   applies. A host older than VM executors gives no `kind`, `disk` or `packages`: a project of containers.
 - `vm`: whether the host can start a VM executor (Incus's QEMU driver and
@@ -1169,6 +1174,15 @@ sets show as before.
   exists). The host does not connect to GitHub to say it.
 - `studio`: the Studio bridge (`origin`, `backlog`, `epic`, `repository`, and `organisation`, the slug of its token's organisation, when it names one), `null`
   without one; never the token file's path.
+- `settings` (optional, announced by the capability `project.settings`; a host without it gives none, and a screen omits those
+  lines rather than inventing a value), the project's settings, each field named one by one:
+  `repositories.<name>` `{lfs, specDir}` (Git LFS, and the folder of the repository where `forge ship` copies the spec, `null`
+  for none); `executors` `{strict, egressExceptions}` (the strict mode, and **the number** of domains the project adds to the
+  closed egress list, never the list); `tickets` `{connector, prefix, gitIdentity}` (`connector` is `markdown`, `studio` or
+  `adapter`, never the adapter's command or credential; `gitIdentity` is `{name, email}` or `null`); `briefs` `{dir, studio?}`
+  (where the briefs come from: the host's folder, and, when the Studio's folder is kept in step, its `{folder, set}`).
+  Never a token, a key, a path to either, or an egress entry. The last result of a repository's CI, the state of the
+  Studio synchronisation and the date the preparation script was sent are not kept by the host: they are not in the answer.
 
 Left out of the verb, which `forge team project-read` still gives the guide:
 `version`, `kept` (the other keys of the project) and `publicKeys` (the public

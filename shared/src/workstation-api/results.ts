@@ -4,7 +4,7 @@
 import { z } from "zod";
 import type { AgentKind, AgentProfile, AgentSettings, Effort } from "../config/agent.ts";
 import type { HeldMission, SessionState } from "../container-api/missions.ts";
-import type { ProjectMember } from "../config/project-config.ts";
+import { isCiCommand, type ProjectMember } from "../config/project-config.ts";
 import { launchSchema } from "./launch.ts";
 import { captureReadResult as captureRead } from "./captures.ts";
 import { previewEnvSchema, repositoryName } from "./preview-env.ts";
@@ -75,9 +75,15 @@ export const briefsVersionsResult = z.looseObject({
 // Le projet et la taille de la forge : ce que `forge team project-read` rend, sans `version`, sans `kept`
 // (des clés de config) ni `publicKeys` (la moitié publique des clés de déploiement : la console n'en a pas
 // l'usage). `deployKey` dit seulement qu'une clé est déclarée. Aucun jeton, aucun chemin de clé.
+// La commande de CI : une ligne sans caractère de contrôle, 1000 octets au plus (`isCiCommand`, shared/src/config/project-config.ts).
+const projectCiCommand = z.string().refine((v) => isCiCommand(v), "a one-line command of at most 1000 bytes");
 export const projectReadResult = z.looseObject({
   project: z.looseObject({
-    repositories: z.record(str, z.looseObject({ repo: str, deployKey: z.boolean(), base: strOrNull, contributor: z.boolean().optional() })),
+    repositories: z.record(str, z.looseObject({
+      repo: str, deployKey: z.boolean(), base: strOrNull, contributor: z.boolean().optional(),
+      // Capacité `project.ci`, absent d'un hôte d'avant ou d'un dépôt sans CI : une ligne, 1000 octets, un délai de 1 à 7200 s.
+      ci: z.looseObject({ command: projectCiCommand, timeoutSeconds: z.number().int().min(1).max(7200).optional() }).optional(),
+    })),
     executors: z.looseObject({ count: z.number(), memory: strOrNull }),
     control: z.looseObject({ memory: strOrNull }),
   }).nullable(),
@@ -86,6 +92,17 @@ export const projectReadResult = z.looseObject({
   bases: z.record(str, strOrNull),
   read: z.record(str, z.boolean()),
   studio: z.looseObject({ origin: str, backlog: str, epic: str, repository: str, organisation: str.optional() }).nullable(),
+  // T-205.1, absent d'un hôte d'avant (capacité `project.settings`) : les réglages du projet que la page Projet montre, nommés un à un.
+  // Jamais un jeton, une clé, un chemin de clé ou de connecteur, ni la liste des exceptions de sortie (leur nombre seulement).
+  settings: z.looseObject({
+    repositories: z.record(str, z.looseObject({ lfs: z.boolean(), specDir: z.string().max(200).nullable() })),
+    executors: z.looseObject({ strict: z.boolean(), egressExceptions: z.number().int().min(0).max(1000) }),
+    tickets: z.looseObject({
+      connector: z.enum(["markdown", "studio", "adapter"]), prefix: z.string().min(1).max(20),
+      gitIdentity: z.looseObject({ name: z.string().max(200), email: z.string().max(200) }).nullable(),
+    }),
+    briefs: z.looseObject({ dir: z.string().max(500), studio: z.looseObject({ folder: z.string().max(500), set: z.string().max(200) }).optional() }),
+  }).optional(),
 });
 
 export const ticketReadResult = z.looseObject({
