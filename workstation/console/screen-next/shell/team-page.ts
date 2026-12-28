@@ -8,9 +8,17 @@ import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import type { QueueListModel } from "../team/queue-list.ts";
 import { executorCard, skeletonCard } from "./executor-card.ts";
+import type { DepsViewModel } from "../team/deps-view.ts";
+import type { QueueView as QueueChoice } from "../store/team-page-store.ts";
+import { depsBody, type DepsHandlers } from "./deps-view.ts";
+import { ROW_GAP } from "../team/queue-layout.ts";
 import { queueSection } from "./queue-list.ts";
+import { segment, segmented } from "./segmented.ts";
 
-export type TeamView = { model: TeamPageModel; queue: QueueListModel; widths: ShellWidths; now: number; onOpen(key: string): void };
+export type TeamView = {
+  model: TeamPageModel; queue: QueueListModel; deps: DepsViewModel; choice: QueueChoice; widths: ShellWidths; now: number; onOpen(key: string): void;
+  onChoice(choice: QueueChoice): void; depsHandlers: Omit<DepsHandlers, "onOpen">;
+};
 
 const GAP = 12;
 const SKELETONS = 3;
@@ -27,6 +35,18 @@ function rowsOf<T>(items: T[], n: number, empty: () => T): T[][] {
   return rows;
 }
 
+/** The queue in bands: the same title and switch as « Par priorité », then the bands. */
+function dependenciesSection(view: TeamView, switcher: ReturnType<typeof segmented>) {
+  const q = WORDS.team.queue;
+  const deps = view.deps;
+  const count = deps.phase === "ready" ? (deps.empty ? q.emptyCount : q.count(deps.bands.reduce((n, b) => n + b.count, 0))) : "";
+  const title = h_flex().flex_none().h(28).items_center().justify_between()
+    .child(div().text_size(15).font_semibold().text_color(COLORS.text).child(q.title))
+    .child(h_flex().gap(14).items_center().child(div().text_size(12.5).text_color(COLORS.muted).child(count)).child(switcher));
+  const old = div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(deps.phase === "ready" && deps.stale !== null ? q.old : "");
+  return v_flex().id("deps-section").flex_none().gap(ROW_GAP).child(title).child(old).children(depsBody({ model: deps, widths: view.widths, handlers: { ...view.depsHandlers, onOpen: view.onOpen } }));
+}
+
 export function teamPage(view: TeamView) {
   const { model } = view;
   const n = columns(view.widths);
@@ -40,10 +60,15 @@ export function teamPage(view: TeamView) {
         : grid(model.cards.map((card) => executorCard(card, view.now, view.onOpen)));
     }
   })();
+  const t = WORDS.team.deps;
+  const switcher = segmented("team-view", [
+    segment("team-view-priority", t.views.priority, view.choice === "priority", () => view.onChoice("priority"), t.viewTitle),
+    segment("team-view-dependencies", t.views.dependencies, view.choice === "dependencies", () => view.onChoice("dependencies"), t.viewTitle),
+  ]);
   const old = model.phase === "ready" && model.stale !== null ? WORDS.team.old(model.stale) : "";
   return v_flex().id("page-area").flex_1().min_h_0().overflow_y_scrollbar().p(24).gap(GAP)
     .child(div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(old))
     .children(body)
-    // Under the cards: the queue, « Par priorité » (the only view until « Dépendances » comes; the choice is kept by `next.teamView`, see `TeamPageStore.view`).
-    .child(queueSection({ model: view.queue, widths: view.widths, onOpen: view.onOpen }));
+    // Under the cards: the queue, in the view the human chose (kept by `next.teamView`, see `TeamPageStore.view`); the cards above and the banner are the same in both.
+    .child(view.choice === "dependencies" ? dependenciesSection(view, switcher) : queueSection({ model: view.queue, widths: view.widths, onOpen: view.onOpen, switcher }));
 }

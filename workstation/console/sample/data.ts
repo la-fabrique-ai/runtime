@@ -32,6 +32,11 @@ export const LINES: TicketLine[] = [
   // Waits for T-5 (a plan the human has to approve): the page « Équipe » shows its banner and a held line.
   { id: "T-37", title: "Order history export", status: "spec", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "development", state: "waiting", stateSince: "2026-01-02T01:00:00Z",
     dependsOn: [{ id: "T-5", status: "plan", satisfied: false }], retained: true, repository: "web", repositories: ["web"], updatedAt: "2026-01-02T01:00:00Z" },
+  // A chain for the view « Dépendances » of the page « Équipe »: one waits for two (T-6 and T-5, the second a plan the human has to approve), one waits for that one.
+  { id: "T-37", title: "Share a saved search with the team", status: "spec", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 2), stage: "development", state: "waiting", stateSince: "2026-01-02T00:30:00Z",
+    dependsOn: [{ id: "T-6", status: "dev", satisfied: false }, { id: "T-5", status: "plan", satisfied: false }], retained: true, repository: "web", repositories: ["web"], updatedAt: "2026-01-02T00:30:00Z" },
+  { id: "T-38", title: "Notify the team when a shared search changes", status: "spec", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 1), stage: "development", state: "waiting", stateSince: "2026-01-02T00:20:00Z",
+    dependsOn: [{ id: "T-37", status: "spec", satisfied: false }], retained: true, repository: "web", repositories: ["web"], updatedAt: "2026-01-02T00:20:00Z" },
   // Its detail is slow to come (sample-engine.ts): the page of this one is seen while it loads.
   { id: "T-9", title: "Slow ticket", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 0, 0), stage: "development", state: "running",
     repository: "web", repositories: ["web"], updatedAt: "2026-01-02T02:00:00Z" },

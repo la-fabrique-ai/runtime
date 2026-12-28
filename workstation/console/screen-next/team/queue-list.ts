@@ -40,7 +40,7 @@ export type QueueListModel =
   | { phase: "failed"; error: string }
   | { phase: "ready"; stale: string | null; rows: QueueRow[]; banner: QueueBanner | null; empty: boolean };
 
-function lineOf(entry: QueueEntry, issue: IssueSummary | undefined, now: number): string {
+export function lineOf(entry: Pick<QueueEntry, "group" | "holds">, issue: IssueSummary | undefined, now: number): string {
   if (entry.group === "running") {
     const counts = issue?.subtasks;
     const total = counts ? counts.ready + counts.inDev + counts.done : 0;

@@ -431,8 +431,7 @@ shell already reads every 15 s (`store/you-store.ts`) and the titles come from t
 #### The queue, « Par priorité » (T-202)
 
 Under the cards, **« La file »** lists the tickets in progress and waiting (done and cancelled ones are not in it), from the list of tickets the frame already reads (`team/queue-model.ts` orders and
-explains, `team/queue-list.ts` turns it into rows, `shell/queue-list.ts` draws them). It reads and writes nothing more. The two-position switch « Par priorité » / « Dépendances » comes with the view
-« Dépendances » (the next ticket): its choice is already kept by the shared key `next.teamView` (`store/team-page-store.ts`), and `shell/segmented.ts` (taken out of the « Revue » tab) draws it; this page draws no one-position switch.
+explains, `team/queue-list.ts` turns it into rows, `shell/queue-list.ts` draws them). It reads and writes nothing more. The two-position switch « Par priorité » / « Dépendances » is on the right of the title (`shell/segmented.ts`, taken out of the « Revue » tab); its choice is kept by the shared key `next.teamView` (`store/team-page-store.ts`; a value of another form reads as « Par priorité »). The view « Dépendances » is below.
 
 - **The order.** What runs comes first (« En cours »); then the waiting tickets (« En attente, par priorité »), by effective priority (the most urgent first, none last) then by ticket number. No creation date is read, so
   « oldest » is the lowest number. The rank counts from 1 in the waiting section.
@@ -449,6 +448,29 @@ explains, `team/queue-list.ts` turns it into rows, `shell/queue-list.ts` draws t
 - **960 px.** Same sections; the state pill goes under the title (a third line), rows are a little taller and all alike, and nothing scrolls sideways.
 - **Nothing in the queue**: one line says so. **Omitted, never made up**: a line the host gives nothing for stays empty; the status of a dependency is data of the host, cut; a title is cut to 90 characters.
 - A row, and the banner's button, open the ticket's page. The page has no « Plus » menu: pause and resume stay in the terminal.
+
+#### The view « Dépendances » (T-203)
+
+The same tickets, in **four bands stacked from top to bottom**: « En cours », « Partent ensuite » (waiting, nothing holds them), « Attendent un ticket » and « Plus loin » (a ticket is one band lower than the lowest
+of those it waits for, among the tickets of the queue: a dependency done and satisfied does not count; a chain deeper than the fourth band is drawn in the fourth, in order of depth). `team/bands-model.ts`
+computes the bands (pure, no Herdr), `team/deps-view.ts` the cards, `shell/deps-view.ts` draws them. The cards of the executors and the banner are the same as in « Par priorité ».
+
+- **Four bands, always drawn**, each with its count (« · 0 » when empty), so none appears or leaves. The most urgent is on the left, then ticket number; at equal priority a ticket stands under the one it waits for.
+  Cards have a fixed width and height (the text is not measured: the title is cut) and wrap inside their band; the page scrolls down only. At 960 px the cards are narrower (three to a row), same drawing.
+- **A card**: the key, the priority as a pill, the title (cut to 60 characters, text of an agent), its sub-tasks as small bars (done green, in progress violet, to come grey; at most 14), and a line saying where it
+  stands or **what holds it** (the same words as « Par priorité »). A card opens its ticket on click.
+- **Past ten waiting tickets** the far bands fold into one line with their count (« N tickets plus loin »), lowest band first; a click opens it. What is opened belongs to the page and is not kept from one opening to the next.
+- **Nothing jumps.** A band keeps the order it showed (`state/stable-order.ts`); a card changes band only when its ticket changes situation.
+
+**No lines are drawn between cards: the fallback of the brief.** Herdr App's types offer a path (`PathBuilder`, `window.paint_path`), but no code of this repository uses it, no API gives the place of an element after its layout
+and text is not measured; curves would rest on a model of positions checked only by a capture on the real app. **Curves are a ticket of their own**, after a trial of `paint_path` on the real app. In their place, a
+**held card has a coloured strip on its left**, a dashed edge, and says **the ticket it waits for** (« attend T-196 », with « +n » when it waits for several). A line never seems to join two tickets it does not join.
+
+- **Yellow** is what waits for the human's gesture; the **chain behind such a ticket** (all the tickets that wait for it, directly or not) has its strip dashed in yellow.
+- **Passing the pointer over a card lights its neighbours**, the tickets it waits for and those that wait for it, directly (never further): fill and edge. The state is the page's (`TeamPageStore.hover`, redraw by the
+  same notification as the other stores). A click opens the ticket; there is no click that only lights, so a machine with no hover (touch) does not see the neighbours: the line on the card still says what holds it.
+- **A key that is not a plain ticket key** (`T-12`) given by the host as a dependency is never said and opens nothing; a title is only cut.
+- **Not seen / not proven here**: the lit neighbours (hover) and the click are not reached by `shot.sh`; the page at a real 1440 px (the capture window is at most 1280 px wide); a real host with many dependencies.
 
 ### The page « Tickets » in the new console (T-178)
 

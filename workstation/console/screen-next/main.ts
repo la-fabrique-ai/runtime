@@ -37,6 +37,7 @@ import { ReviewStore } from "./store/review-store.ts";
 import { launcher } from "./shell/delivery-terminal.ts";
 import { TicketStore } from "./store/ticket-store.ts";
 import { TeamPageStore } from "./store/team-page-store.ts";
+import { depsViewModel } from "./team/deps-view.ts";
 import { queueListModel } from "./team/queue-list.ts";
 import { TicketsStore } from "./store/tickets-store.ts";
 import { BriefsStore } from "./store/briefs-store.ts";
@@ -678,7 +679,8 @@ export default class NextConsole extends View {
       briefs: briefsListed === undefined ? null : this.briefsView(briefsListed, s),
       project: listed0.state === "project" ? this.projectView(listed0.model, s) : null,
       onProjectTerminal: this.openProjectTerminal,
-      team: listed0.state !== "team" ? null : { model: listed0.model, queue: queueListModel(store, s.team, now), widths: widthsFor(width), now, onOpen: (key) => { if (host !== null) ticket.openTicket(host, key); } },
+      team: listed0.state !== "team" ? null : { model: listed0.model, queue: queueListModel(store, s.team, now), deps: depsViewModel(store, s.team, now), choice: s.team.view, widths: widthsFor(width), now, onOpen: (key) => { if (host !== null) ticket.openTicket(host, key); },
+        onChoice: (choice) => s.team.setView(choice), depsHandlers: { onHover: (key, on) => s.team.hover(key, on), onToggle: (band) => s.team.toggleBand(band) } },
       pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, layoutRefused: this.layoutDriver.mode.refused, onOpenTicket: (key) => { if (host !== null) { this.pilotWindow.leave(); ticket.openTicket(host, key); } }, onToggleColumn: () => s.pilotPage.toggleColumn(), actions: this.pilotActions(s, pilotModel), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
       brief: listed0.state === "brief" ? this.briefPageView(listed0.model, s) : null,
       ticket: ticketPage === null ? null : this.ticketView(ticketPage, ticket, s.follow, s.docs, s.chat, s.qa, s.review, s.decide),

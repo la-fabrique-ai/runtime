@@ -41,7 +41,7 @@ function queueRow(row: QueueRow, place: number, compact: boolean, onOpen: (key: 
   return shaped.child(h_flex().gap(10).items_center().child(v_flex().flex_1().min_w_0().gap(4).child(head).child(h_flex().pl(INDENT).child(line))).child(statePill(row)));
 }
 
-function bannerSlot(banner: QueueBanner | null, onOpen: (key: string) => void) {
+export function bannerSlot(banner: QueueBanner | null, onOpen: (key: string) => void) {
   const slot = div().id("queue-banner-slot").flex_none().h(BANNER_SLOT);
   if (banner === null) return slot;
   return slot.child(h_flex().id("queue-banner").h(BANNER_SLOT - 8).px(14).gap(12).items_center().rounded(8).border_1().border_color(`${YELLOW.fg}99`).bg(YELLOW.bg)
@@ -51,7 +51,7 @@ function bannerSlot(banner: QueueBanner | null, onOpen: (key: string) => void) {
 
 const header = (id: string, text: string) => div().id(id).flex_none().h(HEADER_HEIGHT).pt(8).text_size(11).font_semibold().text_color(COLORS.faint).child(text.toUpperCase());
 
-export type QueueView = { model: QueueListModel; widths: ShellWidths; onOpen(key: string): void };
+export type QueueView = { model: QueueListModel; widths: ShellWidths; onOpen(key: string): void; /** The two-position switch of the views, drawn on the right of the title. */ switcher?: ReturnType<typeof div> };
 
 /** The queue's section of the page, with « La file » as its title and the count on its right. The slot of the old reading stays (empty when fresh). */
 export function queueSection(view: QueueView) {
@@ -61,7 +61,7 @@ export function queueSection(view: QueueView) {
   const stale = model.phase === "ready" && model.stale !== null ? q.old : "";
   const title = h_flex().flex_none().h(28).items_center().justify_between()
     .child(div().text_size(15).font_semibold().text_color(COLORS.text).child(q.title))
-    .child(div().text_size(12.5).text_color(COLORS.muted).child(count));
+    .child(h_flex().gap(14).items_center().child(div().text_size(12.5).text_color(COLORS.muted).child(count)).children(view.switcher === undefined ? [] : [view.switcher]));
   const old = div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(stale);
   const body = (() => {
     switch (model.phase) {
