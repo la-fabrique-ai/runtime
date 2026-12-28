@@ -18,6 +18,7 @@ import { sampleFetch, sampleRead } from "./code-diff.ts";
 import { HOST, LINES, PROJECT, TEAM, WHOLES } from "./data.ts";
 import { searchBriefs } from "../engine/briefs-search.ts";
 import { DEPOSITED, DIFF, LOCAL } from "./briefs.ts";
+import { samplePage, samplePageFile } from "./briefs-page.ts";
 
 /** What every action that is not a read answers: nothing is written, nothing runs. */
 export const REFUSED = "Console d’essai : ce geste n’agit pas, les tickets sont des exemples.";
@@ -83,6 +84,13 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
     case "briefs.deposited": return { data: { host: HOST, entries: DEPOSITED, sets: ["notes"], failed: [], unread: 0, versions: true } };
     case "briefs.search": return { data: searchBriefs(LOCAL, DEPOSITED, { text: String(payload.text ?? "") }) };
     case "briefs.diff": return { data: DIFF };
+    // T-197: the page of a deposited brief and its files, from the sample (briefs-page.ts); « Ouvrir la préparation » stays refused (nothing runs).
+    case "briefs.page": case "briefs.pageFile": {
+      try {
+        const p = payload as { set?: unknown; entry?: unknown; path?: unknown };
+        return { data: action === "briefs.page" ? samplePage(p.set, p.entry) : samplePageFile(p.set, p.entry, p.path) } as Reply<Action>;
+      } catch (error) { return { error: { code: (error as { code?: string }).code ?? "failed", message: (error as Error).message } } as Reply<Action>; }
+    }
     case "team.list": return { data: crew };
     case "host.size": return { data: SIZE };
     case "agents.read": return { data: AGENTS };

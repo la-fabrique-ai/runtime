@@ -21,7 +21,7 @@ const deposited = (name: string, kind: "file" | "folder", files: number, title: 
 
 export const DEPOSITED: DepositedBrief[] = [
   deposited("checkout.md", "file", 1, "Checkout in two steps", 4, NOW - 1 * DAY, ["T-5", "T-6"]),
-  deposited("exports", "folder", 3, "Export a report as a file", 2, NOW - 3 * DAY, ["T-10"]),
+  deposited("exports", "folder", 5, "Export a report as a file", 2, NOW - 3 * DAY, ["T-10", "T-41", "T-42"]),
   deposited("catalogue", "folder", 5, "Catalogue sorting and filters", 3, NOW - 9 * DAY, ["T-11"]),
   deposited("payments.md", "file", 1, "Card payments", 1, NOW - 14 * DAY, ["T-7"]),
   deposited("ideas.md", "file", 1, "Ideas for later", 1, NOW - 20 * DAY, []),
@@ -32,7 +32,7 @@ export const LOCAL: BriefsLocal = {
   entries: [
     { name: "pricing.md", kind: "file", files: 1, title: "Pricing page", state: "new", seen: null, host: null },
     { name: "onboarding", kind: "folder", files: 4, title: "Onboarding of a new account", state: "new", seen: null, host: null },
-    { name: "exports", kind: "folder", files: 3, title: "Export a report as a file", state: "modified", seen: 2, host: 2, retains: refs("T-10") },
+    { name: "exports", kind: "folder", files: 5, title: "Export a report as a file", state: "modified", seen: 2, host: 2, retains: refs("T-10") },
     { name: "checkout.md", kind: "file", files: 1, title: "Checkout in two steps", state: "behind", why: "host-newer", seen: 3, host: 4 },
   ],
 };
