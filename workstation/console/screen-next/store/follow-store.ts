@@ -21,7 +21,7 @@ export class FollowStore {
   toggleReport(id: string): void { if (!this.opened.delete(id)) this.opened.add(id); this.t.changed(); }
 
   /** « Approuver » names the version on its button: it goes with that version, and the host's refusal (the version changed) is said while the screen reads again. */
-  approve(file: "spec" | "split", shown: number): Promise<boolean> {
+  approve(file: "spec" | "split", shown: number, held?: string): Promise<boolean> {
     const what = WORDS.ticket.options[file]!;
     return this.t.runGesture("approve", (fresh: IssueDetail, at) => {
       const offered = fresh.mission?.gestures?.approve?.[file];
@@ -30,7 +30,7 @@ export class FollowStore {
         action: file === "spec" ? "spec.validate" : "plan.launch", payload: { host: at.host, issueKey: at.key, revision: shown },
         happened: (d) => d.mission?.gestures?.approve?.[file] !== shown, done: WORDS.follow.approve.done(`${what} v${shown}`),
       };
-    }, WORDS.follow.approve.stale);
+    }, WORDS.follow.approve.stale, held);
   }
 
   /** The answer to the open question (the Pilot's, with its revision) or to an executor's request, if the host still offers it and the question is still open. */
@@ -57,9 +57,9 @@ export class FollowStore {
   }
 
   /** « Donner le départ »: the host's `ticket.launch`, offered once the spec and the plan are approved. */
-  start(): Promise<boolean> {
+  start(held?: string): Promise<boolean> {
     return this.t.runGesture("start", (fresh, at) => fresh.mission?.gestures?.launch === true
-      ? { action: "plan.start", payload: { host: at.host, issueKey: at.key }, happened: (d) => d.mission?.gestures?.launch !== true, done: WORDS.follow.startDone } : "changed");
+      ? { action: "plan.start", payload: { host: at.host, issueKey: at.key }, happened: (d) => d.mission?.gestures?.launch !== true, done: WORDS.follow.startDone } : "changed", undefined, held);
   }
 
   /** A free text for the agent's next mission: nothing stops. Sent once (the id is made for this send); empty is not sent. */

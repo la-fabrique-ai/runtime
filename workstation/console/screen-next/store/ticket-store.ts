@@ -417,11 +417,13 @@ export class TicketStore {
    * (`"changed"`: it no longer does, nothing is sent and the screen has the new reading; null: nothing to send). One at a time; an unknown outcome is read
    * back first. Returns whether it was done.
    */
-  async runGesture(kind: string, build: (fresh: IssueDetail, at: { host: string; key: string }) => Built | "changed" | null, changedWord: string = WORDS.gesture.changed): Promise<boolean> {
+  async runGesture(kind: string, build: (fresh: IssueDetail, at: { host: string; key: string }) => Built | "changed" | null, changedWord: string = WORDS.gesture.changed, held?: string): Promise<boolean> {
     const o = this.open;
     if (o === null) return false;
-    if (this.busy !== null) { this.notice(WORDS.gesture.busy, "warning"); return false; }
-    this.busy = kind;
+    // `held`: the state a chain of gestures already holds (`store/chain-store.ts`): this one runs inside it and leaves it to its owner to release.
+    const mine = held === undefined || this.busy !== held;
+    if (this.busy !== null && mine) { this.notice(WORDS.gesture.busy, "warning"); return false; }
+    if (mine) this.busy = kind;
     this.changed();
     try {
       const fresh = await this.reread(o.host, o.key).catch(() => null);
@@ -441,7 +443,7 @@ export class TicketStore {
       else if (outcome.kind === "refused") await this.reread(o.host, o.key).catch(() => null);
       return outcome.kind === "done" || (outcome.kind === "settled" && outcome.happened);
     } finally {
-      this.busy = null;
+      if (mine) this.busy = null;
       this.changed();
     }
   }
