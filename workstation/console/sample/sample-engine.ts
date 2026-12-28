@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { serve } from "../engine/daemon.ts";
 import type { Action, AgentsView, HostSize, PrepareOverview, Reply } from "../engine/contract.ts";
-import { issueOf, missionOf, observe, stageOf } from "../engine/from-runtime.ts";
+import { issueOf, missionOf, notebookOf, observe, stageOf } from "../engine/from-runtime.ts";
 import { capturesOf } from "../engine/captures-view.ts";
 import { CapturesCache } from "../../src/services/captures/cache.ts";
 import { IMAGES, T2_CAPTURES } from "./captures.ts";
@@ -19,6 +19,28 @@ import { crewMore, HOST, LINES, PROJECT, TEAM, WHOLES } from "./data.ts";
 import { searchBriefs } from "../engine/briefs-search.ts";
 import { DEPOSITED, DIFF, LOCAL } from "./briefs.ts";
 import { samplePage, samplePageFile } from "./briefs-page.ts";
+
+// The sample notebook (T-212.2): two subjects drawn from five observations, three observations waiting, two set aside, a consolidation asked and waiting. It goes through the engine's own cleaning.
+const OBS = (id: string, ticket: string, at: string, kind: string, title: string, urgent = false, author = "qa") => ({ id, ticket, event: "1", at, kind, files: ["web/src/cache.ts"], title, text: `Observation ${id}.`, urgent, author });
+const NOTEBOOK = {
+  entries: [
+    OBS("qa-5-0", "T-31", "2026-12-27T10:00:00.000Z", "vulnerability", "Un jeton reste dans les journaux", true),
+    OBS("qa-4-0", "T-30", "2026-12-26T10:00:00.000Z", "improvement", "Le cache n’est jamais vidé"),
+    OBS("qa-3-1", "T-29", "2026-12-25T10:00:00.000Z", "idea", "Montrer l’âge de la lecture", false, "pilot"),
+    OBS("qa-2-0", "T-28", "2026-12-24T10:00:00.000Z", "old-defect", "Un test attend une seconde réelle"),
+    OBS("qa-1-0", "T-27", "2026-12-23T10:00:00.000Z", "old-defect", "Un test attend une seconde réelle"),
+  ],
+  truncated: false, notReturned: 0, pending: ["qa-5-0", "qa-4-0", "qa-3-1"],
+  subjects: [
+    { id: "sj-1", title: "Un test attend une seconde réelle", kind: "old-defect", files: ["web/tests/wait.test.ts"], text: "Deux tickets ont vu le même test attendre une vraie seconde.", importance: "high", urgent: false, state: "open", observations: ["qa-2-0", "qa-1-0"], at: "2026-12-24T12:00:00.000Z" },
+    { id: "sj-2", title: "Un jeton dans les journaux", kind: "vulnerability", files: ["web/src/log.ts"], text: "Un jeton écrit par erreur.", importance: "medium", urgent: true, state: "open", observations: [], at: "2026-12-22T12:00:00.000Z" },
+  ],
+  setAside: [
+    { observation: "qa-0-0", reason: "covered", ref: "T-26", at: "2026-12-21T12:00:00.000Z" },
+    { observation: "qa-9-0", reason: "vague", ref: null, at: "2026-12-21T12:00:00.000Z" },
+  ],
+  consolidation: { requested: true, running: false, failures: 0, stopped: false },
+};
 
 /** What every action that is not a read answers: nothing is written, nothing runs. */
 export const REFUSED = "Console d’essai : ce geste n’agit pas, les tickets sont des exemples.";
@@ -121,7 +143,7 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
       return { data: { host: HOST, executor: one.name, state: one.state, fingerprint: FINGERPRINT, at: "2026-12-26T11:04:08Z", seconds: 41, text, bytes: text.length } };
     }
     case "agents.read": return { data: AGENTS };
-    case "notebook.read": return { data: { host: HOST, entries: [], truncated: false } };
+    case "notebook.read": return { data: { host: HOST, canPage: true, ...notebookOf(NOTEBOOK) } };
     case "pilot.messages": return { data: { host: HOST, session: "idle", accepts: true, truncated: false, messages: [] } };
     default: return { error: { code: "failed", message: REFUSED } };
   }

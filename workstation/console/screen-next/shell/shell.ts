@@ -72,7 +72,7 @@ function headerGestures(view: ShellView) {
   }
   if (view.page.state === "project") return [button("project-terminal", WORDS.projectPage.openTerminal, { title: WORDS.projectPage.openTerminalTitle, disabled: view.project?.model.command == null }, view.onProjectTerminal)];
   // « Équipe » only reads: it has no gesture.
-  if (view.page.state === "team") return [];
+  if (view.page.state === "team" || view.page.state === "notebook") return [];
   return [button("brief-deposit", view.briefBusy ? WORDS.brief.picking : WORDS.brief.button, { disabled: view.briefBusy }, view.onBrief)];
 }
 
