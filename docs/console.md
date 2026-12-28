@@ -100,7 +100,7 @@ The new console is **one block** of its layout (no fixed width), so the width of
 left to right: the **rail of the hosts** (a mark, one item per host with its initials, a pastille with what waits for
 you on it, its name, the one shown lit, and the **Hôtes** button at the bottom, which opens the old console); the
 **project's menu** (À vous with its count, Tickets, Équipe, Carnet, Briefs, Pilote, Projet); the page column (the
-shared header, the page, a band for messages). « À vous », « Tickets », « Briefs », « Équipe » and « Projet » are pages of the new console (below), and **every other entry opens its page of the old console**, marked by a small
+shared header, the page, a band for messages). « À vous », « Tickets », « Briefs », « Équipe », « Carnet » and « Projet » are pages of the new console (below), and **every other entry opens its page of the old console**, marked by a small
 arrow (the same closed list as the switch, on the host the new console shows: the key `next.openOld`, which the old console reads: see « The target left for the old console » below).
 
 - **What the counts are.** The count of a host, of « À vous » and of the header is the number of tickets whose
@@ -757,6 +757,28 @@ everything else stays at the terminal (below).
   source and are never shown: the CI's last result, the Studio's synchronisation state and the date a script was sent. No secret reaches the page: no key, no Studio token, no list of exceptions.
 - **Reading.** The page reads `host.size`, `prepare.state` and `team.list` every 6 seconds while it is shown; a failed read keeps the page before, marked old, and a page being read has grey shapes
   where its lines will be. The texts (a name, an identity, a folder, a command, an output) are cleaned and cut again by the page (`project/clean.ts`) and drawn as text.
+
+### The page « Carnet » in the new console (T-212)
+
+The menu's « Carnet » opens its page **here**, no longer the old console's (which keeps its own page). It reads `notebook.read` when it opens and every 30 s while it is shown, like the menu's count, and
+draws what it received (`screen-next/notebook/` for the model, `store/notebook-store.ts`, `shell/notebook-*.ts` for the drawing); the screen calls no program, no network and no file.
+
+- **Header.** « 26 sujets ouverts · 4 observations pas encore consolidées · dernière consolidation il y a 3 j ». The host gives no date of the last consolidation: the page takes the **latest date among the subjects
+  and the set-aside observations it received** (the date of the last write, which is the consolidation's); it is exact while the subjects are not cut (200 at most). At the right, **Consolider maintenant**
+  (`notebook.consolidate`): active while an observation waits and nothing runs, off (same place, same width) when none waits or one runs, and the request under way keeps the button's place (« Demande… »).
+  A refusal of the host is one line under the filters; « déjà demandée » is said too. The menu's count stays the observations that wait.
+- **Four tabs with their count**: « Sujets » (open ones), « En attente » (not yet in a subject), « Observations » (all), « Mises de côté » (with the reason, and the ticket or brief that covers a `covered` one; only a ticket
+  of the expected form opens). A count has a place of its own: it arriving moves nothing. Counts and filters act on **what the page received** (search over the whole notebook, and « Charger la suite », come with T-213).
+- **Rows.** A subject: importance (haute, moyenne, basse; « urgent » for an urgent one), title, kind, number of files, « vu n fois », date. An observation: urgency, title, kind, files, ticket, who noted it, date.
+  Sort of the subjects: urgent first, then importance, then how many times seen, then the most recent; two others (« vu le plus souvent », « le plus récent »). Filters: kind (an unknown kind is shown as it is) and importance.
+  Each of the three controls is a button that goes to the next choice; one that does not apply to the tab is off and keeps its place.
+- **A subject opens under its line** (a second click closes it): its text, who wrote it and when, its observations (the first three, then « tout afficher »), its files, the tickets it comes from. A ticket number of the expected form opens
+  that ticket's page; nothing else is a link. « Retenir pour un brief » and « Écarter » have their place, **off**, with the sentence that says they arrive with the brief « du carnet au brief »: they do nothing.
+- **The band** under the tabs has a fixed height, empty when there is nothing to say: a consolidation running (« Voir l'équipe » opens the page « Équipe »), blocked while an observation waits (instruction too large, notebook too large, no repository),
+  requested (it waits for a free executor), or stopped after failures (it no longer starts alone). « Réessayer » is the same gesture as « Consolider maintenant ».
+- **Widths.** 1440 and 960 px: under 1200 px the date leaves the row and the open subject is one column (the files and tickets under the observations). While the notebook is read, tabs and filters are there and grey rows hold the places.
+- **An old host** (no `notebook.read`) is told in one line; one that does not announce `notebook.read-page` shows the first 100 observations, and the page says so.
+- **To look at it**: `sh workstation/console/shot.sh console next-notebook` (the sample notebook of the sample engine; a subject opened and the other tabs need a click).
 
 ### The target left for the old console
 
