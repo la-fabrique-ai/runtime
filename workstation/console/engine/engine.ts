@@ -435,7 +435,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "briefs.file": async ({ path }) => ({ data: await briefFile(forge, path) }),
       "briefs.tickets": async () => ({ data: await briefTickets(forge) }),
       "briefs.entries": async ({ set, files, tickets: cited, unread }) => ({ data: await briefEntriesRead(forge, set, files && cited ? { files, tickets: cited, unread: unread ?? 0 } : undefined) }),
-      "notebook.read": async () => ({ data: await readNotebookEntries(forge) }),
+      "notebook.read": async ({ offset, limit }) => ({ data: await readNotebookEntries(forge, { offset, limit }) }),
       "notebook.consolidate": async () => ({ data: await consolidateNotebook(forge) }),
       // T-178: the search runs on the last list the page read (`all`), or on a read of its own when there is none yet or it is old; nothing is added to the host's protocol.
       "issues.search": async ({ text, filter, brief }) => {

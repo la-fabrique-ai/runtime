@@ -582,11 +582,16 @@ export async function writePreviewEnv(forge: Forge, repository: string, env: Pre
  * nothing is asked of it, and the answer says to run `forge update --host` (never an empty page, which would read as a
  * notebook with nothing in it). What the host says is cleaned before it leaves the engine: it is agents' text.
  */
-export async function readNotebookEntries(forge: Forge): Promise<Results["notebook.read"]> {
+export async function readNotebookEntries(forge: Forge, page: { offset?: number; limit?: number } = {}): Promise<Results["notebook.read"]> {
   const { data: hello } = await call(forge.host, "hello", {});
   if (!(hello.capabilities ?? []).includes("notebook.read")) throw outdated("Cet hôte ne connaît pas encore le carnet : lancez forge update --host depuis cette machine.");
-  const { data } = await call(forge.host, "notebook.read", {});
-  return { host: forge.host, ...notebookOf(data as unknown as Parameters<typeof notebookOf>[0]) };
+  // T-212.2: the page is asked of a host that announces `notebook.read-page` (its verb is strict: an unknown field is refused); any other gets the request of before.
+  const canPage = (hello.capabilities ?? []).includes("notebook.read-page");
+  const input: Record<string, number> = {};
+  if (canPage && Number.isInteger(page.offset) && page.offset! >= 0) input.offset = page.offset!;
+  if (canPage && Number.isInteger(page.limit) && page.limit! >= 1) input.limit = page.limit!;
+  const { data } = await call(forge.host, "notebook.read", input);
+  return { host: forge.host, canPage, ...notebookOf(data as unknown as Parameters<typeof notebookOf>[0]) };
 }
 
 /**

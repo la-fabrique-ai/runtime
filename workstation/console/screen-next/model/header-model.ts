@@ -3,20 +3,29 @@ import { ageMs, ageWords } from "../state/since.ts";
 import type { ShellStore } from "../store/shell-store.ts";
 import type { BriefsModel } from "../briefs/page-model.ts";
 import type { TicketsModel } from "../tickets/list-model.ts";
+import type { NotebookModel } from "../notebook/page-model.ts";
+import { WORDS } from "../words.ts";
 import type { TeamPageModel } from "../team/page-model.ts";
 
-export type HeaderTitle = "you" | "tickets" | "briefs" | "project" | "team";
+export type HeaderTitle = "you" | "tickets" | "briefs" | "project" | "team" | "notebook";
 export type HeaderModel = { title: HeaderTitle; summary: { kind: "reading"; project: string | null } | { kind: "none" } | { kind: "count"; project: string | null; count: number; held: number; unknown: number; oldestAge: string | null } | { kind: "tickets"; project: string | null; open: number; done: number; cancelled: number } | { kind: "briefs"; project: string | null; toSend: number | null; deposited: number | null } | { kind: "executors"; project: string | null; count: number } | { kind: "unreadable"; project: string | null } | { kind: "text"; text: string } };
 
 /** `project`: the Project page is shown; `line` is the line it says under its title (null while it reads). */
 export type ProjectHeader = { line: string | null; failed: boolean };
 
-export function headerModel(store: ShellStore, now: number, tickets?: TicketsModel, briefs?: BriefsModel, projectPage?: ProjectHeader, team?: TeamPageModel): HeaderModel {
+export function headerModel(store: ShellStore, now: number, tickets?: TicketsModel, briefs?: BriefsModel, projectPage?: ProjectHeader, team?: TeamPageModel, notebook?: NotebookModel): HeaderModel {
   const host = store.host;
   const project = store.projects.phase === "ready" ? store.projects.value.find((p) => p.host === host)?.name ?? null : null;
   if (projectPage !== undefined) {
     if (projectPage.failed) return { title: "project", summary: { kind: "unreadable", project } };
     return { title: "project", summary: projectPage.line === null ? { kind: "reading", project } : { kind: "text", text: projectPage.line } };
+  }
+  // The page « Carnet » says its open subjects, the observations that wait and the last consolidation (the latest date of the subjects it received).
+  if (notebook !== undefined) {
+    if (notebook.state === "reading") return { title: "notebook", summary: { kind: "reading", project } };
+    if (notebook.state !== "ready") return { title: "notebook", summary: { kind: "unreadable", project } };
+    const h = notebook.header;
+    return { title: "notebook", summary: { kind: "text", text: WORDS.notebookPage.summary(h.subjects, h.pending, h.lastAge) } };
   }
   // The page « Équipe » counts the executors it shows (nothing is counted before the team is read).
   if (team !== undefined) {

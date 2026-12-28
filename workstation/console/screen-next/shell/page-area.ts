@@ -28,7 +28,7 @@ export function pageArea(model: PageModel, you: Omit<YouView, "page">, ticket: T
   if (model.state === "you") return youPage({ ...you, page: model });
   const body = (() => {
     switch (model.state) {
-      case "ticket": case "tickets": case "briefs": case "team": case "pilot": case "brief": case "project": return [];
+      case "ticket": case "tickets": case "briefs": case "team": case "notebook": case "pilot": case "brief": case "project": return [];
       case "reading": return [shape(480, 14), shape(320, 14)];
       case "no-host": return [line(WORDS.noHost, COLORS.muted)];
       case "engine-unreadable": return [line(WORDS.engineUnreadable, COLORS.warning), line(model.error, COLORS.faint)];

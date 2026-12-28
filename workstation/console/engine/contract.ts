@@ -919,7 +919,8 @@ export interface Payloads {
   /** `fresh`: the ticket is read for a gesture (before it, or to see what it did): the engine starts its own read, joined to no other. */
   "issues.show": OnHost & { key: string; fresh?: boolean };
   /** The host's notebook (T-113): what the QAs and the human's review deposited, read as it is, never acted on. */
-  "notebook.read": OnHost;
+  /** T-212.2: `offset` and `limit` ask the next page of observations; they are sent to a host that announces `notebook.read-page` and to no other (the answer then says `canPage: false`). */
+  "notebook.read": OnHost & { offset?: number; limit?: number };
   /** "Consolider maintenant" (T-128): the host's consolidation takes the first free executor, ahead of every rank. Refused when no observation waits; an older host (no `notebook.consolidate` capability) answers `host_outdated`. */
   "notebook.consolidate": OnHost;
   /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the
@@ -1090,6 +1091,8 @@ export interface Results {
   /** Urgent entries first, then the most recent; `truncated`: the host holds more than it sent. An older host (no `notebook.read` capability) answers `host_outdated`. */
   "notebook.read": {
     host: string; entries: NotebookEntryView[]; truncated: boolean;
+    /** T-212.2: whether the host takes a page (`notebook.read-page`); without it the screen shows the first 100 and offers no next page. */
+    canPage: boolean;
     /** How many observations the read did not give (never an urgent one); absent from an older host. */
     notReturned?: number;
     /** The second floor (T-128), absent from a host that does not know it: the subjects, the ids of the observations still waiting, what was set aside. */

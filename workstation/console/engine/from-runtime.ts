@@ -548,7 +548,7 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
 // the control and invisible characters go here (a terminal escape, a hidden mention), the title is one line, and the files and
 // the texts keep the bounds the host wrote them with. Urgent entries first, then the most recent, whatever order the host used.
 const ENTRY_TITLE = 300, ENTRY_TEXT = 8_192, ENTRY_FILES = 10, ENTRY_FILE = 500;
-export function notebookOf(reply: NotebookReply): Omit<Results["notebook.read"], "host"> {
+export function notebookOf(reply: NotebookReply): Omit<Results["notebook.read"], "host" | "canPage"> {
   const line = (t: string, max: number) => stripHidden(t.replace(/\s+/g, " ")).trim().slice(0, max);
   const entries = reply.entries.map((e): NotebookEntryView => ({
     id: line(e.id, 80), ticket: line(e.ticket, 40), event: e.event === null ? null : line(e.event, 80), at: line(e.at, 40), kind: line(e.kind, 40),
@@ -556,7 +556,7 @@ export function notebookOf(reply: NotebookReply): Omit<Results["notebook.read"],
     title: line(e.title, ENTRY_TITLE), text: printableText(e.text.replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, ENTRY_TEXT), urgent: e.urgent, author: line(e.author, 40),
   }));
   entries.sort((a, b) => Number(b.urgent) - Number(a.urgent) || (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const out: Omit<Results["notebook.read"], "host"> = { entries, truncated: reply.truncated };
+  const out: Omit<Results["notebook.read"], "host" | "canPage"> = { entries, truncated: reply.truncated };
   if (reply.notReturned !== undefined) out.notReturned = reply.notReturned;
   // The second floor (T-128): the subjects are agents' texts as well, cleaned here with the same bounds; the order is the screen's.
   if (reply.subjects !== undefined) {

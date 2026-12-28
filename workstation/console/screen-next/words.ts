@@ -8,7 +8,7 @@ export const WORDS = {
   toOld: "Ancienne console",
   inOld: "ouvre l’ancienne console",
   menu: { you: "À vous", tickets: "Tickets", team: "Équipe", notebook: "Carnet", briefs: "Briefs", pilot: "Pilote", project: "Projet" },
-  pageTitle: { you: "À vous", tickets: "Tickets", briefs: "Briefs", team: "Équipe", pilot: "Pilote", project: "Projet" },
+  pageTitle: { you: "À vous", tickets: "Tickets", briefs: "Briefs", team: "Équipe", pilot: "Pilote", project: "Projet", notebook: "Carnet" },
   // The page « Pilote »: the header says what the Pilot does now; the body is its terminal (or says there is no session); the column holds its queue and its session.
   pilotPage: {
     state: { reading: "lecture…", none: "aucune session", free: "libre", working: "travaille", blocked: "bloqué", unknown: "état inconnu" } as Record<string, string>,
@@ -39,6 +39,36 @@ export const WORDS = {
     noHost: "Aucun projet n’est choisi : rien n’a été envoyé.", titleEmpty: "Le titre est vide : rien n’a été envoyé.", needEmpty: "Le besoin est vide : rien n’a été envoyé.",
     titleLong: (max: number) => `Le titre dépasse ${max} caractères : rien n’a été envoyé.`, needLong: "Le besoin est trop long : rien n’a été envoyé.",
     unknown: "L’hôte n’a pas dit si le ticket est créé. Regardez la liste avant de recommencer ; « Créer le ticket » renvoie le même geste, qui ne crée jamais un second ticket.",
+  },
+  // The page « Carnet » (T-212): the subjects, the observations and the consolidation. Every title, text, file and reason is an agent's, drawn as text; the words here are the page's own.
+  notebookPage: {
+    summary: (subjects: number, pending: number, last: string | null) => [`${subjects} sujet${subjects > 1 ? "s" : ""} ouvert${subjects > 1 ? "s" : ""}`, pending === 0 ? "rien en attente" : `${pending} observation${pending > 1 ? "s" : ""} pas encore consolidée${pending > 1 ? "s" : ""}`, last === null ? "jamais consolidé" : `dernière consolidation il y a ${last}`].join(" · "),
+    reading: "Lecture du carnet…", failed: "Le carnet n’a pas pu être lu.",
+    old: (error: string) => (error === "" ? "Lecture ancienne : la dernière réponse date d’avant." : `Lecture ancienne : ${error}`),
+    outdated: "Cet hôte ne connaît pas encore le carnet : lancez forge update --host depuis cette machine.",
+    noPaging: "Cet hôte ne donne pas la suite des observations : les 100 premières sont montrées.",
+    tabs: { subjects: "Sujets", pending: "En attente", observations: "Observations", setAside: "Mises de côté" } as Record<string, string>,
+    empty: { subjects: "Aucun sujet ouvert.", pending: "Aucune observation n’attend.", observations: "Aucune observation.", setAside: "Rien n’a été mis de côté." } as Record<string, string>,
+    missing: (n: number) => `${n} observation${n > 1 ? "s" : ""} en attente ${n > 1 ? "ne sont" : "n’est"} pas lue${n > 1 ? "s" : ""} par cet hôte.`,
+    shownOf: (shown: number, total: number) => `${shown} sur ${total}`,
+    sorts: { default: "urgence, importance", seen: "vu le plus souvent", recent: "le plus récent" } as Record<string, string>,
+    kinds: { "old-defect": "défaut ancien", vulnerability: "vulnérabilité", improvement: "amélioration", idea: "idée" } as Record<string, string>,
+    importance: { high: "haute", medium: "moyenne", low: "basse" } as Record<string, string>,
+    anyKind: "tous les genres", anyImportance: "toutes les importances",
+    urgent: "urgent", seen: (n: number) => `vu ${n} fois`, files: (n: number) => (n === 0 ? "aucun fichier" : n === 1 ? "1 fichier" : `${n} fichiers`),
+    authors: { qa: "QA", pilot: "votre revue", "human-review": "votre revue", "follow-up": "suite d’un ticket" } as Record<string, string>,
+    writtenBy: "écrit par la consolidation", observationsOf: "Observations", showAll: (n: number) => `tout afficher (${n} de plus)`, cameFrom: "Vient de",
+    reasons: { fixed: "corrigé", covered: "couvert", vague: "trop vague" } as Record<string, string>,
+    reserved: { keep: "Retenir pour un brief", dismiss: "Écarter", note: "Ces gestes arrivent avec le brief « du carnet au brief » : ils n’agissent pas encore." },
+    consolidate: "Consolider maintenant", asking: "Demande…", retry: "Réessayer", seeTeam: "Voir l’équipe",
+    banner: {
+      running: "Une consolidation est en cours.", requested: "Une consolidation est demandée : elle attend un exécuteur libre.",
+      stopped: (failures: number) => `La consolidation s’est arrêtée après ${failures} échec${failures > 1 ? "s" : ""} : elle ne démarre plus seule.`,
+      blocked: { "instruction-too-large": "instruction trop grosse", "notebook-too-large": "carnet trop gros", "no-repository": "aucun dépôt" } as Record<string, string>,
+      blockedLine: (why: string) => `La consolidation ne peut pas démarrer : ${why}.`,
+    },
+    refused: (message: string) => `Refusé : ${message}`, already: "Une consolidation est déjà demandée.",
+    unknownOutcome: "L’hôte n’a pas confirmé la demande : regardez le bandeau avant de recommencer.",
   },
   // The page « Équipe »: a card per executor. What a card says comes from the host's closed words and numbers; a title is data, drawn as text. What the host does not give is not said.
   team: {
