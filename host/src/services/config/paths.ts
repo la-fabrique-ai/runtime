@@ -89,6 +89,14 @@ export function orchestratorSocketsRoot(): string {
   return join(dataDir(), "orchestrator-run");
 }
 
+// La trace de durée de `tickets.list` (T-208.2) : les lignes que l'hôte y ajoute, et le fichier dont la présence la force.
+export function ticketsListTracePath(): string {
+  return join(dataDir(), "tickets-list-trace.log");
+}
+export function ticketsListTraceForcePath(): string {
+  return join(dataDir(), "tickets-list-trace.force");
+}
+
 // L'aperçu qui tourne : son processus et les ports qu'il relaie, que lit forge-host team preview pipe.
 export function previewStatePath(): string {
   return join(dataDir(), "preview.json");
