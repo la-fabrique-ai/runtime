@@ -1594,8 +1594,8 @@ have `ci` (`{ command, timeoutSeconds? }`, from a host that announces `project.c
 `settings` (from a host that announces `project.settings`): `executors` `{ strict?, egressExceptions? }` (the number of exceptions,
 never the list), `tickets` `{ connector?, prefix?, gitIdentity? }` (`gitIdentity` `{ name, email }`, or `null`) and `briefs`
 `{ dir?, studio? { folder, set } }`. Each field is kept alone, and only when it has the shape the host documents (a value out of it is
-absent, never corrected); the texts are cleaned of control and invisible characters and bounded (a name 100, an email 200, a folder
-200 characters). A host without the capability gives none of them, and nothing is read in its place: no token, key or egress entry
+absent, never corrected); the texts are cleaned of control and invisible characters and bounded (a name 100, an email 200, a specs folder
+200, the briefs folder 4096, the Studio folder 1000 characters). A host without the capability gives none of them, and nothing is read in its place: no token, key or egress entry
 ever comes out of the host (docs/reading.md, `project.read`). `command` is the argv of the Project page's « Ouvrir forge project »:
 exactly `[<the console's forge>, "project", "--host", <alias>]`, written by the engine and checked again by the screen
 (`terminal-argv.ts`, kind `project`: no ticket, no other word; one `forge project` terminal at a time).
