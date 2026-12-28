@@ -400,7 +400,8 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         // `all`: every status, the done and the cancelled too (a page that lists the whole project); the host's `statuses` parameter says it.
         const list = await tickets(forge, all === true ? [...TICKET_STATUSES] : undefined);
         // The captures kept for a ticket that is not in the list (finished or cancelled) go with it: only a list without those says which they are.
-        if (all !== true) try { capturesCache().prune(new Set(list.tickets.map((t) => t.id))); } catch { /* the list does not depend on the cache */ }
+        // A whole list says it by `done` and `cancelled`: the open ones are the others.
+        try { capturesCache().prune(new Set(list.tickets.filter((t) => all !== true || (t.status !== "done" && t.status !== "cancelled")).map((t) => t.id))); } catch { /* the list does not depend on the cache */ }
         const notes = readSyncNotes(host);
         // The effective priority (T-79), by the hand-out's own calculation, ; the list keeps the host's order (the screen orders it by sprint and rank).
         const effective = shownEffective(list.tickets);

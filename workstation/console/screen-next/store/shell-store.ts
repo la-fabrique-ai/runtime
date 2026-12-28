@@ -19,6 +19,11 @@ const ENGINE_STALE = "projects-stale";
 export const POLL_EVERY = 2; // the lists are read again every second tick (the tick is 3 s)
 export const NOTEBOOK_EVERY_MS = 30_000;
 
+/** The tickets still open, from the whole list: by `phase` (forge's own status), never by `status`, which is the French label. The host's order is kept. */
+export function openOf(whole: IssueSummary[]): IssueSummary[] {
+  return whole.filter((issue) => issue.phase !== "done" && issue.phase !== "cancelled");
+}
+
 export function summarize(issues: IssueSummary[]): YouSummary {
   let count = 0, held = 0, unknown = 0, oldest: string | null = null;
   for (const issue of issues) {
@@ -49,6 +54,8 @@ export class ShellStore {
   private ticks = 0;
   private reading = { projects: false, you: new Set<string>(), notebook: new Set<string>() };
   private notebookAt = new Map<string, number>();
+  /** Says whether the page « Tickets » is shown: while it is, it reads the whole list of the shown host and gives it here (`takeWhole`), so this store does not read its own. */
+  private wholeFed: () => boolean = () => false;
 
   private read: Reader;
   private now: () => number;
@@ -61,6 +68,24 @@ export class ShellStore {
     this.changed = changed;
     this.chosen = chosen;
     this.persist = persist;
+  }
+
+  /** The page « Tickets » says how to know it is shown. */
+  feedFrom(shown: () => boolean): void { this.wholeFed = shown; }
+
+  /** A whole list the page « Tickets » has read (all statuses): the open list is derived from it, as a read of the open list would have given it. */
+  takeWhole(host: string, whole: IssueSummary[]): void {
+    const open = openOf(whole);
+    this.issues.set(host, arrived(open));
+    this.you.set(host, arrived(summarize(open)));
+    this.changed();
+  }
+
+  /** The whole list the page « Tickets » read failed: what is shown stays, marked old. */
+  missedWhole(host: string, why: string): void {
+    this.issues.set(host, missed(this.issues.get(host), why));
+    this.you.set(host, missed(this.you.get(host), why));
+    this.changed();
   }
 
   /** The projects in the order shown. */
@@ -106,12 +131,13 @@ export class ShellStore {
   tick(): void {
     const first = this.ticks === 0;
     this.ticks++;
-    if (first || this.ticks % POLL_EVERY === 0) void this.refresh();
+    if (first || this.ticks % POLL_EVERY === 0) void this.refresh(true);
     const host = this.host;
     if (host !== null && this.now() - (this.notebookAt.get(host) ?? -Infinity) >= NOTEBOOK_EVERY_MS) void this.readNotebook(host);
   }
 
-  async refresh(): Promise<void> {
+  /** `onTick`: the timer's turn, which may leave to the page « Tickets » the list it feeds; a gesture's refresh always reads, since it decides on what it reads. */
+  async refresh(onTick = false): Promise<void> {
     if (this.reading.projects) return;
     this.reading.projects = true;
     try {
@@ -132,13 +158,14 @@ export class ShellStore {
     if (this.projects.phase !== "ready") return;
     const hosts = this.projects.value.map((p) => p.host);
     for (const gone of [...this.you.keys()]) if (!hosts.includes(gone)) { this.you.delete(gone); this.issues.delete(gone); this.notebook.delete(gone); this.notebookAt.delete(gone); }
-    await Promise.all(hosts.map((host) => this.readYou(host)));
+    await Promise.all(hosts.map((host) => this.readYou(host, onTick)));
     const host = this.host;
     if (host !== null && !this.notebook.has(host)) await this.readNotebook(host);
   }
 
-  private async readYou(host: string): Promise<void> {
+  private async readYou(host: string, onTick: boolean): Promise<void> {
     if (this.reading.you.has(host)) return;
+    if (onTick && host === this.host && this.wholeFed()) return; // the page « Tickets » reads this host's whole list every 6 s and feeds it
     this.reading.you.add(host);
     try {
       const reply = await this.read("issues.list", { host });

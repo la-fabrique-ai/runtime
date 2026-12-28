@@ -114,7 +114,9 @@ arrow (the same closed list as the switch, on the host the new console shows: th
   many of them the human holds back (`paused`, `launch`) and since when the oldest waits. The Carnet shows the
   **observations waiting for a consolidation** (`pending` of `notebook.read`, read at most every 30 s); the
   « entrées à lire » of the mockup has no source and is not shown. The lists are read again every 6 s (a tick of
-  3 s, every second tick). Nothing needed a new engine datum.
+  3 s, every second tick); while the page « Tickets » is shown, the frame's list of open tickets is not read at all: it is derived, as each whole list
+  arrives, from the whole list that page reads (the tickets whose `phase` is neither `done` nor `cancelled`), so one list a turn leaves for the host.
+  Nothing needed a new engine datum.
 - **Nothing jumps.** A block that waits keeps its place and size (grey shapes, a pastille that holds its size); a
   refresh keeps what is shown until the new data arrive, and a read that fails keeps it, marked old; a host that
   cannot be read says so and leaves the others as they are; a host that arrives is added after the ones shown.
@@ -413,7 +415,7 @@ The menu's « Tickets » opens the project's whole list, **done and cancelled ti
 
 - **What it reads.** `issues.list` with `all: true` (an optional field of the engine's action, sent only by this page, while it is shown, every 6 s):
   the engine then asks the host's `tickets.list` for **every status** (the verb's own `statuses`); without `all` the call is the host's default, which
-  leaves out the done and the cancelled, and the captures cache is pruned only then. Nothing is added to the host, the connector or the protocol. The
+  leaves out the done and the cancelled, and the captures cache is pruned on the open tickets of the answer (all of it without `all`, the tickets whose `phase` is not `done` or `cancelled` with it). The frame's own open list (the pastilles, « À vous ») is read only off this page; on it, it comes from this list, with the same 6 s of age at most, and a failed read keeps the earlier one, marked old. Nothing is added to the host, the connector or the protocol. The
   engine carries two more values of the host's list line, already given there: `updatedAt` (the last change, kept only when it is a date) and the count of
   `prs` (`pullRequests`).
 - **Every line opens**, finished or cancelled (the page's own detail read stands in for the frame's list, see « Which ticket opens »).
@@ -690,7 +692,14 @@ action of the button.
 the host for every ticket) answers the menu, the counters and the missions. It is
 read every six seconds while the console page is in front, every fifteen while
 Pilot or a browser is in front (the menu goes on), and at once when the page
-comes back in front. A ticket's page, and Suivi's team, are read every six
+comes back in front. While the page Tickets is shown, it reads the whole list
+(`all: true`) every six seconds and the frame's open list is derived from that
+one: a turn sends one list, not two, with the same six seconds of age at most. A
+gesture's refresh always reads the list itself, since it decides on what it reads;
+only the timer's turn leaves it to the page. Two screens that ask the same read at
+the same moment send one: the second joins the first and gets its answer (the
+join lasts only while the read is in flight; a read kept in memory never decides a
+gesture). A ticket's page, and Suivi's team, are read every six
 seconds and only while they are on screen: a ticket behind Pilot, or Suivi once
 left, reads nothing. Opening a ticket is one reading (`ticket.read`, and one
 `status` for the team, started together, whose answer also feeds the page's
