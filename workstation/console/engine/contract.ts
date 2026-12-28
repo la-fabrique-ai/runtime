@@ -18,7 +18,7 @@ export interface Project {
   /** The reason forge gave for failing to read the team during discovery. */
   error?: string;
   /** The commit and date of this machine's forge and of the host's, as `hello` says them; `host` is null when the host does not say. */
-  forge?: { workstation: string; host: string | null };
+  forge?: { workstation: string; host: string | null; /** T-210.2: the host's commit as `hello` gave it (hexadecimal, checked), next to the short text; absent when it did not say. */ hostCommit?: string };
   /** The console's `autoPreview` setting (settings.json): start the preview of main when the console opens, Voir when a ticket in Validation opens. */
   autoPreview?: boolean;
   /** `forge preview --main --yes --host <host>`, when the project's first repository has a launch list; absent otherwise. */
@@ -223,6 +223,62 @@ export interface PrepareOverview {
     same?: boolean;
   };
 }
+
+/**
+ * T-210.2: what the Hosts page reads of this machine's side of each host (action `hosts.state`; reads only, no connection, no network). Every text that came from a host or a
+ * file is cleaned and bounded by the engine; no path outside the home folder is given (`~/…`, or absent).
+ */
+export type HostLag = { state: "behind"; count: number } | { state: "unknown" } | { state: "different" };
+/** What the engine kept of the last successful reading of a host (the console's own folder, never the machine's inventory). */
+export interface HostLastRead {
+  /** ISO 8601, when the reading succeeded. */
+  at: string;
+  /** The host's forge as the short text of `hello` (« 1a2b3c4 (2026-12-17) »), and its commit as given. */
+  version: string | null; commit: string | null;
+  /** The project as `project.read` summed it, when it was read: repositories by name, the number of executors, the mode. */
+  project?: { repositories: string[]; executors: number | null; mode: "supervised" | "contributor" | null };
+}
+export interface HostUpdateView {
+  /** ISO 8601, the end of the last `forge update` that went through. */
+  at: string; from?: string; to?: string;
+  redo: { todo: string; command: string; why: string[]; cost?: string; canWait?: boolean }[];
+  left: { name: string; reason: string }[];
+  /** The last lines of the command's output, each cleaned and bounded. */
+  output: string[];
+}
+export interface HostCard {
+  host: string;
+  /** `lima`: a VM on this machine; `remote`: another machine reached by its SSH alias. */
+  kind: "lima" | "remote";
+  /** Installed from another machine and attached here: this machine can neither update nor install it. */
+  attached: boolean;
+  /** The commit this machine last deployed to it and the date of the last whole playbook (the inventory); absent when none. */
+  deployed?: string; playbookAt?: string;
+  /** The briefs folder this machine keeps for it (the home folder written `~`; null when it lies outside the home folder) and its set. */
+  briefs?: { folder: string | null; set: string };
+  /** The project's repositories as the inventory names them. */
+  repositories: string[];
+  lastRead: HostLastRead | null;
+  /** The lag of the commit last read, against this machine's forge clone; null when no commit was ever read. Meaningful as the host's own only when it answers now. */
+  lag: HostLag | null;
+  /** What `forge update` kept here (`last-update.json`, read again and cleaned); `unknown`: no such file on this machine (never updated from here, or attached). */
+  update: { state: "unknown" } | ({ state: "read" } & HostUpdateView);
+  /** Only for a Lima host the screen said does not answer: Lima's one answer (`stopped`, `running`), or `unknown` (no Lima, no answer, no such VM). */
+  vm?: "stopped" | "running" | "unknown";
+}
+export interface StationState {
+  /** The folder of this machine's forge (`~/…`); null when it lies outside the home folder. */
+  folder: string | null;
+  /** The commit and date of this machine's forge, as a short text. */
+  version: string;
+  /** Against `origin/main` as the last fetch left it (no network): `current`, `behind` (commits missing), `ahead`, `diverged`, or `unknown` (no such reference). */
+  origin: { state: "current" | "unknown" } | { state: "behind" | "ahead"; count: number } | { state: "diverged"; behind: number; ahead: number };
+  /** `installed`: node_modules is the one the lockfile asks for; `outdated`: it is not; `missing`: no node_modules; `unknown`: it cannot be told. */
+  dependencies: "installed" | "outdated" | "missing" | "unknown";
+  /** The version of the assembled screen; null (« inconnue ») while nothing stamps it, never guessed. */
+  screen: string | null;
+}
+export interface HostsState { hosts: HostCard[]; station: StationState }
 
 export interface IssueDetail extends IssueSummary {
   description: string;
@@ -1006,6 +1062,8 @@ export interface Payloads {
   /** The forge's size: its executors, its control and its machine (forge project --json). Reads only. */
   "host.size": OnHost;
   "prepare.state": OnHost;
+  /** T-210.2: the Hosts page: this machine's side of every host and of itself. `unreachable`: the hosts the screen found not answering; only a Lima one among them is asked of Lima (once, bounded). Reads only. */
+  "hosts.state": OnHost & { unreachable?: string[] };
   /** T-206.2: one folder of this machine for the clone picker, from the home folder (`path`, absolute, omitted: the home folder): its sub-folders' names and what each is to `repository`. Reads names and origins only. */
   "folders.list": OnHost & { repository: string; path?: string };
   /** T-206.2: record the folder as this machine's clone of `repository` (`hosts.json`). The engine checks it again: only a clone of the project's repository (its main working tree) under the home folder is taken. */
@@ -1157,6 +1215,7 @@ export interface Results {
   "team.list": TeamMember[];
   "host.size": HostSize;
   "prepare.state": PrepareOverview;
+  "hosts.state": HostsState;
   "folders.list": { host: string; repository: string; repo: string; path: string; shown: string; parent: string | null; entries: FolderEntry[]; truncated: boolean };
   "clone.choose": { host: string; repository: string; path: string; shown: string };
   "ci.write": { host: string; repository: string; ci: { command: string; timeoutSeconds: number } | null };

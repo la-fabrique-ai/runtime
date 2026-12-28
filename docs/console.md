@@ -1700,6 +1700,7 @@ the host, which reads `status` and can save the aliases (above).
 | `agents.dropRestart` | `{ host }` | `{ dropped }` | `pilot.restart-drop` |
 | `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio?, settings?, ciWrite?, command }` | `project.read` |
 | `prepare.state` | `{ host }` | `{ host, supported, script, executors?, local }` | `hello`, `status`, and the command `forge project prepare show` |
+| `hosts.state` | `{ unreachable? }` | `{ hosts: [card], station }` | none: the inventory (`hosts.json`), `last-update.json`, the engine's last readings, `git` on this machine's forge clone (no network), `limactl` for a Lima host named in `unreachable` |
 | `folders.list` | `{ host, repository, path? }` | `{ host, repository, repo, path, shown, parent, entries: [{ name, state, choosable }], truncated }` | `project.read` (the repository's name), and `git` in the folders listed |
 | `clone.choose` | `{ host, repository, path }` | `{ host, repository, path, shown }` | `project.read`, `git`; writes `clones` of `hosts.json` |
 | `ci.write` | `{ host, repository, ci: { command, timeoutSeconds? } \| null, from: { command, timeoutSeconds? } \| null }` | `{ host, repository, ci }` | `project.ci-write` (capability of the same name) |
@@ -1732,6 +1733,18 @@ absent, never corrected); the texts are cleaned of control and invisible charact
 ever comes out of the host (docs/reading.md, `project.read`). `ciWrite` (T-206.3) is `true` when the host announces `project.ci-write`: the page then edits the CI itself. `command` is the argv of the Project page's « Ouvrir forge project »:
 exactly `[<the console's forge>, "project", "--host", <alias>]`, written by the engine and checked again by the screen
 (`terminal-argv.ts`, kind `project`: no ticket, no other word; one `forge project` terminal at a time).
+
+`hosts.state` (T-210.2) is what the Hosts page reads of this machine's side of every host, and of this machine; it reaches no host and writes nothing
+the machine keeps. A card holds the inventory's facts (`kind`, `attached`, the last deployed commit, the date of the last whole playbook, the briefs folder
+and the repositories), `lastRead` (when the engine last read the host, with the version `hello` gave as text and as a commit, and the project's summary:
+repositories, executors, mode), `lag`, and `update` (what `forge update` left in `last-update.json`, read again and cleaned; `unknown` when the file is missing or
+the host is attached). `projects.list` and `host.size` keep `lastRead` in the console's own folder (`hosts-read/<host>.json`, mode 0600, written in one gesture,
+bounded, removed when the machine forgets the host), never in the inventory. `lag` is `behind` with a count of commits (0: the same commit) only when the commit
+last read is an ancestor of the tip of this machine's forge clone; `unknown` (not in the clone) and `different` (not an ancestor) carry no number; `null`: never read.
+It is counted without network by `git-read.ts` (`behindCount`). `unreachable` names the hosts the screen found not answering: only a Lima one among them is asked of
+Lima, once (`vm`: `stopped`, `running`, or `unknown` without Lima or answer). `station` gives the folder of this machine's forge (`~/…`, or `null` outside the home
+folder: no path outside the home folder is ever given), its version, the distance to `origin/main` as the last fetch left it (never fetches), whether `node_modules`
+is the one the lockfile asks for (pnpm's copy of the lockfile equals the checkout's), and `screen: null` (the assembled screen's version is unknown: nothing stamps it).
 
 `prepare.state` reads the project's preparation script (T-169) and writes nothing. `script` is the version the host keeps
 (`{ fingerprint, files }`, `null` for none; `supported: false` from a host without `project.prepare`). `executors`, absent when the team

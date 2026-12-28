@@ -26,6 +26,7 @@ import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { consoleTicketText, qaSummaryOf } from "./ticket-text.ts";
 import { readPrepareOverview } from "./prepare-state.ts";
+import { readHostsState, recordRead } from "./hosts-state.ts";
 import { chooseClone, listFolder } from "./folder-picker.ts";
 import { prepareSend } from "./prepare-send.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
@@ -192,6 +193,8 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
     const inventoryFile = join(home, "hosts.json");
     const discover = async (withPreview = false) => {
       const installed = await projects(names);
+      // T-210.2: a host that answered is a reading to keep (the time, the version and its commit): the Hosts page shows it, marked as read, when the host no longer answers.
+      for (const project of installed) if (project.forge?.hostCommit !== undefined) recordRead(home, project.host, new Date(), { version: project.forge.host, commit: project.forge.hostCommit ?? null });
       // Lancer main (spec 2026-12-14 §3): the command goes with every project whose first repository has a launch
       // list, whether or not autoPreview is on — the button is a manual gesture. autoPreview only decides whether
       // the screen starts it by itself when the console opens.
@@ -209,6 +212,11 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
     const terminal = (): never => { throw new CommandError(TERMINAL); };
     const agents = (): never => { throw new CommandError(AGENTS); };
     const local = {
+      // T-210.2: this machine's side of every host and of itself (no host is read: `projects.list` is the reading, and it keeps what it read).
+      "hosts.state": async ({ unreachable }: Payloads["hosts.state"]) => {
+        if (unreachable !== undefined && !(Array.isArray(unreachable) && unreachable.length <= 50 && unreachable.every(isHostAlias))) throw new CommandError("Demande invalide.");
+        return { data: await readHostsState(home, unreachable ?? []) };
+      },
       "projects.list": async (): Promise<Reply<"projects.list">> => {
         try { return { data: await discover(true) }; } catch (error) {
           let aliases: unknown;
@@ -682,7 +690,12 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         if (confirm === true) liftHumanWait({ name: forge.host });
         return { data: await prepareSend(forge, name, confirm, fingerprint) };
       },
-      "host.size": async () => ({ data: { ...(await readSize(forge)), ...(await hostAnnounces(forge, home, "project.ci-write") ? { ciWrite: true as const } : {}) } }),
+      "host.size": async () => {
+        const size = await readSize(forge);
+        // T-210.2: the summary of the project is the other part of the last successful reading.
+        recordRead(home, forge.host, new Date(), { project: { repositories: size.repositories.map((r) => r.name), executors: size.executors.count, mode: size.repositories.length === 0 ? null : size.repositories.some((r) => r.contributor === true) ? "contributor" : "supervised" } });
+        return { data: { ...size, ...(await hostAnnounces(forge, home, "project.ci-write") ? { ciWrite: true as const } : {}) } };
+      },
       // T-206.3: the CI of one repository; the repository is the host's own list (a name the host does not declare is refused by it), the bounds and `from` are checked by the host.
       "ci.write": async ({ repository, ci, from }) => {
         // The shape is checked here (the bounds are the host's): a command that is a string, a delay that is a number, both optional values `null` or such an object.
