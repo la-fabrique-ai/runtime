@@ -13,16 +13,19 @@ import { pageModel } from "./model/page-model.ts";
 import { railModel } from "./model/rail-model.ts";
 import { whileModel } from "./model/while-model.ts";
 import { AnswerDrafts } from "./shell/answer-drafts.ts";
-import { shell } from "./shell/shell.ts";
-import { viewportWidth } from "./shell/viewport.ts";
+import { shell, type ShellView } from "./shell/shell.ts";
+import { viewportSize, viewportWidth } from "./shell/viewport.ts";
 import { HOST, OPEN_OLD, PAGE, PILOT_PANEL, QA_CHECKS, TABS, TICKET, TOUR_SEEN } from "./shared-keys.ts";
 import { widthsFor, widthsKey } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
 import { NewTicketStore } from "./store/new-ticket-store.ts";
 import { PilotPageStore } from "./store/pilot-page-store.ts";
+import { PilotSessionStore } from "./store/pilot-session-store.ts";
+import { PilotWindow } from "./shell/pilot-window.ts";
+import { terminalPlace } from "./pilot/terminal-window.ts";
 import { pilotPageModel } from "./pilot/page-model.ts";
 import { sessionColumn } from "./pilot/session-column.ts";
-import { liveStateOf } from "./shell/pilot-live.ts";
+import { liveStateOf, pilotAddressOf } from "./shell/pilot-live.ts";
 import { PilotWriter } from "./store/pilot-writer.ts";
 import { ShellStore } from "./store/shell-store.ts";
 import { DocStore } from "./store/doc-store.ts";
@@ -57,7 +60,7 @@ const CODE_OLDER = "code-older";
 const PILOT_NOTICE = "pilot-line";
 const BRIEF_NOTICE = "brief";
 
-type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; tickets: TicketsStore; briefs: BriefsStore; pilotPage: PilotPageStore; newTicket: NewTicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat; qa: QaStore; review: ReviewStore; decide: DecideStore };
+type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; tickets: TicketsStore; briefs: BriefsStore; pilotPage: PilotPageStore; pilotSession: PilotSessionStore; newTicket: NewTicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat; qa: QaStore; review: ReviewStore; decide: DecideStore };
 const PANEL_SLOT = "panel";
 const TICKET_NOTICE_ID = "ticket-gesture";
 
@@ -66,6 +69,8 @@ export default class NextConsole extends View {
   private cx: Pick<Context, "notify" | "open_url"> | null = null;
   /** The width the window reported; until it does, the first drawing asks the window (`viewportWidth`). */
   private width: number | null = null;
+  private height: number | null = null;
+  private readonly pilotWindow = new PilotWindow();
   private pilotField: InputState | null = null;
   private nameField: InputState | null = null;
   private panelField: TextareaState | null = null;
@@ -120,7 +125,8 @@ export default class NextConsole extends View {
     this.pilotPanelField.on("change", () => { const host = panelHost(ticket.open, shellStore.host); if (host !== null) pilot.draftChanged(host, this.pilotPanelField?.value() ?? "", PANEL_SLOT); cx.notify(); });
     const follow = new FollowStore(ticket, () => Date.now());
     this.answers = new AnswerDrafts(() => TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 }), (q, text) => follow.answer(q, text));
-    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, briefs, pilotPage, newTicket, follow, docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
+    const pilotSession = new PilotSessionStore(write, notify, () => { if (this.stores !== null) this.readChat(this.stores.chat); this.pilotWindowTick(); });
+    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, briefs, pilotPage, pilotSession, newTicket, follow, docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
       review: new ReviewStore(read, shared(TOUR_SEEN), (kept) => { setShared(TOUR_SEEN, kept); }, notify), decide: new DecideStore(launcher, () => home(), notify) };
     this.filterField = InputState.new({ placeholder: WORDS.review.filterPlaceholder });
     this.filterField.on("change", () => { const o = ticket.open; if (o !== null) this.stores?.review.setFilter(`${o.host}/${o.key}`, this.filterField?.value() ?? ""); });
@@ -140,7 +146,7 @@ export default class NextConsole extends View {
       });
     };
     cx.timer.every(CODE_CHECK_MS, watch);
-    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); pilotPage.tick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
+    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); pilotPage.tick(); this.pilotWindowTick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
     // The Pilot's conversation is named by its own reading, so a text typed for it is bound to the conversation it was typed under.
     cx.timer.every(PILOT_READ_MS, () => { const host = shellStore.host; if (host !== null) void pilot.refresh(host); });
     watch();
@@ -154,9 +160,9 @@ export default class NextConsole extends View {
     if (entry.opens.kind === "old") return this.toOldPage(entry.opens.page);
     if (s === null) return;
     // « À vous » and « Tickets » are the pages without a ticket; the line under « Tickets » opens the ticket last opened on this host.
-    // The shared key `next.page` holds one page: the one closed first writes « you », the one opened after writes its own.
-    if (entry.opens.page !== "pilot") s.pilotPage.close();
-    if (entry.opens.page === "pilot") { s.ticket.close(); s.tickets.close(); s.briefs.close(); s.pilotPage.open(); this.readChat(s.chat); return; }
+    // Leaving the page « Pilote » first: it clears its key, so the page opened next is the one the key keeps.
+    if (entry.opens.page !== "pilot") { s.pilotPage.close(); s.pilotSession.leave(); this.pilotWindow.leave(); }
+    if (entry.opens.page === "pilot") return this.openPilotPage(s);
     if (entry.opens.page === "you") { s.tickets.close(); s.briefs.close(); return s.ticket.close(); }
     if (entry.opens.page === "tickets") { s.briefs.close(); s.ticket.close(); s.tickets.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
     if (entry.opens.page === "briefs") { s.tickets.close(); s.ticket.close(); s.briefs.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
@@ -164,9 +170,43 @@ export default class NextConsole extends View {
     if (host !== null && last !== null) s.ticket.openTicket(host, last);
   };
 
+  /** The page « Pilote » of this console (the menu's entry, and the Pilot panel's « Terminal »). */
+  private openPilotPage(s: Stores): void { s.ticket.close(); s.tickets.close(); s.briefs.close(); s.pilotPage.open(); this.readChat(s.chat); }
+
+  /** The window of the Pilot's terminal follows the page: opened once for a live terminal while the page « Pilote » is the one shown, closed when it is not. The timer's beat; never from a drawing. */
+  private pilotWindowTick(): void {
+    const s = this.stores;
+    if (s === null) return;
+    const host = s.shell.host;
+    const shown = s.pilotPage.active && s.ticket.open === null && !s.tickets.active;
+    const address = shown && host !== null ? pilotAddressOf(host) : null;
+    this.pilotWindow.follow(address, host === null ? "" : WORDS.pilotPage.windowTitle(host), () => this.terminalPlaceNow());
+  }
+
+  private terminalPlaceNow() {
+    const s = this.stores, host = s?.shell.host ?? null;
+    const size = viewportSize();
+    const model = s === null ? null : pilotPageModel({ session: s.chat.of(host)?.session ?? null, live: liveStateOf(host), control: s.pilotPage.controlOf(host), issues: null });
+    return terminalPlace({ width: this.width ?? size.width, height: this.height ?? size.height }, widthsFor(this.width ?? viewportWidth()), model?.restart === true);
+  }
+
+  /** The gestures of the page « Pilote »: the session's, and the window of the terminal. */
+  private pilotActions(s: Stores, model: ReturnType<typeof pilotPageModel>): NonNullable<ShellView["pilot"]>["actions"] {
+    const host = s.shell.host, session = s.pilotSession;
+    const ask = (): void => { if (host !== null) session.ask(host, model.state === "working" || model.state === "blocked"); };
+    return {
+      confirming: session.confirmingFor(host), busy: session.busy, failed: session.failed,
+      onSession: () => { if (host === null) return; if (model.button === "start") void session.start(host); else ask(); },
+      onRestartNow: ask,
+      onCut: (yes) => { if (yes && host !== null) void session.yes(host); else session.no(); },
+      onOpenTerminal: () => { const address = pilotAddressOf(host); if (host !== null && address !== null) this.pilotWindow.show(address, WORDS.pilotPage.windowTitle(host), this.terminalPlaceNow()); },
+    };
+  }
+
   /** A page of the old console, on the host shown here; with no host to show, the old console opens as it was (never a guessed host). */
   private toOldPage = (page: OldPage): void => {
     const host = this.stores?.shell.host ?? null;
+    this.pilotWindow.leave();
     if (host === null) return switchToOld();
     switchToOld({ host, page });
   };
@@ -198,6 +238,7 @@ export default class NextConsole extends View {
   };
 
   private onResize = (size: { width: number; height: number }): void => {
+    this.height = size.height;
     if (widthsKey(size.width) === widthsKey(this.width ?? viewportWidth())) { this.width = size.width; return; }
     this.width = size.width;
     this.cx?.notify();
@@ -271,7 +312,7 @@ export default class NextConsole extends View {
       pilotField: this.pilotPanelField,
       pilotPanel: {
         onClose: () => t.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT),
-        onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.toOldPage("pilot"),
+        onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTerminal: () => { if (this.stores !== null) this.openPilotPage(this.stores); },
       },
       qa: { onTest: (ticket, dossier, index) => qa.toggle(ticket, dossier, index), onProposal: (id) => qa.togglePr(id), onTour: () => t.setTab("review") },
       review: this.reviewHandlers(page, t, chat, review, decide),
@@ -363,7 +404,7 @@ export default class NextConsole extends View {
       pilot: !pilotOpen ? null : {
         model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending),
         field: this.pilotPanelField,
-        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.toOldPage("pilot") },
+        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.openPilotPage(s) },
       },
     };
   }
@@ -460,7 +501,7 @@ export default class NextConsole extends View {
       page: listed0,
       tickets: listed === undefined ? null : this.ticketsView(listed, s),
       briefs: briefsListed === undefined ? null : this.briefsView(briefsListed, s),
-      pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, onOpenTicket: (key) => { if (host !== null) ticket.openTicket(host, key); }, onToggleColumn: () => s.pilotPage.toggleColumn(), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
+      pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, onOpenTicket: (key) => { if (host !== null) { this.pilotWindow.leave(); ticket.openTicket(host, key); } }, onToggleColumn: () => s.pilotPage.toggleColumn(), actions: this.pilotActions(s, pilotModel), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
       ticket: ticketPage === null ? null : this.ticketView(ticketPage, ticket, s.follow, s.docs, s.chat, s.qa, s.review, s.decide),
       you: {
         whileModel: whileModel(store, you),

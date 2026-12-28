@@ -24,6 +24,11 @@ export const WORDS = {
     tool: "Outil", tools: { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" } as Record<string, string>,
     instructions: "Consignes", instructionsCurrent: "à jour", instructionsStale: "anciennes : à relancer",
     showColumn: "File et session", hideColumn: "Fermer",
+    working: "En cours…", openTerminal: "Ouvrir le terminal", windowTitle: (host: string) => `Pilote · ${host}`,
+    cutQuestion: "Couper le tour en cours et la conversation du Pilote ?", cutYes: "Oui, nouvelle session", cutNo: "Non",
+    refused: (m: string) => `Refusé : ${m}`, unknownOutcome: "L’hôte n’a pas confirmé le geste : regardez l’état du Pilote avant de recommencer.",
+    terminalOpen: "Le terminal est dans une fenêtre posée sur cette page.",
+    keyboard: "Le clavier va au terminal tant que sa fenêtre est ouverte : « Revenir à la console », dans la barre de la fenêtre, la ferme (le terminal continue) ; un clic hors de la fenêtre rend le clavier à la console.",
   },
   // « Nouveau ticket »: the small form of the page « Tickets ». The host's refusals are shown as the host said them.
   newTicket: {
@@ -242,7 +247,7 @@ export const WORDS = {
     pilotPanel: {
       title: "Pilote", openOn: (key: string) => `Ouvert sur ${key}`, closed: "Fermer le panneau",
       states: { idle: "Libre", working: "Au travail", done: "Terminé", blocked: "Bloqué", exited: "Arrêté", lost: "Perdu", none: "Absent", unknown: "Inconnu" } as Record<string, string>,
-      chat: "Chat", terminal: "Terminal", terminalNote: "Le terminal du Pilote est dans l’ancienne console : elle s’ouvre sur lui. Cette console n’a pas de terminal.",
+      chat: "Chat", terminal: "Terminal", terminalNote: "Le terminal du Pilote est sur la page « Pilote » de cette console : « Terminal » l’ouvre.",
       who: { human: "Vous", pilot: "Pilote", forge: "Forge" } as Record<string, string>,
       reading: "Lecture de la conversation…", failed: "La conversation n’a pas pu être relue : ce qui est affiché date de la dernière lecture réussie.", none: "Aucun message dans cette conversation.",
       more: "Les messages plus anciens ne sont pas affichés.", placeholder: "Écrire au Pilote…", send: "Envoyer", sending: "Envoi…",

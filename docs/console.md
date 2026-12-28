@@ -401,8 +401,7 @@ the size of what is coming hold the places.
   working, the others as they are), the last messages as plain text, and a zone to write. It writes through the guards of « À vous » (one send at a time
   across both fields, a send whose outcome is unknown read back first, a text typed for an earlier conversation never sent without the human's consent,
   closed refusals told), each field with its own draft. « Demander des correctifs » opens it on the ticket with an empty zone and **creates nothing**.
-  The toggle **« Terminal »** opens the Pilot in the old console (target key, on the host shown) and says so: **this console has no terminal block**. Whether a terminal
-  could live beside the module's single block was not established here, so none was built.
+  The toggle **« Terminal »** opens the page « Pilote » of this console, whose body is the Pilot's terminal in a window over the page (T-200).
 - **The sample tickets** of the test console (`sample/data.ts`) gain one ticket of each state: a question (T-4), a plan to approve (T-5), a wait for
   another ticket (T-6), pull requests (T-7), a replacement (T-8), and a slow one (T-9, its detail comes after a minute). A ticket's page is reached only
   by a click, and `herdr-app do` cannot click in a module: the capture command cannot reach it.
@@ -555,8 +554,25 @@ console. The page is the one shown at start when the shared key `next.page` is `
 - **The terminal's address.** The terminal named `agent` of the machine `<host>-control` that Herdr lists as live (`pilot/terminal-address.ts`). The name of
   the machine comes from the host's alias alone, the same rule as the engine's `machineName`, so no mission is read to find it; the old console's
   `pilotAddress` is in its own folder and is not imported.
-- **Not in this piece yet:** the terminal's window, « Nouvelle session », « Démarrer le Pilote » and « Relancer maintenant » acting. The buttons are drawn
-  and cannot be pressed yet.
+- **The terminal's window.** The body of the page is the Pilot's real terminal, shown in a **window over the page** (the pattern of « Livrer… »: a column made of
+  the `console-bar` mod, with « Revenir à la console », above a block `{ terminal: address }`; `shell/pilot-window.ts`). The page launches nothing and composes no
+  command: it reads the address in `terminals()` and opens the window. The window is placed on the body, leaving the page's header, the banner and the column
+  visible (`pilot/terminal-window.ts`: the shell's widths and the window's size; under 360 px of room, or with no size known, it falls back to the delivery's 0.8 × 0.8,
+  centred). It opens **once for each live terminal when the page is shown**, and again by **« Ouvrir le terminal »** in the body (which is what is seen when the
+  window is closed); it closes when the page is left (the terminal keeps running). Herdr does not say that a window was closed by hand, so the page does not guess:
+  it never reopens one by itself for the same terminal. The window is not in the layout: it does not follow a resize, and a banner that appears after it opened is
+  under it until it is opened again. **The keyboard**: it goes to the terminal while the window is open; « Revenir à la console » in the window's bar closes it, and a click
+  outside it gives the keyboard back to the console. No shortcut is promised: none exists. **Not seen**: the window needs a click, `shot.sh` does not reach it; that it
+  shows the real session, that one types in it, and where it sits on 1440 and 960 px are to be checked on a real app. The terminal as a block of the layout is T-201.
+- **The gestures of the session** are the engine's action `agents.restartPilot {host, cut?}`, on the human's channel, sent only on a click; no verb, no capacity.
+  **« Nouvelle session »** (and **« Relancer maintenant »** of the banner, the same gesture): while the Pilot works or is blocked the header says what would be cut
+  (« Couper le tour en cours et la conversation du Pilote ? », the lines waiting for the Pilot are kept) and asks with « Oui, nouvelle session » / « Non »; a no sends nothing.
+  Otherwise it goes at once; if the host finds the Pilot working after all, it answers `working: true` without cutting and the screen asks, then sends again with `cut`.
+  **« Démarrer le Pilote »** (no session runs) is the same action without `cut`: with no session the host starts one (`pilot.start {fresh: true}` finds nothing to
+  cut), so no action of its own was added. While a gesture is under way the button reads « En cours… »; a refusal of the host is told in the header's line.
+  When the session is up, the window opens on its terminal.
+- **The Pilot panel's « Terminal »** (on a ticket's page and on « Tickets ») now opens this page instead of the old console.
+  Still leading to the old console: the Pilot box and the gesture « old-pilot » of « À vous » (T-204).
 
 ### The target left for the old console
 
