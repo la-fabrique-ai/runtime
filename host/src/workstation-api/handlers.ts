@@ -47,7 +47,7 @@ export const HANDLERS: Handlers = {
   "briefs.sent": async (_ctx, p, params) => (await briefs()).confirmSentVerb(p, params),
   "briefs.versions": async (_ctx, p, params) => (await briefs()).readVersions(p, params),
   // Le carnet : lu par le canal de l'humain (le contenu d'une entrée ne sort que par là).
-  "notebook.read": async (ctx) => (await reads()).readNotebook(ctx),
+  "notebook.read": async (ctx, _p, params) => (await reads()).readNotebook(ctx, params),
   "notebook.consolidate": async (ctx) => (await reads()).consolidateNotebook(ctx),
   "project.read": async (ctx) => (await reads()).readProjectVerb(ctx),
   "project.ci-write": async (ctx, _p, params) => (await import("./project-ci.ts")).writeRepositoryCi(ctx, params),

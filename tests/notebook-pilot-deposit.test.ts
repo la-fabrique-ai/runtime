@@ -68,7 +68,11 @@ test("notebook read: a cut read returns every urgent entry and says how many it 
     kind: urgent ? "vulnerability" as const : "idea" as const, files: [], title: `e${i}`, text: "t", urgent, author: "qa" as const });
   const urgentCount = NOTEBOOK_READ_MAX + 3;
   for (let i = 0; i < urgentCount; i++) notebook.add(e(i, true));
-  for (let i = 0; i < 7; i++) notebook.add(e(i, false));
+  // Mises de côté : une observation en attente est toujours rendue (T-212.1), seule une autre est coupée.
+  for (let i = 0; i < 7; i++) {
+    notebook.add(e(i, false));
+    notebook.setAside({ observation: e(i, false).id, reason: "vague", ref: null, at: e(i, false).at, event: null });
+  }
   const r = await handleChannel(d, JSON.stringify({ op: "notebook" }), "human") as unknown as { entries: { urgent: boolean }[]; truncated: boolean; notReturned: number };
   assert.equal(r.entries.length, urgentCount);
   assert.ok(r.entries.every((x) => x.urgent));
