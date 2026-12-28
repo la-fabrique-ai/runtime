@@ -9,7 +9,7 @@ import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { shape } from "./skeleton.ts";
 import { pageWithPanel } from "./page-with-panel.ts";
-import { PILOT_BANNER_PX, PILOT_HEADER_PX } from "../pilot/terminal-window.ts";
+import { PILOT_BANNER_PX, PILOT_HEADER_PX, PILOT_HINT_PX } from "../pilot/terminal-window.ts";
 import { pilotColumn } from "./pilot-column.ts";
 import type { SessionColumn } from "../pilot/session-column.ts";
 
@@ -20,6 +20,8 @@ export type PilotPageView = {
   model: PilotPageModel; sideBeside: boolean; session: SessionColumn; now: number;
   /** Narrow window: the column is over the page, at its right, while open. */
   columnOpen: boolean;
+  /** Herdr refused the layout of the page in blocks: the terminal is in its window, and the body says why. */
+  layoutRefused?: boolean;
   onOpenTicket(key: string): void; onToggleColumn(): void;
   /** The gestures of the session: « Nouvelle session » / « Démarrer le Pilote » (`onSession`), « Relancer maintenant », the yes and the no to the cut, the window of the terminal. */
   actions: { confirming: boolean; busy: boolean; failed: string | null; onSession(): void; onRestartNow(): void; onCut(yes: boolean): void; onOpenTerminal(): void };
@@ -51,13 +53,17 @@ export function pilotHeader(model: PilotPageModel, actions: Actions, narrow: { o
     .child(h_flex().flex_none().gap(8).children(narrow === null ? [] : [button("pilot-column-toggle", narrow.open ? W.hideColumn : W.showColumn, {}, narrow.toggle)]).child(action));
 }
 
+/** The line under the head on the page in blocks: how the keyboard comes back. Its height is fixed (the layout leaves it room). */
+export const pilotHint = () => h_flex().flex_none().h(PILOT_HINT_PX).px(24).items_center().border_b_1().border_color(COLORS.lineSoft)
+  .child(div().flex_1().min_w_0().truncate().text_size(12).text_color(COLORS.faint).child(W.keyboardBlock));
+
 export function pilotBanner(actions: Actions) {
   return h_flex().flex_none().h(PILOT_BANNER_PX).px(24).gap(16).items_center().justify_between().bg(TONES.held.bg).border_b_1().border_color(COLORS.lineSoft)
     .child(div().flex_1().min_w_0().text_size(13).text_color(COLORS.text).child(`${W.stale} ${W.staleNote}`))
     .child(button("pilot-restart-now", W.restartNow, { primary: true, disabled: actions.busy || actions.confirming }, actions.onRestartNow));
 }
 
-function body(model: PilotPageModel, actions: Actions) {
+function body(model: PilotPageModel, actions: Actions, layoutRefused: boolean) {
   const place = (title: string, note: string, extra: ReturnType<typeof div>[] = []) => v_flex().flex_1().min_w_0().h_full().bg(COLORS.terminal).p(24).gap(8)
     .child(div().text_size(14).font_semibold().text_color(COLORS.text).child(title))
     .child(div().max_w(560).text_size(13).text_color(COLORS.muted).child(note))
@@ -66,7 +72,7 @@ function body(model: PilotPageModel, actions: Actions) {
     case "skeleton": return v_flex().flex_1().min_w_0().h_full().bg(COLORS.terminal).p(24).gap(12).child(shape(360, 14)).child(shape(240, 14));
     case "none": return place(W.noSession, W.noSessionNote);
     case "no-terminal": return place(W.terminalPlace, W.noTerminal);
-    case "terminal": return place(W.terminalPlace, W.terminalOpen, [button("pilot-open-terminal", W.openTerminal, { primary: true }, actions.onOpenTerminal), div().max_w(560).text_size(12).text_color(COLORS.faint).child(W.keyboard)]);
+    case "terminal": return place(W.terminalPlace, W.terminalOpen, [button("pilot-open-terminal", W.openTerminal, { primary: true }, actions.onOpenTerminal), div().max_w(560).text_size(12).text_color(COLORS.faint).child(W.keyboard)].concat(layoutRefused ? [div().max_w(560).text_size(12).text_color(COLORS.warning).child(W.layoutRefused)] : []));
   }
 }
 
@@ -76,5 +82,5 @@ export function pilotPage(view: PilotPageView) {
   return v_flex().id("pilot-page").flex_1().min_h_0().min_w_0()
     .child(pilotHeader(model, view.actions, view.sideBeside ? null : { open: view.columnOpen, toggle: view.onToggleColumn }))
     .children(model.restart ? [pilotBanner(view.actions)] : [])
-    .child(pageWithPanel("pilot-body", h_flex().flex_1().h_full().min_h_0().min_w_0().child(body(model, view.actions)).children(view.sideBeside ? [col] : []), view.sideBeside || !view.columnOpen ? null : col, true));
+    .child(pageWithPanel("pilot-body", h_flex().flex_1().h_full().min_h_0().min_w_0().child(body(model, view.actions, view.layoutRefused === true)).children(view.sideBeside ? [col] : []), view.sideBeside || !view.columnOpen ? null : col, true));
 }

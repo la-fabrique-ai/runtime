@@ -7,7 +7,7 @@ import type { IntentKind, PartSnapshot } from "../pilot/part-state.ts";
 import { COLORS } from "../theme.ts";
 import { menu } from "./menu.ts";
 import { pilotColumn } from "./pilot-column.ts";
-import { pilotBanner, pilotHeader } from "./pilot-page.ts";
+import { pilotBanner, pilotHeader, pilotHint } from "./pilot-page.ts";
 import { rail } from "./rail.ts";
 
 export type SendIntent = (kind: IntentKind, arg?: string | null) => void;
@@ -28,6 +28,7 @@ export function pilotPart(part: Exclude<Part, "page">, snap: PartSnapshot | null
       };
       return v_flex().size_full().overflow_hidden().bg(COLORS.page)
         .child(pilotHeader(snap.model, actions, snap.widths.sideBeside ? null : { open: snap.columnOpen, toggle: () => send("toggle-column") }))
+        .child(pilotHint())
         .children(snap.model.restart ? [pilotBanner(actions)] : []);
     }
     case "column":

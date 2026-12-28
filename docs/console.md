@@ -577,8 +577,7 @@ console. The page is the one shown at start when the shared key `next.page` is `
   Still leading to the old console: the Pilot box and the gesture « old-pilot » of « À vous » (T-204).
 
 #### The page « Pilote » in blocks: the parts of the module and the tree (T-201.1)
-The terminal as a block of the layout starts here, as logic only: **nothing applies the tree yet** (the next sub-task of T-201 does, with its fallback), so the page is
-drawn as above.
+The terminal as a block of the layout starts here, as logic only; the next section (T-201.2) applies the tree.
 - **The `part` prop.** The module `console-next` reads `part` from its props: `page` (the default, and anything that is not a known part) draws everything, as before;
   `menu` (the rail and the project's menu), `head` (the page's header and its banner) and `column` (« Sa file » and « Session ») draw one block of the page « Pilote » in blocks.
   Only the copy that draws the page (`page`) has stores, starts the engine and clears `next.openOld`; a part has none of them and redraws at each beat.
@@ -591,9 +590,34 @@ drawn as above.
   and the width: a row of the menu block and a column (the head block, then a row of the terminal block `{ terminal: <address> }` and, wide, the column block). **No address, no tree.**
   The ids are fixed, so the copies keep their state when the tree is set again; there is one terminal block; no field comes from a host's, a ticket's or an agent's text.
   From 1200 px the column is a block beside the terminal (`column: "block"`); under it (960 px included) the tree has no column block, the terminal keeps the whole width and the
-  column goes over it as a window opened by a button (`column: "window"`), as on the page as it is now. The head is taller by the banner's height while the banner is up.
+  column goes over it as a window opened by a button (`column: "window"`), as on the page as it is now. The head is taller by the banner's height while the banner is up, and by a
+  fixed line that says how the keyboard comes back (T-201.2).
 - **Not seen**: that Herdr App accepts the tree (`layout.set`, and whether this layout counts as a personal one), that the parts redraw from the snapshot, and the clicks; `check:module`
   loads the module once and `shot.sh` does not click.
+
+#### The page « Pilote » in blocks: passing to the layout, coming back, and the fallback (T-201.2)
+The page's copy brings the layout to the blocks **at run time, from the module** (`run("layout.set", …)` and `run("layout.select", …)`, as the old console does); `install.ts`
+(the layout written at installation, a critical file) is **not touched**. Nothing is added to the host, the protocol or the connector: no verb, no capability.
+- **One tree, a stack of two.** The tree set is the installed one plus a stack: the page's block (same id and props as installed, so its copy keeps everything: the open ticket,
+  the page, the search, the host, the `next.*` keys) and the Pilot's blocks above. The theme is the installed one (`graphite`). Going in is a `layout.set` the first time, then a
+  `layout.select` of the Pilot's child; coming out is a `layout.select` of the page's child, **without losing anything**. A new `layout.set` is made only when the tree changes (another
+  address after a restart, the banner, another band of width). The machine is `pilot/layout-mode.ts` (pure, tested); `shell/pilot-layout.ts` runs its actions. Its beat is one second:
+  a click in a part is applied, and the layout follows, within about a second.
+- **The way out is the page's.** Leaving the Pilot's page (another menu entry, a ticket of its column) puts the page back at the next beat; the page's copy keeps running under the
+  blocks, and it is the one that applies the parts' clicks. The way out to the old console (« Ouvrir dans l'ancienne console », the host button of the rail) stays.
+- **The fallback is the window of T-200, never removed.** When there is no address for the terminal, or when `layout.set` is refused (it throws), the page keeps the terminal in its
+  window over the page and says so (« Herdr n'a pas accepté de poser le terminal dans la page… » under the terminal's place when it was refused). A refusal is not tried again at every
+  beat; it is forgotten when the page is left, so the next visit tries again. If the block is up and the terminal is gone, the page is put back. No state leaves the screen without
+  a menu: both children of the stack carry one.
+- **A `layout.set` or `layout.switch` closes Herdr's windows**: the page forgets the terminal's window when it sets the tree, and never opens that window while a tree is about to be set.
+- **Narrow (under 1200 px, 960 px included)**: the tree has no column block, so the terminal keeps the whole width; « File et session » in the head opens the column as a window at the
+  right of the body (the same part, `column`), as on T-200's page.
+- **The keyboard.** The page says it as a line under the head: a click in the terminal gives it the keyboard; a click outside the terminal (the menu, that line) gives it back to the
+  console. This follows Herdr's types (a click on a terminal block of the layout focuses it) and is **not seen**. For the fallback window, « Revenir à la console » in its bar closes it
+  (the terminal goes on), as before.
+- **Not seen, to validate by hand on a real Herdr App** (the repository has neither Herdr App nor a tool that clicks; `check:module` loads the module once and `shot.sh` does not click):
+  typing in the terminal in its block; changing page and coming back without losing anything (the open ticket, the search, the host); giving the keyboard back to the console; 960 px
+  (the column over the terminal); the fallback when the layout is refused; the way out to the old console; and whether Herdr accepts `layout.set` for this layout.
 
 ### The target left for the old console
 

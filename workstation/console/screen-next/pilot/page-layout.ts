@@ -3,7 +3,7 @@
 // started with) and the width are handed in; no field comes from a host's, a ticket's or an agent's text. Not applied by this file: the page does that (the next sub-task).
 // Model: `consoleLayout()` of the old console (screen/main.ts), not imported. The ids are stable, so the copies of the module keep their state when the tree is set again.
 import { widthsFor } from "../state/widths.ts";
-import { PILOT_BANNER_PX, PILOT_COLUMN_PX, PILOT_HEADER_PX } from "./terminal-window.ts";
+import { PILOT_BANNER_PX, PILOT_COLUMN_PX, PILOT_HEADER_PX, PILOT_HINT_PX } from "./terminal-window.ts";
 
 /** The parts of the module: `page` draws everything (the default), the others are the blocks of the page « Pilote » in blocks. */
 export const PARTS = ["page", "menu", "head", "column"] as const;
@@ -40,7 +40,7 @@ export function pilotPageLayout(input: { engine: string; address: string | null;
       id: PILOT_IDS.root, type: "row", background: "#0F1115", resizable: false, children: [
         block(PILOT_IDS.menu, "menu", widths.railPx + widths.menuPx),
         { id: PILOT_IDS.main, type: "column", resizable: false, children: [
-          block(PILOT_IDS.head, "head", PILOT_HEADER_PX + (input.banner === true ? PILOT_BANNER_PX : 0)),
+          block(PILOT_IDS.head, "head", PILOT_HEADER_PX + PILOT_HINT_PX + (input.banner === true ? PILOT_BANNER_PX : 0)),
           { id: PILOT_IDS.body, type: "row", resizable: false, children: [
             { id: PILOT_IDS.terminal, type: "block", min: 180, content: { terminal: address } },
             ...(column === "block" ? [block(PILOT_IDS.column, "column", PILOT_COLUMN_PX)] : []),
