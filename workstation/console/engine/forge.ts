@@ -7,6 +7,7 @@ import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList, Previ
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
+import { projectSettings, repositorySettings } from "./project-settings.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { INVISIBLE } from "../../../shared/src/safe-text/title.ts";
 import { briefEntries, entryState, orphanTickets, ticketsOfEntry } from "../../../shared/src/ticket/brief-entries.ts";
@@ -422,13 +423,17 @@ export async function readSize(forge: Forge): Promise<HostSize> {
     repositories: Object.entries(object(project.repositories)).flatMap(([name, value]) => {
       const one = object(value), repo = typeof one.repo === "string" && /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/.test(one.repo) ? one.repo : null;
       const read = object(raw.read)[name];
-      return repo === null || text(name) === null ? [] : [{ name, repo, base: text(object(raw.bases)[name]) ?? text(one.base), readable: typeof read === "boolean" ? read : null, deployKey: one.deployKey === true, contributor: one.contributor === true }];
+      return repo === null || text(name) === null ? [] : [{ name, repo, base: text(object(raw.bases)[name]) ?? text(one.base), readable: typeof read === "boolean" ? read : null, deployKey: one.deployKey === true, contributor: one.contributor === true,
+        ...repositorySettings(one.ci, object(object(raw.settings).repositories)[name]) }];
     }),
     packages: Array.isArray(executors.packages) ? executors.packages.flatMap((one) => text(one) ?? []) : [],
     ...(typeof object(raw.studio).origin === "string" && /^https?:\/\/[A-Za-z0-9.:-]{1,120}$/.test(object(raw.studio).origin as string)
       ? { studio: { origin: object(raw.studio).origin as string, backlog: text(object(raw.studio).backlog), epic: text(object(raw.studio).epic),
         ...(typeof object(raw.studio).organisation === "string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(object(raw.studio).organisation as string)
           ? { organisation: object(raw.studio).organisation as string } : {}) } } : {}),
+    ...(projectSettings(raw.settings) ? { settings: projectSettings(raw.settings) } : {}),
+    // The argv of « Ouvrir forge project dans un terminal »: written here, checked again by the screen (terminal-argv.ts), exactly this and nothing more.
+    command: [forge.bin, "project", "--host", forge.host],
   };
 }
 

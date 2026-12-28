@@ -23,7 +23,7 @@ import { samplePage, samplePageFile } from "./briefs-page.ts";
 /** What every action that is not a read answers: nothing is written, nothing runs. */
 export const REFUSED = "Console d’essai : ce geste n’agit pas, les tickets sont des exemples.";
 
-const SIZE: HostSize = { executors: { count: 2, memory: "4GiB", cpu: 2, kind: "vm", disk: "20GiB" }, control: { memory: "2GiB" }, vm: false, repositories: [{ name: "web", repo: "example-org/web", base: "main", readable: true, deployKey: false }], packages: [] };
+const SIZE: HostSize = { executors: { count: 2, memory: "4GiB", cpu: 2, kind: "vm", disk: "20GiB" }, control: { memory: "2GiB" }, vm: false, repositories: [{ name: "web", repo: "example-org/web", base: "main", readable: true, deployKey: false }], packages: [], command: ["forge", "project", "--host", HOST] };
 const profile = { agent: "claude" as const, model: null, effort: null };
 const AGENTS: AgentsView = { host: HOST, roles: { pilot: profile, dev: profile, qa: profile }, tickets: {}, credentials: { claude: false, codex: false, opencode: false }, running: {} };
 

@@ -161,11 +161,49 @@ export interface HostSize {
   /** Whether forge says the host is a VM. */
   vm: boolean;
   /** The project's repositories: its GitHub name, the base its tickets start from, whether the host can read it (null: not said), its deploy key. */
-  repositories: { name: string; repo: string; base: string | null; readable: boolean | null; deployKey: boolean; contributor?: boolean }[];
+  repositories: {
+    name: string; repo: string; base: string | null; readable: boolean | null; deployKey: boolean; contributor?: boolean;
+    /** T-205.2, from a host that gives the CI (`project.ci`) or the settings (`project.settings`): each is absent from an older host and when its value is not of the shape the host documents. */
+    ci?: { command: string; timeoutSeconds?: number }; lfs?: boolean; specDir?: string | null;
+  }[];
   /** The system packages added to the executors. */
   packages: string[];
   /** The Studio the tickets come from, when the project is connected to one. */
   studio?: { origin: string; backlog: string | null; epic: string | null; organisation?: string };
+  /**
+   * T-205.2, from a host that announces `project.settings`: what the Project page shows of the project's settings. Each field is optional and absent when the host does not give
+   * it or gives a value out of its shape; never a token, a key or the egress list (the host gives their count at most). Absent as a whole from an older host.
+   */
+  settings?: {
+    executors: { strict?: boolean; egressExceptions?: number };
+    tickets: { connector?: "markdown" | "studio" | "adapter"; prefix?: string; gitIdentity?: { name: string; email: string } | null };
+    briefs: { dir?: string; studio?: { folder: string; set: string } };
+  };
+  /** T-205.2: the argv of « Ouvrir forge project dans un terminal », written here and nowhere else: exactly `[forge, "project", "--host", <alias>]`. */
+  command: string[];
+}
+
+/**
+ * T-205.2: the project's preparation script as the Project page reads it (action `prepare.state`; a reading, nothing is written). `executors` is absent when the team
+ * could not be read; `local` says whether the `.runtime/prepare/` folder of a clone on this machine is the version the host keeps.
+ */
+export interface PrepareOverview {
+  host: string;
+  supported: boolean;
+  script: { fingerprint: string; files: number } | null;
+  executors?: {
+    /** The executors present, and how many of them played the host's version (`played`), failed it (`failed`) or are marked to redo it (`redo`). */
+    present: number; played: number; failed: number; redo: number;
+    rebuilding: { executor: string; state: "rebuilding" | "queued"; step?: string | null; behind?: string | null; since: string | null }[];
+  };
+  local: {
+    /** `no-clone`: no clone of the project registered for this host; `no-folder`: none holds a `.runtime/prepare/`; `unreadable`: it does but cannot be read as a script folder; `read`. */
+    state: "no-clone" | "no-folder" | "unreadable" | "read";
+    repository?: string;
+    fingerprint?: string;
+    /** Whether it is the host's version; absent when the host keeps no script. */
+    same?: boolean;
+  };
 }
 
 export interface IssueDetail extends IssueSummary {
@@ -948,6 +986,7 @@ export interface Payloads {
   "prepare.remove": OnHost;
   /** The forge's size: its executors, its control and its machine (forge project --json). Reads only. */
   "host.size": OnHost;
+  "prepare.state": OnHost;
   /** Validate the current proposal of a question. */
   "questions.validate": OfMission & { questionId: string; revision: number };
   /** Record a free-text answer through request.answer. `revision`: the question's, as the screen showed it. */
@@ -1082,6 +1121,7 @@ export interface Results {
   "missions.show": MissionDetail;
   "team.list": TeamMember[];
   "host.size": HostSize;
+  "prepare.state": PrepareOverview;
   "prepare.read": { host: string; supported: boolean; script: { fingerprint: string; files: number } | null };
   "prepare.output": { host: string; executor: string; state: PrepareView["state"] | null; fingerprint: string | null; at: string | null; seconds: number | null; text: string; bytes: number };
   "prepare.remove": { host: string; removed: true; executors: { executor: string; effect: string }[] };

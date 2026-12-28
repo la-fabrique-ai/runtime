@@ -39,8 +39,8 @@ export class DecideStore {
     }
     const slot = `${kind}|${id}`;
     const kept = this.terminals.get(slot);
-    // A ship that is alive comes back; a second one never starts beside it (it may be signing). The others start afresh.
-    if (kind === "ship" && kept !== undefined && this.launcher.alive(kept)) { this.launcher.show(kept, title); return "shown"; }
+    // A ship that is alive comes back; a second one never starts beside it (it may be signing); nor a second `forge project`, which writes the project. The others start afresh.
+    if ((kind === "ship" || kind === "project") && kept !== undefined && this.launcher.alive(kept)) { this.launcher.show(kept, title); return "shown"; }
     if (this.starting.has(slot)) return "busy";
     this.starting.add(slot);
     this.failed = null;

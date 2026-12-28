@@ -25,6 +25,7 @@ import { call, forgetReadsInFlight, hostMessage, protocolCode, reconnect, UNKNOW
 import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { consoleTicketText, qaSummaryOf } from "./ticket-text.ts";
+import { readPrepareOverview } from "./prepare-state.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { capturesOf } from "./captures-view.ts";
 import { CapturesCache } from "../../src/services/captures/cache.ts";
@@ -624,6 +625,8 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "agents.dropRestart": async () => ({ data: await dropPilotRestart(forge) }),
       // The project's preparation script (T-169): what the host keeps, one executor's whole output, and the removal the screen asked for.
       "prepare.read": async () => ({ data: await readPrepare(forge) }),
+      // T-205.2: the version the host keeps, played on n of N, the rebuilds, and whether the clone's `.runtime/prepare/` folder here is that version (a reading).
+      "prepare.state": async () => ({ data: await readPrepareOverview(forge) }),
       "prepare.output": async ({ executor }) => {
         if (typeof executor !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(executor)) throw new CommandError("Nom d’exécuteur invalide.");
         return { data: await readPrepareOutput(forge, executor) };
