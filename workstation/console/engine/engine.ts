@@ -17,6 +17,7 @@ import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTi
 import { searchTickets } from "./ticket-search.ts";
 import { readDiff, readLocal } from "./briefs-local.ts";
 import { readDeposited } from "./briefs-deposited.ts";
+import { readBriefPage, readBriefPageFile } from "./briefs-page.ts";
 import { pushOneBrief } from "./briefs-push.ts";
 import { searchBriefs } from "./briefs-search.ts";
 import { cleanLine } from "./brief-text.ts";
@@ -374,6 +375,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "briefs.local": async () => { const data = await readLocal(forge); briefsRead.set(host, { ...briefsRead.get(host), local: data }); return { data }; },
       "briefs.deposited": async () => { const data = await readDeposited(forge); briefsRead.set(host, { ...briefsRead.get(host), deposited: data.entries }); return { data }; },
       "briefs.diff": async ({ brief }) => ({ data: await readDiff(forge, brief) }),
+      // T-197: the page of one deposited brief and one of its files; a name is checked as a name of the root of a set, and what the host gives is cleaned (briefs-page.ts).
+      "briefs.page": async ({ set, entry }) => ({ data: await readBriefPage(forge, { set, entry }) }),
+      "briefs.pageFile": async ({ set, entry, path }) => ({ data: await readBriefPageFile(forge, { set, entry, path }, appRoot, home) }),
       // T-196: the search runs on what the page last read of the folder and of the host; what it has not read is read first.
       "briefs.search": async ({ text }) => {
         if (typeof text !== "string") throw new CommandError("Recherche invalide.");
@@ -569,6 +573,22 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       // What a ticket waits for, added or removed by the human (T-12); forge refuses what the rule refuses, said as it says it.
+      // T-197: « Ouvrir la préparation » of a brief's page. The ticket is read again first and nothing is sent unless the host still offers `ticket.prepare` on it; the host's answer is given as it is.
+      // An answer that does not come is read back before any other gesture: the preparation is there or it is not.
+      "tickets.prepare": async ({ issueKey }) => {
+        const ticketKey = id(issueKey);
+        const whole = await ticket(forge, ticketKey);
+        if (!(whole.actions ?? []).some((a) => a.verb === "ticket.prepare")) throw new CommandError("L’hôte n’offre plus l’ouverture de la préparation de ce ticket : relisez-le.", "stale");
+        try {
+          const { data, warnings } = await gesture(forge, "ticket.prepare", { id: ticketKey });
+          return { data: { host, ticket: ticketKey, already: data.already, phase: data.phase, pilot: data.pilot }, ...(warnings.length > 0 ? { warnings } : {}) };
+        } catch (error) {
+          if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
+          const raw = await ticket(forge, ticketKey).catch(() => undefined);
+          if (raw?.preparation === undefined || raw.preparation === null) throw new CommandError(UNKNOWN, "outcome_unknown");
+          return { data: { host, ticket: ticketKey, already: true, phase: raw.preparation.phase, pilot: null, readBack: true as const } };
+        }
+      },
       "tickets.depend": async ({ issueKey, on }) => {
         const { warnings } = await gesture(forge, "ticket.depends-add", { id: id(issueKey), on: id(on) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };

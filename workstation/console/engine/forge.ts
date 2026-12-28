@@ -359,7 +359,9 @@ export async function briefSets(forge: Forge): Promise<Results["briefs.sets"]> {
   const size = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
   return { host: forge.host, sets: sets.map((one: Record<string, unknown>) => {
     if (!isSetName(one?.set) || !size(one.files) || !size(one.bytes) || !size(one.pilot) || typeof one.modified !== "string" || Number.isNaN(Date.parse(one.modified))) throw outdated();
-    return { set: one.set as string, files: one.files, bytes: one.bytes, modified: one.modified, pilot: one.pilot };
+    // `actions` (T-160): the removal is offered unless the set is the Studio's; a host that does not send the field says nothing (never read as not offered).
+    const removable = Array.isArray(one.actions) ? { removable: one.actions.some((a: { verb?: unknown }) => a?.verb === "briefs.remove") } : {};
+    return { set: one.set as string, files: one.files, bytes: one.bytes, modified: one.modified, pilot: one.pilot, ...removable };
   }) };
 }
 
