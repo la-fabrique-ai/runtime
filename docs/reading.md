@@ -1389,6 +1389,8 @@ per request with the same `id`, in the order they finish. What a session never c
   input. At most 16 requests run at once; one more is refused (`refused`), not queued. The client closes first
   (45 s, 9 minutes, 180 requests) so that it never sends a line the host is closing on;
 - a request without an `id`, or that is not valid JSON, is refused alone: the session goes on.
+- the host's memory in the session's process is kept for one thing only: the disk problems of `tickets.list`, for 5 seconds
+  ([the reading budget](#the-reading-budget)); it serves the reads of that session and nothing else.
 - a read that outlives its budget is answered `timeout` and frees its place (one of the 16), but the work behind it is
   not cancelled: it may still run on the host until it ends, while another request takes the place. A session never
   holds more than 16 answers pending, yet a run of slow reads can leave more than 16 handlers running for a while.
@@ -1507,6 +1509,19 @@ on a migrated host, with this script, and are written beside them when they exis
 gain at most the 125 ms between the two reads (468 against 343), and is left for those parts. The programs-per-minute
 count of the first run (0 with the console open, 272 closed) was drowned by the host's own load and is not a figure of
 the console's; the second run skipped it (`--rest 0`).
+
+**What the host keeps for `tickets.list`, and what it does not (T-208).** A `tickets.list` read lists the Incus instances
+once and shares that list between the members' state, the memory problems and the disk problems (it listed them three
+times before). The `df` calls on the running executors (`df -P` and `df -Pi`, one per executor and per option) and the two
+`systemctl show -p MemoryMin` of the host's reserve start together instead of one after the other: the same commands, the same
+arguments, the same lines of problems in the same order. One thing is kept: **the disk problems' lines (never the text of
+`df`) for 5 seconds**, in the memory of the `forge-host rpc` process, for one context, which is one session: reads over the
+same session in those 5 seconds reuse them, a one-shot read (a process of its own) and another session compute them. No gesture
+clears it (gestures run in another process): the 5 seconds are the guarantee, and the lines leave the host only in `tickets.list`'s
+`problems`, as before. Nothing else is kept: the members' state (a pause set between two reads shows on the next one), the
+host's memory, the control's answer and the mirrors are read on every read, and no gesture reads this state to decide. The
+verbs, fields and capabilities do not change. The aim for `tickets.list` is under 0.7 s in median, measured by the maintainer
+against a real host with `measure.sh` (the split's `tickets.list`); the figures above are from before.
 
 To look at a step apart: `time ssh <host> true` (the connection already shared: the SSH channel and shell),
 `time ssh <host> -- forge-host rpc <<< '{"v":1,"verb":"hello","params":{}}'` (plus the launcher, Node and the

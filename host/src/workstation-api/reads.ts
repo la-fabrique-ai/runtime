@@ -54,7 +54,7 @@ import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Rev
 import type { HeldMission } from "../../../shared/src/container-api/missions.ts";
 import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
 import { humanCall, readControl } from "./control.ts";
-import { currentDiskProblems } from "../services/project/disk-state.ts";
+import { keptDiskProblems } from "../services/project/disk-state.ts";
 import { currentMemoryProblems } from "../services/project/memory-state.ts";
 
 const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
@@ -120,9 +120,9 @@ export async function memberStatuses(
   // `marks` : rien n'entre dans une instance, tout vient de la liste d'Incus et des marques de l'hôte (la pause,
   // la mission tenue) ; la session et l'orchestrateur restent « inconnus ». La liste des tickets se rafraîchit sans
   // dépendre d'un `incus exec` par membre.
-  opts: { marks?: boolean } = {},
+  opts: { marks?: boolean; instances?: Instance[] } = {},
 ): Promise<{ members: ProjectMemberStatus[]; rows: string[][]; controlUp: boolean }> {
-  const instances = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
+  const instances = new Map((opts.instances ?? await listInstances(ctx)).map((i) => [i.name, i]));
   // Chaque membre se lit pour lui-même (session, orchestrateur, clones) : ils partent ensemble, et les avertissements
   // se rendent dans l'ordre des membres.
   const reads = await Promise.all(projectMembers(p).map(async (m) => {
@@ -247,8 +247,10 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   for (const w of wanted) if (w.tip) (asked.get(w.tip.mirror) ?? asked.set(w.tip.mirror, new Set()).get(w.tip.mirror)!).add(w.tip.ref);
   const tips = new Map<string, Map<string, string>>();
   await Promise.all([...asked].map(async ([mirror, refs]) => { tips.set(mirror, await mirrorTips(ctx, mirror, [...refs])); }));
+  // Une seule lecture d'instances pour les membres, la mémoire et le disque (T-208.1) ; si elle échoue, [] comme avant (une sonde).
+  const instances = await listInstances(ctx);
   // Une annotation : si la lecture des exécuteurs échoue, la liste des tickets se lit quand même.
-  const seen = await memberStatuses(ctx, p, null, undefined, { marks: true }).then((r) => r.members, () => []);
+  const seen = await memberStatuses(ctx, p, null, undefined, { marks: true, instances }).then((r) => r.members, () => []);
   const pauses = pauseLines(seen);
   const lines = tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
     const w = wanted[i]!;
@@ -262,7 +264,9 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   // T-134 : combien de tickets attendent la revue de l'humain (`awaits: "review"`, retenus après deux QA compris) : c'est ce nombre qui
   // règle le débit, le travail en cours n'a pas de limite. Sur les tickets lus : une lecture filtrée par statut ne compte que les siens.
   const awaitingReview = lines.filter((l) => (l as { awaits?: unknown }).awaits === "review").length;
-  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], awaitingReview, problems: [...await currentMemoryProblems(ctx), ...await currentDiskProblems(ctx), ...pauseProblems(seen), ...problems] };
+  // La mémoire se relit à chaque lecture ; le disque se garde 5 s par session (keptDiskProblems). Les deux partent ensemble.
+  const [memory, disk] = await Promise.all([currentMemoryProblems(ctx, instances), keptDiskProblems(ctx, instances)]);
+  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], awaitingReview, problems: [...memory, ...disk, ...pauseProblems(seen), ...problems] };
 }
 
 // L'état de la base d'un ticket (conflits, §5.5) : `rebasing` pendant un rebase ;
