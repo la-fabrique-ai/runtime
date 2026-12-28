@@ -539,13 +539,24 @@ console. The page is the one shown at start when the shared key `next.page` is `
   « Démarrer le Pilote » when no session runs. The header, the body and the column hold their place with grey shapes until their reading arrives.
 - **The banner** (a session that follows old instructions: `pilotStale` or a restart owed in `pilotRestart.pending`) says so and carries « Relancer
   maintenant ». It is up only for a session that exists.
-- **The queue** is read in the host's list of tickets: the lines whose `pilot.queued` is true, in the order of `pilot.rank` (computed by the orchestrator, never
-  recomputed here). A list none of whose lines carries `pilot` says the queue is not available; the rest of the page goes on.
+- **The queue (« Sa file »)** is read in the host's list of tickets (the one the frame reads, without `all`; no verb of its own): the lines whose
+  `pilot.queued` is true, in the order of `pilot.rank` (computed by the orchestrator, never recomputed here). A finished, cancelled or paused ticket carries no
+  `queued`, so it is not in it; it is read with no session running. A line shows its number in the queue, the ticket's key, its title (an agent's text, cleaned
+  by the engine, drawn as plain text and cut to 80 characters), what the ticket awaits of the Pilot (`pilot.on`: questions, spec or split, in words) and since
+  when (`pilot.since`, as « depuis 3 h »); a line opens the ticket's page of the new console. A list none of whose lines carries `pilot` (a host that does not
+  give it) says the queue is not available; the rest of the page goes on. There is no « Brief changé » line: the queue holds tickets only.
+- **« Session » (the column).** Each line is left out when the host does not give it, never made up. *Since when*: `pilotRestart.last` of the control's line of
+  `team.list`, the host's **last fresh start** (written once the new session started); a resumed session or a restart after a failure does not move it, which
+  the line says. *The tool*: `agents.read` → `running["agent-control"]` (`running` is keyed by container; the control's key is `agent-control`), shown as Claude
+  Code, Codex or OpenCode; read with `models: false`, every 6 s with the control's line. *Instructions*: « à jour », or « anciennes : à relancer » when
+  `pilotStale` or `pilotRestart.pending` says so. With no session, the column says nothing of one. There is no « Raccourcis » block and no « Forge » line.
+- **Under 1200 px** (`sideBeside` false) the column is not beside the body: a button « File et session » in the header opens it over the page, at its right,
+  and « Fermer » closes it (the body keeps its whole width underneath). Its open state is kept in memory by the page's store and is closed when the page is left.
 - **The terminal's address.** The terminal named `agent` of the machine `<host>-control` that Herdr lists as live (`pilot/terminal-address.ts`). The name of
   the machine comes from the host's alias alone, the same rule as the engine's `machineName`, so no mission is read to find it; the old console's
   `pilotAddress` is in its own folder and is not imported.
-- **Not in this piece yet:** the terminal's window, « Nouvelle session », « Démarrer le Pilote » and « Relancer maintenant » acting, the queue's lines, the
-  session's column (since when, which tool, instructions up to date) and the column over the page at 960 px. The buttons are drawn and cannot be pressed yet.
+- **Not in this piece yet:** the terminal's window, « Nouvelle session », « Démarrer le Pilote » and « Relancer maintenant » acting. The buttons are drawn
+  and cannot be pressed yet.
 
 ### The target left for the old console
 

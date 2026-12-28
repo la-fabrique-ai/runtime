@@ -15,3 +15,4 @@ STATES["next-tickets-pilot"] = { layout: "console-next", "next.page": "tickets",
 
 // The page « Briefs » of the new console (T-196): the sample folder compared with the sample host, and the briefs the host holds. Reached with no click (`next.page`).
 STATES["next-briefs"] = { layout: "console-next", "next.page": "briefs" };
+STATES["next-pilot"] = { layout: "console-next", "next.page": "pilot" };

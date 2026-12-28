@@ -1,6 +1,6 @@
 // What the page « Pilote » knows besides the host's list of tickets and the conversation's reading: whether it is the page shown, and the control's line of the
 // team (`team.list`: the session's outdated instructions, the restart owed). Read while the page is shown, never emptied by a failed read. No Herdr in it.
-import type { TeamMember } from "../../engine/contract.ts";
+import type { AgentProfile, TeamMember } from "../../engine/contract.ts";
 import type { Reader, ShellStore } from "./shell-store.ts";
 
 const READ_EVERY_MS = 6_000;
@@ -10,6 +10,10 @@ export class PilotPageStore {
   active: boolean;
   /** The control's line of each host's team, as the last read gave it. */
   private control = new Map<string, Pick<TeamMember, "pilotStale" | "pilotRestart">>();
+  /** What `agents.read` says runs, by container, per host: a host that does not answer leaves the tool out. */
+  private running = new Map<string, Record<string, AgentProfile>>();
+  /** The column is open over the page (narrow window only); not kept between visits. */
+  columnOpen = false;
   private reading = new Set<string>();
   private readAt = new Map<string, number>();
   private shell: ShellStore;
@@ -33,9 +37,14 @@ export class PilotPageStore {
   close(): void {
     if (!this.active) return;
     this.active = false;
+    this.columnOpen = false;
     this.keep(false);
     this.changed();
   }
+
+  toggleColumn(): void { this.columnOpen = !this.columnOpen; this.changed(); }
+
+  runningOf(host: string | null): Record<string, AgentProfile> | null { return host === null ? null : this.running.get(host) ?? null; }
 
   tick(): void { if (this.active) this.refresh(); }
 
@@ -53,6 +62,9 @@ export class PilotPageStore {
     this.reading.add(host);
     this.readAt.set(host, this.now());
     try {
+      const agentsReply = await this.read("agents.read", { host, models: false }).catch(() => null);
+      const running = agentsReply !== null && "data" in agentsReply ? (agentsReply.data as { running?: unknown } | null)?.running : undefined;
+      if (typeof running === "object" && running !== null) this.running.set(host, running as Record<string, AgentProfile>);
       const reply = await this.read("team.list", { host });
       if ("data" in reply && Array.isArray(reply.data)) {
         const line = (reply.data as TeamMember[]).find((m) => m.kind === "control");
