@@ -19,9 +19,9 @@ const holdsMission = (i: Instance) => (i.config["user.forge.mission"] ?? "").tri
 
 // Les problèmes de mémoire de l'état d'aujourd'hui (un dépassement, une VM avec mission restée arrêtée) : [] quand tout tient, sans
 // projet, ou quand Incus ne répond pas (une lecture muette n'est pas un dépassement).
-export async function memoryProblems(ctx: Context, cfg: ForgeConfig, ram: number = totalmem()): Promise<string[]> {
+export async function memoryProblems(ctx: Context, cfg: ForgeConfig, ram: number = totalmem(), read?: Instance[]): Promise<string[]> {
   if (cfg.project === null) return [];
-  const instances = await listInstances(ctx);
+  const instances = read ?? await listInstances(ctx);
   const { entries, outside, outsideBytes } = memoryInputs(cfg, projectMembers(cfg.project), instances, ram, holdsMission);
   const reserve = await hostReserveBytes(ctx);
   const o = overbooking(entries, outside, ram, reserve);
@@ -40,10 +40,10 @@ export async function memoryProblems(ctx: Context, cfg: ForgeConfig, ram: number
 
 // Les mêmes, pour ce qui n'a pas la config en main (l'état de l'hôte, la liste des tickets).
 // Une config illisible n'est pas un problème de mémoire : [].
-export async function currentMemoryProblems(ctx: Context): Promise<string[]> {
+export async function currentMemoryProblems(ctx: Context, instances?: Instance[]): Promise<string[]> {
   let cfg: ForgeConfig;
   try { cfg = loadConfig(configPath()); } catch { return []; }
-  return memoryProblems(ctx, cfg);
+  return memoryProblems(ctx, cfg, undefined, instances);
 }
 
 // Ce qu'un projet voulu ferait attendre, depuis l'état d'aujourd'hui : les lignes

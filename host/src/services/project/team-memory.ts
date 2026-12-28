@@ -36,13 +36,13 @@ export const RESERVE_FALLBACK_BYTES: Record<(typeof RESERVED_SLICES)[number], nu
 };
 
 export async function hostReserveBytes(ctx: Context): Promise<number> {
-  let total = 0;
-  for (const slice of RESERVED_SLICES) {
+  // Les deux lectures partent ensemble ; la somme ne dépend pas de l'ordre.
+  const reads = await Promise.all(RESERVED_SLICES.map(async (slice) => {
     const r = await ctx.exec(["systemctl", "show", "-p", "MemoryMin", "--value", slice]);
     const value = r.stdout.trim();
-    total += r.code === 0 && /^[0-9]+$/.test(value) ? Number(value) : RESERVE_FALLBACK_BYTES[slice];
-  }
-  return total;
+    return r.code === 0 && /^[0-9]+$/.test(value) ? Number(value) : RESERVE_FALLBACK_BYTES[slice];
+  }));
+  return reads.reduce((a, b) => a + b, 0);
 }
 
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
