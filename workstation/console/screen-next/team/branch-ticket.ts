@@ -6,7 +6,7 @@ export type BranchTicket = { ticket: string; subtask: string };
 
 export function branchTicket(branch: unknown): BranchTicket | null {
   if (typeof branch !== "string") return null;
-  const found = FORM.exec(branch);
+  const found = branch.match(FORM);
   return found === null ? null : { ticket: found[1]!, subtask: `${found[1]}.${found[2]}` };
 }
 
