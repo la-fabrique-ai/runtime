@@ -459,6 +459,7 @@ export default class NextConsole extends View {
       header: headerModel(store, now, listed, briefsListed),
       page: listed0,
       tickets: listed === undefined ? null : this.ticketsView(listed, s),
+      briefs: briefsListed === undefined ? null : this.briefsView(briefsListed, s),
       pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, onOpenTicket: (key) => { if (host !== null) ticket.openTicket(host, key); }, onToggleColumn: () => s.pilotPage.toggleColumn(), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
       ticket: ticketPage === null ? null : this.ticketView(ticketPage, ticket, s.follow, s.docs, s.chat, s.qa, s.review, s.decide),
       you: {
