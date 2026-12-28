@@ -30,7 +30,7 @@ export const LINES: TicketLine[] = [
   { id: "T-8", title: "Basket totals", status: "dev", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 1, 2), stage: "development", state: "replacement", stateReason: { code: "by-agent" }, stateSince: "2026-01-02T03:00:00Z",
     working: [{ subtask: "T-8.2", executor: "executor-2", kind: "rebase" }], repository: "web", repositories: ["web"], updatedAt: "2026-01-02T03:00:00Z" },
   // Waits for T-5 (a plan the human has to approve): the page « Équipe » shows its banner and a held line.
-  { id: "T-13", title: "Order history export", status: "spec", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "development", state: "waiting", stateSince: "2026-01-02T01:00:00Z",
+  { id: "T-37", title: "Order history export", status: "spec", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "development", state: "waiting", stateSince: "2026-01-02T01:00:00Z",
     dependsOn: [{ id: "T-5", status: "plan", satisfied: false }], retained: true, repository: "web", repositories: ["web"], updatedAt: "2026-01-02T01:00:00Z" },
   // Its detail is slow to come (sample-engine.ts): the page of this one is seen while it loads.
   { id: "T-9", title: "Slow ticket", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 0, 0), stage: "development", state: "running",
@@ -85,7 +85,8 @@ export const WHOLES: Record<string, TicketWhole> = {
   "T-8": whole(LINES[7]!, "Compute the totals of the basket in steps.", [
     subtask("T-8.1", "done", "Count the steps\n\nOne total per step."), subtask("T-8.2", "in-dev", "Show the basket\n\nThe steps on the page.", { reason: "rebase" }), subtask("T-8.3", "done", "Totals\n\nThe grand total."),
   ]),
-  "T-9": whole(LINES[8]!, "A ticket whose reading is slow.", [subtask("T-9.1", "ready", "Slow thing\n\nWaits.")]),
+  "T-9": whole(LINES.find((l) => l.id === "T-9")!, "A ticket whose reading is slow.", [subtask("T-9.1", "ready", "Slow thing\n\nWaits.")]),
+  "T-37": whole(LINES.find((l) => l.id === "T-37")!, "Let a person export the orders they placed.", []),
 };
 
 Object.assign(WHOLES["T-2"]!, T2_FOLDER);
