@@ -13,6 +13,7 @@ import { isBriefPath, isSetName } from "../ticket/brief-links.ts";
 import { columnValuesProblem } from "../ticket/studio-columns.ts";
 import { BRIEF_BOUNDS } from "./briefs-archive.ts";
 import { captureId } from "./captures.ts";
+import { BRIEF_REQUEST_NOTE_RAW_MAX } from "./brief-request.ts";
 
 // Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés ; la borne d'un titre
 // (TICKET_TITLE_MAX) en est importée : une seule valeur pour le canal, l'hôte et ce schéma.
@@ -103,6 +104,17 @@ export const VERBS = {
   // Le retrait refuse le jeu du Studio, un jeu dont vient un ticket en cours (ou dont l'état ne se lit pas) : `refused`.
   "briefs.remove": write(30_000, z.strictObject({ set: setName, brief: briefName.optional() }), r.briefsRemoveResult, [...BASE, "not-found", "refused"]),
   "briefs.sent": write(30_000, z.strictObject({ set: setName, files: z.array(sentFile).max(BRIEF_BOUNDS.files) }), r.briefsSentResult, [...BASE, "not-found"]),
+  // T-214 (capacité `briefs.requests`) : « Créer les tickets » d'un brief déposé sans ticket. `request-tickets` met dans la file des lignes du Pilote
+  // la ligne fixe que l'hôte écrit (le brief nommé par son jeu et son nom, le mot de l'humain à part, aucun texte de brief) et garde un petit
+  // enregistrement ; `requests` en lit l'état ; `request-withdraw` retire une demande dont la ligne n'est pas encore tapée (`stale` : déjà
+  // commencée) ; `options-set` pose les options (liste fermée) sur un brief sans ticket, liées à son texte. Le canal de l'humain seul.
+  // Un brief qui a des tickets, une demande en file ou en cours : `refused`.
+  "briefs.request-tickets": write(30_000, z.strictObject({ set: setName, entry: briefName, note: z.string().max(BRIEF_REQUEST_NOTE_RAW_MAX).optional() }),
+    r.briefsRequestTicketsResult, [...CONTROL, "not-found", "refused"]),
+  "briefs.requests": read(30_000, z.strictObject({}), r.briefsRequestsResult, BASE),
+  "briefs.request-withdraw": write(30_000, z.strictObject({ set: setName, entry: briefName }), r.briefsRequestWithdrawResult, [...BASE, "not-found", "stale"]),
+  "briefs.options-set": write(30_000, z.strictObject({ set: setName, entry: briefName, options: z.array(z.enum(OPTION_NAMES)).max(OPTION_NAMES.length).refine((o) => new Set(o).size === o.length, "each option once") }),
+    r.briefsOptionsSetResult, [...CONTROL, "not-found", "refused"]),
   "briefs.versions": read(30_000, z.strictObject({ set: setName }), r.briefsVersionsResult, BASE),
   "project.read": read(30_000, z.strictObject({}), r.projectReadResult, BASE),
   // La CI d'UN dépôt du projet, posée ou retirée (T-206.1, capacité `project.ci-write`) : le chemin d'écriture de `forge-host team

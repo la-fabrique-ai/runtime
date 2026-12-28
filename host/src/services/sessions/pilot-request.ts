@@ -8,6 +8,7 @@ import { pilotSessionAbsent } from "../../../../shared/src/workstation-api/pilot
 import { pilotInstructionsStale } from "./pilot-stale.ts";
 import { sessionInfo } from "./hc-session.ts";
 import { CONTROL } from "../project/project.ts";
+import { markRequestTold } from "../briefs/requests.ts";
 import { dropNotice, noteTold, peekNotice, restartStuckWatch, toldRecently, watchSession, type WatchKind } from "./pilot-queue.ts";
 
 // Le texte fixe de la ligne de demande : l'identifiant d'un ticket validé, rien d'autre n'y entre.
@@ -79,6 +80,8 @@ async function request(ctx: Context, req: PilotRequest, deps: PilotRequestDeps):
     if (settling) return reply({ settling: true });
     const r = await deps.tell(notice).catch(() => "not told");
     if (r === "told" || r === "unconfirmed") {
+      // T-214 : si cette ligne est la demande d'un brief, son enregistrement le sait avant que la ligne ne quitte la file.
+      markRequestTold(notice, now);
       dropNotice(notice);
       watchSession(null, now);
     }
