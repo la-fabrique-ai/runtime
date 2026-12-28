@@ -375,10 +375,11 @@ cd "$W/v1"
 run "git show --remerge-diff --format=%s HEAD^2 | head -8"
 git checkout -q -b o1 main; setline f3.txt 2 "f3 by o1"; commit "o1"
 git checkout -q -b o2 main; setline e.txt 2 "e by o2"; commit "o2"
-git checkout -q -b oct main; git merge -q --no-edit o1 o2 2>&1 | tail -1 || true
-run "git rev-list --parents -1 oct | wc -w"
-run "git show --remerge-diff --format= oct | head -5; echo \"exit: \$?\""
-run "git merge-tree --write-tree o1 o2 >/dev/null; echo \"two-branch merge-tree on an octopus's parents: exit \$?\""
+git checkout -q -b o3 main; setline f2.txt 2 "f2 by o3"; commit "o3"
+git checkout -q -b oct main; git merge -q --no-edit o1 o2 o3 >/dev/null 2>&1 || true
+run "git rev-list --parents -1 oct | wc -w   # 4 words: the commit and three parents"
+run "git show --remerge-diff --format=%s oct | head -5; echo \"exit: \${PIPESTATUS[0]}\""
+run "git merge-tree --write-tree oct^1 oct^2 | head -1; echo \"two parents only, exit: \${PIPESTATUS[0]}\""
 
 say "    the cost of both on a repository of the size of the project (read-only clone of the project)"
 PROJ="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null || true)"

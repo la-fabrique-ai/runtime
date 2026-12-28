@@ -44,8 +44,8 @@ machine.
   commit's tree with `merge-tree --write-tree` of its parents, byte for byte
   without conflict, and up to the conflict-marker labels with a conflict. But
   `--remerge-diff` **fails silently** (error message, exit code 0, empty
-  output) when the object store is not writable, and prints nothing for an
-  octopus merge; `merge-tree` exits 128 in the first case, and 0/1 otherwise.
+  output) when the object store is not writable, and skips an octopus merge
+  (a warning, no diff); `merge-tree` exits 128 in the first case, and 0/1 otherwise.
   For a program, `merge-tree` is the one to use (3.6).
 - Nothing in these three points contradicts 6.1 (never rewrite a commit) or the
   cascade of 6.2/6.3: merges keep every id, and a second update stays simple.
@@ -441,9 +441,9 @@ to `v4`). For each, the resolution is looked at in two ways:
 then `git diff $T <merge>^{tree}`. Then A and B are compared
 (`diff <(A) <(B)`, with the `index` lines left out since they carry ids).
 
-### 3.1 Four cases
+### 3.1 Four cases (merges `v1` to `v4`)
 
-**3.1 Without conflict (x changes `f1.txt`, y changes `f2.txt`): expected,
+**Case 1: Without conflict (x changes `f1.txt`, y changes `f2.txt`): expected,
 nothing.**
 
 ```
@@ -460,7 +460,7 @@ same list of files / same diff
 Both give nothing, exit 0. For contrast, `git diff --stat HEAD^1 HEAD` (against
 the first parent) shows `f2.txt | 2 +-`: the work of the other side.
 
-**3.2 A conflict resolved by hand (both change `f1.txt` line 5): the resolved
+**Case 2: A conflict resolved by hand (both change `f1.txt` line 5): the resolved
 lines.**
 
 ```
@@ -487,7 +487,7 @@ The resolution is the replacement of the conflict block, markers included, by
 the resolved line: that is what git considers "the automatic merge" (with the
 conflict markers) against what was committed.
 
-**3.3 Without conflict, one more file changed by hand in the merge (a line of
+**Case 3: Without conflict, one more file changed by hand in the merge (a line of
 `e.txt` and a new file `new.txt`): that change.**
 
 ```
@@ -499,7 +499,7 @@ new.txt
 and the diff shows `-e line 3` / `+e line 3 changed in the merge`, then
 `new.txt` as a new file. Same list and same diff on the tree comparison.
 
-**3.4 A conflict, and a file outside the conflict changed too (`f3.txt` line
+**Case 4: A conflict, and a file outside the conflict changed too (`f3.txt` line
 7): both.**
 
 ```
@@ -508,19 +508,19 @@ f1.txt
 f3.txt
 ```
 
-the conflict block of `f1.txt` as in 3.2, and `-f3 line 7` / `+f3 line 7
+the conflict block of `f1.txt` as in case 2, and `-f3 line 7` / `+f3 line 7
 changed in the merge`. The extra file is listed with the resolved one: **a
 check "the resolution touches only the files in conflict" is the list
-`--name-only` minus the conflicted files** (3.5).
+`--name-only` minus the conflicted files** (section 3.4).
 
 ### 3.2 Are the two ways the same?
 
-| | no conflict (3.1, 3.3) | with a conflict (3.2, 3.4) |
+| | no conflict (cases 1, 3) | with a conflict (cases 2, 4) |
 |---|---|---|
 | list of files | same | same |
 | diff, without the `index` lines | **same, byte for byte** | differs in 3 places |
 
-The three places, on 3.2 and 3.4:
+The three places, on cases 2 and 4:
 
 ```
 2d1
@@ -548,7 +548,7 @@ to parse a patch for the files.
 | exit code | 0 in all four cases (with or without conflict) | 0 clean, 1 conflict, 128 on a failure |
 | files | `--name-only` | `git diff --name-only $T $M^{tree}` |
 | when objects cannot be written | **prints `error: unable to create temporary object directory`, exits 0, no output** | `error: insufficient permission for adding an object to repository database`, `fatal: failure to merge`, **exit 128** |
-| octopus merge (3 parents) | **no output, exit 0** (it was not an error to git, but it is not a resolution either) | takes two commits: not a merge of three |
+| octopus merge (3 parents, `git rev-list --parents -1 oct \| wc -w` is 4) | `diff: warning: Skipping remerge-diff for octopus merges.`, no diff, **exit 0** | takes two commits: not a merge of three |
 | labels | short id + subject, `remerge CONFLICT` line | the parent's full id |
 | writes objects | needs a temporary object directory (its error message), nothing kept | **writes the merged tree and the blobs with markers** into the object store (`git count-objects`: 20 → 22 objects after one call on the conflict case) |
 
@@ -573,7 +573,7 @@ exit: 0
   `remerge CONFLICT` line and short labels read better.
 - The cost: `merge-tree` writes objects (a few, loose). Run on the host's
   mirror it needs a writable object store; the repository of the project
-  has one (see the cost below).
+  has one (see the cost in 3.5).
 
 ### 3.4 Listing the conflicted files of a merge after the fact
 
@@ -591,7 +591,7 @@ f1.txt
 exit: 1
 $ git merge-tree --write-tree --name-only --no-messages -z <p1> <p2> | tr '\0' '|'
 476b0d6ef7aa336030442cd64f010f162c499ad9|f1.txt|
-$ git merge-tree --write-tree --name-only <p1> <p2>      (a clean merge, 3.1)
+$ git merge-tree --write-tree --name-only <p1> <p2>      (a clean merge, case 1)
 08b1f97a12047d862ac908fe2478a2b54125480c
 exit: 0
 ```
@@ -603,12 +603,12 @@ exit: 0
   lines (three per conflicted file, stages 1, 2 and 3).
 - So **"the resolution touches only the files in conflict"** (6.6) is: the
   list of `git diff --name-only $T $M^{tree}` must be contained in the list
-  of `merge-tree --name-only --no-messages` (3.4 gives `f1.txt`, `f3.txt`
+  of `merge-tree --name-only --no-messages` (case 4 gives `f1.txt`, `f3.txt`
   against the conflicted `f1.txt`: `f3.txt` is the extra file).
 
 ### 3.5 Cost on a repository of the size of the project
 
-A bare clone of the project's repository made in the script: 4 225 commits, 1
+A bare clone of the project's repository made in the script (the figures move with the repository and the timings with the machine; another run gave 4 226 commits, 1 905 files and 5 ms for both): 4 225 commits, 1
 903 files at `HEAD`, 586 merge commits. The last merge commit of `main` (11
 files changed against its first parent, 325 insertions):
 
@@ -626,8 +626,8 @@ has an **empty** resolution in both ways (`0` file listed, the tree line only). 
 
 - **6.6 confirmed**: "ce qu'on relit d'un commit de fusion, c'est sa
   résolution" works as designed; without a conflict it is empty
-  (3.1), with a conflict it is the resolved lines (3.2), a change outside the
-  conflict is seen (3.3, 3.4).
+  (case 1), with a conflict it is the resolved lines (case 2), a change outside the
+  conflict is seen (cases 3, 4).
 - **Nuance**: the programme should not use `--remerge-diff` to decide "résolution
   vide, pas de QA" (a failed run looks empty, with exit 0); it should use
   `merge-tree --write-tree` and the comparison of trees: **empty resolution =
@@ -635,12 +635,12 @@ has an **empty** resolution in both ways (`0` file listed, the tree line only). 
   (`git rev-parse $M^{tree}` equal to the first line, no need to diff). This is
   one comparison of two ids and no text to read.
 - **The check "only the conflicted files"** of an agent's merge is the list of
-  3.4 against `git diff --name-only $T $M^{tree}`.
+  section 3.4 against `git diff --name-only $T $M^{tree}`.
 - **The view for people** may keep `--remerge-diff` (read-only display;
   accept that a failure prints an error on stderr and nothing on stdout, and
   check stderr).
-- **An octopus merge** is outside this view: `--remerge-diff` gave nothing
-  and `merge-tree` takes two sides. The design's rule of 6.5 (a merge is
+- **An octopus merge** is outside this view: `--remerge-diff` skips it with a
+  warning and exit 0, and `merge-tree` takes two sides. The design's rule of 6.5 (a merge is
   accepted with a second parent in the declared base) says "second parent":
   a merge with more than two parents should be refused, which point 6 will
   look at.
