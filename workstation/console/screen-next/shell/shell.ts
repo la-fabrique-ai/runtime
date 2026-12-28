@@ -16,6 +16,7 @@ import type { ProjectView } from "./project-page.ts";
 import type { TeamView } from "./team-page.ts";
 import type { TicketsView } from "./tickets-page.ts";
 import type { BriefsView } from "./briefs-page.ts";
+import { consolidateGesture, type NotebookView } from "./notebook-page.ts";
 import type { BriefPageView } from "./brief-page.ts";
 import type { YouView } from "./you-page.ts";
 import { WORDS } from "../words.ts";
@@ -46,6 +47,8 @@ export type ShellView = {
   onProjectTerminal(): void;
   /** The page « Équipe », when it is the page shown. */
   team?: TeamView | null;
+  /** The page « Carnet », when it is the page shown. */
+  notebook?: NotebookView | null;
   /** « Déposer un brief »: pressed, and whether a deposit is under way. */
   onBrief(): void;
   briefBusy: boolean;
@@ -56,7 +59,7 @@ export type ShellView = {
   onResize(size: { width: number; height: number }): void;
 };
 
-/** The buttons at the right of the header: « Pilote » and « Nouveau ticket » on the page « Tickets », « Déposer un brief » on « À vous ». */
+/** The buttons at the right of the header: « Pilote » and « Nouveau ticket » on the page « Tickets », « Consolider maintenant » on « Carnet », « Déposer un brief » on « À vous ». */
 function headerGestures(view: ShellView) {
   const t = view.tickets;
   if (view.page.state === "tickets" && t !== null) {
@@ -72,7 +75,8 @@ function headerGestures(view: ShellView) {
   }
   if (view.page.state === "project") return [button("project-terminal", WORDS.projectPage.openTerminal, { title: WORDS.projectPage.openTerminalTitle, disabled: view.project?.model.command == null }, view.onProjectTerminal)];
   // « Équipe » only reads: it has no gesture.
-  if (view.page.state === "team" || view.page.state === "notebook") return [];
+  if (view.page.state === "notebook") return [consolidateGesture(view.notebook ?? null)];
+  if (view.page.state === "team") return [];
   return [button("brief-deposit", view.briefBusy ? WORDS.brief.picking : WORDS.brief.button, { disabled: view.briefBusy }, view.onBrief)];
 }
 
@@ -84,6 +88,6 @@ export function shell(view: ShellView) {
     .child(menu(view.menu, widths.menuPx, widths.menuIcons, { onOpen: view.onMenu }))
     .child(v_flex().flex_1().min_w_0().h_full()
       .children(view.page.state === "ticket" || view.page.state === "pilot" || view.page.state === "brief" ? [] : [pageHeader(view.header, headerGestures(view), !widths.sideBeside)])
-      .child(pageArea(view.page, view.you, view.ticket, view.tickets, view.briefs ?? null, view.pilot ?? null, view.brief ?? null, view.project, view.team ?? null))
+      .child(pageArea(view.page, view.you, view.ticket, view.tickets, view.briefs ?? null, view.pilot ?? null, view.brief ?? null, view.project, view.team ?? null, view.notebook ?? null))
       .child(messageSlot(view.message)));
 }

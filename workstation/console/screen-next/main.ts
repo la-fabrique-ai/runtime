@@ -686,6 +686,11 @@ export default class NextConsole extends View {
       team: listed0.state !== "team" ? null : { model: listed0.model, queue: queueListModel(store, s.team, now), deps: depsViewModel(store, s.team, now), choice: s.team.view, widths: widthsFor(width), now, onOpen: (key) => { if (host !== null) ticket.openTicket(host, key); },
         onChoice: (choice) => s.team.setView(choice), depsHandlers: { onHover: (key, on) => s.team.hover(key, on), onToggle: (band) => s.team.toggleBand(band) } },
       pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, layoutRefused: this.layoutDriver.mode.refused, onOpenTicket: (key) => { if (host !== null) { this.pilotWindow.leave(); ticket.openTicket(host, key); } }, onToggleColumn: () => s.pilotPage.toggleColumn(), actions: this.pilotActions(s, pilotModel), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
+      notebook: listed0.state !== "notebook" ? null : { model: listed0.model, said: s.notebook.said, widths: widthsFor(width), handlers: {
+        onTab: (id) => s.notebook.setTab(id), onKind: (k) => s.notebook.setKind(k), onImportance: (i) => s.notebook.setImportance(i), onSort: (v) => s.notebook.setSort(v),
+        onConsolidate: () => void s.notebook.consolidate(), onTeam: () => { const e = menuModel(store, "notebook").entries.find((x) => x.key === "team"); if (e !== undefined) this.onMenu(e); },
+        onToggle: (id) => s.notebook.toggleSubject(id), onShowAll: (id) => s.notebook.showAll(id), onTicket: (key) => { if (host !== null) { s.notebook.close(); ticket.openTicket(host, key); } },
+      } },
       brief: listed0.state === "brief" ? this.briefPageView(listed0.model, s) : null,
       ticket: ticketPage === null ? null : this.ticketView(ticketPage, ticket, s.follow, s.docs, s.chat, s.qa, s.review, s.decide),
       you: {
