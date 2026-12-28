@@ -128,7 +128,11 @@ export const ticketRevisionResult = z.looseObject({
 // Un jeu (ses fichiers), ou un fichier (son texte).
 export const briefReadResult = z.union([
   z.looseObject({ set: str, files: z.array(z.looseObject({ path: str, bytes: z.number(), modified: z.number().optional() })) }),
-  z.looseObject({ path: str, bytes: z.number(), text: strOrNull }),
+  // `image` (T-197, capacité `briefs.images`) : un PNG ou un JPEG de 1 Mio au plus ; absent d'un hôte qui ne l'annonce pas.
+  z.looseObject({
+    path: str, bytes: z.number(), text: strOrNull,
+    image: z.looseObject({ format: z.enum(["png", "jpeg"]), width: z.number(), height: z.number(), data: str }).optional(),
+  }),
 ]);
 
 // Un geste : la ligne d'aujourd'hui, plus `warnings`. `comment`, `request`,

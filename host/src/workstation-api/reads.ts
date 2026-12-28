@@ -13,6 +13,8 @@ import { branchRecord } from "../services/git/branch-records.ts";
 import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../services/briefs/store.ts";
 import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import { listSets } from "../services/briefs/receive.ts";
+import { inspectImage } from "../container-api/captures.ts";
+import { CAPTURE_BYTES_MAX } from "../../../shared/src/container-api/qa-captures.ts";
 import { readProject } from "../services/project/write.ts";
 import { configPath } from "../services/config/paths.ts";
 import { sessionState } from "../services/sessions/hc-session.ts";
@@ -547,7 +549,16 @@ export function readBrief(p: ProjectConfig, params: Params<"brief.read">): Resul
   if (splitStorePath(raw) === null) throw new RpcError("usage", `${printableText(raw)} is not a brief set nor a file of one (<set> or <set>/<path>)`);
   const f = briefFile(store, raw);
   if (f === null) throw new RpcError("not-found", `${printableText(raw)} is not a file of the brief store`);
-  const text = f.bytes > BRIEF_SHOW_MAX ? null : asText(readStoreFile(store, raw));
+  const buf = f.bytes > BRIEF_SHOW_MAX ? null : readStoreFile(store, raw);
+  const text = buf === null ? null : asText(buf);
+  // `image` (capacité `briefs.images`) : un fichier qui n'est pas du texte, de 1 Mio au plus, que sa signature (pas son nom) dit PNG ou
+  // JPEG et dont l'en-tête tient dans 4096 px de côté ; la lecture reste celle de `readStoreFile` (aucun lien suivi). Sinon rien de plus.
+  if (text === null && f.bytes <= CAPTURE_BYTES_MAX) {
+    const img = buf === null ? null : inspectImage(buf);
+    if (buf !== null && img !== null && !("refused" in img)) {
+      return { path: raw, bytes: f.bytes, text, image: { format: img.format, width: img.width, height: img.height, data: buf.toString("base64") } };
+    }
+  }
   return { path: raw, bytes: f.bytes, text };
 }
 
