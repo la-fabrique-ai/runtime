@@ -9,6 +9,8 @@ import type { TicketsModel } from "../tickets/list-model.ts";
 import type { BriefsStore } from "../store/briefs-store.ts";
 import type { BriefsModel } from "../briefs/page-model.ts";
 import type { BriefPageModel } from "../briefs/brief-page-model.ts";
+import type { ProjectStore } from "../store/project-store.ts";
+import type { ProjectModel } from "../project/types.ts";
 
 export type PageModel =
   | { state: "reading" }
@@ -19,9 +21,10 @@ export type PageModel =
   | { state: "briefs"; model: BriefsModel }
   | { state: "pilot" }
   | { state: "brief"; model: BriefPageModel }
+  | { state: "project"; model: ProjectModel }
   | { state: "you"; reading: boolean; unreadable: string | null; stale: string | null; rows: YouRows; empty: boolean; unknown: number };
 
-export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now(), briefs?: BriefsStore, pilotActive = false, brief?: BriefPageModel | null): PageModel {
+export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now(), briefs?: BriefsStore, pilotActive = false, brief?: BriefPageModel | null, project?: ProjectStore): PageModel {
   const { projects } = store;
   if (projects.phase === "loading") return { state: "reading" };
   if (projects.phase === "failed") return { state: "engine-unreadable", error: projects.error };
@@ -32,6 +35,7 @@ export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore
   if (tickets !== undefined && tickets.active) return { state: "tickets", model: tickets.model(now) };
   if (briefs !== undefined && briefs.active) return { state: "briefs", model: briefs.model() };
   if (pilotActive) return { state: "pilot" };
+  if (project !== undefined && project.active) return { state: "project", model: project.model() };
   const host = store.host;
   const issues = host === null ? undefined : store.issues.get(host);
   if (issues === undefined || issues.phase === "loading") return { state: "you", reading: true, unreadable: null, stale: null, rows: noRows, empty: false, unknown: 0 };

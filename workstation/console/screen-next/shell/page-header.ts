@@ -14,6 +14,7 @@ export function summaryLine(model: HeaderModel): string | null {
   const s = model.summary;
   if (s.kind === "reading") return null;
   if (s.kind === "none") return WORDS.noHostSummary;
+  if (s.kind === "text") return s.text;
   const project = s.project === null ? [] : [s.project];
   if (s.kind === "unreadable") return [...project, WORDS.unreadableSummary].join(" · ");
   if (s.kind === "briefs") return [...project, WORDS.briefs.summary(s.toSend, s.deposited)].filter((x) => x !== "").join(" · ");

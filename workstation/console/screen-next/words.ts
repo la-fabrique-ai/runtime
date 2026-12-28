@@ -160,7 +160,7 @@ export const WORDS = {
   // La page « Projet » (T-205.3): en lecture. Un geste « › » ouvre `forge project` dans un terminal ; les autres agissent ici.
   projectPage: {
     openTerminal: "Ouvrir forge project dans un terminal", openTerminalTitle: "Ouvre forge project dans un terminal : tout ce que cette page ne fait pas s’y règle",
-    terminalFailed: "Le terminal n’a pas pu s’ouvrir.",
+    terminalFailed: "Le terminal n’a pas pu s’ouvrir.", terminalTitle: (host: string) => `Projet · ${host}`,
     summary: (project: string | null, mode: "supervised" | "contributor" | null, repositories: number, executors: number | null) => [
       ...(project === null ? [] : [project]), ...(mode === null ? [] : [mode === "supervised" ? "mode supervisé" : "mode contributeur"]),
       `${repositories} dépôt${repositories > 1 ? "s" : ""}`, ...(executors === null ? [] : [`${executors} exécuteur${executors > 1 ? "s" : ""}`]),

@@ -4,12 +4,19 @@ import type { ShellStore } from "../store/shell-store.ts";
 import type { BriefsModel } from "../briefs/page-model.ts";
 import type { TicketsModel } from "../tickets/list-model.ts";
 
-export type HeaderTitle = "you" | "tickets" | "briefs";
-export type HeaderModel = { title: HeaderTitle; summary: { kind: "reading"; project: string | null } | { kind: "none" } | { kind: "count"; project: string | null; count: number; held: number; unknown: number; oldestAge: string | null } | { kind: "tickets"; project: string | null; open: number; done: number; cancelled: number } | { kind: "briefs"; project: string | null; toSend: number | null; deposited: number | null } | { kind: "unreadable"; project: string | null } };
+export type HeaderTitle = "you" | "tickets" | "briefs" | "project";
+export type HeaderModel = { title: HeaderTitle; summary: { kind: "reading"; project: string | null } | { kind: "none" } | { kind: "count"; project: string | null; count: number; held: number; unknown: number; oldestAge: string | null } | { kind: "tickets"; project: string | null; open: number; done: number; cancelled: number } | { kind: "briefs"; project: string | null; toSend: number | null; deposited: number | null } | { kind: "unreadable"; project: string | null } | { kind: "text"; text: string } };
 
-export function headerModel(store: ShellStore, now: number, tickets?: TicketsModel, briefs?: BriefsModel): HeaderModel {
+/** `project`: the Project page is shown; `line` is the line it says under its title (null while it reads). */
+export type ProjectHeader = { line: string | null; failed: boolean };
+
+export function headerModel(store: ShellStore, now: number, tickets?: TicketsModel, briefs?: BriefsModel, projectPage?: ProjectHeader): HeaderModel {
   const host = store.host;
   const project = store.projects.phase === "ready" ? store.projects.value.find((p) => p.host === host)?.name ?? null : null;
+  if (projectPage !== undefined) {
+    if (projectPage.failed) return { title: "project", summary: { kind: "unreadable", project } };
+    return { title: "project", summary: projectPage.line === null ? { kind: "reading", project } : { kind: "text", text: projectPage.line } };
+  }
   if (host === null) return { title: briefs !== undefined ? "briefs" : tickets === undefined ? "you" : "tickets", summary: { kind: "none" } };
   // The page « Briefs » counts what it read of this machine's folder and of the host (null while read: the line keeps its place).
   if (briefs !== undefined) return { title: "briefs", summary: { kind: "briefs", project, ...briefs.summary } };
