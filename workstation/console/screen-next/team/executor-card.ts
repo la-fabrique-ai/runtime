@@ -47,7 +47,15 @@ export const titlesOf = (issues: readonly Pick<IssueSummary, "key" | "title">[])
 export function cardOf(member: TeamMember, titles: Titles): ExecutorCard {
   const base = { name: member.name, ...(member.pause ? { pause: member.pause } : {}), ...(member.stopping ? { stopping: member.stopping } : {}) };
   const { aside, ci, rebuild, prepare, mission } = member;
-  if (aside) return { ...base, badge: aside.state === "redone" ? "redone" : "aside", doing: { kind: "aside", state: aside.state, reason: aside.reason }, since: aside.since, opens: null };
+  // An executor set aside may still hold a mission, a CI pass or a rebuild (a redo or redone one): it says what it does, under the aside badge.
+  if (aside) {
+    const badge = aside.state === "redone" ? "redone" : "aside";
+    if (ci || rebuild || mission) {
+      const busy = cardOf({ ...member, aside: undefined }, titles);
+      return { ...busy, badge, since: busy.since ?? aside.since };
+    }
+    return { ...base, badge, doing: { kind: "aside", state: aside.state, reason: aside.reason }, since: aside.since, opens: null };
+  }
   if (ci) {
     const from = branchTicket(ci.branch);
     return { ...base, badge: "working", doing: { kind: "ci", repository: ci.repository, branch: ci.branch, ticket: from?.ticket ?? null, subtask: from?.subtask ?? null, ticketTitle: titleOf(titles, from?.ticket ?? null) }, since: null, opens: from?.ticket ?? null };

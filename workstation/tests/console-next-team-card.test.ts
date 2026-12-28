@@ -63,6 +63,14 @@ test("an executor set aside is `aside`, a redone one is `redone`, and neither op
   }
 });
 
+test("an executor redone or to redo that holds a mission or a CI pass says it, keeps the aside badge and opens its ticket", () => {
+  const aside = { state: "redone", reason: "lost-twice", since: at } as const;
+  const m = cardOf(member({ aside, mission: { kind: "dev", ticket: "T-7", subtask: "T-7.2" } }), titles);
+  assert.deepEqual([m.badge, m.doing.kind, m.opens], ["redone", "subtask", "T-7"]);
+  const c = cardOf(member({ aside: { ...aside, state: "redo" }, ci: { repository: "r", branch: "agent/T-7.2" } }), titles);
+  assert.deepEqual([c.badge, c.doing.kind, c.opens], ["aside", "ci", "T-7"]);
+});
+
 test("the control is not an executor, an absent member is not free, and pause and stopping ride along", () => {
   const team = [member({ name: "agent-control", kind: "control" }), member({ name: "ex-2", present: false }), member({ name: "ex-3", pause: { state: "paused", by: "human", since: at } })];
   const cards = cardsOf(team, titles);
