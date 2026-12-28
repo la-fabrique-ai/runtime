@@ -7,7 +7,7 @@ import type { ObservationLine, SubjectDetail } from "../notebook/subjects.ts";
 import { COLORS, MONO } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
-import { authorWord, kindWord, ticketLink } from "./notebook-parts.ts";
+import { kindWord, ticketLink } from "./notebook-parts.ts";
 
 const W = WORDS.notebookPage;
 export type DetailHandlers = { onShowAll(id: string): void; onTicket(key: string): void };
