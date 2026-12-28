@@ -12,6 +12,7 @@ import { menuModel, type MenuEntry } from "./model/menu-model.ts";
 import { pageModel } from "./model/page-model.ts";
 import { railModel } from "./model/rail-model.ts";
 import { whileModel } from "./model/while-model.ts";
+import { AnswerDrafts } from "./shell/answer-drafts.ts";
 import { shell } from "./shell/shell.ts";
 import { viewportWidth } from "./shell/viewport.ts";
 import { HOST, OPEN_OLD, PAGE, PILOT_PANEL, QA_CHECKS, TABS, TICKET, TOUR_SEEN } from "./shared-keys.ts";
@@ -65,7 +66,8 @@ export default class NextConsole extends View {
   private nameField: InputState | null = null;
   private panelField: TextareaState | null = null;
   private reasonField: TextareaState | null = null;
-  private answerField: TextareaState | null = null;
+  /** The answer being typed, one draft per question: « Suivi »'s head and the « Questions » tab use the same ones. */
+  private answers: AnswerDrafts<TextareaState> | null = null;
   private commentField: TextareaState | null = null;
   private filterField: InputState | null = null;
   /** The ticket the typed zones belong to: a text typed for one ticket is emptied when another opens (or none), never sent to it. */
@@ -107,12 +109,13 @@ export default class NextConsole extends View {
     this.newNeedField = TextareaState.new({ placeholder: WORDS.newTicket.needPlaceholder, rows: 2 });
     this.panelField = TextareaState.new({ placeholder: WORDS.ticket.panel.changePlaceholder, rows: 3 });
     this.reasonField = TextareaState.new({ placeholder: WORDS.follow.subtasks.cancelReason, rows: 3 });
-    this.answerField = TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 });
     this.commentField = TextareaState.new({ placeholder: WORDS.follow.comment.placeholder, rows: 3 });
     this.menuFocus = cx.focus_handle();
     this.pilotPanelField = TextareaState.new({ placeholder: WORDS.ticket.pilotPanel.placeholder, rows: 3 });
     this.pilotPanelField.on("change", () => { const host = panelHost(ticket.open, shellStore.host); if (host !== null) pilot.draftChanged(host, this.pilotPanelField?.value() ?? "", PANEL_SLOT); cx.notify(); });
-    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, briefs, newTicket, follow: new FollowStore(ticket, () => Date.now()), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
+    const follow = new FollowStore(ticket, () => Date.now());
+    this.answers = new AnswerDrafts(() => TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 }), (q, text) => follow.answer(q, text));
+    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, briefs, newTicket, follow, docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
       review: new ReviewStore(read, shared(TOUR_SEEN), (kept) => { setShared(TOUR_SEEN, kept); }, notify), decide: new DecideStore(launcher, () => home(), notify) };
     this.filterField = InputState.new({ placeholder: WORDS.review.filterPlaceholder });
     this.filterField.on("change", () => { const o = ticket.open; if (o !== null) this.stores?.review.setFilter(`${o.host}/${o.key}`, this.filterField?.value() ?? ""); });
@@ -228,7 +231,7 @@ export default class NextConsole extends View {
     if (s === null) return;
     const { ticket: t, follow: f } = s;
     switch (gesture.id) {
-      case "answer": { const q = page.follow.head?.question; if (q) void f.answer(q, this.answerField?.value() ?? "").then((done) => { if (done) this.answerField?.set_value(""); }); return; }
+      case "answer": { const q = page.follow.head?.question; if (q) void this.answers?.send(q); return; }
       case "talk": return this.openPilotOn(t, s.chat);
       case "read": if (gesture.tab !== undefined) t.setTab(gesture.tab); return;
       case "approve": if (gesture.file !== undefined && gesture.revision !== undefined) void f.approve(gesture.file, gesture.revision); return;
@@ -255,6 +258,7 @@ export default class NextConsole extends View {
     const field = page.panel?.kind === "cancel-subtask" ? this.reasonField : this.panelField;
     const doc = page.doc;
     const file = page.tab === "spec" ? "spec" : "split";
+    const headQuestion = page.follow.head?.question ?? null;
     if (doc?.wants != null) void docs.ensure(file, doc.wants);
     return {
       pilotField: this.pilotPanelField,
@@ -273,10 +277,14 @@ export default class NextConsole extends View {
           else if (g.id === "talk") this.openPilotOn(t, chat);
         },
       },
+      questions: {
+        field: (q) => this.answers!.field(q), order: (qs) => this.answers!.order(qs),
+        onChoice: (q, text) => this.answers?.choose(q, text), onSend: (q) => void this.answers?.send(q),
+      },
       page, widths: widthsFor(this.width ?? viewportWidth()), panelField: field, menuFocus: this.menuFocus,
       follow: {
-        now: Date.now(), answerField: this.answerField, commentField: this.commentField,
-        head: { onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => this.answerField?.set_value(text) }, stack: { onOpenUrl: (url) => this.cx?.open_url(url) },
+        now: Date.now(), answerField: headQuestion === null ? null : this.answers?.field(headQuestion) ?? null, commentField: this.commentField,
+        head: { onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => { if (headQuestion !== null) this.answers?.choose(headQuestion, text); } }, stack: { onOpenUrl: (url) => this.cx?.open_url(url) },
         subtasks: { onReport: (id) => f.toggleReport(id), onCancel: (id) => t.askCancelSubtask(id), reportOpen: (id) => f.reportOpen(id) },
         waits: { onStop: (key) => t.askUnwait(key), onAdd: () => t.choose("wait"), onChain: (on) => t.askChain(on) },
         onComment: () => void f.comment(this.commentField?.value() ?? "").then((done) => { if (done) this.commentField?.set_value(""); }),
@@ -419,7 +427,8 @@ export default class NextConsole extends View {
     const zonesKey = ticket.open === null ? null : `${ticket.open.host}\u0000${ticket.open.key}`;
     if (zonesKey !== this.zonesOf) {
       this.zonesOf = zonesKey;
-      for (const f of [this.answerField, this.commentField, this.panelField, this.reasonField]) f?.set_value("");
+      this.answers?.clear();
+      for (const f of [this.commentField, this.panelField, this.reasonField]) f?.set_value("");
       // The filter of « Fichiers » is kept by ticket: the field shows the one of the ticket now open.
       this.filterField?.set_value(ticket.open === null ? "" : s.review.filter(`${ticket.open.host}/${ticket.open.key}`));
       s.decide.leave();
