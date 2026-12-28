@@ -141,7 +141,7 @@ under 1200 px, where a row's gestures also go below its text).
   code of the host, the verb in words, a colour of meaning, an icon, the group and the gestures it may carry. A reason the
   table does not know gives a generic row that only opens the ticket. A title or a context sentence is shown as a datum:
   it decides no wording, no colour, no gesture (`tests/console-next-you-boundary.test.ts`).
-- **The sentence of context** is read per ticket « à vous »: the engine's `issues.show` of the **12 oldest** of the shown
+- **The sentence of context** is read per ticket « à vous »: the engine's `issues.show` (one `ticket.read` and one `status`, no list: T-207.1) of the **12 oldest** of the shown
   host (a bound), each read again when its reason or date changes or after 60 s, two at a time. It is the first open
   question or the version note, or numbers (the version, the number of sub-tasks, of open pull requests). Its place is
   reserved at two lines, grey while the detail is read, empty at the same height when the detail says nothing. The
@@ -184,6 +184,8 @@ plan, then the other tabs and the Pilot's panel (below).
   counts (the stage from the status word, the state from `waits` and the problems). The page says « Ce ticket n'est pas dans la liste de l'hôte » only when the
   host answered « not found » to the read of the ticket (the engine tells it apart by the protocol's own code); any other failed read shows its cause
   and is read again at the next 6 s. The gestures of a finished or cancelled ticket are those the host lists, nothing more.
+  `issues.show` reads no `tickets.list`: its effective priority comes from the last list the engine read for `issues.list` (at most 60 s old; else
+  the ticket's own priority, completed at the next read), and the new page does not even show it (the old console does).
 - **The header.** Above the title, pills: the **stage** (the host's `ticketStage`; from its status word for an older host), the **state when it asks
   something** (« À vous », « Attend n tickets », « Replacement », « En pause »), and the **priority**, which opens a list of the five levels
   and is changed by `tickets.priority` (always offered, the engine's action; the host's adapter may refuse, and its sentence is said). Then the
@@ -439,7 +441,7 @@ The menu's « Tickets » opens the project's whole list, **done and cancelled ti
   `issues.search` (`text`, optional `filter` and `brief`; `host`) answers with the tickets found **in the order of relevance**, each with the passages found
   (to mark them), the number of tickets the project has, and **the count of each filter** (the filter itself is not applied to the counts). Nothing is added to the
   host, the connector or the protocol: the engine answers from the list it read for the page (`tickets.list`, every status), or reads it once when it has none
-  or an old one (over 20 s); the daemon keeps that list between requests; a connector that can search could answer in its place without the screen changing.
+  or an old one (over 20 s); the daemon keeps that list between requests (this is unchanged by T-207.1, which keeps a second, separate list for the page of a ticket); a connector that can search could answer in its place without the screen changing.
   - **Fields.** The search looks in **three fields only**: the ticket's number, its title (the heaviest) and the name of the brief it comes from. These are the only
     fields given to the library, a closed list in `engine/ticket-search.ts`: never the spec, the plan, the reports, the description, the comments or the sub-tasks'
     names. A number typed (« 38 », « T-38 ») puts that ticket first.

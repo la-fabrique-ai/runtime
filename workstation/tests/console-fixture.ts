@@ -73,6 +73,8 @@ console.log("Briefs sent.");
   const env = { FORGE_CONSOLE_HOME: home, XDG_CONFIG_HOME: path("config"), FORGE_HOME: home, PATH: path("bin") + ":/usr/bin:/bin",
     MISSION_CONTROL_HOME: undefined, HERDR_APP_HOME: undefined, FORGE_REPO_DIR: undefined, FORGE_INVOKED_AS: undefined };
   const action = (name: string, payload: object = { issueKey: "T-3" }) => callEngine(env, { home, hosts }, name, payload);
+  // The same engine, without forgetting what the last gesture left in its memory: the daemon's case, one process for several gestures.
+  const actionKeeping = (name: string, payload: object = { issueKey: "T-3" }) => callEngine(env, { home, hosts }, name, payload, true);
   // The engine as a process of its own, as the console starts it (engine.sh): for a test whose proof is the process.
   const processAction = (name: string, payload: object = { issueKey: "T-3" }) => new Promise<any>((resolve, reject) => {
     const child = execFile(process.execPath, [join(import.meta.dirname, "../console/engine/cli.ts"), name],
@@ -85,5 +87,5 @@ console.log("Briefs sent.");
     existsSync(path("calls")) ? readFileSync(path("calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
   const forgeCalls = (): string[][] =>
     existsSync(path("forge-calls")) ? readFileSync(path("forge-calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
-  return { path, put, action, processAction, calls, forgeCalls };
+  return { path, put, action, actionKeeping, processAction, calls, forgeCalls };
 }
