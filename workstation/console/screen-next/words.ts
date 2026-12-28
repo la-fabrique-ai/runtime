@@ -79,6 +79,17 @@ export const WORDS = {
       note: "Rangés par priorité, puis par numéro. En pointillé : retenu, avec ce qui le retient. Le premier ticket libre est celui qui attend un exécuteur le plus haut dans la liste : ce n’est pas un ordre de départ, un ticket retenu plus haut passera devant dès qu’il sera libéré.",
       banner: (key: string, verb: string, n: number) => `${key} attend votre geste : ${verb}. Il retient ${n} ticket${n > 1 ? "s" : ""}.`, open: "Ouvrir", openTitle: (key: string) => `Ouvrir la page de ${key}`,
     },
+    // The view « Dépendances »: the bands, from the top, and the line that folds a far one. No line is drawn between cards: a held card says which ticket it waits for.
+    deps: {
+      views: { priority: "Par priorité", dependencies: "Dépendances" }, viewTitle: "Choisir comment la file est rangée",
+      bands: ["En cours", "Partent ensuite", "Attendent un ticket", "Plus loin"],
+      bandCount: (name: string, n: number) => `${name} · ${n}`,
+      fold: [undefined, undefined, (n: number) => `${n} ticket${n > 1 ? "s" : ""} attendent un ticket`, (n: number) => `${n} ticket${n > 1 ? "s" : ""} plus loin`] as ((n: number) => string)[],
+      unfold: "Déplier", unfoldTitle: "Montre les cartes de cette bande",
+      waitsFor: (key: string, more: number) => (more > 0 ? `attend ${key} +${more}` : `attend ${key}`),
+      loop: "boucle de dépendances",
+      note: "Un ticket est une bande plus bas que le plus bas de ceux qu’il attend. Le filet à gauche d’une carte retenue porte le ticket qu’elle attend ; passer sur une carte éclaire ceux qu’elle attend et ceux qui l’attendent. En jaune : ce qui attend votre geste, et ce qui est derrière.",
+    },
   },
   // The page « Tickets »: the project's whole list. What a line says comes from the host's closed codes and from numbers; a title or a brief's name is data.
   tickets: {

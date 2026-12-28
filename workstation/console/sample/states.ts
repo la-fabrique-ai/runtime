@@ -24,3 +24,4 @@ STATES["next-project"] = { layout: "console-next", "next.page": "project" };
 
 // The page « Équipe » (the shared key `next.page`): the cards of the sample team, one set aside. Reached with no click.
 STATES["next-team"] = { layout: "console-next", "next.page": "team" };
+STATES["next-team-deps"] = { layout: "console-next", "next.page": "team", "next.teamView": "dependencies" };
