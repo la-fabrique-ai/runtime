@@ -165,6 +165,8 @@ export interface HostSize {
     name: string; repo: string; base: string | null; readable: boolean | null; deployKey: boolean; contributor?: boolean;
     /** T-205.2, from a host that gives the CI (`project.ci`) or the settings (`project.settings`): each is absent from an older host and when its value is not of the shape the host documents. */
     ci?: { command: string; timeoutSeconds?: number }; lfs?: boolean; specDir?: string | null;
+    /** T-205.3: the clone this machine registered for it (`hosts.json`), the home folder as `~`, cleaned and bounded; absent when none. Read, never written. */
+    clone?: string;
   }[];
   /** The system packages added to the executors. */
   packages: string[];
