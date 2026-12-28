@@ -11,7 +11,7 @@ import type { CapturesView } from "./contract.ts";
 
 const clean = (t: unknown, max: number): string => [...printableText(String(t)).replace(INVISIBLE, "").replace(/\s+/g, " ").trim()].slice(0, max).join("");
 // The cache's file as a path under the app's folder, or null when it is not under it (never a `..`).
-const under = (root: string, file: string): string | null => {
+export const under = (root: string, file: string): string | null => {
   const rel = relative(root, file);
   return rel === "" || rel.startsWith("..") || isAbsolute(rel) ? null : rel;
 };

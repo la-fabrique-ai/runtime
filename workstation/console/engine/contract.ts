@@ -1,4 +1,5 @@
 import type { BriefSummary } from "../../../shared/src/console-engine/brief-summary.ts";
+import type { NextToPrepare, OptionsCard, PageTicket, VersionsCard } from "../../../shared/src/console-engine/brief-page.ts";
 import type { FilterId } from "../../../shared/src/console-engine/ticket-category.ts";
 import type { SearchReply } from "./ticket-search.ts";
 import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
@@ -606,6 +607,8 @@ export interface BriefFolder {
   modified: string;
   /** Files the Pilot wrote there that were not pulled to this machine. */
   pilot: number;
+  /** T-197: whether the host offers « retirer » on this set (its `actions` of `briefs.list`); absent from an older host. */
+  removable?: boolean;
 }
 
 /** A ticket that comes from brief files (`tickets.list`, its `briefs`): each path is `<set>/<file>`. */
@@ -670,6 +673,65 @@ export interface DepositedBrief {
   tickets: BriefTicketRef[];
   summary: BriefSummary;
 }
+
+/** One file of a deposited brief, as the page lists it. `path` is relative to the set (the entry's name or a path inside it); `shown` is the same, cleaned for the screen. */
+export interface BriefPageFileInfo {
+  path: string;
+  shown: string;
+  bytes: number;
+  /** `text`: the host reads it as text. `image`: a file with an image name, which the host may give as an image (only when it announces `briefs.images`); the read says whether it is one. `other`: anything else. */
+  kind: "text" | "image" | "other";
+}
+
+/** A ticket of a deposited brief, with what the page's cards read of it (T-197). Every text is cleaned. */
+export type BriefPageTicket = PageTicket & {
+  title: string;
+  /** The links of the ticket to the files of this entry, with the version the host gave each (absent: null, never guessed). */
+  links: { path: string; version: number | null; present: boolean }[];
+};
+
+/** The page of one deposited brief (`briefs.page`, T-197). */
+export interface BriefPage {
+  host: string;
+  set: string;
+  entry: string;
+  kind: "file" | "folder";
+  title: string;
+  files: BriefPageFileInfo[];
+  /** The main text, a path of the set; null for a folder where none is recognised. */
+  main: string | null;
+  /** The brief's current version on the host; null when the host does not give versions. */
+  version: number | null;
+  /** The most recent `modified` of its files (ms), when the host gives it (capability `briefs.dates`). */
+  modified?: number;
+  summary: BriefSummary;
+  tickets: BriefPageTicket[];
+  /** Tickets the host could not say the briefs of (an older host), and tickets whose own read failed (their version and offers are not known). */
+  unread: number;
+  unreadTickets: number;
+  /** The cards, from the tickets by the shared rules (shared/src/console-engine/brief-page.ts). */
+  options: OptionsCard;
+  next: NextToPrepare;
+  /** The tickets of the brief whose preparation has not given its spec. */
+  waiting: string[];
+  versions: VersionsCard;
+  /** Where this machine's folder stands against the host for this brief; absent when no folder is set or it cannot be compared. */
+  local?: "modified" | "behind" | "current" | "absent";
+  /** Whether the host offers the removal of the brief's set; null when it does not say (an older host). */
+  removable: boolean | null;
+  /** What the host announces: a page of a host without one says so instead of breaking. */
+  support: { images: boolean; options: boolean; protocol: boolean };
+}
+
+/** One file of a deposited brief, read (`briefs.pageFile`, T-197). The text is cleaned and whole; an image is a path under the app's folder, or null. */
+export type BriefPageFileRead = { host: string; set: string; path: string; shown: string; bytes: number } & (
+  | { kind: "text"; text: string }
+  | { kind: "image"; image: string | null; format: "png" | "jpeg"; width: number; height: number }
+  | { kind: "other"; why: "not-text" | "too-big" | "image-refused" }
+);
+
+/** What the host answered to `ticket.prepare`, as it says it (T-197). `readBack`: the answer was lost and the preparation was found by reading the ticket. */
+export interface PrepareResult { host: string; ticket: string; already: boolean; phase: string | null; pilot: "told" | "started" | "not told" | null; readBack?: true }
 
 /** One file of « Voir ce qui change »: the host's text against this machine's. */
 export interface BriefFileChange {
@@ -776,6 +838,10 @@ export interface Payloads {
   "briefs.search": OnHost & { text: string };
   /** T-196: « Voir ce qui change » of a modified entry of the local folder. */
   "briefs.diff": OnHost & { brief: string };
+  /** T-197: the page of one deposited brief: its files, tickets, options, versions. `entry` is a name of the root of the set (never a path, never `.forge`). */
+  "briefs.page": OnHost & { set: string; entry: string };
+  /** T-197: one file of that brief, its text cleaned and whole, or its image kept in this machine's cache. `path` is the entry or a path inside it. */
+  "briefs.pageFile": OnHost & { set: string; entry: string; path: string };
   /** List a named set's files. Omitting set requests the host inventory, currently brief_inventory_unavailable. */
   "briefs.list": OnHost & { set?: string };
   "briefs.sets": OnHost;
@@ -861,6 +927,8 @@ export interface Payloads {
   "tickets.cancelSubtask": OfMission & { subtask: string; reason: string; confirm?: true };
   /** Make the ticket wait for the ticket `on` (ticket.depends-add), until it is launched. */
   "tickets.depend": OfMission & { on: string };
+  /** T-197: open the preparation of a todo ticket (ticket.prepare), only when the host still offers it (its `actions`); nothing is sent otherwise. */
+  "tickets.prepare": OfMission;
   /** Stop waiting for the ticket `on` (ticket.depends-remove); removing the last wait not satisfied launches the ticket. */
   "tickets.undepend": OfMission & { on: string };
   /** Change the ticket's priority (ticket.priority), from 0 (none) to 4; it counts at the next hand-out. Refused when the ticket manager's adapter does not take it. */
@@ -931,6 +999,8 @@ export interface Results {
   "briefs.deposited": { host: string; entries: DepositedBrief[]; sets: string[]; failed: string[]; unread: number; versions: boolean };
   "briefs.search": BriefSearchReply;
   "briefs.diff": { host: string; set: string; brief: string; files: BriefFileChange[]; more: number };
+  "briefs.page": BriefPage;
+  "briefs.pageFile": BriefPageFileRead;
   /** text indicates a text file. Only metadata is returned. */
   "briefs.list": BriefSet & { files: { path: string; bytes: number; text: boolean; modified?: number }[] };
   "briefs.sets": { host: string; sets: BriefFolder[] };
@@ -996,6 +1066,7 @@ export interface Results {
   "tickets.merged": MergedReply;
   "tickets.withdrawChange": null;
   "tickets.decideBrief": null;
+  "tickets.prepare": PrepareResult;
   /** `file` as the host names it (`spec` or `split`); `text` is null when the host keeps none for that version. */
   "tickets.revision": { issueKey: string; file: PreparedFile; revision: number; text: string | null; note: string; at: string };
   "code.fetch": CodeFetchReply;

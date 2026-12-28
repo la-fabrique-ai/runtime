@@ -41,6 +41,11 @@ export const LINES: TicketLine[] = [
     repository: "web", repositories: ["web"], updatedAt: "2025-12-20T10:00:00Z" },
   ...Array.from({ length: 24 }, (_, i) => ({ id: `T-${13 + i}`, title: `Archived ticket ${13 + i}`, status: "done", priority: 2, waiting: 0, held: false, lastQa: "ok", prs: [`web#${20 + i}`], subtasks: counts(0, 0, 1), stage: "done", state: null,
     ...(i % 3 === 0 ? { briefs: ["catalogue/brief.md"] } : {}), repository: "web", repositories: ["web"], updatedAt: `2025-12-${String(19 - Math.floor(i / 2)).padStart(2, "0")}T10:00:00Z` })),
+  // Two tickets of the brief « exports » still to prepare (T-197): the page of the brief offers to open the next one's preparation.
+  { id: "T-41", title: "Choose the columns of a report", status: "todo", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "request", state: null,
+    briefs: ["exports/brief.md"], repository: "web", repositories: ["web"], updatedAt: "2025-12-19T10:00:00Z" },
+  { id: "T-42", title: "Name the exported file", status: "todo", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "request", state: null,
+    briefs: ["exports/brief.md"], repository: "web", repositories: ["web"], updatedAt: "2025-12-19T09:00:00Z" },
   // Held after two refusals of the QA (T-180.1): the « QA » tab shows the last round.
   { id: "T-40", title: "Discount codes", status: "human-review", priority: 2, waiting: 1, held: true, lastQa: "ko", prs: [], subtasks: counts(0, 0, 2), stage: "review", state: "you", stateReason: { code: "held" }, stateSince: "2026-01-02T01:00:00Z",
     repository: "web", repositories: ["web"], awaits: "review", updatedAt: "2026-01-02T01:00:00Z" },
