@@ -572,7 +572,6 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const { warnings } = await gesture(forge, "ticket.cancel-subtask", { id: id(issueKey), subtask, reason, ...(confirm === true ? { confirm: true } : {}) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      // What a ticket waits for, added or removed by the human (T-12); forge refuses what the rule refuses, said as it says it.
       // T-197: « Ouvrir la préparation » of a brief's page. The ticket is read again first and nothing is sent unless the host still offers `ticket.prepare` on it; the host's answer is given as it is.
       // An answer that does not come is read back before any other gesture: the preparation is there or it is not.
       "tickets.prepare": async ({ issueKey }) => {
@@ -589,6 +588,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
           return { data: { host, ticket: ticketKey, already: true, phase: raw.preparation.phase, pilot: null, readBack: true as const } };
         }
       },
+      // What a ticket waits for, added or removed by the human (T-12); forge refuses what the rule refuses, said as it says it.
       "tickets.depend": async ({ issueKey, on }) => {
         const { warnings } = await gesture(forge, "ticket.depends-add", { id: id(issueKey), on: id(on) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
