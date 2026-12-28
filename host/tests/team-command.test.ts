@@ -995,9 +995,13 @@ test("brief.read gives a set's files, or one file whose text is null when it is 
   writeFileSync(join(store, "shop", "mock.pdf"), Buffer.from([0x25, 0x50, 0x00, 0x01]));
   const set = project().ctx;
   assert.equal(await viaRpc(set, "brief.read", { path: "shop" }), 0);
-  assert.deepEqual(JSON.parse(set.out_lines.at(-1)!), { set: "shop", files: [
+  // `modified` (capacité `briefs.dates`) : un entier positif, sans fixer le temps exact ; les autres clés sont exactement celles attendues.
+  const got = JSON.parse(set.out_lines.at(-1)!) as { set: string; files: { path: string; bytes: number; text: boolean; modified?: number }[] };
+  assert.equal(got.set, "shop");
+  assert.deepEqual(got.files.map(({ modified, ...rest }) => rest), [
     { path: "mock.pdf", bytes: 4, text: false }, { path: "story.md", bytes: 8, text: true },
-  ] });
+  ]);
+  for (const f of got.files) assert.ok(Number.isInteger(f.modified) && f.modified! > 0, `${f.path} carries a positive integer modified`);
   const text = project().ctx;
   assert.equal(await viaRpc(text, "brief.read", { path: "shop/story.md" }), 0);
   assert.deepEqual(JSON.parse(text.out_lines.at(-1)!), { path: "shop/story.md", bytes: 8, text: "a story\n" });

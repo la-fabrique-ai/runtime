@@ -2,6 +2,8 @@
 // `tickets-read`, `ticket-read`, `revision-read` et `brief-read`, déplacées ici. Chacune
 // rend son objet (sans `version`) et lève une RpcError ; les verbes de forge team les
 // enveloppent encore (host/src/commands/team/).
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import { resolutionOf } from "../../../shared/src/ticket/resolution.ts";
 import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
@@ -509,6 +511,15 @@ function asText(b: Buffer): string | null {
   }
 }
 
+function modifiedOf(abs: string): { modified?: number } {
+  try {
+    const st = lstatSync(abs);
+    return st.isFile() && Number.isFinite(st.mtimeMs) ? { modified: Math.floor(st.mtimeMs) } : {};
+  } catch {
+    return {};
+  }
+}
+
 // `brief.read` : les fichiers d'un jeu, ou un fichier, lus par l'hôte dans son
 // dossier des briefs, sans suivre de lien.
 export function readBrief(p: ProjectConfig, params: Params<"brief.read">): Result<"brief.read"> {
@@ -516,8 +527,10 @@ export function readBrief(p: ProjectConfig, params: Params<"brief.read">): Resul
   const raw = params.path;
   if (isSetName(raw)) {
     if (!isSetFolder(store, raw)) throw new RpcError("not-found", `no brief set ${raw}`);
+    // `modified` (capacité `briefs.dates`) : la date d'écriture du fichier, un `lstat` sans suivre de lien ; absent quand il ne se lit pas.
     const files = listSet(store, raw).map((f) => ({
       path: f.path, bytes: f.bytes, text: f.bytes <= BRIEF_SHOW_MAX && asText(readStoreFile(store, `${raw}/${f.path}`)) !== null,
+      ...modifiedOf(join(store, raw, f.path)),
     }));
     return { set: raw, files };
   }
