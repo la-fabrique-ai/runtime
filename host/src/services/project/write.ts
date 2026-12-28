@@ -45,6 +45,15 @@ export type ProjectRead = {
   read: Record<string, boolean>; publicKeys: Record<string, string>;
   // Le pont du Studio, sans le chemin du jeton (forge connect studio).
   studio: { origin: string; backlog: string; epic: string; repository: string; organisation?: string } | null;
+  // T-205.1 (capacité `project.settings`) : les réglages que la page Projet montre, nommés un à un. Jamais le chemin d'une clé ou d'un
+  // jeton, ni la liste des exceptions de sortie (leur nombre). Hors du guide : `forge project` ne le renvoie pas à project-write.
+  settings?: ProjectSettings;
+};
+export type ProjectSettings = {
+  repositories: Record<string, { lfs: boolean; specDir: string | null }>;
+  executors: { strict: boolean; egressExceptions: number };
+  tickets: { connector: "markdown" | "studio" | "adapter"; prefix: string; gitIdentity: { name: string; email: string } | null };
+  briefs: { dir: string; studio?: { folder: string; set: string } };
 };
 
 type Raw = Record<string, unknown>;
@@ -109,7 +118,14 @@ export async function readProject(ctx: Context, path: string, opts: { kvm?: stri
   const s = p.tickets.studio;
   const studio = s === undefined ? null : { origin: s.origin, backlog: s.backlog, epic: s.epic, repository: s.repository,
     ...(s.organisation !== undefined && { organisation: s.organisation }) };
-  return { version: 1, project, kept: keptKeys(readRaw(path).raw.project as Raw), vm, host, bases, read, publicKeys, studio };
+  const settings: ProjectSettings = {
+    repositories: Object.fromEntries(Object.entries(p.repositories).map(([name, r]) => [name, { lfs: r.lfs, specDir: r.specDir }])),
+    executors: { strict: p.executors.strict, egressExceptions: p.egress?.allowlist.length ?? 0 },
+    tickets: { connector: p.tickets.adapter ? "adapter" : p.tickets.studio ? "studio" : "markdown", prefix: p.tickets.prefix,
+      gitIdentity: p.gitIdentity === null ? null : { name: p.gitIdentity.name, email: p.gitIdentity.email } },
+    briefs: { dir: p.briefs.dir, ...(p.briefs.studio && { studio: { folder: p.briefs.studio.folder, set: p.briefs.studio.set } }) },
+  };
+  return { version: 1, project, kept: keptKeys(readRaw(path).raw.project as Raw), vm, host, bases, read, publicKeys, studio, settings };
 }
 
 // La forme reçue, vérifiée avant toute fusion : rien d'autre n'entre.

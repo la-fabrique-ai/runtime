@@ -577,10 +577,21 @@ export async function readProjectVerb(ctx: Context): Promise<Result<"project.rea
   const r = await readProject(ctx, configPath());
   const project = r.project === null ? null : {
     repositories: Object.fromEntries(Object.entries(r.project.repositories).map(([n, x]) =>
-      [n, { repo: x.repo, deployKey: x.deployKey !== false, base: x.base, contributor: x.contributor === true }])),
+      [n, { repo: x.repo, deployKey: x.deployKey !== false, base: x.base, contributor: x.contributor === true,
+        ...(x.ci && { ci: { command: x.ci.command, ...(x.ci.timeoutSeconds !== undefined && { timeoutSeconds: x.ci.timeoutSeconds }) } }) }])),
     executors: { count: r.project.executors.count, memory: r.project.executors.memory, kind: r.project.executors.kind,
       cpu: r.project.executors.cpu, disk: r.project.executors.disk, packages: r.project.executors.packages },
     control: { memory: r.project.control.memory },
   };
-  return { project, vm: r.vm, host: r.host, bases: r.bases, read: r.read, studio: r.studio } as Result<"project.read">;
+  // Les réglages, un à un (capacité `project.settings`) : la liste blanche est dans readProject, jamais « tout ce que la config tient ».
+  const settings = r.settings === undefined ? {} : { settings: {
+    repositories: Object.fromEntries(Object.entries(r.settings.repositories).map(([n, x]) => [n, { lfs: x.lfs, specDir: x.specDir }])),
+    executors: { strict: r.settings.executors.strict, egressExceptions: r.settings.executors.egressExceptions },
+    // Le schéma borne chaque chaîne : une valeur plus longue que sa borne est coupée ici, pour qu'elle ne fasse pas refuser toute la réponse.
+    tickets: { connector: r.settings.tickets.connector, prefix: r.settings.tickets.prefix.slice(0, 100),
+      gitIdentity: r.settings.tickets.gitIdentity && { name: r.settings.tickets.gitIdentity.name.slice(0, 500), email: r.settings.tickets.gitIdentity.email.slice(0, 500) } },
+    briefs: { dir: r.settings.briefs.dir.slice(0, 4096),
+      ...(r.settings.briefs.studio && { studio: { folder: r.settings.briefs.studio.folder.slice(0, 1000), set: r.settings.briefs.studio.set.slice(0, 200) } }) },
+  } };
+  return { project, vm: r.vm, host: r.host, bases: r.bases, read: r.read, studio: r.studio, ...settings } as Result<"project.read">;
 }
