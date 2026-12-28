@@ -51,7 +51,7 @@ export function pilotHeader(model: PilotPageModel, actions: Actions, narrow: { o
     .child(h_flex().flex_none().gap(8).children(narrow === null ? [] : [button("pilot-column-toggle", narrow.open ? W.hideColumn : W.showColumn, {}, narrow.toggle)]).child(action));
 }
 
-function banner(actions: Actions) {
+export function pilotBanner(actions: Actions) {
   return h_flex().flex_none().h(PILOT_BANNER_PX).px(24).gap(16).items_center().justify_between().bg(TONES.held.bg).border_b_1().border_color(COLORS.lineSoft)
     .child(div().flex_1().min_w_0().text_size(13).text_color(COLORS.text).child(`${W.stale} ${W.staleNote}`))
     .child(button("pilot-restart-now", W.restartNow, { primary: true, disabled: actions.busy || actions.confirming }, actions.onRestartNow));
@@ -75,6 +75,6 @@ export function pilotPage(view: PilotPageView) {
   const col = pilotColumn(model, view.session, view.now, view.onOpenTicket);
   return v_flex().id("pilot-page").flex_1().min_h_0().min_w_0()
     .child(pilotHeader(model, view.actions, view.sideBeside ? null : { open: view.columnOpen, toggle: view.onToggleColumn }))
-    .children(model.restart ? [banner(view.actions)] : [])
+    .children(model.restart ? [pilotBanner(view.actions)] : [])
     .child(pageWithPanel("pilot-body", h_flex().flex_1().h_full().min_h_0().min_w_0().child(body(model, view.actions)).children(view.sideBeside ? [col] : []), view.sideBeside || !view.columnOpen ? null : col, true));
 }

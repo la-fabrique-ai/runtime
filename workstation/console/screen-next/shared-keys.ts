@@ -15,3 +15,6 @@ export const PAGE = `${KEY_PREFIX}page`;
 export const QA_CHECKS = `${KEY_PREFIX}qaChecks`;
 /** The steps of the walkthrough the human has seen (T-180.3): `{ ["host/key"]: { commit, seen } }`, by ticket and by the commit of the walkthrough, for this machine and this human alone: they go to no host, decide no gesture and are no proof of a review. */
 export const TOUR_SEEN = `${KEY_PREFIX}tourSeen`;
+/** The page « Pilote » in blocks (T-201.1): the snapshot the copy that draws the page writes for the parts (menu, head, column), and the intent a part writes back. Closed forms, read by `pilot/part-state.ts`; a value that is not of the form is ignored. */
+export const PILOT_PART = `${KEY_PREFIX}pilotPart`;
+export const PILOT_INTENT = `${KEY_PREFIX}pilotIntent`;
