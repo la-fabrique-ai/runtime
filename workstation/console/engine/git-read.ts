@@ -9,8 +9,12 @@
 //    only acts between the working tree and the index, and nothing here touches either (a diff from commit to commit);
 //  - a ref is a FULL name `refs/remotes/<remote>/…` of a fixed shape, resolved by git to a commit id, and git is then given the id (hexadecimal: it cannot be
 //    an option, and a tag cannot take its place); a path comes after `--`, taken literally (`--literal-pathspecs`), and never starts with a dash;
+//  - T-206.2, the folder picker (`folderOrigin`): a folder of the maintainer's own machine is NOT a clone and is not trusted. It is looked at with `lstat` (is there a `.git` in it, itself, not above it),
+//    then two reads of git with fixed arguments (`rev-parse --show-toplevel`, `config --get remote.origin.url`), bounded in time and in output, under the same options and environment as every call here.
 //  - the fetch writes only review references (`refs/remotes/…`), from addresses this machine already knows, with no tag, no prune, no submodule, no FETCH_HEAD.
 import { spawn } from "node:child_process";
+import { lstatSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 
 export const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /** A full remote-tracking ref of the fixed shape, never an option, never a range, never `..`. */
@@ -181,4 +185,27 @@ export async function fetchReviewRefs(
   ], { network: true, timeoutMs: LIMITS.fetchMs });
   if (r.code === 0) return { ok: true, why: "" };
   return { ok: false, why: r.timedOut ? "timeout" : "failed" };
+}
+
+/** T-206.2: what the folder picker learns of a folder: is it the top of a git working tree (`kind`: `.git` is a folder = a main tree, a file = a linked working tree), and its `origin` address as configured. */
+export type FolderOrigin = { kind: "main" | "linked"; url: string | null };
+const PICKER = { timeoutMs: 5_000, maxBytes: 8_192 } as const;
+
+/**
+ * The origin of the git working tree whose top is `dir` (an absolute, real path), or null when `dir` is not the top of one. Nothing is opened: `lstat` looks for `.git` in `dir` itself (a folder
+ * inside a repository is not one; a link is not followed); then git, with fixed arguments, says the top of the tree (it must be `dir`: a `.git` that is not a repository, or points elsewhere, is no clone)
+ * and the origin address as the clone's configuration holds it, never run through `insteadOf`. Reads only; the options in front of every command turn off what the configuration could make git run.
+ */
+export async function folderOrigin(dir: string): Promise<FolderOrigin | null> {
+  let kind: FolderOrigin["kind"];
+  try {
+    const st = lstatSync(join(dir, ".git"), { throwIfNoEntry: false });
+    if (st === undefined || !(st.isDirectory() || st.isFile())) return null;
+    kind = st.isDirectory() ? "main" : "linked";
+  } catch { return null; }
+  const top = await runGit(dir, ["rev-parse", "--show-toplevel"], PICKER);
+  try { if (top.code !== 0 || top.capped || top.timedOut || realpathSync(top.stdout.trim()) !== realpathSync(dir)) return null; } catch { return null; }
+  const origin = await runGit(dir, ["config", "--get", "remote.origin.url"], PICKER);
+  const url = origin.stdout.trim();
+  return { kind, url: origin.code === 0 && !origin.capped && !origin.timedOut && url !== "" && url.length <= 500 && !/[\u0000-\u001f\u007f]/.test(url) ? url : null };
 }
