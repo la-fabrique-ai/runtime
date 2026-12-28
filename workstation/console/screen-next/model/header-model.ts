@@ -7,14 +7,18 @@ import type { NotebookModel } from "../notebook/page-model.ts";
 import { WORDS } from "../words.ts";
 import type { TeamPageModel } from "../team/page-model.ts";
 
-export type HeaderTitle = "you" | "tickets" | "briefs" | "project" | "team" | "notebook";
+export type HeaderTitle = "you" | "tickets" | "briefs" | "project" | "team" | "notebook" | "hosts";
 export type HeaderModel = { title: HeaderTitle; summary: { kind: "reading"; project: string | null } | { kind: "none" } | { kind: "count"; project: string | null; count: number; held: number; unknown: number; oldestAge: string | null } | { kind: "tickets"; project: string | null; open: number; done: number; cancelled: number } | { kind: "briefs"; project: string | null; toSend: number | null; deposited: number | null } | { kind: "executors"; project: string | null; count: number } | { kind: "unreadable"; project: string | null } | { kind: "text"; text: string } };
 
 /** `project`: the Project page is shown; `line` is the line it says under its title (null while it reads). */
 export type ProjectHeader = { line: string | null; failed: boolean };
 
-export function headerModel(store: ShellStore, now: number, tickets?: TicketsModel, briefs?: BriefsModel, projectPage?: ProjectHeader, team?: TeamPageModel, notebook?: NotebookModel): HeaderModel {
+/** `hosts`: the Hosts page is shown; `line` is what it says under its title (null until the hosts are known). */
+export type HostsHeader = { line: string | null };
+
+export function headerModel(store: ShellStore, now: number, tickets?: TicketsModel, briefs?: BriefsModel, projectPage?: ProjectHeader, team?: TeamPageModel, notebook?: NotebookModel, hosts?: HostsHeader): HeaderModel {
   const host = store.host;
+  if (hosts !== undefined) return { title: "hosts", summary: hosts.line === null ? { kind: "none" } : { kind: "text", text: hosts.line } };
   const project = store.projects.phase === "ready" ? store.projects.value.find((p) => p.host === host)?.name ?? null : null;
   if (projectPage !== undefined) {
     if (projectPage.failed) return { title: "project", summary: { kind: "unreadable", project } };

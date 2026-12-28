@@ -8,7 +8,7 @@ export const WORDS = {
   toOld: "Ancienne console",
   inOld: "ouvre l’ancienne console",
   menu: { you: "À vous", tickets: "Tickets", team: "Équipe", notebook: "Carnet", briefs: "Briefs", pilot: "Pilote", project: "Projet" },
-  pageTitle: { you: "À vous", tickets: "Tickets", briefs: "Briefs", team: "Équipe", pilot: "Pilote", project: "Projet", notebook: "Carnet" },
+  pageTitle: { you: "À vous", tickets: "Tickets", briefs: "Briefs", team: "Équipe", pilot: "Pilote", project: "Projet", notebook: "Carnet", hosts: "Hôtes" },
   // The page « Pilote »: the header says what the Pilot does now; the body is its terminal (or says there is no session); the column holds its queue and its session.
   pilotPage: {
     state: { reading: "lecture…", none: "aucune session", free: "libre", working: "travaille", blocked: "bloqué", unknown: "état inconnu" } as Record<string, string>,
@@ -240,6 +240,61 @@ export const WORDS = {
       notice: "Geste de la page du brief",
     },
     reading: "Lecture des briefs…", readFailed: "Lecture impossible.",
+  },
+  // La page « Hôtes » (T-210.3), en lecture : une carte par hôte, « Ce poste », la page sans hôte. Un geste « › » ouvre `forge` dans un terminal ; « Voir la sortie » et « Ouvrir la page Projet » agissent ici.
+  hostsPage: {
+    summary: (hosts: number, answering: number) => `${hosts} hôte${hosts > 1 ? "s" : ""} sur ce poste · ${answering} joignable${answering > 1 ? "s" : ""}`,
+    add: "Ajouter un hôte", addTitle: "Ouvre la liste des deux façons d’ajouter un hôte",
+    sections: { hosts: (n: number) => `HÔTES · ${n}`, station: "CE POSTE", stationSide: "ce qui tourne ici" },
+    unreadable: "Les hôtes n’ont pas pu être lus sur ce poste : les cartes montrent ce que la console sait de la liste.", stale: "Les hôtes n’ont pas pu être relus : les cartes datent de la dernière lecture réussie.",
+    terminalFailed: "Le terminal n’a pas pu s’ouvrir.", terminalTitle: (verb: string, host: string | null) => host === null ? `forge ${verb}` : `forge ${verb} · ${host}`,
+    kinds: { remote: "VM distante", lima: "VM Lima, sur ce poste" }, alias: "alias SSH",
+    pills: { answering: "joignable", silent: "ne répond pas", closed: "connexion fermée", reading: "lecture…" } as Record<string, string>,
+    remove: "Supprimer", update: "Mettre à jour", install: "Installer", showOutput: "Voir la sortie", hideOutput: "Masquer la sortie", openProject: "Ouvrir la page Projet",
+    addMenu: {
+      attach: { label: "Attacher un hôte déjà installé", command: "forge attach", detail: "Un autre poste l’a installé. Le terminal demande son adresse, votre clé, et vous fait confirmer l’empreinte de l’hôte." },
+      install: { label: "Installer un hôte neuf", command: "forge install", detail: "Une VM distante, ou une VM Lima sur ce poste. Une vingtaine de minutes." },
+    },
+    rows: { state: "État", installed: "Installé", version: "Version", left: "Laissé par la mise à jour", redo: "À refaire", connection: "Connexion", project: "Projet", briefs: "Dossier des briefs", forge: "forge", console: "Console" },
+    state: {
+      stopped: "la VM est arrêtée", unreachable: "hôte injoignable", seen: (age: string) => `vue il y a ${age}`, neverSeen: "jamais lu par la console", old: "ce qui suit est ce que la console avait lu",
+      start: (name: string) => `limactl start ${name}`,
+    },
+    installed: {
+      here: "depuis ce poste", hereDetail: "ce poste peut l’installer et le mettre à jour", attached: "depuis un autre poste, attaché ici", attachedDetail: "ce poste ne peut ni le mettre à jour ni l’installer : le poste d’origine le fait",
+    },
+    version: {
+      lag: (n: number) => (n === 0 ? "à jour" : `${n} commit${n > 1 ? "s" : ""} de retard`), unknown: "version inconnue de ce poste", different: "version différente de ce poste",
+      station: (commit: string) => `ce poste est à ${commit}`, updated: (date: string) => `dernière mise à jour le ${date}`, updatedUnknown: "dernière mise à jour inconnue sur ce poste",
+      read: (commit: string, date: string) => `${commit}, lue le ${date}`, readNoDate: (commit: string) => `${commit}, lue avant`, lagLater: "le retard se dira quand l’hôte répondra", neverRead: "jamais lu", neverReadDetail: "la version se lira quand l’hôte répondra",
+      deployed: (commit: string) => `dernier déploiement depuis ce poste : ${commit}`, notSaid: "version non dite par l’hôte", notSaidDetail: "l’hôte ne donne pas sa version : mettez-le à jour",
+    },
+    left: {
+      value: (n: number) => `${n} instance${n > 1 ? "s" : ""} non changée${n > 1 ? "s" : ""}`, more: (n: number) => `+${n}`,
+      unknown: "inconnu sur ce poste", unknownAttached: "cet hôte n’est pas mis à jour d’ici : le poste d’origine garde ce que la mise à jour laisse", unknownNever: "aucune mise à jour faite depuis ce poste n’a laissé de trace",
+    },
+    redo: { value: "à refaire", canWait: "peut attendre", cannotWait: "ne devrait pas attendre", unknown: "inconnu sur ce poste", unknownAttached: "cet hôte n’est pas mis à jour d’ici : le poste d’origine garde ce qui reste à faire", unknownNever: "aucune mise à jour faite depuis ce poste n’a laissé de trace" },
+    output: { head: (date: string) => `sortie de la mise à jour du ${date}`, empty: "La sortie est vide.", clipped: "Seules les dernières lignes sont gardées." },
+    connection: { open: "ouverte", openDetail: "la console lit cet hôte ; elle ne demande rien de plus", closed: "refusée", closedDetail: "l’agent SSH n’a pas signé : la console ne réessaie pas seule", closedFix: "Déverrouillez votre gestionnaire de clés, puis rouvrez la connexion", reopen: (host: string) => `forge connection open --host ${host}` },
+    project: {
+      value: (repositories: number, executors: number | null, mode: "supervised" | "contributor" | null) => [`${repositories} dépôt${repositories > 1 ? "s" : ""}`, ...(executors === null ? [] : [`${executors} exécuteur${executors > 1 ? "s" : ""}`]), ...(mode === null ? [] : [mode === "supervised" ? "mode supervisé" : "mode contributeur"])].join(" · "),
+      inventory: "ce que ce poste en sait", none: "aucun dépôt connu",
+    },
+    briefs: { none: "aucun", noneDetail: "« Briefs » ne peut rien déposer sur cet hôte", outside: "hors du dossier personnel", outsideDetail: "ce poste ne montre pas un dossier hors du dossier personnel", detail: (set: string) => `sur ce poste · jeu « ${set} »` },
+    old: "lu avant",
+    station: {
+      folder: (v: string) => v, folderUnknown: "dossier hors du dossier personnel", version: (v: string) => `version ${v}`,
+      origin: { current: "à jour avec origin/main", unknown: "origin/main : inconnue (rien récupéré)", behind: (n: number) => `${n} commit${n > 1 ? "s" : ""} derrière origin/main`, ahead: (n: number) => `${n} commit${n > 1 ? "s" : ""} devant origin/main`, diverged: (b: number, a: number) => `diverge d’origin/main (${b} derrière, ${a} devant)` },
+      dependencies: { installed: "dépendances installées", outdated: "dépendances à réinstaller", missing: "dépendances absentes", unknown: "dépendances : inconnues" },
+      screen: (v: string | null) => (v === null ? "version de l’écran assemblé : inconnue" : `écran assemblé à ${v}`), screenDetail: "rien n’estampille l’écran assemblé : la console ne devine pas sa version",
+      reading: "lecture de ce poste…",
+    },
+    months: ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."] as readonly string[],
+    date: (day: number, month: string, hours: number, minutes: number) => `${day} ${month} à ${hours} h ${String(minutes).padStart(2, "0")}`,
+    empty: {
+      title: "Aucune forge sur ce poste", text: "Une forge tourne sur un hôte : une VM distante, ou une VM Lima sur ce poste. Attachez-en une qui existe, ou installez-en une.",
+      install: "Installer un hôte neuf", attach: "Attacher un hôte déjà installé", note: "L’installation se fait dans le terminal, par forge install ; elle prend une vingtaine de minutes.",
+    },
   },
   // La page « Projet » (T-205.3): en lecture. Un geste « › » ouvre `forge project` dans un terminal ; les autres agissent ici.
   projectPage: {

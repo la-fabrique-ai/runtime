@@ -214,3 +214,14 @@ test("this machine: its folder as ~/…, its version, the last fetch's distance 
   s = (await r.together(() => readHostsState(r.path(), [], c.dir))).station;
   assert.equal(s.folder, null);
 });
+
+test("the engine writes the argv of the terminal gestures: an attached host has none, and « Ajouter un hôte » names no host (T-210.3)", async (t) => {
+  const r = runtime(t);
+  const own = (await r.action("hosts.state", {})).data;
+  assert.equal(own.hosts[0].commands.update[1], "update");
+  assert.deepEqual(own.hosts[0].commands.remove.slice(1), ["remove", "--host", own.hosts[0].host]);
+  assert.deepEqual(own.commands.attach.slice(1), ["attach"]);
+  assert.deepEqual(own.commands.install.slice(1), ["install"]);
+  inventory(r, { attached: true });
+  assert.deepEqual((await r.action("hosts.state", {})).data.hosts[0].commands, {});
+});

@@ -780,6 +780,24 @@ draws what it received (`screen-next/notebook/` for the model, `store/notebook-s
 - **An old host** (no `notebook.read`) is told in one line; one that does not announce `notebook.read-page` shows the first 100 observations, and the page says so.
 - **To look at it**: `sh workstation/console/shot.sh console next-notebook` (the sample notebook of the sample engine; a subject opened and the other tabs need a click).
 
+### The page « Hôtes » in the new console (T-210.3)
+
+The rail's « Hôtes » button (and the one of the page « Pilote ») opens this page; the project's menu stays, with no entry lit. It only reads, and opens the terminal for what it cannot do itself.
+
+- **One card per host**, in the rail's order: its name, its kind (a remote VM and its SSH alias, or a Lima VM on this machine), a pastille (answers, does not answer, connection closed) and, for a host installed from this machine, « Supprimer › ».
+  Rows, each with its gesture at the right and absent when it has nothing to say: *Installé* (from this machine, or from another one and attached here: this machine then can neither update nor install it), *Version* (the host's commit, its
+  lag in commits behind this machine's forge, the date of the last update; « Mettre à jour › »), *Laissé par la mise à jour* and *À refaire* (from `last-update.json`, which `forge update` writes on this machine; « Voir la sortie » shows
+  the output in the page, « Installer › »), *Connexion* (open, or refused with what to do, as text), *Projet* (the summary the console last read; « Ouvrir la page Projet »), *Dossier des briefs*. A host that does not answer keeps its card: an *État* row
+  (« la VM est arrêtée », with `limactl start <name>` as text to copy, or « hôte injoignable ») and when it was last seen; the other rows are what the console had read, drawn quiet, and the lag is left to when it answers. An attached host has no
+  « Mettre à jour » and no « Installer », and its two « update » rows say « inconnu sur ce poste », never « nothing ». « Détacher » (on an attached host, never beside « Supprimer ») and the in-page gestures (reopen the connection, choose the
+  briefs folder, reload) are the next ticket's (T-211). There is no « Démarrer »: no `forge` command starts a stopped Lima VM.
+- **« Ce poste »**: the folder `forge` runs from, its version, whether it is up to date with `origin/main` (from the last fetch, no network), whether its dependencies are installed, and the version of the assembled screen (« inconnue » while nothing stamps it).
+- **With no host** (the first launch) the console opens this page with no menu: a sentence and « Installer un hôte neuf › » / « Attacher un hôte déjà installé › » (also the two entries of « Ajouter un hôte »).
+- **The terminal gestures** are five more closed kinds of `ticket/terminal-argv.ts`: `forge update --host <alias>`, `forge install --host <alias>`, `forge remove --host <alias>`, `forge attach` and `forge install` (the last two name no host). The engine writes each
+  argv (`hosts.state`, `commands` of a card and of the state), the screen checks it again against its exact shape and the host against the strict alias pattern, and a second click on a command already open shows its terminal again.
+  Attaching confirms the host's fingerprint in the terminal, never on the page.
+- **Reading.** One `hosts.state` read serves every card (every 6 seconds while the page is shown, and while there is no host); it names the hosts that do not answer, never those whose connection is closed, so a refused connection leads to no request. The page opens no connection.
+
 ### The target left for the old console
 
 Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`{host, page}`: `pilot`, `issues`,

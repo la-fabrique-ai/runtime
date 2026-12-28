@@ -15,6 +15,8 @@ import type { TeamPageStore } from "../store/team-page-store.ts";
 import type { NotebookStore } from "../store/notebook-store.ts";
 import type { NotebookModel } from "../notebook/page-model.ts";
 import { teamPageModel, type TeamPageModel } from "../team/page-model.ts";
+import type { HostsStore } from "../store/hosts-store.ts";
+import type { HostsPageModel } from "../hosts/types.ts";
 
 export type PageModel =
   | { state: "reading" }
@@ -28,12 +30,15 @@ export type PageModel =
   | { state: "pilot" }
   | { state: "brief"; model: BriefPageModel }
   | { state: "project"; model: ProjectModel }
+  | { state: "hosts"; model: HostsPageModel }
   | { state: "you"; reading: boolean; unreadable: string | null; stale: string | null; rows: YouRows; empty: boolean; unknown: number };
 
-export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now(), briefs?: BriefsStore, pilotActive = false, brief?: BriefPageModel | null, project?: ProjectStore, team?: TeamPageStore, notebook?: NotebookStore): PageModel {
+export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now(), briefs?: BriefsStore, pilotActive = false, brief?: BriefPageModel | null, project?: ProjectStore, team?: TeamPageStore, notebook?: NotebookStore, hosts?: HostsStore): PageModel {
   const { projects } = store;
   if (projects.phase === "loading") return { state: "reading" };
   if (projects.phase === "failed") return { state: "engine-unreadable", error: projects.error };
+  // The page « Hôtes » comes before « no host »: with no host, it is the page the console opens (a sentence and two gestures), and the shell draws no menu then.
+  if (hosts !== undefined && (hosts.active || projects.value.length === 0)) return { state: "hosts", model: hosts.model(now) };
   if (projects.value.length === 0) return { state: "no-host" };
   if (ticket !== undefined && ticket.open !== null) return { state: "ticket" };
   // The page of a deposited brief sits over the list of briefs it was opened from (« Retour » goes back to it).
