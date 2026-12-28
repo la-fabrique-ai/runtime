@@ -15,7 +15,7 @@ import { whileModel } from "./model/while-model.ts";
 import { AnswerDrafts } from "./shell/answer-drafts.ts";
 import { shell, type ShellView } from "./shell/shell.ts";
 import { viewportSize, viewportWidth } from "./shell/viewport.ts";
-import { HOST, OPEN_OLD, PAGE, PILOT_PANEL, QA_CHECKS, TABS, TICKET, TOUR_SEEN } from "./shared-keys.ts";
+import { HOST, OPEN_OLD, PAGE, PILOT_INTENT, PILOT_PANEL, PILOT_PART, QA_CHECKS, TABS, TICKET, TOUR_SEEN } from "./shared-keys.ts";
 import { widthsFor, widthsKey } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
 import { NewTicketStore } from "./store/new-ticket-store.ts";
@@ -52,6 +52,9 @@ import { switchToOld } from "./switch/to-old.ts";
 import type { Gesture } from "./you/gestures.ts";
 import type { YouRow } from "./you/rows.ts";
 import { WORDS } from "./words.ts";
+import { partOf, type Part } from "./pilot/page-layout.ts";
+import { IntentReader, nextIntent, readIntent, readSnapshot, type IntentKind, type PartIntent } from "./pilot/part-state.ts";
+import { pilotPart } from "./shell/pilot-parts.ts";
 
 const CODE_CHECK_MS = 5_000;
 const TICK_MS = 3_000;
@@ -71,6 +74,11 @@ export default class NextConsole extends View {
   private width: number | null = null;
   private height: number | null = null;
   private readonly pilotWindow = new PilotWindow();
+  /** Which part of the module this copy draws (`page`: everything, the default); the parts of the page « Pilote » in blocks only read the snapshot the page's copy shares. */
+  private part: Part = "page";
+  private lastIntent = 0;
+  private readonly intents = new IntentReader();
+  private sharedPart = "";
   private pilotField: InputState | null = null;
   private nameField: InputState | null = null;
   private panelField: TextareaState | null = null;
@@ -90,10 +98,11 @@ export default class NextConsole extends View {
 
   init(_props: unknown, cx: Pick<Context, "timer" | "notify" | "focus_handle" | "open_url">) {
     if (checking()) return; // `herdr-app check` runs init() for real: nothing starts then (and no field initialiser has an effect either)
-    // Only the copy that draws the page asks the engine to start: the layout has one block of this module, with no `part`.
-    const { part } = (props() ?? {}) as { part?: string };
-    const link = openEngine(cx, part === undefined || part === "page");
+    // Only the copy that draws the page asks the engine to start; a part has no store, no engine and clears no key: it draws the shared snapshot, again at each beat.
+    this.part = partOf(((props() ?? {}) as { part?: unknown }).part);
     this.cx = cx;
+    if (this.part !== "page") { cx.timer.every(TICK_MS, () => cx.notify()); return; }
+    const link = openEngine(cx, true);
     // A target left by an earlier switch that did not happen is not carried to a later one: the key is cleared when this console starts.
     setShared(OPEN_OLD, null);
     const notify = () => cx.notify();
@@ -146,7 +155,7 @@ export default class NextConsole extends View {
       });
     };
     cx.timer.every(CODE_CHECK_MS, watch);
-    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); pilotPage.tick(); this.pilotWindowTick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
+    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); pilotPage.tick(); this.pilotWindowTick(); this.partsTick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
     // The Pilot's conversation is named by its own reading, so a text typed for it is bound to the conversation it was typed under.
     cx.timer.every(PILOT_READ_MS, () => { const host = shellStore.host; if (host !== null) void pilot.refresh(host); });
     watch();
@@ -172,6 +181,51 @@ export default class NextConsole extends View {
 
   /** The page « Pilote » of this console (the menu's entry, and the Pilot panel's « Terminal »). */
   private openPilotPage(s: Stores): void { s.ticket.close(); s.tickets.close(); s.briefs.close(); s.pilotPage.open(); this.readChat(s.chat); }
+
+  private pilotModelOf(s: Stores, host: string | null): ReturnType<typeof pilotPageModel> {
+    return pilotPageModel({ session: s.chat.of(host)?.session ?? null, live: liveStateOf(host), control: s.pilotPage.controlOf(host), issues: host === null ? null : (() => { const l = s.shell.issues.get(host); return l?.phase === "ready" ? l.value : null; })() });
+  }
+
+  /** The page's copy shares what the parts of the page « Pilote » in blocks draw, and applies what they ask: the timer's beat, never a drawing. Nothing is shared while the page is not the Pilot's. */
+  private partsTick(): void {
+    const s = this.stores;
+    if (s === null) return;
+    const shown = s.pilotPage.active && s.ticket.open === null && !s.tickets.active;
+    const host = s.shell.host, now = Date.now();
+    let json = "";
+    if (shown) {
+      const model = this.pilotModelOf(s, host), exists = model.state !== "none" && model.state !== "reading";
+      const { confirming, busy, failed } = this.pilotActions(s, model);
+      json = JSON.stringify({ host, widths: widthsFor(this.width ?? viewportWidth()), rail: railModel(s.shell), menu: menuModel(s.shell, "pilot", s.ticket.lastOf(host)), model,
+        session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), exists, now), actions: { confirming, busy, failed }, columnOpen: s.pilotPage.columnOpen, at: now });
+    }
+    if (json !== this.sharedPart) { this.sharedPart = json; setShared(PILOT_PART, shown ? JSON.parse(json) : null); }
+    const intent = this.intents.take(shared(PILOT_INTENT));
+    if (intent !== null && shown) this.applyIntent(s, intent);
+  }
+
+  /** What a part asked: only the closed kinds, each through the stores and the handlers the page itself uses. A key that names nothing the page offers does nothing. */
+  private applyIntent(s: Stores, intent: PartIntent): void {
+    const host = s.shell.host, model = this.pilotModelOf(s, host), actions = this.pilotActions(s, model);
+    switch (intent.kind) {
+      case "menu": { const entry = menuModel(s.shell, "pilot", s.ticket.lastOf(host)).entries.find((e) => e.key === intent.arg); if (entry !== undefined) this.onMenu(entry); return; }
+      case "host": if (intent.arg === null) return switchToOld(); if (s.shell.shownProjects.some((p) => p.host === intent.arg)) s.shell.choose(intent.arg); return;
+      case "ticket": if (host !== null && intent.arg !== null && model.queue.kind === "ready" && model.queue.lines.some((l) => l.key === intent.arg)) { this.pilotWindow.leave(); s.ticket.openTicket(host, intent.arg); } return;
+      case "toggle-column": return s.pilotPage.toggleColumn();
+      case "session": return actions.onSession();
+      case "restart": return actions.onRestartNow();
+      case "cut-yes": return actions.onCut(true);
+      case "cut-no": return actions.onCut(false);
+      case "open-terminal": return actions.onOpenTerminal();
+    }
+  }
+
+  private sendIntent = (kind: IntentKind, arg: string | null = null): void => {
+    const last = readIntent(shared(PILOT_INTENT))?.seq ?? 0;
+    const intent = nextIntent(Math.max(last, this.lastIntent), kind, arg);
+    this.lastIntent = intent.seq;
+    setShared(PILOT_INTENT, intent);
+  };
 
   /** The window of the Pilot's terminal follows the page: opened once for a live terminal while the page « Pilote » is the one shown, closed when it is not. The timer's beat; never from a drawing. */
   private pilotWindowTick(): void {
@@ -468,6 +522,7 @@ export default class NextConsole extends View {
   }
 
   render() {
+    if (this.part !== "page") return pilotPart(this.part, readSnapshot(shared(PILOT_PART)), this.sendIntent, Date.now());
     const s = this.stores;
     if (s === null) return div(); // `herdr-app check` draws once with no init(): nothing to show yet
     const now = Date.now();
@@ -491,7 +546,7 @@ export default class NextConsole extends View {
       consent: pilot.consent !== null && pilot.consent.host === (panelHost(ticket.open, host)) && pilot.consent.slot === PANEL_SLOT, sending: pilot.sending,
     });
     if (ticketPage !== null) this.driveReview(ticketPage, ticket, s.review);
-    const pilotModel = listed0.state !== "pilot" ? null : pilotPageModel({ session: s.chat.of(host)?.session ?? null, live: liveStateOf(host), control: s.pilotPage.controlOf(host), issues: host === null ? null : (() => { const l = store.issues.get(host); return l?.phase === "ready" ? l.value : null; })() });
+    const pilotModel = listed0.state !== "pilot" ? null : this.pilotModelOf(s, host);
     const pilotExists = pilotModel !== null && pilotModel.state !== "none" && pilotModel.state !== "reading";
     return shell({
       widths: widthsFor(this.width ?? viewportWidth()),

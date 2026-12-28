@@ -576,6 +576,25 @@ console. The page is the one shown at start when the shared key `next.page` is `
 - **The Pilot panel's « Terminal »** (on a ticket's page and on « Tickets ») now opens this page instead of the old console.
   Still leading to the old console: the Pilot box and the gesture « old-pilot » of « À vous » (T-204).
 
+#### The page « Pilote » in blocks: the parts of the module and the tree (T-201.1)
+The terminal as a block of the layout starts here, as logic only: **nothing applies the tree yet** (the next sub-task of T-201 does, with its fallback), so the page is
+drawn as above.
+- **The `part` prop.** The module `console-next` reads `part` from its props: `page` (the default, and anything that is not a known part) draws everything, as before;
+  `menu` (the rail and the project's menu), `head` (the page's header and its banner) and `column` (« Sa file » and « Session ») draw one block of the page « Pilote » in blocks.
+  Only the copy that draws the page (`page`) has stores, starts the engine and clears `next.openOld`; a part has none of them and redraws at each beat.
+- **What the parts share.** The page's copy writes a closed snapshot under `next.pilotPart` (the host, the widths, the rail's and the menu's models, the page's model, the session's
+  column, the gestures' state) while the page « Pilote » is the one shown, and `null` otherwise; a part reads it, **bounds the titles again** and draws it as plain text. A value that
+  is not of the form, or no value, makes a part draw **nothing**, never an error. A click in a part is written under `next.pilotIntent` as a closed word (`menu`, `host`, `ticket`,
+  `toggle-column`, `session`, `restart`, `cut-yes`, `cut-no`, `open-terminal`) with, at most, a menu key, a host alias or a ticket key; the page's copy applies each once, through the
+  stores and handlers the page itself uses, and ignores a key it does not offer. An intent left by an earlier run is not played. Both keys are in `shared-keys.ts`, under `next.`.
+- **The tree** (`pilot/page-layout.ts`, `pilotPageLayout`) is a pure function of the terminal's address (`pilotTerminalAddress`, from Herdr's `terminals()`), the engine's folder
+  and the width: a row of the menu block and a column (the head block, then a row of the terminal block `{ terminal: <address> }` and, wide, the column block). **No address, no tree.**
+  The ids are fixed, so the copies keep their state when the tree is set again; there is one terminal block; no field comes from a host's, a ticket's or an agent's text.
+  From 1200 px the column is a block beside the terminal (`column: "block"`); under it (960 px included) the tree has no column block, the terminal keeps the whole width and the
+  column goes over it as a window opened by a button (`column: "window"`), as on the page as it is now. The head is taller by the banner's height while the banner is up.
+- **Not seen**: that Herdr App accepts the tree (`layout.set`, and whether this layout counts as a personal one), that the parts redraw from the snapshot, and the clicks; `check:module`
+  loads the module once and `shot.sh` does not click.
+
 ### The target left for the old console
 
 Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`{host, page}`: `pilot`, `issues`,
