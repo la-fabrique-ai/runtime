@@ -64,7 +64,11 @@ test("a hostile name, title, text and ticket title leave cleaned", async (t) => 
 test("a name that is not a name of the root of a set is refused before the host is asked anything", async (t) => {
   const r = host(t);
   const entries = ["..", "a/b", ".forge", "../x"];
-  const refused = await Promise.all([...entries.map((entry) => r.action("briefs.page", { set: "notes", entry })), r.action("briefs.page", { set: "../notes", entry: "d" }), r.action("briefs.page", { set: "notes" } as any)]);
+  // One after the other: the engine runs in this process and each gesture changes the cwd.
+  const refused = [];
+  for (const entry of entries) refused.push(await r.action("briefs.page", { set: "notes", entry }));
+  refused.push(await r.action("briefs.page", { set: "../notes", entry: "d" }));
+  refused.push(await r.action("briefs.page", { set: "notes" } as any));
   assert.deepEqual(refused.map((x) => x.error !== undefined), refused.map(() => true));
   assert.equal(refused[4].error.code, "invalid_brief_set_name");
   assert.deepEqual(r.calls().map((c) => c.verb).filter((v) => v !== "status" && v !== "hello"), []);
