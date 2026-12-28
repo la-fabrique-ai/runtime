@@ -54,6 +54,7 @@ import { projectHandlers } from "./store/project-handlers.ts";
 import type { TicketsView } from "./shell/tickets-page.ts";
 import { listKey } from "./state/list-keys.ts";
 import { ticketPageModel } from "./ticket/page-model.ts";
+import { questionsModel } from "./ticket/tab-questions.ts";
 import { panelHost, pilotPanelModel } from "./ticket/pilot-model.ts";
 import type { TicketView } from "./shell/ticket-page.ts";
 import type { HeadGesture } from "./ticket/head-block.ts";
@@ -127,7 +128,8 @@ export default class NextConsole extends View {
     const link = openEngine(cx, true);
     // A target left by an earlier switch that did not happen is not carried to a later one: the key is cleared when this console starts.
     setShared(OPEN_OLD, null);
-    const notify = () => cx.notify();
+    // A reading arriving calls `notify`: the fields of the open questions are made here, in a handler, never while drawing.
+    const notify = () => { this.prepareAnswers(); cx.notify(); };
     const read = (action: string, payload: unknown) => call(action, payload, false);
     const write = (action: string, payload: unknown) => call(action, payload, true);
     const chosen = shared(HOST);
@@ -188,7 +190,7 @@ export default class NextConsole extends View {
     // The parts' beat: what they share, what they asked, the layout and the window follow within a second (a click in a part is not left waiting for the slow beat).
     cx.timer.every(PARTS_MS, () => { this.partsTick(); this.pilotWindowTick(); });
     cx.timer.every(CODE_CHECK_MS, watch);
-    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); briefPage.tick(); pilotPage.tick(); project.tick(); notebook.tick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
+    cx.timer.every(TICK_MS, () => { this.prepareAnswers(); shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); briefPage.tick(); pilotPage.tick(); project.tick(); notebook.tick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
     // The Pilot's conversation is named by its own reading, so a text typed for it is bound to the conversation it was typed under.
     cx.timer.every(PILOT_READ_MS, () => { const host = shellStore.host; if (host !== null) void pilot.refresh(host); });
     // What the console closed on, read before « Briefs » opens (opening writes the shared key).
@@ -198,6 +200,14 @@ export default class NextConsole extends View {
     // The console closed on « Briefs »: the page is read as if it were opened (the host may not be known yet: the timer reads then).
     if (briefs.active) briefs.open();
     if (restored !== null) this.stores?.briefPage.restore(restored.set, restored.entry);
+  }
+
+  /** One field per question the open ticket asks (« Suivi »'s head and « Questions » share it): made when the questions arrive, so the drawing only reads. */
+  private prepareAnswers(): void {
+    const t = this.stores?.ticket;
+    if (this.answers === null || t === undefined || t.open === null) return;
+    const d = t.detail();
+    if (d.phase === "ready") this.answers.ensure(questionsModel(d.value).open);
   }
 
   private onMenu = (entry: MenuEntry): void => {
@@ -462,7 +472,7 @@ export default class NextConsole extends View {
         },
       },
       questions: {
-        field: (q) => this.answers!.field(q), order: (qs) => this.answers!.order(qs),
+        field: (q) => this.answers?.field(q), order: (qs) => this.answers!.order(qs),
         onChoice: (q, text) => this.answers?.choose(q, text), onSend: (q) => void this.answers?.send(q),
       },
       page, widths: widthsFor(this.width ?? viewportWidth()), panelField: field, menuFocus: this.menuFocus,

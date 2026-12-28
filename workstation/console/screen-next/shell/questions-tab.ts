@@ -10,9 +10,9 @@ import { quote } from "./follow-head.ts";
 
 const label = (text: string) => div().text_size(11).font_semibold().text_color(COLORS.faint).child(text.toUpperCase());
 
-/** `field`: the draft of this question, the one « Suivi »'s head uses too. `order`: the questions in the order they were first shown. */
+/** `field`: the draft of this question, the one « Suivi »'s head uses too (none yet: the place is kept and the field comes at the next drawing). `order`: the questions in the order they were first shown. */
 export type QuestionsView = {
-  field(q: QuestionItem): TextareaState;
+  field(q: QuestionItem): TextareaState | undefined;
   order(questions: QuestionItem[]): QuestionItem[];
   onChoice(q: QuestionItem, text: string): void;
   onSend(q: QuestionItem): void;
@@ -26,7 +26,7 @@ function answerZone(q: QuestionItem, busy: string | null, view: QuestionsView) {
     .hover((style) => style.bg(COLORS.menu)).on_click(() => view.onChoice(q, c)).child(div().text_size(12.5).text_color(COLORS.text).child(c)));
   return [
     ...(choices.length === 0 ? [] : [h_flex().flex_wrap().gap(6).child(div().text_size(12).text_color(COLORS.faint).child(w.proposals)).children(choices)]),
-    div().w_full().min_h(64).child(Textarea.new(view.field(q))),
+    div().w_full().min_h(64).children((() => { const f = view.field(q); return f === undefined ? [] : [Textarea.new(f)]; })()),
     h_flex().child(button(`${id}-send`, busy === "answer" ? WORDS.follow.gestures.answering : WORDS.follow.gestures.answer, { primary: true, disabled: busy !== null }, () => view.onSend(q))),
   ];
 }

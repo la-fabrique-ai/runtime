@@ -32,7 +32,7 @@ export function followHead(block: HeadBlock, field: TextareaState | null, busy: 
     .children(block.lines.map((line) => div().text_size(13).text_color(COLORS.text).child(line)))
     .children(q === null ? [] : [v_flex().gap(6).child(quote(q.text)).children(q.context === "" ? [] : [div().pl(10).text_size(12).text_color(COLORS.faint).child(q.context)])])
     .children(choices.length === 0 ? [] : [h_flex().flex_wrap().gap(6).child(div().text_size(12).text_color(COLORS.faint).child(WORDS.follow.choices)).children(choices)])
-    .children(q !== null && q.canAnswer && field !== null ? [div().w_full().min_h(64).child(Textarea.new(field))] : [])
+    .children(q !== null && q.canAnswer ? [div().w_full().min_h(64).children(field === null ? [] : [Textarea.new(field)])] : [])
     .children(block.quoted.map(quote))
     .children(buttons.length + answer.length === 0 ? [] : [h_flex().flex_wrap().gap(8).children(answer).children(buttons)]);
 }

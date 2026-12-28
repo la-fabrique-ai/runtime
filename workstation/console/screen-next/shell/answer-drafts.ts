@@ -17,19 +17,21 @@ export class AnswerDrafts<F extends DraftField> {
 
   constructor(make: () => F, answer: (question: HeadQuestion, text: string) => Promise<boolean>) { this.make = make; this.answer = answer; }
 
-  field(q: Asked): F {
-    const key = keyOf(q);
-    let f = this.fields.get(key);
-    if (f === undefined) { f = this.make(); this.fields.set(key, f); }
-    return f;
+  /** The field of a question, or nothing when `ensure` has not made it yet. It never creates one: drawing calls it, and Herdr App refuses a state created while drawing. */
+  field(q: Asked): F | undefined { return this.fields.get(keyOf(q)); }
+
+  /** Makes the fields the questions lack, and only those. Called from an event handler (a reading arriving, a timer's beat), never from a drawing. */
+  ensure(questions: readonly Asked[]): void {
+    for (const q of questions) { const key = keyOf(q); if (!this.fields.has(key)) this.fields.set(key, this.make()); }
   }
 
   /** A proposal: the text goes into the field, nothing is sent. */
-  choose(q: Asked, text: string): void { this.field(q).set_value(text); }
+  choose(q: Asked, text: string): void { this.field(q)?.set_value(text); }
 
   /** « Envoyer »: the store's own gesture, with its guards; the field is emptied only when the answer went. */
   send(q: HeadQuestion): Promise<boolean> {
     const f = this.field(q);
+    if (f === undefined) return Promise.resolve(false);
     return this.answer(q, f.value()).then((done) => { if (done) f.set_value(""); return done; });
   }
 
