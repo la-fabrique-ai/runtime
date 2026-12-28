@@ -55,7 +55,10 @@ test("what the update left and what is to redo: rows only when there is somethin
   assert.deepEqual(gestures(m, "redo"), ["install"]);
   assert.deepEqual(m.output?.lines, ["a", "b"]);
   const none = model(project(), card({ update: { ...update, redo: [], left: [] } }));
-  assert.deepEqual(ids(none).filter((i) => i === "left" || i === "redo"), []);
+  assert.deepEqual(ids(none).filter((i) => i === "left" || i === "redo"), ["left"]);
+  assert.deepEqual(gestures(none, "left"), ["output"]);
+  const mute = model(project(), card({ update: { ...update, redo: [], left: [], output: [] } }));
+  assert.deepEqual(ids(mute).filter((i) => i === "left" || i === "redo"), []);
   const silent = model(project({ reachable: false, connection: "unreachable" }), card({ update }));
   assert.deepEqual(gestures(silent, "redo"), []);
 });
