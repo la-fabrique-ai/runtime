@@ -16,9 +16,10 @@ export type PageModel =
   | { state: "ticket" }
   | { state: "tickets"; model: TicketsModel }
   | { state: "briefs"; model: BriefsModel }
+  | { state: "pilot" }
   | { state: "you"; reading: boolean; unreadable: string | null; stale: string | null; rows: YouRows; empty: boolean; unknown: number };
 
-export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now(), briefs?: BriefsStore): PageModel {
+export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore, tickets?: TicketsStore, now: number = Date.now(), briefs?: BriefsStore, pilotActive = false): PageModel {
   const { projects } = store;
   if (projects.phase === "loading") return { state: "reading" };
   if (projects.phase === "failed") return { state: "engine-unreadable", error: projects.error };
@@ -26,6 +27,7 @@ export function pageModel(store: ShellStore, you: YouStore, ticket?: TicketStore
   if (ticket !== undefined && ticket.open !== null) return { state: "ticket" };
   if (tickets !== undefined && tickets.active) return { state: "tickets", model: tickets.model(now) };
   if (briefs !== undefined && briefs.active) return { state: "briefs", model: briefs.model() };
+  if (pilotActive) return { state: "pilot" };
   const host = store.host;
   const issues = host === null ? undefined : store.issues.get(host);
   if (issues === undefined || issues.phase === "loading") return { state: "you", reading: true, unreadable: null, stale: null, rows: noRows, empty: false, unknown: 0 };
