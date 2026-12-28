@@ -52,12 +52,17 @@ import { switchToOld } from "./switch/to-old.ts";
 import type { Gesture } from "./you/gestures.ts";
 import type { YouRow } from "./you/rows.ts";
 import { WORDS } from "./words.ts";
-import { partOf, type Part } from "./pilot/page-layout.ts";
+import { partOf, pilotPageLayout, type Part } from "./pilot/page-layout.ts";
+import { columnPlace } from "./pilot/terminal-window.ts";
+import { PilotLayoutDriver } from "./shell/pilot-layout.ts";
 import { IntentReader, nextIntent, readIntent, readSnapshot, type IntentKind, type PartIntent } from "./pilot/part-state.ts";
 import { pilotPart } from "./shell/pilot-parts.ts";
 
 const CODE_CHECK_MS = 5_000;
 const TICK_MS = 3_000;
+const PARTS_MS = 1_000;
+/** The snapshot's time is rounded, so that the key is rewritten when something changes, not at every beat. */
+const AT_BUCKET_MS = 5_000;
 const PILOT_READ_MS = 30_000;
 const CODE_OLDER = "code-older";
 const PILOT_NOTICE = "pilot-line";
@@ -79,6 +84,9 @@ export default class NextConsole extends View {
   private lastIntent = 0;
   private readonly intents = new IntentReader();
   private sharedPart = "";
+  /** The page « Pilote » in blocks: the layout is set and selected from here (never from a drawing). `windowOk`: the window of T-200 may open (no block, or the layout was refused). */
+  private readonly layoutDriver = new PilotLayoutDriver();
+  private windowOk = false;
   private pilotField: InputState | null = null;
   private nameField: InputState | null = null;
   private panelField: TextareaState | null = null;
@@ -101,7 +109,7 @@ export default class NextConsole extends View {
     // Only the copy that draws the page asks the engine to start; a part has no store, no engine and clears no key: it draws the shared snapshot, again at each beat.
     this.part = partOf(((props() ?? {}) as { part?: unknown }).part);
     this.cx = cx;
-    if (this.part !== "page") { cx.timer.every(TICK_MS, () => cx.notify()); return; }
+    if (this.part !== "page") { cx.timer.every(PARTS_MS, () => cx.notify()); return; }
     const link = openEngine(cx, true);
     // A target left by an earlier switch that did not happen is not carried to a later one: the key is cleared when this console starts.
     setShared(OPEN_OLD, null);
@@ -154,8 +162,10 @@ export default class NextConsole extends View {
         else shellStore.clearMessage(CODE_OLDER);
       });
     };
+    // The parts' beat: what they share, what they asked, the layout and the window follow within a second (a click in a part is not left waiting for the slow beat).
+    cx.timer.every(PARTS_MS, () => { this.partsTick(); this.pilotWindowTick(); });
     cx.timer.every(CODE_CHECK_MS, watch);
-    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); pilotPage.tick(); this.pilotWindowTick(); this.partsTick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
+    cx.timer.every(TICK_MS, () => { shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); pilotPage.tick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
     // The Pilot's conversation is named by its own reading, so a text typed for it is bound to the conversation it was typed under.
     cx.timer.every(PILOT_READ_MS, () => { const host = shellStore.host; if (host !== null) void pilot.refresh(host); });
     watch();
@@ -197,11 +207,25 @@ export default class NextConsole extends View {
       const model = this.pilotModelOf(s, host), exists = model.state !== "none" && model.state !== "reading";
       const { confirming, busy, failed } = this.pilotActions(s, model);
       json = JSON.stringify({ host, widths: widthsFor(this.width ?? viewportWidth()), rail: railModel(s.shell), menu: menuModel(s.shell, "pilot", s.ticket.lastOf(host)), model,
-        session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), exists, now), actions: { confirming, busy, failed }, columnOpen: s.pilotPage.columnOpen, at: now });
+        session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), exists, now), actions: { confirming, busy, failed }, columnOpen: s.pilotPage.columnOpen, at: Math.floor(now / AT_BUCKET_MS) * AT_BUCKET_MS });
     }
     if (json !== this.sharedPart) { this.sharedPart = json; setShared(PILOT_PART, shown ? JSON.parse(json) : null); }
     const intent = this.intents.take(shared(PILOT_INTENT));
     if (intent !== null && shown) this.applyIntent(s, intent);
+    this.layoutTick(s, shown && s.pilotPage.active && s.ticket.open === null && !s.tickets.active, host);
+  }
+
+  /** The page « Pilote » is brought to the blocks (or put back, or left in its window): the tree of the terminal's address, the layout's refusal, the column over the terminal when narrow. */
+  private layoutTick(s: Stores, shown: boolean, host: string | null): void {
+    const address = shown && host !== null ? pilotAddressOf(host) : null;
+    const engine = ((props() ?? {}) as { engine?: unknown }).engine;
+    const width = this.width ?? viewportWidth();
+    const banner = shown && this.pilotModelOf(s, host).restart;
+    const tree = address === null || typeof engine !== "string" ? null : pilotPageLayout({ engine, address, width, banner });
+    this.layoutDriver.step(shown, typeof engine === "string" ? engine : "", tree, () => this.pilotWindow.leave());
+    this.windowOk = this.layoutDriver.windowOk;
+    const size = viewportSize();
+    this.layoutDriver.column(shown && tree?.column === "window" && s.pilotPage.columnOpen, typeof engine === "string" ? engine : "", columnPlace({ width: this.width ?? size.width, height: this.height ?? size.height }, banner));
   }
 
   /** What a part asked: only the closed kinds, each through the stores and the handlers the page itself uses. A key that names nothing the page offers does nothing. */
@@ -225,6 +249,8 @@ export default class NextConsole extends View {
     const intent = nextIntent(Math.max(last, this.lastIntent), kind, arg);
     this.lastIntent = intent.seq;
     setShared(PILOT_INTENT, intent);
+    // The way out does not wait for the page's copy: a click that leaves the Pilot's page puts the page's block back at once (the copy then applies the click itself).
+    if ((kind === "menu" && arg !== "pilot") || kind === "ticket") this.layoutDriver.back();
   };
 
   /** The window of the Pilot's terminal follows the page: opened once for a live terminal while the page « Pilote » is the one shown, closed when it is not. The timer's beat; never from a drawing. */
@@ -233,7 +259,7 @@ export default class NextConsole extends View {
     if (s === null) return;
     const host = s.shell.host;
     const shown = s.pilotPage.active && s.ticket.open === null && !s.tickets.active;
-    const address = shown && host !== null ? pilotAddressOf(host) : null;
+    const address = shown && host !== null && this.windowOk ? pilotAddressOf(host) : null;
     this.pilotWindow.follow(address, host === null ? "" : WORDS.pilotPage.windowTitle(host), () => this.terminalPlaceNow());
   }
 
@@ -556,7 +582,7 @@ export default class NextConsole extends View {
       page: listed0,
       tickets: listed === undefined ? null : this.ticketsView(listed, s),
       briefs: briefsListed === undefined ? null : this.briefsView(briefsListed, s),
-      pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, onOpenTicket: (key) => { if (host !== null) { this.pilotWindow.leave(); ticket.openTicket(host, key); } }, onToggleColumn: () => s.pilotPage.toggleColumn(), actions: this.pilotActions(s, pilotModel), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
+      pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, layoutRefused: this.layoutDriver.mode.refused, onOpenTicket: (key) => { if (host !== null) { this.pilotWindow.leave(); ticket.openTicket(host, key); } }, onToggleColumn: () => s.pilotPage.toggleColumn(), actions: this.pilotActions(s, pilotModel), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
       ticket: ticketPage === null ? null : this.ticketView(ticketPage, ticket, s.follow, s.docs, s.chat, s.qa, s.review, s.decide),
       you: {
         whileModel: whileModel(store, you),
