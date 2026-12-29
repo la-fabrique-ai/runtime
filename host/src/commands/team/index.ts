@@ -27,6 +27,7 @@ import { uploadPack } from "./upload-pack.ts";
 import { ticketCommand } from "./ticket.ts";
 import { repositories } from "./repositories.ts";
 import { studioSyncCommand } from "./studio-sync.ts";
+import { prClosedCommand } from "./pr-closed.ts";
 import { prStatesCommand } from "./pr-states.ts";
 import { peerCommentsCommand } from "./peer-comments.ts";
 import { briefsPush, briefsReceiveRefused, stdinBytes } from "./briefs-push.ts";
@@ -52,7 +53,7 @@ import { receiveCommand } from "./receive.ts";
 import { prepareReadCommand, prepareRemoveCommand, preparePushCommand } from "./prepare.ts";
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "shipped-tips", "merged", "merge-ticket", "chain-ticket", "pass-ticket", "pause-ticket", "resume-ticket", "relaunch-ticket", "accept-ticket", "peer-comments", "pr-states",
+  "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "shipped-tips", "merged", "merge-ticket", "chain-ticket", "pass-ticket", "pause-ticket", "resume-ticket", "relaunch-ticket", "accept-ticket", "peer-comments", "pr-states", "pr-closed",
   "briefs-receive", "briefs-push", "briefs-versions", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
   "project-read", "project-write", "project-waits", "prepare-push", "prepare-read", "prepare-remove", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key", "relay-ready", "contributor",
 ];
@@ -116,6 +117,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "accept-ticket": return acceptTicketCommand(ctx, a, b, args[3]);
     case "relaunch-ticket": return relaunchTicketCommand(ctx, a, opts.stdin ?? readStdin);
     case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
+    case "pr-closed": return prClosedCommand(ctx, a, opts.stdin ?? readStdin);
     case "studio-sync": return studioSyncCommand(ctx, p);
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
     case "briefs-receive": return briefsReceiveRefused();

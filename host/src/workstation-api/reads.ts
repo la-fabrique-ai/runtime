@@ -29,6 +29,7 @@ import { ciBusy, CI_KEY } from "../container-api/ci-run.ts";
 import { ciPassOf } from "../../../shared/src/container-api/ci-state.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
+import { prsToClose } from "../../../shared/src/ticket/pr-closing.ts";
 import { originsOf, repairOf } from "../../../shared/src/ticket/fix-origin.ts";
 import { fixesWait, pendingReviews, refusedReviews } from "../../../shared/src/ticket/deposit.ts";
 import { optionsList } from "../../../shared/src/ticket/approval.ts";
@@ -459,6 +460,9 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     comments: comments.map((c) => ({
       id: c.id, author: c.author, kind: c.kind, subtask: c.subtask ?? null, at: c.at, text: c.text, gesture: c.gesture ?? null, by: c.by ?? null,
     })),
+    // T-221 : les pull requests sans objet que le poste ferme (sous-tâche annulée, ou ticket annulé), calculées ici de ses sous-tâches et de ses notes ;
+    // vide sans objet. Rien n'est écrit en annulant : tous les chemins d'annulation sont couverts. Capacité `ticket.prs-to-close`.
+    prsToClose: prsToClose(tk.status, reply.subtasks, comments),
     mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
     // Ce qui bloque le ticket au dernier tour de l'orchestrateur (première installation, §6.1).
     problems: reply.problems ?? [],

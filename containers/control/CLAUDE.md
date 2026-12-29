@@ -28,7 +28,7 @@ Ce projet : l'orchestrateur, la base des tickets et les clients que l'hôte lanc
 - **Les briefs** : l'hôte seul écrit dans leur dossier, monté en lecture seule ailleurs.
 - **Écrire dans une instance** : root n'écrit pas dans un dossier qu'aiuser possède. Un fichier de l'utilisateur est écrit par lui (`writeForUser`), un fichier de forge en root sous un parent à root (`writeForgeFile`) : les deux seules voies (la-fabrique-ai/runtime#196). La consigne d'une session est écrite en aiuser, le texte sur stdin ; les fichiers de mission vont sous `/etc/forge`, à root.
 - **La frontière** est le container, l'absence de credential GitHub et la sortie réseau, pas les permissions de l'agent : une session d'exécuteur tourne en `bypassPermissions`, le Pilote en `auto`, et aucun hook ne tourne dans un container (`pre-bash.sh` ne garde que la machine de dev).
-- **L'état des pull requests** que `forge ticket <id> prs` lit par `gh` reste sur la machine de dev : rien n'en part vers l'hôte ni dans un ticket (décision 100).
+- **L'état des pull requests** que `forge ticket <id> prs` lit par `gh` reste sur la machine de dev : rien n'en part vers l'hôte ni dans un ticket (décision 100). Seules exceptions, des gestes de forge : l'hôte note les fusions (`[forge pr] merged:`) et les fermetures que forge a faites ou trouvées en les faisant (`[forge pr] closed:`, op `pr-closed`, T-221), jamais l'état d'une pull request lu ailleurs. Le contrôle refait lui-même le calcul de ce qui est à fermer et prend l'adresse de ses sous-tâches, jamais de la réponse du poste.
 - **`forge team assign` et `release`** restent la main de l'humain, sans l'orchestrateur, journalisées sous l'appelant `human`.
 
 ## Ce qui doit tenir : le pont du Studio

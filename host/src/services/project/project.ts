@@ -137,6 +137,7 @@ export const TEAM_USAGE = `Usage: forge team converge
          (read by forge fetch, forge ship and forge comments; shipped, shipped-tips and peer-comments read JSON on stdin)
        forge team briefs-push <set> <seen> | briefs-versions <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change> | briefs-remove <set>
        forge team pr-states <ticket>   (called by forge sync: merged sub-tasks, and their merge commits, as JSON on stdin)
+       forge team pr-closed <ticket>   (called by forge sync, ship and cancel: what the workstation did with the pull requests to close, as JSON on stdin)
        forge team receive init|pack|default|end <repository>   (a repository your machine pushes to: pack is what git push --receive-pack runs, default reads a branch name on stdin)
        forge team repositories   (called by forge sync and forge fetch: one JSON line)
        forge team preview start|stop   (the project's preview container: built if needed, reset to its clean state and started; or stopped)

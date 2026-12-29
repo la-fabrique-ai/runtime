@@ -45,6 +45,7 @@ import {
 import {
   closeWithoutObject,
 } from "./returns.ts";
+import { inBaseReason } from "../../../../shared/src/ticket/pr-closing.ts";
 import {
   rereadAgentText,
   rereadDue,
@@ -110,7 +111,7 @@ export async function replaceFrom(
       // branche du dessous porte ses commits, pas qu'ils sont fusionnés ; cette sous-tâche reste sans objet.
       if (s.pr !== null && b.base.startsWith("origin/")) return await noteMergedByHost(tickets, host, q, i, report);
       try {
-        await closeWithoutObject(tickets, host, report, q.ticket.id, s, `Every commit of ${b.branch} is already in ${b.base}: nothing is left to change or to ship, closed by forge without a mission.`, "orchestrator", null);
+        await closeWithoutObject(tickets, host, report, q.ticket.id, s, inBaseReason(b.branch, b.base), "orchestrator", null);
       } catch (e) {
         if (!local(e)) throw e;
         say(report, codeOf(e), `${q.ticket.id}: ${s.id} without object: ${message(e)}`);

@@ -50,6 +50,7 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   team briefs-push <set> <seen> [force] | briefs-versions <set> | briefs-send <set> [<briefs>] | briefs-sent <set> | briefs-list | briefs-changed <change>
                                     Called by forge briefs: an archive on stdin or stdout
   team pr-states <ticket>           Called by forge sync: merged sub-tasks (and their merge commits) as JSON on stdin
+  team pr-closed <ticket>           Called by forge sync, ship and cancel: the pull requests the workstation closed, as JSON on stdin
   team repositories                 Called by forge sync and forge fetch: the project's repositories, one JSON line
   team preview start|stop           The project's preview container: built if needed, reset to its clean state
                                     and started; or stopped
