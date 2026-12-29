@@ -236,6 +236,9 @@ test("the list and the mission carry only the ticket's structured problems, each
   const problems = [{ text: "T-3: assign refused", retryAt: "2026-12-01T10:05:00Z" }, { text: "Base absente.", retryAt: null }];
   r.put("forge-local/tickets", { problems: ["T-4: illisible", " "], tickets: [{ ...line("T-3", "dev"), problems }] });
   r.put("forge-local/ticket-T-3", whole("dev", { problems }));
+  // The host announces its alerts in `status` and has none: a host that said nothing would have its alerts "not read" (T-225), a line this test does not look at.
+  r.put("forge-local/hello", { protocol: 1, commit: "a".repeat(40), verbs: [], capabilities: ["status.host-alerts"] });
+  r.put("forge-local/status", { members: [], problems: null, tickets: null, hostAlerts: { lines: [], computedAt: "2026-12-29T10:00:00Z" } });
   const list = await r.action("issues.list", { host: "forge-local" });
   assert.deepEqual(list.data[0].problems, problems);
   assert.deepEqual(list.problems, ["forge-local: T-4: illisible"]);
