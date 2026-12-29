@@ -47,8 +47,7 @@ export type Note =
   | { kind: "moved" }
   | { kind: "fetch-failed"; why: "timeout" | "failed"; gesture: "retry" }
   | { kind: "omitted-steps"; n: number };
-/** Why no code is drawn for a repository: no clone set (the project's setting says where), the clone never fetched this team, or the ticket moved and the human has not asked for what is there. */
-/** `gesture`: what the tab offers for the reason (`reopen`: the Hosts page's « Rouvrir »; `project`: the project's setting; `retry`: « Récupérer de nouveau »; null: nothing the console can do). `manual`: the last resort, `forge fetch <ticket>` in a terminal, is given too. The reason is from the engine's closed list, never a text of git or of the host. */
+/** Why no code is drawn for a repository: no clone set, the host does not say the team, the connection is closed, the fetch failed, or the ticket moved and the human has not asked for what is there. `gesture`: what the tab offers for the reason (`reopen`: the Hosts page's « Rouvrir »; `project`: the project's setting; `retry`: « Récupérer de nouveau »; null: nothing the console can do). `manual`: the last resort, `forge fetch <ticket>` in a terminal, is given too. The reason is from the engine's closed list, never a text of git or of the host. */
 export type Blocked =
   | { kind: "no-clone"; why: "not-set" | "not-a-clone"; repository: string; gesture: "project"; manual: false }
   | { kind: "no-remote"; repository: string; gesture: null; manual: true }
