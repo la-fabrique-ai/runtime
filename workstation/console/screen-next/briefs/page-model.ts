@@ -135,7 +135,7 @@ export type Input = {
   deposited: Loadable<Deposited> | undefined;
   view: View;
   answer: BriefSearchReply | null;
-  /** The boxes the human chose by name; a name that is not there is ticked when it is new, and never otherwise. */
+  /** The boxes the human chose by name; a name that is not there is not ticked, new or modified: nothing is ticked before the human ticks it. */
   chosen: ReadonlyMap<string, boolean>;
   sent: SendResult[];
   sending: boolean;
@@ -161,8 +161,8 @@ function localBlock(read: Loadable<BriefsLocal> | undefined, chosen: ReadonlyMap
   }
   const all = value.entries.map((e): LocalRow => {
     const selectable = (e.state === "new" || e.state === "modified") && e.problem === undefined;
-    // A new brief is ticked at first (the maquette); a modified one never is, since a push of it holds tickets back.
-    const checked = selectable && (chosen.get(e.name) ?? e.state === "new");
+    // Nothing is ticked at first, new or modified: a deposit cannot be undone, and one of a modified brief holds tickets back.
+    const checked = selectable && (chosen.get(e.name) ?? false);
     return { name: e.name, kind: e.kind, files: e.files, title: e.title, state: e.state, seen: e.seen, why: e.why ?? null, problem: e.problem ?? null, selectable, checked, retains: e.retains ?? null };
   });
   return { block: { kind: "ready", folder: value.folder, set: value.set, rows: all, current: value.current, stale: read.stale ? read.error ?? "" : null, selected: 0 }, all };

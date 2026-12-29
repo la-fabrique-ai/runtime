@@ -184,6 +184,19 @@ export class BriefsStore {
     this.changed();
   }
 
+  /** The box « tout cocher » of the block: ticks the new entries; when they are all ticked already, clears them. A modified entry is never touched: it is ticked one by one. */
+  toggleAllNew(): void {
+    const host = this.shell.host;
+    if (host === null || this.sending) return;
+    const news = this.lastRows().filter((r) => r.selectable && r.state === "new");
+    if (news.length === 0) return;
+    const on = !news.every((r) => r.checked);
+    const map = this.chosen.get(host) ?? new Map<string, boolean>();
+    for (const r of news) map.set(r.name, on);
+    this.chosen.set(host, map);
+    this.changed();
+  }
+
   private lastRows() { const m = this.model(); return m.local.kind === "ready" ? m.local.rows : []; }
 
   typeSearch(text: string): void {
@@ -251,6 +264,8 @@ export class BriefsStore {
   async sendSelection(only?: string): Promise<void> {
     const host = this.shell.host;
     // « Envoyer » on a line sends that one brief, ticked or not, through the same path as the selection.
+    // The selection is read again now, from the boxes themselves: nothing leaves on a list seen earlier.
+    if (only === undefined) this.model();
     const names = only === undefined ? [...this.ticked] : [only];
     if (host === null || this.sending || names.length === 0) return;
     this.sending = true;

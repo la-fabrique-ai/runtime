@@ -19,12 +19,12 @@ const input = (over: Partial<Input> = {}): Input => ({ local: arrived(LOCAL), de
 const names = (m: ReturnType<typeof briefsModel>) => (m.local.kind === "ready" ? m.local.rows.map((r) => r.name) : []);
 const depKeys = (m: ReturnType<typeof briefsModel>) => (m.deposited.kind === "ready" ? m.deposited.rows.map((r) => r.name) : []);
 
-test("a new brief is ticked at first; a modified one that tickets cite never is; a brief the host is ahead of, and one with a link inside, cannot be ticked", () => {
+test("nothing is ticked at first, new or modified; a brief the host is ahead of, and one with a link inside, cannot be ticked", () => {
   const m = briefsModel(input());
   assert.ok(m.local.kind === "ready");
   const row = (n: string) => m.local.kind === "ready" ? m.local.rows.find((r) => r.name === n)! : (undefined as never);
-  assert.deepEqual(["n.md", "m.md", "p.md", "b.md", "l.md"].map((n) => [row(n).selectable, row(n).checked]), [[true, true], [true, false], [true, false], [false, false], [false, false]]);
-  assert.equal(m.local.kind === "ready" && m.local.selected, 1);
+  assert.deepEqual(["n.md", "m.md", "p.md", "b.md", "l.md"].map((n) => [row(n).selectable, row(n).checked]), [[true, false], [true, false], [true, false], [false, false], [false, false]]);
+  assert.equal(m.local.kind === "ready" && m.local.selected, 0);
   // `current` entries are only counted; the human's choice wins over the default, in both ways.
   assert.equal(m.local.kind === "ready" && m.local.current, 8);
   const chosen = briefsModel(input({ chosen: new Map([["n.md", false], ["m.md", true], ["b.md", true]]) }));
