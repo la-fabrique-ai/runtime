@@ -46,7 +46,7 @@ import { tourOf, tourStateOf } from "../../../shared/src/ticket/tour.ts";
 import { dossierOf, dossierReading, dossierWrittenOf } from "../../../shared/src/ticket/dossier.ts";
 import { proposalsOf, reviewOf, toShip, withCurrentFollowUp } from "../../../shared/src/ticket/review.ts";
 import { acceptableEarly, acceptanceOfLast, awaitsDossier, heldNotAccepted } from "../../../shared/src/ticket/accept.ts";
-import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
+import { heldCause, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
 import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
 import { stageAndState, stageFields } from "../../../shared/src/ticket/stage-state.ts";
@@ -406,7 +406,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     offered: [
       ...(heldCause(tk, comments) === "three-refusals" ? ["relaunch"] : []),
       // « accepter malgré le refus » : un ticket « à vous » dont le dernier refus n'est pas encore accepté (T-155).
-      ...(heldForHuman(tk, comments) && acceptanceOfLast(comments) === null ? ["accept"] : []),
+      ...(held ? ["accept"] : []),
       // Accepter plus tôt (T-155) : un premier ou un second refus dont les correctifs sont en cours ou finis, pas encore accepté.
       ...(acceptableEarly(tk, comments) && acceptanceOfLast(comments) === null ? ["accept"] : []),
     ],
