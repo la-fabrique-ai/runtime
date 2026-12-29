@@ -71,7 +71,7 @@ export async function projects(names: Map<string, string>): Promise<Project[]> {
       try {
         const { data } = await call(host, "hello", {});
         const stamp = { commit: data.commit ?? null, date: data.commitDate ?? null };
-        return { forge: { workstation: mine, host: stampText(stamp) }, ...(hostIsNewer(own, stamp) ? { hostNewer: true as const } : {}) };
+        return { forge: { workstation: mine, host: stampText(stamp), ...(typeof stamp.commit === "string" && /^[0-9a-f]{7,64}$/.test(stamp.commit) ? { hostCommit: stamp.commit } : {}) }, ...(hostIsNewer(own, stamp) ? { hostNewer: true as const } : {}) };
       } catch {
         return { forge: { workstation: mine, host: null } };
       }

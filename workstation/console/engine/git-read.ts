@@ -11,6 +11,8 @@
 //    an option, and a tag cannot take its place); a path comes after `--`, taken literally (`--literal-pathspecs`), and never starts with a dash;
 //  - T-206.2, the folder picker (`folderOrigin`): a folder of the maintainer's own machine is NOT a clone and is not trusted. It is looked at with `lstat` (is there a `.git` in it, itself, not above it),
 //    then two reads of git with fixed arguments (`rev-parse --show-toplevel`, `config --get remote.origin.url`), bounded in time and in output, under the same options and environment as every call here.
+//  - T-210.2, the lag of a host (`behindCount`, `originDistance`): reads of this machine's forge clone only (no network, no fetch), by commit ids that pass `SHA`: is the commit the host said in `hello` an object of the clone,
+//    an ancestor of its tip, and how many commits lie between; and how far the clone is from `refs/remotes/origin/main` as the last fetch left it.
 //  - the fetch writes only review references (`refs/remotes/…`), from addresses this machine already knows, with no tag, no prune, no submodule, no FETCH_HEAD.
 import { spawn } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
@@ -113,6 +115,43 @@ export async function mergeBase(root: string, a: string, b: string): Promise<str
   const r = await runGit(root, ["merge-base", a, b]);
   const sha = r.stdout.trim();
   return r.code === 0 && SHA.test(sha) ? sha : null;
+}
+
+/** T-210.2: where a host's commit stands against this machine's forge clone. `behind`: an ancestor of the tip, `count` commits behind (0: the same commit). `unknown`: not an object of the clone. `different`: known, not an ancestor (the host is ahead, or the branch diverged). Never a number for the last two. */
+export type Lag = { state: "behind"; count: number } | { state: "unknown" } | { state: "different" };
+
+/**
+ * The lag of a host's commit (the one `hello` gave, checked as hexadecimal) on the tip of the clone at `root`: no network, three reads with fixed arguments.
+ * Any failure of git is « unknown »: a number is only given when git proved the commit is an ancestor.
+ */
+export async function behindCount(root: string, commit: string): Promise<Lag> {
+  if (!SHA.test(commit) || !(await hasCommit(root, commit))) return { state: "unknown" };
+  const tip = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+  const head = tip.stdout.trim();
+  if (tip.code !== 0 || !SHA.test(head)) return { state: "unknown" };
+  const ancestor = await runGit(root, ["merge-base", "--is-ancestor", commit, head]);
+  if (ancestor.code === 1) return { state: "different" };
+  if (ancestor.code !== 0) return { state: "unknown" };
+  const n = await runGit(root, ["rev-list", "--count", `${commit}..${head}`]);
+  const count = Number(n.stdout.trim());
+  return n.code === 0 && /^\d+$/.test(n.stdout.trim()) && Number.isSafeInteger(count) ? { state: "behind", count } : { state: "unknown" };
+}
+
+/** T-210.2: the commit and date of the clone's tip, for the « Ce poste » section; null when git cannot say. */
+export async function tipStamp(root: string): Promise<{ commit: string; date: string | null } | null> {
+  const c = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+  const commit = c.stdout.trim();
+  if (c.code !== 0 || !SHA.test(commit)) return null;
+  const d = await runGit(root, ["log", "-1", "--format=%cI", commit]);
+  const date = d.stdout.trim();
+  return { commit, date: d.code === 0 && /^\d{4}-\d{2}-\d{2}T/.test(date) && date.length <= 40 ? date : null };
+}
+
+/** T-210.2: this clone against `origin/main` as its last fetch left it (never fetches): `behind` commits it lacks, `ahead` commits it has on top; null when there is no such reference. */
+export async function originDistance(root: string): Promise<{ behind: number; ahead: number } | null> {
+  const r = await runGit(root, ["rev-list", "--left-right", "--count", "HEAD...refs/remotes/origin/main"]);
+  const m = /^(\d+)\t(\d+)$/.exec(r.stdout.trim());
+  return r.code === 0 && m !== null ? { ahead: Number(m[1]), behind: Number(m[2]) } : null;
 }
 
 export type Numstat = { path: string; oldPath: string | null; added: number | null; removed: number | null };
