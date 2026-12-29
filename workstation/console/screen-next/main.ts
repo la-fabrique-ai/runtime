@@ -157,7 +157,7 @@ export default class NextConsole extends View {
     const briefPage = new BriefPageStore(shellStore, read, write, () => Date.now(), notify, (key) => { setShared(PAGE, key ?? "briefs"); }, () => briefs.readHostNow());
     const project = new ProjectStore(shellStore, read, write, () => Date.now(), notify, shared(PAGE) === "project", (active) => { setShared(PAGE, active ? "project" : "you"); });
     // The page « Hôtes » (T-210.3): shown again when it was the page the console closed on; it shares the key `next.page`.
-    const hosts = new HostsStore(shellStore, read, () => Date.now(), notify, shared(PAGE) === "hosts", (active) => { setShared(PAGE, active ? "hosts" : "you"); });
+    const hosts = new HostsStore(shellStore, read, () => Date.now(), notify, shared(PAGE) === "hosts", (active) => { setShared(PAGE, active ? "hosts" : "you"); }, write);
     const teamPage = new TeamPageStore((active) => { setShared(PAGE, active ? "team" : "you"); }, notify, shared(TEAM_VIEW), (view) => { setShared(TEAM_VIEW, view); });
     if (shared(PAGE) === "team") teamPage.open();
     // The page « Carnet » (T-212): shown again when it was the page the console closed on; it shares the key `next.page` (one page at a time).

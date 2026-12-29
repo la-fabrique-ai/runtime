@@ -7,6 +7,7 @@ import { hostsPageModel } from "../hosts/page-model.ts";
 import { stateOf } from "../hosts/card-model.ts";
 import type { HostsPageModel } from "../hosts/types.ts";
 import { arrived, missed, type Loadable } from "../state/loadable.ts";
+import { HostsGestures } from "./hosts-gestures.ts";
 import type { Reader, ShellStore } from "./shell-store.ts";
 
 const READ_EVERY_MS = 6_000;
@@ -26,9 +27,24 @@ export class HostsStore {
   private keep: (active: boolean) => void;
   private readAt = -Infinity;
   private reading = false;
+  private again = false;
+  /** The gestures that act on the page (T-211.2): « Rouvrir », « Détacher », « Choisir un dossier ». */
+  readonly gestures: HostsGestures;
 
-  constructor(shell: ShellStore, read: Reader, now: () => number, changed: () => void, active = false, keep: (active: boolean) => void = () => {}) {
+  constructor(shell: ShellStore, read: Reader, now: () => number, changed: () => void, active = false, keep: (active: boolean) => void = () => {}, write: Reader = read) {
     this.shell = shell; this.read = read; this.now = now; this.changed = changed; this.active = active; this.keep = keep;
+    this.gestures = new HostsGestures(read, write, changed, {
+      card: (host) => { const c = this.state?.phase === "ready" ? this.state.value.hosts.find((h) => h.host === host) : undefined; return c === undefined ? null : { attached: c.attached, kind: c.kind }; },
+      arrived: (state) => { this.state = arrived(state); },
+      reload: () => { this.reload(); },
+      refreshProjects: () => this.shell.refresh(),
+    });
+  }
+
+  /** A write changed what `hosts.state` says: it is read again now (after the reading in flight, if there is one). */
+  private reload(): void {
+    if (this.reading) { this.again = true; return; }
+    this.readAt = -Infinity; this.refresh();
   }
 
   open(): void { this.active = true; this.keep(true); this.changed(); this.refresh(); }
@@ -55,12 +71,13 @@ export class HostsStore {
     } catch (error) { this.state = missed(this.state, failure(error)); }
     this.reading = false;
     this.changed();
+    if (this.again) { this.again = false; this.reload(); }
   }
 
   /** What the page draws. */
   model(now: number = this.now()): HostsPageModel {
     const projects = this.shell.projects.phase === "ready" ? this.shell.shownProjects : null;
-    return hostsPageModel({ projects, state: this.state, now, outputOpen: this.outputOpen, addOpen: this.addOpen });
+    return hostsPageModel({ projects, state: this.state, now, outputOpen: this.outputOpen, addOpen: this.addOpen, gestures: this.gestures.view() });
   }
 
   /** The line under the header's title; null until the hosts are known. */
