@@ -51,8 +51,10 @@ export function lineOf(entry: Pick<QueueEntry, "group" | "holds">, issue: IssueS
     const counts = issue?.subtasks;
     const total = counts ? counts.ready + counts.inDev + counts.done : 0;
     const names = [...new Set((issue?.working ?? []).map((w) => w.executor).filter((x): x is string => typeof x === "string" && x !== ""))];
-    // No executor on it is a fact of the read, said without a cause: the host gives none.
-    const who = issue === undefined ? null : names.length > 0 ? q.on(names.map((n) => cutTitle(n, 24)).join(", ")) : q.noExecutor;
+    // No executor on it is a fact of the read (`working` empty or absent), said without a cause: the host gives none.
+    // An entry of `working` without a known name means someone works on it: nothing is said, nothing guessed.
+    const working = (issue?.working ?? []).length > 0;
+    const who = issue === undefined ? null : names.length > 0 ? q.on(names.map((n) => cutTitle(n, 24)).join(", ")) : working ? null : q.noExecutor;
     return [stageWord(issue), total > 0 ? WORDS.context.subtasks(counts!.done, total) : null, who].filter((x) => x !== null).join(" · ");
   }
   const reason = issue === undefined ? undefined : stateOf(issue).reason;

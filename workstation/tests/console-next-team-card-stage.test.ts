@@ -32,6 +32,12 @@ test("a ticket in QA with no executor on it says its stage and that none carries
   assert.equal(deps.get("T-1"), list.get("T-1"));
 });
 
+test("a ticket worked on by an executor the read does not name does not say that none carries it", async () => {
+  const { list, deps } = await linesOf([issue("T-8", { ticketStage: "qa", ...counts, working: [{ executor: null }] })]);
+  assert.equal(list.get("T-8"), "QA · 5 sous-tâches faites sur 5");
+  assert.equal(deps.get("T-8"), list.get("T-8"));
+});
+
 test("a ticket in development with an executor says its stage and the executor", async () => {
   const { list, deps } = await linesOf([issue("T-2", { subtasks: { ready: 1, inDev: 1, done: 1 }, working: [{ executor: "exec-1" }] })]);
   assert.equal(list.get("T-2"), "Développement · 1 sous-tâches faite sur 3 · sur exec-1");
