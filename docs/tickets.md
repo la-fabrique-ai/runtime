@@ -369,9 +369,12 @@ reads the host as it is. A script changes a ticket with `forge call <verb>`.
 ## Open a ticket with the Pilot
 
 The Pilot creates a ticket from your briefs (see
-[Working with briefs](briefs.md)), with the `status: todo`, the repositories
-and what you want; a ticket written by hand in the base, in the format below
-(see [Write tickets](#write-tickets)), works too. Then, from your machine:
+[Working with briefs](briefs.md)) with the repositories and what you want,
+and the ticket is created already open (`spec`, phase `interview`): the
+Pilot prepares it in the order of its dependencies, and the questions reach
+you as its queue gives them. A ticket written by hand in the base, in the
+format below (see [Write tickets](#write-tickets)), stays in `todo`. To open
+one of those, from your machine:
 
 ```bash
 forge pilot T-1            # --fresh: in a new session of the Pilot (between two tickets)
