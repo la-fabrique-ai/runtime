@@ -46,7 +46,7 @@ test("a host without the stage still gives the thread, from its status word", ()
 });
 
 test("a tab turns yellow for an open question or a version the host offers to approve, and nothing else; « Revue » only with a report; no Pilot tab", () => {
-  assert.deepEqual(TABS, ["follow", "need", "spec", "plan", "qa", "questions", "review"]);
+  assert.deepEqual(TABS, ["follow", "need", "questions", "spec", "plan", "development", "qa", "review", "pull-request"]);
   const quiet = tabsOf(withMission({}));
   assert.deepEqual(quiet.map((t) => t.id), ["follow", "need", "spec", "plan", "qa", "questions"]);
   assert.equal(quiet.some((t) => t.yellow), false);
