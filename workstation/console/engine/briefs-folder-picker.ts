@@ -58,6 +58,8 @@ export function chooseBriefsFolder(host: unknown, path: unknown): Results["brief
   const home = homeReal();
   const real = realFolder(path, home);
   if (real === home) throw new CommandError("Choisissez un dossier de briefs, pas le dossier personnel.");
+  // The picker never lists a hidden folder: it does not take one either (`~/.ssh`, a dot folder of a tool).
+  if (real.slice(home.length).split("/").some((segment) => segment.startsWith("."))) throw new CommandError("Choisissez un dossier visible, pas un dossier caché.");
   try { setBriefsFolder(name, real); } catch { throw new CommandError("Le dossier des briefs n’a pas pu être enregistré sur ce poste."); }
   const set = loadHosts().find((h) => h.name === name)?.briefs?.set ?? "";
   return { host: name, path: real, shown: shownPath(real), set };

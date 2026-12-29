@@ -91,9 +91,10 @@ test("choosing refuses a path outside the home, a link that leaves it, the home 
   const s = setup(t);
   mkdirSync(join(s.outside, "x")); symlinkSync(join(s.outside, "x"), join(s.home, "escape"));
   writeFileSync(join(s.home, "file"), "x");
+  mkdirSync(join(s.home, ".ssh")); mkdirSync(join(s.home, "ok", ".inner"), { recursive: true });
   const before = readFileSync(s.file, "utf8");
   const attempts: [unknown, unknown][] = [["forge-a", s.outside], ["forge-a", join(s.outside, "x")], ["forge-a", join(s.home, "escape")], ["forge-a", s.home], ["forge-a", `${s.home}/`], ["forge-a", join(s.home, "file")],
-    ["forge-a", join(s.home, "..", "outside")], ["forge-a", "briefs"], ["forge-a", "~"], ["forge-a", `${s.home}\n`], ["forge-a", 4], ["nobody", s.home + "/x"], [4, s.home], ["__proto__", s.home]];
+    ["forge-a", join(s.home, "..", "outside")], ["forge-a", "briefs"], ["forge-a", "~"], ["forge-a", join(s.home, ".ssh")], ["forge-a", join(s.home, "ok", ".inner")], ["forge-a", `${s.home}\n`], ["forge-a", 4], ["nobody", s.home + "/x"], [4, s.home], ["__proto__", s.home]];
   for (const [host, path] of attempts) assert.ok((await s.r.action("briefs-folder.choose", { host, path })).error, `${String(host)} ${String(path)}`);
   assert.equal(readFileSync(s.file, "utf8"), before);
 });
