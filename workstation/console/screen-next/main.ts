@@ -119,6 +119,7 @@ export default class NextConsole extends View {
   private newTitleField: InputState | null = null;
   private newNeedField: TextareaState | null = null;
   private briefsSearchField: InputState | null = null;
+  private notebookField: InputState | null = null;
   /** The field of the CI being edited on the Project page, and the repository it was last filled for. */
   private ciField: InputState | null = null;
   private ciFieldFor: string | null = null;
@@ -158,7 +159,8 @@ export default class NextConsole extends View {
     const teamPage = new TeamPageStore((active) => { setShared(PAGE, active ? "team" : "you"); }, notify, shared(TEAM_VIEW), (view) => { setShared(TEAM_VIEW, view); });
     if (shared(PAGE) === "team") teamPage.open();
     // The page « Carnet » (T-212): shown again when it was the page the console closed on; it shares the key `next.page` (one page at a time).
-    const notebook = new NotebookStore(shellStore, read, write, () => Date.now(), notify, shared(PAGE) === "notebook", (active) => { if (active) setShared(PAGE, "notebook"); else if (shared(PAGE) === "notebook") setShared(PAGE, "you"); });
+    const notebook = new NotebookStore(shellStore, read, write, () => Date.now(), notify, shared(PAGE) === "notebook", (active) => { if (active) setShared(PAGE, "notebook"); else if (shared(PAGE) === "notebook") setShared(PAGE, "you"); },
+      (ms, fn) => { const task = cx.timer.after(ms, fn); return () => task.cancel(); });
     // « Nouveau ticket »: created through the engine's `tickets.new` only; the page of the created ticket opens, and the list is read again.
     const newTicket = new NewTicketStore(write, () => shellStore.host, () => Date.now(), (host, key) => { ticket.openTicket(host, key); }, notify);
     this.newTitleField = InputState.new({ placeholder: WORDS.newTicket.titlePlaceholder });
@@ -183,6 +185,9 @@ export default class NextConsole extends View {
     this.searchField = InputState.new({ placeholder: WORDS.tickets.search });
     this.searchField.on("change", () => { tickets.typeSearch(this.searchField?.value() ?? ""); cx.notify(); });
     // The text of the briefs' search goes to its store alone, which bounds it and sends it to the engine after a short silence.
+    // The text of the notebook's search goes to its store alone, which bounds it and sends it to the engine after a short silence.
+    this.notebookField = InputState.new({ placeholder: WORDS.notebookPage.search.placeholder });
+    this.notebookField.on("change", () => { notebook.typeSearch(this.notebookField?.value() ?? ""); cx.notify(); });
     this.ciField = InputState.new({ placeholder: WORDS.projectPage.ciField.placeholder });
     this.ciField.on("change", () => { project.edits.typeCi(this.ciField?.value() ?? ""); });
     this.briefsSearchField = InputState.new({ placeholder: WORDS.briefs.search });
@@ -232,7 +237,7 @@ export default class NextConsole extends View {
     if (entry.opens.page === "you") { s.briefPage.close(); s.tickets.close(); s.briefs.close(); s.project.close(); s.team.close(); s.notebook.close(); return s.ticket.close(); }
     if (entry.opens.page === "project") { s.briefPage.close(); s.briefs.close(); s.team.close(); s.notebook.close(); return this.openProjectPage(); }
     if (entry.opens.page === "team") { s.briefPage.close(); s.ticket.close(); s.tickets.close(); s.briefs.close(); s.project.close(); s.notebook.close(); s.team.open(); return; }
-    if (entry.opens.page === "notebook") { s.briefPage.close(); s.ticket.close(); s.tickets.close(); s.briefs.close(); s.project.close(); s.team.close(); s.notebook.open(); return; }
+    if (entry.opens.page === "notebook") { s.briefPage.close(); s.ticket.close(); s.tickets.close(); s.briefs.close(); s.project.close(); s.team.close(); this.notebookField?.set_value(""); s.notebook.open(); return; }
     if (entry.opens.page === "tickets") { s.briefPage.close(); s.briefs.close(); s.project.close(); s.team.close(); s.notebook.close(); s.ticket.close(); s.tickets.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
     if (entry.opens.page === "briefs") { s.briefPage.close(); s.tickets.close(); s.project.close(); s.team.close(); s.notebook.close(); s.ticket.close(); s.briefs.open(); if (s.ticket.pilot.open) this.readChat(s.chat); return; }
     const host = s.shell.host, last = s.ticket.lastOf(host);
@@ -719,8 +724,9 @@ export default class NextConsole extends View {
       team: listed0.state !== "team" ? null : { model: listed0.model, queue: queueListModel(store, s.team, now), deps: depsViewModel(store, s.team, now), choice: s.team.view, widths: widthsFor(width), now, onOpen: (key) => { if (host !== null) ticket.openTicket(host, key); },
         onChoice: (choice) => s.team.setView(choice), depsHandlers: { onHover: (key, on) => s.team.hover(key, on), onToggle: (band) => s.team.toggleBand(band) } },
       pilot: pilotModel === null ? null : { sideBeside: widthsFor(width).sideBeside, now, columnOpen: s.pilotPage.columnOpen, layoutRefused: this.layoutDriver.mode.refused, onOpenTicket: (key) => { if (host !== null) { this.pilotWindow.leave(); ticket.openTicket(host, key); } }, onToggleColumn: () => s.pilotPage.toggleColumn(), actions: this.pilotActions(s, pilotModel), session: sessionColumn(s.pilotPage.controlOf(host), s.pilotPage.runningOf(host), pilotExists, now), model: pilotModel },
-      notebook: listed0.state !== "notebook" ? null : { model: listed0.model, said: s.notebook.said, widths: widthsFor(width), handlers: {
+      notebook: listed0.state !== "notebook" ? null : { model: listed0.model, said: s.notebook.said ?? s.notebook.searchError, field: this.notebookField, loadingMore: s.notebook.loadingMore, widths: widthsFor(width), handlers: {
         onTab: (id) => s.notebook.setTab(id), onKind: (k) => s.notebook.setKind(k), onImportance: (i) => s.notebook.setImportance(i), onSort: (v) => s.notebook.setSort(v),
+        onClearSearch: () => { this.notebookField?.set_value(""); s.notebook.clearSearch(); }, onMore: () => void s.notebook.loadMore(),
         onConsolidate: () => void s.notebook.consolidate(), onTeam: () => { const e = menuModel(store, "notebook").entries.find((x) => x.key === "team"); if (e !== undefined) this.onMenu(e); },
         onToggle: (id) => s.notebook.toggleSubject(id), onShowAll: (id) => s.notebook.showAll(id), onTicket: (key) => { if (host !== null) { s.notebook.close(); ticket.openTicket(host, key); } },
       } },
