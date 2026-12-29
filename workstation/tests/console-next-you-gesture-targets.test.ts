@@ -41,7 +41,7 @@ test("each gesture names the tab where it is done", () => {
   assert.equal(tabOf("problem", "open", undefined), undefined);
 });
 
-test("a tab the page does not have shows « Suivi » once the ticket is read; openTicket sets the tab in one render", async () => {
+test("« Revue » is always on the line, so a link to it keeps it once the ticket is read; openTicket sets the tab in one render", async () => {
   const m = make({ "issues.list": () => [issue("T-1", "review", 1)], "issues.show": () => detail("T-1") });
   let renders = 0;
   const ticket = new TicketStore(m.shell, m.reader, m.reader, m.now, () => { renders++; }, undefined, () => {}, () => {});
@@ -50,7 +50,7 @@ test("a tab the page does not have shows « Suivi » once the ticket is read; op
   assert.equal(ticket.tab, "review");
   assert.equal(renders, 1);
   await ticket.readDetail(true);
-  assert.equal(ticketPageModel(ticket).tab, "follow", "no « Revue » on this ticket");
+  assert.equal(ticketPageModel(ticket).tab, "review", "the line has « Revue » even with no walkthrough");
   ticket.openTicket("a", "T-1", "questions");
   assert.equal(ticketPageModel(ticket).tab, "questions");
   ticket.openTicket("a", "T-1");

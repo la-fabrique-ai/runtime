@@ -2,7 +2,7 @@
 // block in its layout, so the width of the window decides everything: the rail of the hosts, the project's menu, the page. The data are
 // read by `ShellStore` and `YouStore` (no Herdr in them); this class only wires them to the engine's link, the timer and the drawing.
 // Rules: workstation/console/CLAUDE.md.
-import { InputState, TextareaState } from "gpui-base";
+import { InputState, ScrollHandle, TextareaState } from "gpui-base";
 import { div, View, type Context } from "gpui-kit";
 import { checking, home, pickFolder, props, setShared, shared } from "herdr";
 import type { FocusHandle } from "gpui-kit";
@@ -59,6 +59,7 @@ import { projectHandlers } from "./store/project-handlers.ts";
 import type { TicketsView } from "./shell/tickets-page.ts";
 import { listKey } from "./state/list-keys.ts";
 import { ticketPageModel } from "./ticket/page-model.ts";
+import { TabsScroll } from "./ticket/tabs-scroll.ts";
 import { questionsModel } from "./ticket/tab-questions.ts";
 import { panelHost, pilotPanelModel } from "./ticket/pilot-model.ts";
 import { ChainStore } from "./store/chain-store.ts";
@@ -118,6 +119,9 @@ export default class NextConsole extends View {
   private zonesOf: string | null = null;
   private pilotPanelField: TextareaState | null = null;
   private menuFocus: FocusHandle | null = null;
+  /** The line of a ticket's tabs: its scroll position (made in `init()`, never while drawing) and the request to bring the open tab into view. */
+  private tabsScroll: ScrollHandle | null = null;
+  private readonly tabsReveal = new TabsScroll(null);
   private searchField: InputState | null = null;
   private newTitleField: InputState | null = null;
   private newNeedField: TextareaState | null = null;
@@ -174,6 +178,8 @@ export default class NextConsole extends View {
     this.reasonField = TextareaState.new({ placeholder: WORDS.follow.subtasks.cancelReason, rows: 3 });
     this.commentField = TextareaState.new({ placeholder: WORDS.follow.comment.placeholder, rows: 3 });
     this.menuFocus = cx.focus_handle();
+    this.tabsScroll = typeof ScrollHandle.new === "function" ? ScrollHandle.new() : null;
+    this.tabsReveal.use(this.tabsScroll);
     this.pilotPanelField = TextareaState.new({ placeholder: WORDS.ticket.pilotPanel.placeholder, rows: 3 });
     this.pilotPanelField.on("change", () => { const host = panelHost(ticket.open, shellStore.host); if (host !== null) pilot.draftChanged(host, this.pilotPanelField?.value() ?? "", PANEL_SLOT); cx.notify(); });
     const follow = new FollowStore(ticket, () => Date.now());
@@ -545,6 +551,7 @@ export default class NextConsole extends View {
         onYes: () => void t.yes(field?.value() ?? "").then(() => { field?.set_value(""); }), onNo: () => { t.no(); field?.set_value(""); },
         onPick: (id) => t.pick(id),
       },
+      tabsScroll: { handle: this.tabsScroll, scroll: this.tabsReveal },
       onTab: (tab) => { this.stores?.chain.closeMenu(); t.setTab(tab); },
       onPlusChoose: (id) => { const entry = t.entries().find((e) => e.kind === id); t.closeMenus(); if (entry !== undefined) t.choose(entry.kind); },
       onPlusClose: () => { t.closeMenus(); this.cx?.notify(); }, onPlusKey: this.onPlusKey,

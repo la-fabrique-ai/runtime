@@ -5,7 +5,7 @@
 import type { IssueDetail, IssueSummary, TicketOption } from "../../engine/contract.ts";
 import { Writes } from "../engine/writes.ts";
 import { arrived, missed, valueOf, type Loadable } from "../state/loadable.ts";
-import { isTab, type Tab } from "../ticket/tabs.ts";
+import { isTab, openingTab, tabLine, type Tab } from "../ticket/tabs.ts";
 import { waitsOf } from "../ticket/waits.ts";
 import { plusEntries, type PlusEntry, type PlusKind } from "../ticket/plus.ts";
 import { stageOf, stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
@@ -48,6 +48,10 @@ export class TicketStore {
   /** The ticket the page shows; null: the page is « À vous ». */
   open: { host: string; key: string } | null = null;
   private tabs: Record<string, string>;
+  /** The tab each ticket shows in this visit: the link's, the one the human chose, or the one the page opened on (T-226). Not kept from one visit to the next. */
+  private shown = new Map<string, Tab>();
+  /** The tickets whose opening tab is settled for this visit: it is settled once, when the detail arrives, never while drawing. */
+  private settled = new Set<string>();
   private lastTicket: Record<string, string>;
   plusOpen = false;
   plusIndex = 0;
@@ -90,13 +94,31 @@ export class TicketStore {
   get tab(): Tab {
     const o = this.open;
     const kept = o === null ? undefined : this.tabs[rowId(o.host, o.key)];
-    return isTab(kept) ? kept : "follow";
+    const now = o === null ? undefined : this.shown.get(rowId(o.host, o.key));
+    return now ?? (isTab(kept) ? kept : "follow");
+  }
+
+  /**
+   * The page opens on what waits: the first yellow tab of the line, else the tab kept from an earlier visit, else « Suivi »; a link that names a tab wins.
+   * Settled once per visit, when the detail first arrives (the line needs it); the human's own click is never taken back.
+   */
+  private settle(): void {
+    const o = this.open;
+    if (o === null) return;
+    const id = rowId(o.host, o.key);
+    if (this.settled.has(id) || valueOf(this.details.get(id)?.loadable) === undefined) return;
+    this.settled.add(id);
+    if (this.shown.has(id)) return;
+    const kept = this.tabs[id];
+    this.shown.set(id, openingTab(tabLine(this.summary(), valueOf(this.details.get(id)?.loadable)), kept));
   }
 
   setTab(tab: Tab): void {
     const o = this.open;
     if (o === null) return;
     this.tabs[rowId(o.host, o.key)] = tab;
+    this.shown.set(rowId(o.host, o.key), tab);
+    this.settled.add(rowId(o.host, o.key));
     this.persist();
     this.changed();
   }
@@ -104,7 +126,10 @@ export class TicketStore {
   /** Opens the ticket; `tab` (one of the page's) is set in the same render. Without it, the tab the ticket last had. */
   openTicket(host: string, key: string, tab?: Tab): void {
     this.open = { host, key };
-    if (tab !== undefined && isTab(tab)) this.tabs[rowId(host, key)] = tab;
+    const id = rowId(host, key);
+    // A new visit: the opening tab is worked out again; a link that names a tab sets it now and wins.
+    this.shown.delete(id); this.settled.delete(id);
+    if (tab !== undefined && isTab(tab)) { this.tabs[id] = tab; this.shown.set(id, tab); this.settled.add(id); }
     this.lastTicket[host] = key;
     this.closeMenus();
     this.panel = null;
@@ -114,7 +139,7 @@ export class TicketStore {
   }
 
   /** Back to « À vous »; the ticket stays the last one opened. */
-  close(): void { this.open = null; this.closeMenus(); this.panel = null; this.changed(); }
+  close(): void { this.open = null; this.shown.clear(); this.settled.clear(); this.closeMenus(); this.panel = null; this.changed(); }
 
   /** Whether the ticket shown is still `o`: a gesture started for it is not sent once the screen shows another. */
   private is(o: { host: string; key: string }): boolean { return this.open !== null && this.open.host === o.host && this.open.key === o.key; }
@@ -187,6 +212,7 @@ export class TicketStore {
       this.unknown.delete(id);
       this.details.set(id, { loadable: missed(held, failure(error)), at: this.now() });
     }
+    this.settle();
     this.changed();
   }
 

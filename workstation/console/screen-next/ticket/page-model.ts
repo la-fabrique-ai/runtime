@@ -8,14 +8,14 @@ import { followModel, type FollowModel } from "./follow-model.ts";
 import { headerOf, type HeaderView } from "./header.ts";
 import type { PlusEntry } from "./plus.ts";
 import { pilotPanelModel, type PilotPanelModel } from "./pilot-model.ts";
-import { stepsOf, STAGE_ORDER, type StepView } from "./stages.ts";
 import { docModel, type DocModel, type DocReads } from "./tab-documents.ts";
 import { decideModel, type DecideModel } from "./decide-model.ts";
 import { NO_REVIEW_READS, reviewModel, type ReviewModel, type ReviewReads } from "./review-model.ts";
 import { qaModel, type QaModel } from "./tab-qa.ts";
 import { NO_QA_READS, type QaReads } from "./qa-checks.ts";
 import { questionsModel, type QuestionsModel } from "./tab-questions.ts";
-import { tabsOf, type Tab, type TabView } from "./tabs.ts";
+import { tabLine, type LineTab, type Tab } from "./tabs.ts";
+import { developmentModel, type DevelopmentModel } from "./development-model.ts";
 import { widthsFor } from "../state/widths.ts";
 import { WORDS } from "../words.ts";
 
@@ -24,8 +24,8 @@ export type TicketPageModel = {
   /** `reading`: neither the list nor the detail has given the ticket; `ready`: one has; `missing`: the host said it does not know it. */
   frame: "reading" | "missing" | "ready";
   header: HeaderView | null;
-  steps: StepView[];
-  tabs: TabView[];
+  /** The one line of tabs (the nine, in order, each with its state): there from the first drawing. */
+  tabs: LineTab[];
   tab: Tab;
   /** The detail: not read yet, read, read before and now old, or never read. */
   detail: "loading" | "ready" | "stale" | "failed";
@@ -42,12 +42,14 @@ export type TicketPageModel = {
   /** What « Revue » offers to decide with (T-180.4): only what the host offers now. */
   decide: DecideModel;
   questions: QuestionsModel | null;
-  /** « Suivi »: the head block, the sub-tasks, the journal. */
+  /** « Revue » and « Pull request » with nothing to show yet: the one line that says what the tab will show (never an empty page). */
+  empty: string | null;
+  /** « Développement »: the sub-tasks and their reports (or the fate of each when the plan changed). Only when the tab is open. */
+  development: DevelopmentModel | null;
+  /** « Suivi »: the head block, the journal and « Commenter ». */
   follow: FollowModel;
   busy: string | null;
 };
-
-const frameSteps = (): StepView[] => STAGE_ORDER.map((id) => ({ id, label: WORDS.ticket.steps[id] ?? id, status: "todo" as const, note: null }));
 
 /** What the page reads besides the ticket store: the older versions, and the Pilot's conversation with its writing state. */
 export type PageAux = { reads: DocReads; conversation: Conversation | null; chatFailed: boolean; consent: boolean; sending: boolean; qa?: QaReads; review?: ReviewReads; width?: number };
@@ -59,15 +61,15 @@ export function ticketPageModel(store: TicketStore, now: number = Date.now(), au
   const list = store.list();
   const loaded = store.detail();
   const detail: IssueDetail | undefined = loaded.phase === "ready" ? loaded.value : undefined;
-  const tabs = tabsOf(detail);
-  // A tab the page does not have (« Revue » of a ticket with no report) shows « Suivi »; until the detail is read, the tabs are not known.
-  const tab: Tab = detail !== undefined && !tabs.some((t) => t.id === store.tab) ? "follow" : store.tab;
+  const tabs = tabLine(summary, detail);
+  const tab: Tab = tabs.some((t) => t.id === store.tab) ? store.tab : "follow";
+  const current = tabs.find((t) => t.id === tab);
+  const empty = current?.willShow ?? (tab === "pull-request" ? WORDS.ticket.tabPrInFollow : null);
   const frame = summary !== undefined ? "ready" : store.missing() ? "missing" : "reading";
   return {
     key: open.key,
     frame,
     header: summary === undefined ? null : headerOf(summary, detail, list),
-    steps: summary === undefined ? frameSteps() : stepsOf(summary, detail),
     tabs,
     tab,
     detail: loaded.phase === "ready" ? (loaded.stale ? "stale" : "ready") : loaded.phase === "failed" ? "failed" : "loading",
@@ -77,10 +79,12 @@ export function ticketPageModel(store: TicketStore, now: number = Date.now(), au
     panel: store.panel,
     pilot: { open: store.pilot.open, ticket: store.pilot.ticket, panel: pilotPanelModel(store.pilot.ticket, aux.conversation, aux.chatFailed, aux.consent, aux.sending) },
     doc: tab === "need" || tab === "spec" || tab === "plan" ? docModel(tab, detail, aux.reads) : null,
-    review: tab === "review" ? reviewModel(detail, `${open.host}/${open.key}`, aux.review ?? NO_REVIEW_READS, aux.width ?? 1440, widthsFor(aux.width ?? 1440), store.pilot.open) : null,
+    review: tab === "review" && empty === null ? reviewModel(detail, `${open.host}/${open.key}`, aux.review ?? NO_REVIEW_READS, aux.width ?? 1440, widthsFor(aux.width ?? 1440), store.pilot.open) : null,
     decide: decideModel(detail, loaded.phase === "ready" ? (loaded.stale ? "stale" : "ready") : loaded.phase === "failed" ? "failed" : "loading", open.key, open.host),
     qa: tab === "qa" ? qaModel(summary, detail, aux.qa ?? NO_QA_READS, `${open.host}/${open.key}`) : null,
+    empty,
     questions: tab === "questions" ? questionsModel(detail) : null,
+    development: tab === "development" ? developmentModel(summary, detail, now) : null,
     follow: followModel(summary, detail, now, list),
     busy: store.busy,
   };

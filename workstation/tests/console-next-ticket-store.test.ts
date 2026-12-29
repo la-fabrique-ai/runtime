@@ -17,15 +17,15 @@ function setup(handlers: Record<string, (p: any) => unknown>, kept: unknown = un
   return { ...t, ticket, notes, keeps };
 }
 
-test("the frame is there from the first drawing: the ten steps and the tabs, with the header empty while the list is read; the detail arrives later and nothing leaves", async () => {
+test("the frame is there from the first drawing: the nine tabs, with the header empty while the list is read; the detail arrives later and nothing leaves", async () => {
   const s = setup({ "issues.show": () => gestures({ pause: true }) });
   s.ticket.openTicket("a", "T-41");
   const first = ticketPageModel(s.ticket);
-  assert.deepEqual([first.frame, first.header, first.steps.length, first.tabs.length, first.detail], ["reading", null, 10, 6, "loading"]);
+  assert.deepEqual([first.frame, first.header, first.tabs.length, first.detail], ["reading", null, 9, "loading"]);
   await s.shell.refresh();
   await s.ticket.readDetail(true);
   const ready = ticketPageModel(s.ticket);
-  assert.deepEqual([ready.frame, ready.header?.key, ready.steps.length, ready.tabs.length, ready.detail], ["ready", "T-41", 10, 6, "ready"]);
+  assert.deepEqual([ready.frame, ready.header?.key, ready.tabs.length, ready.detail], ["ready", "T-41", 9, "ready"]);
   assert.deepEqual(ready.plus.entries.map((e) => e.kind), ["pause"]);
 });
 
@@ -42,7 +42,7 @@ test("a read that fails keeps what was shown, marked old; a ticket the list does
   s.ticket.openTicket("a", "T-99");
   await s.ticket.readDetail(true);
   const missing = ticketPageModel(s.ticket);
-  assert.deepEqual([missing.frame, missing.steps.length, missing.tabs.length], ["missing", 10, 6]);
+  assert.deepEqual([missing.frame, missing.tabs.length], ["missing", 9]);
 });
 
 test("a host that does not know the new fields gives the page as it can: no entry, no version, no button, nothing broken", async () => {
@@ -51,7 +51,7 @@ test("a host that does not know the new fields gives the page as it can: no entr
   s.ticket.openTicket("a", "T-41");
   await s.ticket.readDetail(true);
   const page = ticketPageModel(s.ticket);
-  assert.deepEqual([page.plus.entries, page.header?.buttons, page.steps.find((x) => x.id === "spec")!.note], [[], [], null]);
+  assert.deepEqual([page.plus.entries, page.header?.buttons, page.tabs.find((x) => x.id === "spec")!.note], [[], [], null]);
 });
 
 test("the tab, the last ticket and the Pilot's panel are kept and read back, and a value that is not of the form is ignored", () => {

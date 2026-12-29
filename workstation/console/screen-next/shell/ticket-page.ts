@@ -1,5 +1,4 @@
-// The page of a ticket: the header, the thread of steps, the tabs, then the page of the tab (empty in this piece: each tab keeps its place and says
-// so), the Pilot's panel on the right when it is open. The frame (header, steps, tabs) is drawn at once; only the blocks that wait are grey.
+// The page of a ticket: the header, the one line of tabs (the steps and their state), then the page of the tab (each tab keeps its place and says so), the Pilot's panel on the right when it is open. The frame (header, tabs) is drawn at once; only the blocks that wait are grey.
 import { div } from "gpui-kit";
 import type { FocusHandle } from "gpui-kit";
 import type { TextareaState } from "gpui-base";
@@ -21,8 +20,8 @@ import { reviewFoot, type FootHandlers } from "./review-foot.ts";
 import { reviewTab, type ReviewExtras, type ReviewHandlers } from "./review-tab.ts";
 import { shape } from "./skeleton.ts";
 import { ticketHeader, type TicketHeaderHandlers } from "./ticket-header.ts";
-import { ticketSteps } from "./ticket-steps.ts";
-import { ticketTabs } from "./ticket-tabs.ts";
+import { ticketTabs, type TabsView } from "./ticket-tabs.ts";
+import { developmentTab } from "./development-tab.ts";
 
 export type TicketView = {
   page: TicketPageModel;
@@ -47,6 +46,8 @@ export type TicketView = {
   questions: QuestionsView;
   pilotField: TextareaState | null;
   menuFocus: FocusHandle | null;
+  /** The line of tabs: the scroll handle (made in `init()`) and the one request to bring the open tab into view. */
+  tabsScroll: Pick<TabsView, "handle" | "scroll">;
   onTab(tab: Tab): void;
   onPlusChoose(id: string): void;
   onPlusClose(): void;
@@ -62,6 +63,8 @@ function tabBody(view: TicketView) {
   const { page } = view;
   if (page.tab === "follow") return followPage({ ...view.follow, model: page.follow, widths: view.widths, busy: page.busy });
   if (page.frame === "reading") return v_flex().flex_none().gap(12).child(shape(640, 90)).child(shape(640, 56));
+  if (page.empty !== null) return div().text_size(13).text_color(COLORS.faint).child(page.empty);
+  if (page.development !== null) return developmentTab(page.development, view.widths, page.busy, view.follow.subtasks);
   if (page.doc !== null) return docTab(page.doc, page.busy, view.doc);
   if (page.qa !== null) return qaTab(page.qa, view.widths, view.qa);
   if (page.review !== null) return reviewTab(page.review, page.key, view.widths.sideBeside, view.review, page.decide, view.reviewExtras);
@@ -93,8 +96,7 @@ export function ticketPage(view: TicketView) {
   ];
   const main = v_flex().id("ticket-main").flex_1().min_w_0().h_full().relative()
     .child(header)
-    .child(ticketSteps(page.steps))
-    .child(ticketTabs(page.tabs, page.tab, view.onTab))
+    .child(ticketTabs({ line: page.tabs, current: page.tab, ticket: page.key, short: !view.widths.sideBeside, ...view.tabsScroll }, view.onTab))
     .children(page.panel === null ? [] : [gesturePanel(page.panel, view.panelField, view.panel)])
     .child(body(view))
     .children(page.review !== null && page.frame === "ready" ? [reviewFoot(page.review, view.review.fixes, page.decide, view.widths.sideBeside, view.review)] : [])

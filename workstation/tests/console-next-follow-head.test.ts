@@ -100,19 +100,19 @@ test("a host older than the new fields: no title is made of a default version, t
   const b = block("spec-approval", {})!;
   assert.deepEqual([b.title, ids(b)], ["La spec attend votre accord", ["read"]]);
   const m = followModel(issue("T-41", "launch", 1, { ticketStage: "development" }) as any, detail("T-41", {}), T0);
-  assert.deepEqual([m.subtasks, m.journal, m.comment, m.plain], [[], [], false, false]);
+  assert.deepEqual([m.journal, m.comment, m.plain], [[], false, false]);
   assert.deepEqual(subtaskRows(undefined, T0), []);
 });
 
 test("at the pull-request stage and in the replacement « Suivi » keeps the head block alone; « Commenter » follows the host's offer", () => {
   const pr = followModel(issue("T-41", "merge", 1, { ticketStage: "pull-request" }) as any, detail("T-41", { gestures: { comment: true } }), T0);
-  assert.deepEqual([pr.plain, pr.subtasks, pr.journal, pr.comment], [true, null, null, false]);
+  assert.deepEqual([pr.plain, pr.journal, pr.comment], [true, null, false]);
   const rep = followModel(issue("T-41", null, null, { ticketStage: "development", ticketState: "replacement" }) as any, detail("T-41", { gestures: { comment: true } }), T0);
   assert.deepEqual([rep.plain, rep.replacement, rep.comment], [true, true, false]);
   assert.equal(followModel(issue("T-41", null, null, { ticketStage: "development" }) as any, detail("T-41", { gestures: { comment: true } }), T0).comment, true);
   // The detail not read: the head is there, the rest is a grey shape (null), nothing drawn from nothing.
   const loading = followModel(issue("T-41", "question", 1) as any, undefined, T0);
-  assert.deepEqual([loading.head !== null, loading.subtasks, loading.journal, loading.ready], [true, null, null, false]);
+  assert.deepEqual([loading.head !== null, loading.journal, loading.ready], [true, null, false]);
 });
 
 test("the sub-tasks: duration of the host's runs (an open run counts to now), the report, the cancel only when offered, no count of commits", () => {
