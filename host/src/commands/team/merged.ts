@@ -67,10 +67,13 @@ export async function passTicketCommand(ctx: Context, a: string | undefined, set
 // Un refus nomme la branche qui n'est pas dans le socle ; le message sort sur stderr, le code est celui du canal.
 const MERGE_TICKET_MS = 100_000;
 
-export async function mergeTicketCommand(ctx: Context, a: string | undefined, word: string | undefined): Promise<number> {
+// T-220 : un branche que l'hôte ne sait pas prouver ne se ferme que sur la parole de l'humain : `confirm word`, après avoir lu la raison.
+export async function mergeTicketCommand(ctx: Context, a: string | undefined, word: string | undefined, onMyWord?: string): Promise<number> {
   const id = requireTicketId(a);
-  if (word !== undefined && word !== "confirm") throw new ForgeError(`forge team merge-ticket takes a ticket and, to do it, confirm: forge team merge-ticket ${id} confirm`);
-  const r = await humanClient(ctx, { op: "merge-ticket", id, ...(word === "confirm" ? { confirm: true } : {}) }, MERGE_TICKET_MS);
+  if ((word !== undefined && word !== "confirm") || (onMyWord !== undefined && (word !== "confirm" || onMyWord !== "word"))) {
+    throw new ForgeError(`forge team merge-ticket takes a ticket and, to do it, confirm: forge team merge-ticket ${id} confirm`);
+  }
+  const r = await humanClient(ctx, { op: "merge-ticket", id, ...(word === "confirm" ? { confirm: true } : {}), ...(onMyWord === "word" ? { word: true } : {}) }, MERGE_TICKET_MS);
   if (r.code === 0) ctx.out(r.reply);
   return r.code;
 }

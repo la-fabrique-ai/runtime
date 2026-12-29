@@ -176,7 +176,7 @@ const HUMAN_VERBS: VerbSet = {
   previewed: { need: ["id", "commit", "repository"] },
   retry: { need: ["id"] },
   // T-72 : « ce ticket est fusionné », dans tout état ; sans `confirm` une lecture qui dit ce que le geste défait.
-  "merge-ticket": { need: ["id"], may: ["confirm", "by"] },
+  "merge-ticket": { need: ["id"], may: ["confirm", "by", "word"] },
   // T-134 : l'option « enchaîner » d'un ticket (`chain` : vrai la pose, faux la retire), en deux temps comme `merge-ticket` ;
   // sans `confirm` une lecture qui dit ce que le geste change. Réservé à l'humain : ni le Pilote ni un exécuteur n'ont ce verbe.
   "chain-ticket": { need: ["id", "chain"], may: ["confirm", "by"] },
@@ -1493,6 +1493,7 @@ async function mergeTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   const id = ticketId(req.id);
   label(req.by, "merge-ticket");
   if (req.confirm !== undefined && req.confirm !== true) throw new ChannelError("merge-ticket: confirm is true or absent");
+  if (req.word !== undefined && req.word !== true) throw new ChannelError("merge-ticket: word is true or absent");
   const t = await tickets.getTicket({ id });
   if (t.status === "done") return { ok: true, already: true, confirmed: true, undoes: [], phase: await phaseOf(tickets, id), wake: false };
   if (!PR_STATES_STATUSES.includes(t.status)) throw new ChannelError(`${id} is ${t.status}: a ticket is merged from dev, qa, human-review or pr-review`, "phase");
@@ -1531,6 +1532,11 @@ async function mergeTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   const phase = await phaseOf(tickets, id);
   if (req.confirm !== true) {
     return { ok: true, already: false, confirmed: false, merged: impl.map((s) => s.id), undoes, ...(unproven.length > 0 ? { unproven } : {}), phase, wake: false };
+  }
+  // Fermer sur « pas prouvé » est la parole de l'humain, dite : `word` accompagne `confirm` seulement quand il a vu la raison (la
+  // lecture ci-dessus). Un `confirm` seul, préparé d'avance par un menu, ne la donne pas : il refuse en disant pourquoi.
+  if (unproven.length > 0 && req.word !== true) {
+    throw new ChannelError(`merge-ticket: ${unprovenWhy.join("; ")}: the host cannot prove it, so nothing was changed; close the ticket on your word only after reading why (forge ticket ${id} merged)`, "refused");
   }
   // Après l'épreuve : `host`. Sur la parole de l'humain, sans épreuve : `human`, et la note dit lesquelles et pourquoi.
   if (fresh.length > 0) {

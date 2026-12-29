@@ -153,7 +153,7 @@ export const VERBS = {
   // dépasse les 100 s que le canal lui laisse (`phase` hors d'un état où du code vit, `refused` quand une branche n'est pas dans le socle).
   "ticket.chain": write(30_000, z.strictObject({ id: ticketId, on: z.boolean(), confirm: z.literal(true).optional() }), r.chainResult, GESTURE),
   "ticket.pass": write(30_000, z.strictObject({ id: ticketId, on: z.boolean(), confirm: z.literal(true).optional() }), r.passResult, GESTURE),
-  "ticket.merged": write(110_000, z.strictObject({ id: ticketId, confirm: z.literal(true).optional() }), r.mergedResult, GESTURE),
+  "ticket.merged": write(110_000, z.strictObject({ id: ticketId, confirm: z.literal(true).optional(), word: z.literal(true).optional() }), r.mergedResult, GESTURE),
   // Retiré (T-165) : plus offert dans `actions`, et sans effet ni erreur (le canal répond « déjà » sans rien écrire) pour un poste
   // ancien qui l'envoie encore ; canal de l'humain seulement. À retirer pour de bon quand aucun poste connu ne l'envoie plus.
   "ticket.spec-request": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),

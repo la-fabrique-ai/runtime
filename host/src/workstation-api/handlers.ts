@@ -72,7 +72,7 @@ export const HANDLERS: Handlers = {
   // fermer a le délai de la commande de l'hôte (100 s : il relit chaque branche), le verbe son budget de 110 s.
   "ticket.chain": async (ctx, p, params, by, deadline) => (await workflow()).gesture<Result<"ticket.chain">>(ctx, p, "chain-ticket", { id: params.id, chain: params.on, ...(params.confirm === true ? { confirm: true } : {}) }, by, { deadline }),
   "ticket.pass": async (ctx, p, params, by, deadline) => (await workflow()).gesture<Result<"ticket.pass">>(ctx, p, "pass-ticket", { id: params.id, pass: params.on, ...(params.confirm === true ? { confirm: true } : {}) }, by, { deadline }),
-  "ticket.merged": async (ctx, p, params, by, deadline) => (await workflow()).gesture<Result<"ticket.merged">>(ctx, p, "merge-ticket", { id: params.id, ...(params.confirm === true ? { confirm: true } : {}) }, by, { deadline, timeoutMs: 100_000 }),
+  "ticket.merged": async (ctx, p, params, by, deadline) => (await workflow()).gesture<Result<"ticket.merged">>(ctx, p, "merge-ticket", { id: params.id, ...(params.confirm === true ? { confirm: true } : {}), ...(params.word === true ? { word: true } : {}) }, by, { deadline, timeoutMs: 100_000 }),
   "ticket.tell": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "tell", params, by, { deadline }),
   "ticket.spec-request": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "spec-request", params, by, { deadline }),
   "ticket.withdraw-change": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "withdraw-change", params, by, { deadline }),

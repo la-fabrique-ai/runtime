@@ -82,7 +82,7 @@ test("merge-ticket: not proven is shown with its reason, and only the human's co
   assert.deepEqual(read.unproven, [{ subtask: "T-2.2", branch: "agent/T-2.2", base: "origin/main", reason: "conflict", detail: "the trial merge conflicts" }]);
   assert.deepEqual(await notes(tickets), []);
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
-  const done = await human(d, { op: "merge-ticket", id: "T-2", confirm: true });
+  const done = await human(d, { op: "merge-ticket", id: "T-2", confirm: true, word: true });
   assert.equal(done.ok, true);
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "done");
   const written = (await notes(tickets)).map((c) => c.text);
@@ -155,4 +155,15 @@ test("a host that does not announce the capability keeps the old behaviour: only
   host.inBaseReplies.set("agent/T-2.2", legacyNo);
   assert.equal(await closed(tickets, host), "pr-review");
   assert.deepEqual(await notes(tickets), []);
+});
+
+test("merge-ticket: confirm alone, as a menu fills it, never closes on a branch the host could not prove", async () => {
+  const { tickets, host, d } = await ticketWithPrs("pr-review");
+  host.inBaseReplies.set("agent/T-2.1", merged);
+  host.inBaseReplies.set("agent/T-2.2", unproven);
+  const r = await human(d, { op: "merge-ticket", id: "T-2", confirm: true });
+  assert.equal(r.ok, false);
+  assert.match(String(r.error), /agent\/T-2\.2 is not proven in origin\/main \(conflict\)/);
+  assert.deepEqual(await notes(tickets), []);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
 });

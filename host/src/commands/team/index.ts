@@ -108,7 +108,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "ticket": return ticketCommand(ctx, p, a);
     case "shipped": return shippedCommand(ctx, a, opts);
     case "shipped-tips": return shippedTipsCommand(ctx, opts);
-    case "merge-ticket": return mergeTicketCommand(ctx, a, b);
+    case "merge-ticket": return mergeTicketCommand(ctx, a, b, args[3]);
     case "chain-ticket": return chainTicketCommand(ctx, a, b, args[3]);
     case "pass-ticket": return passTicketCommand(ctx, a, b, args[3]);
     case "pause-ticket": return pauseTicketCommand(ctx, a, true);

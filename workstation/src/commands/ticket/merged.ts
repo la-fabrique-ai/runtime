@@ -46,9 +46,10 @@ export async function cmdTicketMerged(ctx: Context, id: string | undefined, opts
   // L'hôte qui annonce le verbe (T-160) : le protocole, les deux temps par le même verbe (son budget est le délai de la relecture
   // des branches) ; sinon la commande de l'hôte, comme avant. Dans les deux cas l'hôte relit chaque branche, jamais cette machine.
   const viaVerb = hostHasVerb(hello, "ticket.merged");
-  const ask = async (confirm: boolean): Promise<Said> => {
-    if (viaVerb) return toSaid(await request(ctx, host, "ticket.merged", { id, ...(confirm ? { confirm: true as const } : {}) }));
-    const r = await remoteExec(ctx, host, ["forge-host", "team", "merge-ticket", id, ...(confirm ? ["confirm"] : [])], undefined, MS);
+  // `word` : the human read why the host could not prove a branch and closes the ticket on their word (T-220).
+  const ask = async (confirm: boolean, word = false): Promise<Said> => {
+    if (viaVerb) return toSaid(await request(ctx, host, "ticket.merged", { id, ...(confirm ? { confirm: true as const } : {}), ...(word ? { word: true as const } : {}) }));
+    const r = await remoteExec(ctx, host, ["forge-host", "team", "merge-ticket", id, ...(confirm ? ["confirm"] : []), ...(word ? ["word"] : [])], undefined, MS);
     if (r.code !== 0) throw new ForgeError(printable(r.stderr.trim()) || `forge-host team merge-ticket ${id}${confirm ? " confirm" : ""} failed: exit code ${r.code}`);
     return confirm ? toSaid({}) : parse(r.stdout);
   };
@@ -71,7 +72,7 @@ export async function cmdTicketMerged(ctx: Context, id: string | undefined, opts
     ctx.out("Nothing was changed.");
     return 1;
   }
-  await ask(true);
+  await ask(true, said.unproven.length > 0);
   ctx.out(`${id} is done: merged, with no QA.`);
   return 0;
 }
