@@ -11,12 +11,15 @@
 //   2. the tickets that have pull requests, whatever their state (T-72: a merge
 //      is recognised in any state), and the state of each of those pull
 //      requests, read with gh (no key of the human's reaches the host);
-//   3. `forge team pr-states <ticket>` for a ticket with a merged sub-task.
+//   3. `forge team pr-states <ticket>` for a ticket with a merged sub-task;
+//   4. the pull requests the host says have no object (a cancelled sub-task, a cancelled ticket, T-221) are closed with gh
+//      (pr-close.ts), also for a ticket done or cancelled, then `forge team pr-closed <ticket>` notes it.
 // `--watch [<minutes>|<seconds>s]` repeats 2 and 3 (and says what 1 leaves)
 // every pass; `--json` prints one line per pass.
 import { homedir } from "node:os";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { closePrsOfTicket, hostClosesPrs } from "../../services/git/pr-close.ts";
 import { baseCommits, mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts";
 import { retryDelayMs } from "../../services/host/backoff.ts";
 import { awaitingHuman, waitingSentence } from "../../services/host/human-wait.ts";
@@ -204,11 +207,13 @@ async function run(
     return { version: 1, at, repositories, tickets: null, ticketsError: gh };
   }
   const { reply } = await readTickets(ctx, host, READ_STATES);
+  // T-221: asked once a pass, and only when a ticket has something to close (a host without the capability closes nothing).
+  const closing = { capable: undefined as boolean | undefined };
   // The state of each sub-task's pull request, kept for the console.
   const notes: Record<string, PrLine[]> = {};
   for (const t of reply.tickets) {
     // A ticket outside pr-review is read only once it has a pull request: one without has nothing to merge.
-    if (!READ_STATES.includes(t.status) || (t.status !== "pr-review" && t.prs.length === 0)) continue;
+    if (!READ_STATES.includes(t.status) || (t.status !== "pr-review" && t.prs.length === 0 && (t.prsToCloseCount ?? 0) === 0)) continue;
     if (typeof t.repository !== "string") {
       say(`${t.id}: the host does not say its repository: update forge on ${host.name}`);
       todo.push({ todo: "update forge on the host", command: `forge update --host ${host.name}`, why: [`${t.id}: the host does not say its repository`], canWait: true });
@@ -268,16 +273,48 @@ async function run(
       }
     }
     tickets.push({ id: t.id, merged: merged.length - unproven.length, total: live.length, done, ...(unproven.length > 0 ? { unproven } : {}) });
+    await closeWithoutObject(ctx, host, t.id, t.repository, whole, closing, say);
     say(done ? `${t.id}: every pull request is merged, the ticket is done.`
       : unproven.length > 0 ? `${t.id}: ${merged.length - unproven.length} of ${live.length} merged; ${unproven.join(", ")} not proven by the host, the ticket stays open`
       : `${t.id}: ${merged.length} of ${live.length} merged`);
   }
+  await closeInFinishedTickets(ctx, host, closing, say);
   try {
     writeSyncNotes(host.name, notes);
   } catch (e) {
     say(`the console will not show the state of the pull requests: ${p((e as Error).message)}`);
   }
   return { version: 1, at, repositories, tickets, ticketsError: null };
+}
+
+// T-221: the pull requests without object of a ticket the pass has read (cancelled sub-tasks of a ticket that lives).
+async function closeWithoutObject(
+  ctx: Context, host: LaptopHost, id: string, repository: string, whole: Awaited<ReturnType<typeof readTicketWhole>>["reply"],
+  closing: { capable: boolean | undefined }, say: (l: string) => void,
+): Promise<void> {
+  if ((whole.prsToClose ?? []).length === 0) return;
+  closing.capable ??= await hostClosesPrs(ctx, host);
+  await closePrsOfTicket(ctx, host, id, { root: homedir(), ownerRepo: repository, whole, capable: closing.capable, say });
+}
+
+// T-221: the tickets done or cancelled that still have pull requests to close (the list counts them), read only when the host says it
+// can: a done ticket whose sub-task was delivered then cancelled without object (T-202.6), and a cancelled ticket.
+async function closeInFinishedTickets(ctx: Context, host: LaptopHost, closing: { capable: boolean | undefined }, say: (l: string) => void): Promise<void> {
+  closing.capable ??= await hostClosesPrs(ctx, host);
+  if (!closing.capable) return;
+  let finished;
+  try {
+    finished = (await readTickets(ctx, host, ["done", "cancelled"])).reply.tickets;
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    say(`the pull requests to close are not read: ${p(e.message)}`);
+    return;
+  }
+  for (const t of finished) {
+    if ((t.prsToCloseCount ?? 0) === 0) continue;
+    if (typeof t.repository !== "string") { say(`${t.id}: the host does not say its repository: no pull request is closed`); continue; }
+    await closePrsOfTicket(ctx, host, t.id, { root: homedir(), ownerRepo: t.repository, capable: true, say });
+  }
 }
 
 // The tickets ready but held back, by repository they work on; empty when the host does not say or cannot be read

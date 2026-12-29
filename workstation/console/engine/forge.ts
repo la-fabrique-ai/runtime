@@ -17,6 +17,7 @@ import { createContext } from "../../../shared/src/system/context.ts";
 import type { TicketLine, TicketWhole as ForgeTicket } from "../../src/services/host/reading.ts";
 import { loadHosts, validHostName } from "../../src/services/host/state.ts";
 import { ownStamp, stampText } from "../../src/services/host/capability.ts";
+import { closeAfterCancel } from "../../src/services/git/pr-close.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import type { Params, VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 import { parseLaunch } from "../../../shared/src/workstation-api/launch.ts";
@@ -188,6 +189,16 @@ export async function gesture<V extends GestureVerb>(forge: Forge, verb: V, para
   } catch {
     return first;
   }
+}
+
+/**
+ * T-221: after a cancellation that went through (a ticket, or a sub-task), the pull requests without object are closed with this machine's gh,
+ * by the one function the command and forge sync use. Nothing here fails the gesture: a line the screen does not show, and forge sync tries again.
+ */
+export async function closeAfterCancelling(forge: Forge, ticketId: string): Promise<void> {
+  const host = loadHosts().find((h) => h.name === forge.host);
+  if (host === undefined) return;
+  await closeAfterCancel(createContext(), host, ticketId, homedir(), () => {});
 }
 
 /**

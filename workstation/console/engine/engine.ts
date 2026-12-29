@@ -13,7 +13,7 @@ import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.t
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
-import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, writeCi, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
+import { answer as answerTicket, closeAfterCancelling, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, writeCi, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { searchTickets } from "./ticket-search.ts";
 import { readDiff, readLocal } from "./briefs-local.ts";
 import { readDeposited } from "./briefs-deposited.ts";
@@ -507,6 +507,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       // Le geste de l'humain, confirmé sur l'écran.
       "tickets.cancel": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.cancel", { id: id(issueKey) });
+        await closeAfterCancelling(forge, id(issueKey));
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       // Le geste de l'humain (T-56) : un ticket relu repasse par le replacement, puis la QA.
@@ -613,6 +614,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       // Le geste de l'humain, confirmé sur l'écran : la raison est écrite dans le ticket, l'exécuteur libéré.
       "tickets.cancelSubtask": async ({ issueKey, subtask, reason, confirm }) => {
         const { warnings } = await gesture(forge, "ticket.cancel-subtask", { id: id(issueKey), subtask, reason, ...(confirm === true ? { confirm: true } : {}) });
+        await closeAfterCancelling(forge, id(issueKey));
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       // T-197: « Ouvrir la préparation » of a brief's page. The ticket is read again first and nothing is sent unless the host still offers `ticket.prepare` on it; the host's answer is given as it is.

@@ -74,7 +74,7 @@ test("home, a ticket, a gesture, back, quit", async () => {
     answers: [1, 2, true, 7, 8],
   });
   assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
-  assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "ticket.read", "ticket.cancel", "ticket.read", "tickets.list"]);
+  assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "ticket.read", "ticket.cancel", "hello", "ticket.read", "tickets.list"]);
 });
 
 test("Ctrl-C or Esc in a ticket's menu goes back to the home; at the home, it quits", async () => {
