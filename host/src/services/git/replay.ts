@@ -140,8 +140,7 @@ export const MIRROR_FRESH_MS = 30 * 60_000;
 export type MergedProof =
   | { kind: "merged"; onto: string; via: "ancestry" | "tree"; commits: number }
   | { kind: "no"; onto: string; teamAhead: boolean }
-  // `tipInBase` : la pointe est dans la base par ascendance, sans commit propre (une sous-tâche qui vient d'être donnée).
-  | { kind: "unproven"; onto: string; reason: UnprovenReason; detail: string; tipInBase?: true };
+  | { kind: "unproven"; onto: string; reason: UnprovenReason; detail: string };
 
 class Unproven_ extends Error {
   reason: UnprovenReason;
@@ -152,9 +151,7 @@ export async function proveInBase(
   ctx: Context, mirror: string,
   q: { branch: string; tip: string; onto: string; builtOn: string | null; origin?: { mirror: string; ref: string } | null },
 ): Promise<MergedProof> {
-  const unproven = (reason: UnprovenReason, detail: string, tipInBase?: true): MergedProof => ({
-    kind: "unproven", onto: q.onto, reason, detail, ...(tipInBase === undefined ? {} : { tipInBase }),
-  });
+  const unproven = (reason: UnprovenReason, detail: string): MergedProof => ({ kind: "unproven", onto: q.onto, reason, detail });
   if (!isSha(q.tip) || !isSha(q.onto) || (q.builtOn !== null && !isSha(q.builtOn))) return unproven("git-error", "git answered with something that is not a commit id");
   const git = gitIn(ctx, mirror);
   const started = Date.now();
@@ -181,7 +178,7 @@ export async function proveInBase(
     if (await isAncestor(q.tip, q.onto)) {
       if (q.builtOn === null) return unproven("no-start-base", "the branch has no record of the base it stands on");
       const own = await ownCount();
-      if (own === 0) return unproven("no-own-commit", "the branch has no commit of its own", true);
+      if (own === 0) return unproven("no-own-commit", "the branch has no commit of its own");
       return { kind: "merged", onto: q.onto, via: "ancestry", commits: own ?? 0 };
     }
     // Hors de la base par ascendance : l'arbre ne se prouve que contre `origin/<b>`.
@@ -315,9 +312,8 @@ export async function replayBranch(
   }
   const proof = await prove();
   if (proof.kind === "merged") return { kind: "no-object", onto, commits: proof.commits };
-  // Une branche sans commit propre (une sous-tâche qui vient d'être donnée : sa pointe est l'ancienne pointe de la base)
-  // est dans le socle sans y avoir été fusionnée : sans objet comme avant, mais jamais dite fusionnée par l'épreuve.
-  if (proof.kind === "unproven" && proof.tipInBase === true) return { kind: "no-object", onto, commits: 0 };
+  // « Non » et « pas prouvé » (dont la branche sans commit propre : une sous-tâche qui vient d'être donnée, que le rejeu dit
+  // sans commit à elle) gardent le rejeu, comme avant.
   // Demandé ici, pas avant : une branche déjà sur son socle ne rejoue rien et n'interroge pas git là-dessus.
   // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
   // des arbres fusionnés. Une autre version de git pourrait le lire ; un

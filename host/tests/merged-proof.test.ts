@@ -165,7 +165,7 @@ test("une branche vidée par un agent n'est jamais dite fusionnée : sa pointe d
   note("agent/v.1", "origin/main", a);
   const inBase = await proof("agent/v.1");
   assert.deepEqual([inBase.kind, inBase.kind === "unproven" && inBase.reason], ["unproven", "no-own-commit"]);
-  // Le replacement réel ne la rejoue pas (elle est déjà sur sa base) et ne la dit pas fusionnée : jamais sans objet par l'épreuve.
+  // Le replacement réel ne la rejoue pas (elle est déjà sur sa base) et ne la dit pas fusionnée.
   assert.equal((await replayBranch(ctx, REPO, "agent/v.1", "origin/main", { dryRun: true })).kind, "current");
   // Un agent vide la branche : un seul commit vide, l'arbre est celui de sa base de départ.
   g("checkout", "-q", "-B", "v2-work", main0);
