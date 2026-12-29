@@ -63,7 +63,7 @@ test("the loop of forge shows the alerts at the home, read in `status` when anno
   }
 });
 
-test("the reader reads `status` at most once in 30 seconds and shows each line once", async () => {
+test("the reader reads `status` at most once in 30 seconds", async () => {
   const ctx = fakeContext({ rules: [hello(["status.host-alerts"]), status([MEMORY])] });
   let clock = 0;
   const read = problemsReader(ctx, host, () => clock);
