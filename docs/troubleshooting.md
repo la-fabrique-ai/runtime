@@ -97,7 +97,7 @@ The host's own alerts (memory over its limits, a full disk or inodes, a pause to
 `forge api serve` every minute and kept in `<data>/api/host-alerts.json` (usually `~/.local/share/agent-forge/api/host-alerts.json`:
 `{"version", "computedAt", "lines"}`). `forge team status` prints the last line `host alerts computed N s ago`. If a line says
 `host monitoring: not read …`, the result is absent, unreadable or more than 3 minutes old: the service is probably stopped.
-On the host, `systemctl status forge-api` (or the unit's name on your install) and `journalctl -u forge-api` say so, and its
+On the host, `systemctl --user status forge-api` (or the unit's name on your install) and `journalctl --user -u forge-api` say so, and its
 log says `the host alerts were not computed` when a run fails. Read the file with `cat`: `computedAt` is the instant of the run.
 
 Studio import problems use the code `studio-import`. A rate-limit message gives
