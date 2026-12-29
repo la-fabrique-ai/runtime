@@ -15,6 +15,7 @@ import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { placeCards, type CardHandlers } from "./brief-cards.ts";
 import { textCard, type TextHandlers } from "./brief-text.ts";
+import { briefCited } from "./brief-cited.ts";
 import { button } from "./button.ts";
 import { gesturePanel, type PanelHandlers } from "./gesture-panel.ts";
 import { listMenu } from "./list-menu.ts";
@@ -24,7 +25,7 @@ import { shape } from "./skeleton.ts";
 
 const W = WORDS.briefs.page;
 export type BriefPageHandlers = CardHandlers & TextHandlers & PanelHandlers & {
-  onBack(): void; onPilot(): void; onPlus(): void; onPlusChoose(id: string): void; onPlusClose(): void; onPlusKey(keystroke: string): void;
+  onOpenCiting(set: string, name: string): void; onBack(): void; onPilot(): void; onPlus(): void; onPlusChoose(id: string): void; onPlusClose(): void; onPlusKey(keystroke: string): void;
 };
 export type BriefPageView = {
   model: BriefPageModel;
@@ -61,14 +62,16 @@ function body(view: BriefPageView, m: ReadyModel | null) {
   const narrow = !view.widths.sideBeside;
   const text = textCard(m, view.menu.focus, view.menu.index, view.menu.file, h);
   const cards = placeCards(m, view.change, h, view.noteField);
+  const cited = briefCited(m, h.onOpenCiting);
   if (narrow) {
     return v_flex().id("brief-body").flex_1().min_h_0().overflow_y_scrollbar().p(24).gap(12)
       .child(h_flex().id("brief-band").flex_none().gap(8).items_center().flex_wrap().children(cards.chips))
       .children(cards.panel === null ? [] : [cards.panel])
+      .children(cited)
       .child(text);
   }
   return h_flex().id("brief-body").flex_1().min_h_0().p(24).gap(20).items_start()
-    .child(v_flex().id("brief-main").flex_1().min_w_0().h_full().overflow_y_scrollbar().child(text))
+    .child(v_flex().id("brief-main").flex_1().min_w_0().h_full().overflow_y_scrollbar().gap(12).children(cited).child(text))
     .child(v_flex().id("brief-side").flex_none().w(320).h_full().overflow_y_scrollbar().gap(14).children(cards.full));
 }
 

@@ -33,8 +33,8 @@ export function localLine(row: LocalRow): string {
 export function categoryPill(row: DepositedRow): Pill {
   const s = row.summary;
   // A brief with no ticket says what became of it otherwise: a request under way, or the briefs that cite it.
-  if (s.category === "none" && row.request !== null) return { text: W.deposited.requested(row.request.state === "queued" ? row.request.rank : null), tone: "neutral" };
-  if (row.bucket === "refs" && row.citedBy !== null) return { text: W.deposited.citedBy(row.citedBy.count), tone: "neutral" };
+  if (s.category === "none" && row.request !== null) return { text: W.deposited.category.running as string, tone: "neutral" };
+  if (row.bucket === "refs" && row.citedBy !== null) return { text: W.deposited.reference, tone: "neutral" };
   const word = W.deposited.category[s.category]!;
   if (s.category === "awaits") return { text: (word as (n: number) => string)(s.awaiting), tone: "held" };
   return { text: word as string, tone: s.category === "done" ? "review" : "neutral" };
@@ -43,7 +43,12 @@ export function categoryPill(row: DepositedRow): Pill {
 /** « 1 en cours, 3 à préparer »: the open tickets by stage (the stage's own name), the ones whose state is unknown said apart; « terminé » for a finished brief. */
 export function ticketsLine(row: DepositedRow): string {
   const s = row.summary;
-  if (s.tickets === 0) return W.deposited.noTicket;
+  // Under « En cours » the line says where the request stands; a reference says how many briefs cite it.
+  if (s.tickets === 0) {
+    if (row.request !== null) return W.deposited.requested(row.request.state === "queued" ? row.request.rank : null);
+    if (row.bucket === "refs" && row.citedBy !== null) return `${W.deposited.noTicketRef} · ${W.deposited.citedBy(row.citedBy.count)}`;
+    return W.deposited.noTicket;
+  }
   const stages = s.byStage.map(({ stage, count }) => `${count} ${stage === null ? W.deposited.noStage : (WORDS.stage[stage] ?? stage).toLowerCase()}`);
   const parts = [...(s.finished > 0 && s.open > 0 ? [`${s.finished} ${W.deposited.category.done as string}`] : []), ...stages, ...(s.unknown > 0 ? [W.deposited.unknown(s.unknown)] : [])];
   return `${W.deposited.tickets(s.tickets)} · ${s.open === 0 && s.unknown === 0 ? W.deposited.category.done as string : parts.join(", ")}`;

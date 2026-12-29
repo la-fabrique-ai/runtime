@@ -1,10 +1,10 @@
 // What the page « Briefs » knows: whether it is the page shown, what the engine read of this machine's folder (`briefs.local`) and of the host (`briefs.deposited`), the view the human
 // chose (tab, sort, search), the boxes ticked, and what the last deposit said brief by brief. Rules it keeps: a read never empties what is shown (the earlier list stays until the new one
 // arrives, marked old when a read fails); the host is read again by itself, one read at a time, but **the folder of this machine only** when the page opens, after a deposit and when the
-// human asks (« Relire le poste »), never at each refresh; **nothing is sent before « Déposer la sélection »**, a brief at a time, and a brief that failed stays ticked. No Herdr in it.
+// human asks (« Relire le poste »), never at each refresh; **nothing is sent before « Déposer la sélection » or the « Envoyer » of a line**, a brief at a time, and a brief that failed stays ticked. No Herdr in it.
 import type { BriefSearchReply, BriefsLocal, Results } from "../../engine/contract.ts";
 import { Writes } from "../engine/writes.ts";
-import { briefsModel, NOTHING_ORDER, SEARCH_MAX, START, type BriefsModel, type Deposited, type SendResult, type SortId, type TabId, type View } from "../briefs/page-model.ts";
+import { briefsModel, NOTHING_ORDER, SEARCH_MAX, SORTS, START, type BriefsModel, type Deposited, type SendResult, type SortId, type TabId, type View } from "../briefs/page-model.ts";
 import { arrived, missed, type Loadable } from "../state/loadable.ts";
 import { WORDS } from "../words.ts";
 import type { Later } from "./tickets-store.ts";
@@ -135,21 +135,42 @@ export class BriefsStore {
 
   /** The page's data for the shown host; computing it keeps the order shown and notes which boxes are ticked, which is why it is a method. */
   model(): BriefsModel {
-    const host = this.shell.host;
-    const answer = this.answer !== null && this.answer.host === host ? this.answer.reply : null;
-    const model = briefsModel({
-      local: host === null ? undefined : this.locals.get(host), deposited: host === null ? undefined : this.deposits.get(host), view: this.view, answer,
-      chosen: host === null ? NO_CHOICE : this.chosen.get(host) ?? NO_CHOICE, sent: this.sent, sending: this.sending, order: this.order, host,
-    });
+    const model = this.compute(this.view);
     this.order = model.order;
     this.ticked = model.local.kind === "ready" ? model.local.rows.filter((r) => r.checked).map((r) => r.name) : [];
     return model;
   }
 
+  /** The briefs of the host that cite the brief `entry` of `set` by file name, with their title (the page of a reference lists them); empty when none, or when the host does not say. Keeps nothing: it does not touch the order shown. */
+  citingBriefs(set: string, entry: string): { set: string; name: string; kind: "file" | "folder"; title: string }[] {
+    const m = this.compute({ ...START, tab: "all" });
+    if (m.deposited.kind !== "ready") return [];
+    const me = m.deposited.rows.find((r) => r.set === set && r.name === entry);
+    if (me === undefined || me.citedBy === null) return [];
+    const all = new Map(m.deposited.rows.map((r) => [r.key, r]));
+    return me.citedBy.by.flatMap((k) => { const r = all.get(k); return r === undefined ? [] : [{ set: r.set, name: r.name, kind: r.kind, title: r.title }]; })
+      .sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  }
+
+  private compute(view: View): BriefsModel {
+    const host = this.shell.host;
+    const answer = this.answer !== null && this.answer.host === host && view === this.view ? this.answer.reply : null;
+    return briefsModel({
+      local: host === null ? undefined : this.locals.get(host), deposited: host === null ? undefined : this.deposits.get(host), view, answer,
+      chosen: host === null ? NO_CHOICE : this.chosen.get(host) ?? NO_CHOICE, sent: this.sent, sending: this.sending, order: this.order, host,
+    });
+  }
+
   // ---- the human's choices -------------------------------------------------------------------------------------------------------
 
   setTab(tab: TabId): void { this.view = { ...this.view, tab }; this.changed(); }
-  setSort(sort: SortId): void { this.view = { ...this.view, sort }; this.changed(); }
+  setSort(sort: SortId): void { this.view = { ...this.view, sort }; this.menu = false; this.changed(); }
+
+  /** The sort menu (« Tri »): open or not, and the line the cursor is on. */
+  menu = false;
+  menuIndex = 0;
+  toggleMenu(): void { this.menu = !this.menu; this.menuIndex = Math.max(0, SORTS.indexOf(this.view.sort)); this.changed(); }
+  closeMenu(): void { if (this.menu) { this.menu = false; this.changed(); } }
 
   /** A box ticked or cleared; only a new or modified entry has one (the model says which). */
   toggle(name: string): void {
@@ -224,12 +245,13 @@ export class BriefsStore {
   // ---- « Déposer la sélection » --------------------------------------------------------------------------------------------------
 
   /**
-   * The only gesture that sends: the briefs ticked in what is on screen, one at a time, each by its own action. Nothing is sent with nothing ticked. A brief that failed stays ticked;
+   * The gesture that sends (the foot button, or one line's « Envoyer » with `only`): the briefs ticked in what is on screen, one at a time, each by its own action. « Déposer la sélection » sends nothing with nothing ticked; with `only`, that one brief is sent, ticked or not, and the other ticks stay as they are. A brief that failed stays ticked;
    * an outcome that is not known stops the rest (read back first). The result of each brief is kept in `sent`; the folder is read again after.
    */
-  async sendSelection(): Promise<void> {
+  async sendSelection(only?: string): Promise<void> {
     const host = this.shell.host;
-    const names = [...this.ticked];
+    // « Envoyer » on a line sends that one brief, ticked or not, through the same path as the selection.
+    const names = only === undefined ? [...this.ticked] : [only];
     if (host === null || this.sending || names.length === 0) return;
     this.sending = true;
     this.sent = [];
