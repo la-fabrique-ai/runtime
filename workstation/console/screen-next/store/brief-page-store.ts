@@ -105,6 +105,8 @@ export class BriefPageStore {
     this.open = { host, set, entry };
     if (!same) { this.note = ""; this.ticked = []; this.touched = false; this.sent = false; this.posed = false; this.autoCard = true; this.page = { phase: "loading" }; this.chosen = null; this.files.clear(); this.fileReading.clear(); this.said = null; this.refusal = null; this.confirm = null; this.busy = null; }
     this.closeMenus();
+    // `closeMenus` ends the automatic opening; a brief just opened starts with it.
+    if (!same) this.autoCard = true;
     this.keep(pageKeyOf(set, entry));
     this.changed();
     void this.refresh(true);
