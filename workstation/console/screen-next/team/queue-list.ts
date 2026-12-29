@@ -2,7 +2,7 @@
 // what holds it, its pills and whether it is dashed (held) or yellow (waits for the human), and the one banner. Everything said comes from the host's closed words and numbers;
 // a title or a status of a dependency is data, only cut. Nothing here presents « prochain » as an order of departure: it is where the line stands.
 import type { IssueSummary } from "../../engine/contract.ts";
-import { stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
+import { stageOf, stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import type { ShellStore } from "../store/shell-store.ts";
 import type { TeamPageStore } from "../store/team-page-store.ts";
 import { valueOf } from "../state/loadable.ts";
@@ -40,12 +40,20 @@ export type QueueListModel =
   | { phase: "failed"; error: string }
   | { phase: "ready"; stale: string | null; rows: QueueRow[]; banner: QueueBanner | null; empty: boolean };
 
+/** The word of the ticket's stage, as the list of tickets says it; null when the stage is unknown to the console or the ticket is finished (as in the list). */
+export function stageWord(issue: IssueSummary | undefined): string | null {
+  const stage = issue === undefined ? null : stageOf(issue);
+  return stage === null || stage === "done" || stage === "cancelled" ? null : WORDS.stage[stage] ?? null;
+}
+
 export function lineOf(entry: Pick<QueueEntry, "group" | "holds">, issue: IssueSummary | undefined, now: number): string {
   if (entry.group === "running") {
     const counts = issue?.subtasks;
     const total = counts ? counts.ready + counts.inDev + counts.done : 0;
     const names = [...new Set((issue?.working ?? []).map((w) => w.executor).filter((x): x is string => typeof x === "string" && x !== ""))];
-    return [total > 0 ? WORDS.context.subtasks(counts!.done, total) : null, names.length > 0 ? q.on(names.map((n) => cutTitle(n, 24)).join(", ")) : null].filter((x) => x !== null).join(" · ");
+    // No executor on it is a fact of the read, said without a cause: the host gives none.
+    const who = issue === undefined ? null : names.length > 0 ? q.on(names.map((n) => cutTitle(n, 24)).join(", ")) : q.noExecutor;
+    return [stageWord(issue), total > 0 ? WORDS.context.subtasks(counts!.done, total) : null, who].filter((x) => x !== null).join(" · ");
   }
   const reason = issue === undefined ? undefined : stateOf(issue).reason;
   const part = (hold: Hold): string => {
@@ -54,7 +62,7 @@ export function lineOf(entry: Pick<QueueEntry, "group" | "holds">, issue: IssueS
       case "human": {
         const age = ageMs(issue === undefined ? undefined : stateOf(issue).since, now);
         const said = entry.holds.some((h) => h.kind === "ticket") ? q.askedYou(hold.verb) : q.byYou(hold.verb);
-        return age === null ? said : `${said} · ${WORDS.since(ageWords(age))}`;
+        return [stageWord(issue), age === null ? said : `${said} · ${WORDS.since(ageWords(age))}`].filter((x) => x !== null).join(" · ");
       }
       case "executor":
         if (reason?.code === "mirror") return q.mirror;

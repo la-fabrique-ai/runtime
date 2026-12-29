@@ -108,7 +108,7 @@ export const WORDS = {
       byYou: (verb: string) => `retenu par votre geste : ${verb}`, askedYou: (verb: string) => `à vous : ${verb}`,
       free: "attend un exécuteur libre", mirror: "attend la mise à jour du dépôt", paused: (id: string) => `exécuteur ${id} en pause`,
       priorityWord: (level: number): string | undefined => ({ 1: "urgente", 2: "haute", 4: "basse" } as Record<number, string>)[level],
-      on: (names: string) => `sur ${names}`,
+      on: (names: string) => `sur ${names}`, noExecutor: "aucun exécuteur dessus pour l’instant",
       note: "Rangés par priorité, puis par numéro. En pointillé : retenu, avec ce qui le retient. Le premier ticket libre est celui qui attend un exécuteur le plus haut dans la liste : ce n’est pas un ordre de départ, un ticket retenu plus haut passera devant dès qu’il sera libéré.",
       banner: (key: string, verb: string, n: number) => `${key} attend votre geste : ${verb}. Il retient ${n} ticket${n > 1 ? "s" : ""}.`, open: "Ouvrir", openTitle: (key: string) => `Ouvrir la page de ${key}`,
     },
