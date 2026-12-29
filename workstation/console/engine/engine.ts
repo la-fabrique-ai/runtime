@@ -29,6 +29,8 @@ import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { consoleTicketText, qaSummaryOf } from "./ticket-text.ts";
 import { readPrepareOverview } from "./prepare-state.ts";
+import { chooseBriefsFolder, listBriefsFolders } from "./briefs-folder-picker.ts";
+import { detachHost } from "./host-detach.ts";
 import { readHostsState, recordRead } from "./hosts-state.ts";
 import { chooseClone, listFolder } from "./folder-picker.ts";
 import { prepareSend } from "./prepare-send.ts";
@@ -223,6 +225,10 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         if (unreachable !== undefined && !(Array.isArray(unreachable) && unreachable.length <= 50 && unreachable.every(isHostAlias))) throw new CommandError("Demande invalide.");
         return { data: await readHostsState(home, unreachable ?? [], undefined, configuredBin) };
       },
+      // T-211.1: the Hosts page's gestures on this machine: detach an attached host (the page asked), and the picker of a host's briefs folder (list, then choose; the engine checks the path again).
+      "hosts.detach": async ({ host }: Payloads["hosts.detach"]) => ({ data: await detachHost(home, host, configuredBin) }),
+      "briefs-folder.list": async ({ host, path }: Payloads["briefs-folder.list"]) => ({ data: listBriefsFolders(host, path) }),
+      "briefs-folder.choose": async ({ host, path }: Payloads["briefs-folder.choose"]) => ({ data: chooseBriefsFolder(host, path) }),
       "projects.list": async (): Promise<Reply<"projects.list">> => {
         try { return { data: await discover(true) }; } catch (error) {
           let aliases: unknown;

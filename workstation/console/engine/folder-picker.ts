@@ -13,20 +13,20 @@ import { folderOrigin } from "./git-read.ts";
 
 /** What one listing holds at most, and the longest folder name it shows (a longer or odder one is left out, never cut: a cut name would lead nowhere). */
 export const PICKER_LIMITS = { entries: 200, name: 120, parallel: 6 } as const;
-const ODD = new RegExp(`\\p{Cc}|${INVISIBLE.source}`, "u"); // a control or invisible character: no `g` flag, which would make `test` remember its place
+export const ODD = new RegExp(`\\p{Cc}|${INVISIBLE.source}`, "u"); // a control or invisible character: no `g` flag, which would make `test` remember its place
 
 /** The home folder, as it really is. */
-function homeReal(): string {
+export function homeReal(): string {
   try {
     const home = homedir();
     if (home === "" || !home.startsWith("/")) throw new Error();
     return realpathSync(home);
   } catch { throw new CommandError("Le dossier personnel est illisible."); }
 }
-const under = (path: string, home: string): boolean => path === home || path.startsWith(home.endsWith(sep) ? home : home + sep);
+export const under = (path: string, home: string): boolean => path === home || path.startsWith(home.endsWith(sep) ? home : home + sep);
 
 /** A folder the maintainer named: an absolute path with no control character, whose real path is a folder of the home folder (a link out is no way out). The real path. */
-function realFolder(path: unknown, home: string): string {
+export function realFolder(path: unknown, home: string): string {
   if (typeof path !== "string" || path === "" || path.length > 4096 || !path.startsWith("/") || /[\u0000-\u001f\u007f]/.test(path)) throw new CommandError("Dossier invalide.");
   let real: string;
   try {
