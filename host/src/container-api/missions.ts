@@ -41,6 +41,7 @@ import { asideOf, dropRedone } from "../services/project/executor-aside.ts";
 import { NOT_READY_CODE, REBUILD_CAPABILITY } from "../../../shared/src/container-api/rebuild.ts";
 import { CI_STATE_CAPABILITY, ciPassOf } from "../../../shared/src/container-api/ci-state.ts";
 import { MERGED_PROOF_CAPABILITY } from "../../../shared/src/container-api/merged-proof.ts";
+import { PAUSE_STATE_CAPABILITY } from "../../../shared/src/container-api/pause-state.ts";
 import { rebuildOf } from "../services/project/rebuild-state.ts";
 import { requireExit, setAside } from "./executor-aside.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
@@ -174,7 +175,8 @@ export const CONSOLIDATION_KEY = "user.forge.consolidation";
 export type MissionRequest =
   // `marks` (T-184) : l'orchestrateur veut `redo` de chaque exécuteur ; il ne le demande qu'à un hôte qui annonce REBUILD_CAPABILITY.
   // `ci` (T-189) : l'orchestrateur veut `ci` de chaque exécuteur en passage de CI ; il ne le demande qu'à un hôte qui annonce CI_STATE_CAPABILITY.
-  | { op: "status"; marks?: boolean; ci?: boolean }
+  // `pause` (T-223) : la pause faite de chaque exécuteur ; il ne la demande qu'à un hôte qui annonce PAUSE_STATE_CAPABILITY.
+  | { op: "status"; marks?: boolean; ci?: boolean; pause?: boolean }
   | { op: "assign"; to: string; mission: MissionSpec }
   // `publish` (T-48.10) : avant de libérer, les commits de la mission tenue que le miroir d'équipe n'a pas y sont copiés (comme `ask`) : la sous-tâche redonnée à un autre exécuteur repart d'eux.
   | { op: "release"; to: string; publish?: true }
@@ -267,7 +269,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: ["marks", "ci"], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions", "captures"], capture: ["data", "label", "fresh"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
+  status: ["marks", "ci", "pause"], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions", "captures"], capture: ["data", "label", "fresh"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check", "proof"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
   "brief-file": ["set", "path", "expect", "sha256", "size", "offset", "data"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], aside: ["to", "action", "reason"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
@@ -796,7 +798,9 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       if (json.marks !== undefined && typeof json.marks !== "boolean") throw new ForgeError("status: marks must be true or false");
       // T-189 : `ci`, une demande à part (`marks` n'accepte qu'un booléen, et un orchestrateur de T-184 ne la fait pas).
       if (json.ci !== undefined && typeof json.ci !== "boolean") throw new ForgeError("status: ci must be true or false");
-      return { op: "status", ...(json.marks === true ? { marks: true } : {}), ...(json.ci === true ? { ci: true } : {}) };
+      // T-223 : `pause`, une demande à part, booléenne comme les autres.
+      if (json.pause !== undefined && typeof json.pause !== "boolean") throw new ForgeError("status: pause must be true or false");
+      return { op: "status", ...(json.marks === true ? { marks: true } : {}), ...(json.ci === true ? { ci: true } : {}), ...(json.pause === true ? { pause: true } : {}) };
     }
   }
 }
@@ -1309,9 +1313,9 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       {
         // Un arrêt marqué que ce processus ne suit pas (l'hôte a redémarré) reprend ici, au tour de l'orchestrateur.
-        const rows = await status(d.ctx, p, (name, mark) => beginStop(d, name, mark, false), { marks: req.marks === true, ci: req.ci === true, onRedoFree: () => kickRedo(d) });
+        const rows = await status(d.ctx, p, (name, mark) => beginStop(d, name, mark, false), { marks: req.marks === true, ci: req.ci === true, pause: req.pause === true, onRedoFree: () => kickRedo(d) });
         // `capabilities` (T-183, T-184) : ce que l'hôte annonce à l'orchestrateur ; absent d'un hôte plus ancien.
-        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY] }), quiet: true };
+        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, PAUSE_STATE_CAPABILITY] }), quiet: true };
       }
     case "events":
       return events(d, req.after);
@@ -2795,7 +2799,7 @@ export function refuseReplace(
 // raison : le script a changé, ou l'orchestrateur l'a demandé). `ci` (T-189, CI_STATE_CAPABILITY) : `ci` de chaque exécuteur qui fait un passage de CI (sa marque).
 // `onRedoFree` : un exécuteur marqué est libre à cet instant, la file le refait.
 async function status(
-  ctx: Context, p: ProjectConfig, onStopping?: (name: string, mark: Stopping) => void, opts: { marks?: boolean; ci?: boolean; onRedoFree?: () => void } = {},
+  ctx: Context, p: ProjectConfig, onStopping?: (name: string, mark: Stopping) => void, opts: { marks?: boolean; ci?: boolean; pause?: boolean; onRedoFree?: () => void } = {},
 ): Promise<ExecutorStatus[]> {
   const instances = await listInstancesOrFail(ctx, { timeoutMs: LIST_MS });
   const changing = missionChangeTarget();
@@ -2828,7 +2832,11 @@ async function status(
     const asideShown = aside === undefined ? row : { ...row, aside };
     // T-189 : le passage de CI, tel que la marque de l'hôte le dit (champ à part de `redo`, demandé par `ci`).
     const pass = opts.ci && row.redo === undefined ? ciBusy(inst?.config[CI_KEY], Date.now()) : null;
-    const shown = pass === null ? asideShown : { ...asideShown, ci: ciPassOf(pass) };
+    const ciShown = pass === null ? asideShown : { ...asideShown, ci: ciPassOf(pass) };
+    // T-223 : la pause faite, telle que la marque la dit (lectures de pause-marks.ts : propriétaire et date ramenés à une forme fermée). Ni la pause
+    // seulement demandée (DRAIN_KEY) ni l'arrêt d'une mission (STOP_KEY) : aucun des deux n'a de marque PAUSED_KEY.
+    const paused = opts.pause && row.redo === undefined ? readPaused(inst?.config[PAUSED_KEY]) : null;
+    const shown = paused === null ? ciShown : { ...ciShown, pause: { by: paused.by, since: paused.at } };
     if (row.redo !== undefined || mark === null || mark === "unreadable" || mark.state !== "redo") return shown;
     // À refaire : libre, la file le prend tout de suite ; qu'il tienne du travail ou non, il ne reçoit rien (assign le refuse).
     if (inst !== undefined && row.mission === null && ciBusy(inst.config[CI_KEY], Date.now()) === null && !pauseMarked(inst.config)) opts.onRedoFree?.();

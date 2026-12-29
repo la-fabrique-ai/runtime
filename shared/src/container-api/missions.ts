@@ -5,6 +5,7 @@ import type { AsideState } from "./aside.ts";
 import type { RedoState } from "./rebuild.ts";
 import type { CiPass } from "./ci-state.ts";
 import type { NotMerged, Unproven } from "./merged-proof.ts";
+import type { ExecutorPause } from "./pause-state.ts";
 import type { QaDossier } from "./qa-dossier.ts";
 import type { QaTour } from "./qa-tour.ts";
 import type { TourState } from "./qa-tour-state.ts";
@@ -77,7 +78,9 @@ export type SessionState = "none" | "idle" | "working" | "done" | "blocked" | "e
 // rend seulement à une lecture qui le demande (`marks`), après avoir annoncé REBUILD_CAPABILITY : un orchestrateur plus ancien n'en reçoit jamais.
 // `ci` (T-189, optionnel) : l'exécuteur fait un passage de CI (le dépôt et la branche de la marque de l'hôte) : il ne reçoit aucune mission ; l'hôte le
 // rend seulement à une lecture qui le demande (`ci`), après avoir annoncé CI_STATE_CAPABILITY, et dans un champ à part de `redo`.
-export type ExecutorStatus = { name: string; mission: HeldMission | null; session: SessionState; aside?: AsideState; redo?: RedoState; ci?: CiPass };
+// `pause` (T-223, optionnel) : la pause faite de l'exécuteur (qui, depuis quand), jamais une pause seulement demandée ni l'arrêt d'une mission ; l'hôte le
+// rend seulement à une lecture qui le demande (`pause`), après avoir annoncé PAUSE_STATE_CAPABILITY.
+export type ExecutorStatus = { name: string; mission: HeldMission | null; session: SessionState; aside?: AsideState; redo?: RedoState; ci?: CiPass; pause?: ExecutorPause };
 
 // Pourquoi un défaut retient le ticket (T-143), une liste fermée de trois que l'hôte applique au `done` :
 // `unmet` : le ticket le demande et le code ne le fait pas ; `introduced` : le changement le casse ou l'introduit ;
