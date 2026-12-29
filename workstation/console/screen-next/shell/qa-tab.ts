@@ -34,6 +34,5 @@ export function qaTab(m: QaModel, widths: ShellWidths, handlers: QaHandlers) {
       .child(v_flex().id("qa-left").flex_1().min_w_0().gap(14).children(left)).child(v_flex().id("qa-right").w(380).flex_none().gap(14).children(right))
     : v_flex().id("qa-columns").w_full().gap(14).children(left).children(right);
   return v_flex().id("qa-tab").flex_none().w_full().gap(14).child(verdictHead(m.head, handlers.onTour)).child(columns)
-    .children(m.hasFolder ? [] : [div().text_size(12).text_color(COLORS.faint).child(WORDS.qa.noFolder)])
-    .child(div().text_size(12).text_color(COLORS.faint).child(WORDS.qa.missing));
+    .children(m.hasFolder ? [] : [div().text_size(12).text_color(COLORS.faint).child(WORDS.qa.noFolder)]);
 }

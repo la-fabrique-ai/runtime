@@ -57,7 +57,6 @@ test("« Suivi » at the pull-request stage has the head block and the stack, an
   const stack = followModel(rs, repl as any, 0).stack!;
   assert.deepEqual(stack.rows.map((r) => [r.id, r.state, r.by, r.executor]), [["T-43.1", "done", "program", null], ["T-43.2", "current", null, "exec-3"], ["T-43.3", "next", null, null]]);
   assert.doesNotMatch(JSON.stringify(stack), /T-43\.R/, "no replacement sub-task invented");
-  assert.match(WORDS.stack.replMissing, /conflit/, "what the host does not give is said");
 });
 
 test("the Questions tab lists every question and its answer, the Pilot's and the executors', the open ones first, and invents no date, author or type", () => {

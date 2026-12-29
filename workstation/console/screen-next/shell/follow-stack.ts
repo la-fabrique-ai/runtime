@@ -42,8 +42,7 @@ export function followStack(m: StackModel, h: StackHandlers) {
   if (m.kind === "replacement") {
     return v_flex().id("follow-stack").flex_none().gap(14)
       .child(card("stack-block").child(label(s.replTitle))
-        .children(m.rows.length === 0 ? [div().text_size(13).text_color(COLORS.faint).child(s.replNone)] : m.rows.map((r, i) => replRow(r, m.replacement?.waitsForExecutor === true, i)))
-        .child(div().text_size(12).text_color(COLORS.faint).child(s.replMissing)));
+        .children(m.rows.map((r, i) => replRow(r, m.replacement?.waitsForExecutor === true, i))));
   }
   const rows = m.rows.map((r, i) => pullRow(r, i, h));
   const github = m.github.length === 0 ? [] : [card("stack-github").child(label(s.githubTitle)).child(div().text_size(12).text_color(COLORS.faint).child(s.githubNote))
@@ -52,7 +51,6 @@ export function followStack(m: StackModel, h: StackHandlers) {
     .child(card("stack-block").child(label(s.pullTitle))
       .child(div().text_size(12.5).text_color(COLORS.muted).child(m.base === null ? s.baseUnknown : s.base(m.base)))
       .children(m.unread ? [div().text_size(13).text_color(COLORS.faint).child(s.unread)] : rows.length === 0 ? [div().text_size(13).text_color(COLORS.faint).child(s.none)] : rows)
-      .children(m.github0 === null ? [] : [h_flex().pt(4).child(button("stack-open-github", s.openGithub, { primary: true }, () => h.onOpenUrl(m.github0!)))])
-      .child(div().text_size(12).text_color(COLORS.faint).child(s.notGiven)))
+      .children(m.github0 === null ? [] : [h_flex().pt(4).child(button("stack-open-github", s.openGithub, { primary: true }, () => h.onOpenUrl(m.github0!)))]))
     .children(github);
 }

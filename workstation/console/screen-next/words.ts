@@ -49,7 +49,6 @@ export const WORDS = {
     noPaging: "Cet hôte ne donne pas la suite des observations : les 100 premières sont montrées.",
     tabs: { subjects: "Sujets", pending: "En attente", observations: "Observations", setAside: "Mises de côté" } as Record<string, string>,
     empty: { subjects: "Aucun sujet ouvert.", pending: "Aucune observation n’attend.", observations: "Aucune observation.", setAside: "Rien n’a été mis de côté." } as Record<string, string>,
-    missing: (n: number) => `${n} observation${n > 1 ? "s" : ""} en attente ${n > 1 ? "ne sont" : "n’est"} pas lue${n > 1 ? "s" : ""} par cet hôte.`,
     shownOf: (shown: number, total: number) => `${shown} sur ${total}`,
     // T-213.2: the search over the whole notebook, and « Charger la suite ».
     search: {
@@ -208,7 +207,7 @@ export const WORDS = {
     unknown: "Forge n’a pas confirmé le dépôt : l’hôte est relu avant tout autre dépôt.", notSentAfter: "pas envoyé : un dépôt avant lui n’a pas abouti", moved: "pas envoyé : le projet affiché a changé",
     sentTitle: "Dernier dépôt", failedWord: "échec", okWord: "parti",
     deposited: {
-      title: (n: number | null) => `DÉPOSÉS${n === null ? "" : ` · ${n}`}`, order: { recent: "les plus récents d’abord", name: "par nom", modified: "dernière modification d’abord" } as Record<string, string>, undated: "L’hôte ne donne pas de date : l’ordre suit le dernier ticket de chaque brief.",
+      title: (n: number | null) => `DÉPOSÉS${n === null ? "" : ` · ${n}`}`, order: { recent: "les plus récents d’abord", name: "par nom", modified: "dernière modification d’abord" } as Record<string, string>,
       failed: "Les briefs de l’hôte n’ont pas pu être lus.", stale: "L’hôte n’a pas pu être relu : la liste date de la dernière lecture réussie.", failedSets: (n: number) => `${n} jeu${n > 1 ? "x" : ""} de briefs de l’hôte n’a pas pu être lu.`,
       empty: "L’hôte ne tient encore aucun brief.", emptyTab: "Aucun brief dans cet onglet.", emptySearch: "Aucun brief ne ressemble à cette recherche.",
       version: (n: number | null) => n === null ? null : `v${n}`, files: (n: number) => `${n} fichier${n > 1 ? "s" : ""}`, tickets: (n: number) => `${n} ticket${n > 1 ? "s" : ""}`,
@@ -233,7 +232,7 @@ export const WORDS = {
       line: { files: (n: number) => `${n} fichier${n > 1 ? "s" : ""}`, version: (n: number) => `version ${n}`, on: (date: string) => `déposé le ${date}` },
       file: { label: "Fichier", count: (n: number, total: number) => `${n} sur ${total}`, reading: "Lecture du fichier…", failed: "Ce fichier n’a pas pu être lu.", none: "Ce brief n’a aucun fichier à montrer.", other: (bytes: string) => `Un fichier d’un autre genre (${bytes}) : son nom et son poids seulement, il n’est jamais ouvert ici.`,
         why: { "not-text": "Ce n’est pas un texte.", "too-big": "Il est trop gros pour être lu ici.", "image-refused": "L’image n’a pas été montrée : signature, poids ou taille refusés." } as Record<string, string>,
-        imageNone: "L’image n’est pas montrée : l’hôte ne la donne pas ou ce poste ne peut pas la garder.", imageSize: (w: number, h: number) => `${w} × ${h} px`, noImages: "Cet hôte ne donne pas les images d’un brief : mettez-le à jour pour les voir." },
+        imageSize: (w: number, h: number) => `${w} × ${h} px`, noImages: "Cet hôte ne donne pas les images d’un brief : mettez-le à jour pour les voir." },
       tickets: {
         title: (n: number) => `TICKETS DE CE BRIEF · ${n}`, none: "Aucun ticket n’est encore créé pour ce brief.", open: "Ouvrir", openTitle: "Ouvre la page du ticket",
         next: "Ouvrir la préparation du suivant", nextBusy: "Ouverture…", nextTitle: (key: string) => `Ouvre la préparation de ${key} : le Pilote l’interroge, puis écrit sa spec.`, waits: (key: string) => `${key} attend encore sa spec : le suivant s’ouvre quand elle est rendue.`,
@@ -253,7 +252,7 @@ export const WORDS = {
         offChanged: "L’hôte n’offre plus ce geste sur ce ticket : rien n’est parti pour lui.",
       },
       versions: {
-        title: "VERSIONS", current: (n: number) => `Version ${n}`, unknownVersion: "L’hôte ne donne pas le numéro de version.", date: (date: string) => `déposée le ${date}`,
+        title: "VERSIONS", current: (n: number) => `Version ${n}`, date: (date: string) => `déposée le ${date}`,
         from: (keys: string[], version: number, current: number | null) => `${keys.join(" et ")} ${keys.length > 1 ? "viennent" : "vient"} de la version ${version}${current === null ? "" : `, le brief est à la version ${current}`}`,
         changing: "changement de brief ouvert : à décider sur la page du ticket", unknownKeys: (keys: string[]) => `${keys.join(", ")} : version non donnée par l’hôte`, same: "Les tickets viennent de la version en cours.",
         modified: "Ce poste a une version modifiée, non envoyée.", seeChange: "Voir ce qui change", hideChange: "Masquer", summary: (n: number | null, modified: boolean) => `${n === null ? "Version" : `Version ${n}`}${modified ? " · une modifiée sur ce poste" : ""}`,
@@ -656,7 +655,6 @@ export const WORDS = {
       // T-221.3: the pull request of a cancelled sub-task (or of a cancelled ticket) that forge closes at a synchronisation.
       pr: { "to-close": "pull request à fermer, à la prochaine synchronisation", closed: "pull request fermée" } as Record<string, string>, resolves: (id: string) => `replacement de ${id}`,
       since: (age: string) => `en cours depuis ${age}`, took: (age: string) => `${age}`, noReport: "Pas de compte rendu rangé sous cette sous-tâche : s’il existe, il est dans le fil des commentaires.",
-      commits: "Le nombre de commits n’est pas donné par l’hôte : il n’est pas montré.",
       cancelTitle: (id: string) => `Annuler la sous-tâche ${id} ?`, cancelLine: "Son exécuteur est libéré et le ticket continue ; la raison est écrite dans le ticket.",
       cancelStacked: (ids: string[]) => `Les sous-tâches posées dessus sont touchées : ${ids.join(", ")}.`, cancelPr: (n: string) => `Sa pull request n° ${n} est concernée.`,
       cancelPartial: (ids: string[]) => `Du travail partiel est perdu s’il n’est pas dans une branche : ${ids.join(", ")}.`, cancelConfirm: "L’hôte demande une confirmation explicite : « Oui » la donne.",
@@ -665,7 +663,6 @@ export const WORDS = {
     // « Vos gestes et l’équipe »
     journal: {
       title: "Vos gestes et l’équipe", titleReplacement: "Ce qui s’est passé", none: "Rien de daté à montrer pour le moment.",
-      missing: "Le moment du départ donné, d’un changement de priorité, d’une réponse ou d’un replacement n’est pas donné par l’hôte : ces lignes n’y sont pas.",
       written: (what: string) => `${what} déposée`, approved: (what: string, how: string) => `${what} ${how}`,
       option: (what: string, by: string) => `Option « approuver seul ${what} » posée par ${by}`, chain: (by: string) => `Option « enchaîner » posée par ${by}`,
       paused: (by: string) => `Ticket mis en pause par ${by}`, change: (what: string, version: number, by: string) => `Changement demandé sur ${what} v${version} par ${by}`, pass: (by: string) => `Départ avancé par ${by}`,
@@ -691,7 +688,6 @@ export const WORDS = {
     optionSet: (what: string, by: string) => `Approuver seul ${what} : posé par ${by}, pour la prochaine version seulement.`,
     plan: { change: "Ce que ça change :", how: "Comment :", covers: "Ce que ça couvre :", after: "Après :" },
     cut: (lines: number) => `Le document est dessiné jusqu’ici : ${lines} ligne${lines === 1 ? "" : "s"} de plus ne sont pas montrées. Le texte entier se lit par « forge ticket <id> --spec » (ou « --split » pour le plan), ou dans l’ancienne console.`,
-    missing: "Ce que cet onglet ne montre pas : la date, l’auteur et le type d’une question ne sont pas donnés par l’hôte.",
     noPrepared: "Ce ticket n’a pas de version numérotée par l’hôte : aucune n’est nommée.",
   },
   qa: {
@@ -721,7 +717,6 @@ export const WORDS = {
     noCapture: { "no-interface": "Aucune capture : le changement ne touche pas d’interface.", "no-tool": "Aucune capture : l’exécuteur de la QA n’a pas de quoi en prendre.", failed: "Aucune capture : la prise a échoué.", "not-given": "Aucune capture : la QA n’en a pas jointe." } as Record<string, string>,
     noCaptureNote: (text: string) => `Note de la QA : ${text}`, capturesOldHost: "L’hôte ne sait pas encore donner les captures de la QA.", capturesUnreadable: "Les captures de la QA n’ont pas pu être lues sur l’hôte.",
     capturePending: "pas encore reçue", noCaption: "(sans légende)", refused: (label: string, reason: string) => `Image refusée : ${label} · ${reason}`, transverse: "transversale",
-    missing: "Ce que l’hôte ne donne pas n’est pas montré : la passe de sécurité de la QA (sa ligne n’est pas dans la lecture du ticket).",
     noFolder: "Ce ticket n’a pas de dossier de QA : l’hôte n’en donne pas.",
   },
   review: {
@@ -776,12 +771,9 @@ export const WORDS = {
     state: { open: "ouverte", merged: "fusionnée", elsewhere: "fusionnée plus bas", closed: "fermée sans fusion", none: "pas encore de pull request" } as Record<string, string>,
     into: (name: string) => `dans ${name}`, number: (n: number) => `#${n}`, diff: "Diff", github: "GitHub", openGithub: "Ouvrir sur GitHub",
     unread: "L’hôte ne donne pas la lecture des pull requests de ce ticket.", none: "Aucune pull request n’est encore lue.",
-    notGiven: "La CI, l’approbation, les commentaires traités et « main a avancé » ne sont pas donnés par l’hôte : cet écran ne les montre pas.",
     githubTitle: "CE QUI EST VENU DE GITHUB", githubNote: "Notes des pairs, telles que la forge les a reçues : des textes, aucun lien ne s’ouvre d’ici.",
     replTitle: "LA PILE, DE LA BASE VERS LE HAUT", replHead: "La base a avancé : la pile est replacée avant la QA", replLine: "Rien à faire pour vous : le replacement est en tête de la file.",
     done: "replacée", current: "en cours", currentWaits: "attend un exécuteur", next: "à replacer", byProgram: "par le programme, sans agent", byAgent: "par un agent", on: (executor: string) => `chez ${executor}`,
-    replMissing: "Les fichiers en conflit, le nombre de commits de la base et la sous-tâche de replacement ne sont pas donnés par l’hôte : cet écran ne les montre pas.",
-    replNone: "L’hôte ne donne pas le détail du replacement.",
   },
   summary: {
     waiting: (n: number) => (n === 0 ? "rien ne vous attend" : n === 1 ? "1 chose vous attend" : `${n} choses vous attendent`),

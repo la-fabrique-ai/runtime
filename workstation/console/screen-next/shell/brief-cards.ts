@@ -90,7 +90,7 @@ function optionsBody(m: ReadyModel, busy: boolean, h: CardHandlers) {
 function versionsBody(m: ReadyModel, change: { name: string; read: Loadable<Change> } | null, h: CardHandlers) {
   const v = m.versions.view;
   const head = h_flex().gap(10).items_baseline().justify_between()
-    .child(div().text_size(14).font_semibold().text_color(COLORS.text).child(v.current === null ? W.versions.unknownVersion : W.versions.current(v.current)))
+    .children(v.current === null ? [] : [div().text_size(14).font_semibold().text_color(COLORS.text).child(W.versions.current(v.current))])
     .children(v.date === null ? [] : [div().text_size(12).text_color(COLORS.muted).child(W.versions.date(v.date))]);
   const alert = v.modified
     ? [h_flex().gap(10).items_center().justify_between().child(div().flex_1().min_w_0().text_size(12.5).text_color(COLORS.warning).child(W.versions.modified))
