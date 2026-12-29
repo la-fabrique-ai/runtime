@@ -369,9 +369,12 @@ test("la fusion part avec une source d'attributs vide, que rien n'efface (git qu
     return ctx.exec(argv, opts);
   } }, REPO, s.branch, "origin/main");
   assert.equal(r.kind, "replaced");
-  assert.equal(seen.length, 1);
-  assert.equal(seen[0]!.source, bare(repoTeamMirror(REPO), "hash-object", "-t", "tree", "/dev/null"));
-  assert.equal(seen[0]!.unset, false);
+  // Deux fusions : l'épreuve « fusionnée ? » (T-220), puis le rejeu de son commit. Chacune a la source d'attributs vide.
+  assert.equal(seen.length, 2);
+  for (const call of seen) {
+    assert.equal(call.source, bare(repoTeamMirror(REPO), "hash-object", "-t", "tree", "/dev/null"));
+    assert.equal(call.unset, false);
+  }
 });
 
 test("le fetch de la base est borné (30 s) et l'échec le dit, sans toucher la branche", async () => {

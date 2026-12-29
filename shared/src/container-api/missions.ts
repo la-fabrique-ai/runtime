@@ -4,6 +4,7 @@
 import type { AsideState } from "./aside.ts";
 import type { RedoState } from "./rebuild.ts";
 import type { CiPass } from "./ci-state.ts";
+import type { NotMerged, Unproven } from "./merged-proof.ts";
 import type { QaDossier } from "./qa-dossier.ts";
 import type { QaTour } from "./qa-tour.ts";
 import type { TourState } from "./qa-tour-state.ts";
@@ -228,7 +229,10 @@ export type ReplaceOutcome =
   | { kind: "needs-agent"; reason: string; detail: string; oldBase?: string; oldTip?: string }
   // Tous les commits de la branche sont déjà dans sa base (T-48) : rien à rejouer, rien à
   // livrer ; l'orchestrateur close la sous-tâche sans objet, sans mission.
-  | { kind: "no-object"; onto: string; commits: number };
+  | { kind: "no-object"; onto: string; commits: number }
+  // T-220, seulement pour une lecture qui demande `proof` (merged-proof.ts) : les deux autres valeurs de « fusionnée ? ».
+  | NotMerged
+  | Unproven;
 
 // Ce que rend le verbe `align` (T-74) : les branches de l'équipe alignées sur les commits signés, déjà
 // alignées (`current`), ou le refus de la première branche qui ne tient pas, rien n'ayant bougé.

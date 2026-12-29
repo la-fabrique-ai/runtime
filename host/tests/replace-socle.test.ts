@@ -5,9 +5,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "../../shared/src/system/context.ts";
-import { bottomInBase, refuseReplace } from "../src/container-api/missions.ts";
+import { refuseReplace } from "../src/container-api/missions.ts";
 import { recordBranch, branchRecord, setBuiltOn } from "../src/services/git/branch-records.ts";
-import { replayBranch } from "../src/services/git/replay.ts";
+import { proveBranchMerged, replayBranch } from "../src/services/git/replay.ts";
 import { repoOriginMirror, repoTeamMirror } from "../src/services/project/project.ts";
 
 // T-65, la machine à états du socle de `replace` : une suite posée sur la branche du bas ne se replace sur
@@ -57,6 +57,7 @@ function stack(repo: string) {
   const top = g(work, "rev-parse", "HEAD");
   recordBranch({ branch: "agent/T-9.1", repository: repo, ticket: "T-9", subtask: "T-9.1", base: "origin/main", executor: null });
   recordBranch({ branch: "agent/T-9.2", repository: repo, ticket: "T-9", subtask: "T-9.2", base: "agent/T-9.1", executor: null });
+  setBuiltOn(repo, "agent/T-9.1", main1);
   setBuiltOn(repo, "agent/T-9.2", bottom);
   g(work, "checkout", "-q", "main");
   return { work, main1, top, put };
@@ -67,7 +68,7 @@ const request = (repo: string, base = "origin/main") => ({ repository: repo, bra
 // La séquence de l'hôte : la preuve, le refus, puis le replacement.
 async function replace(repo: string, base = "origin/main") {
   const record = branchRecord(repo, "agent/T-9.2");
-  const merged = record !== null && record.base !== base ? await bottomInBase(ctx, repo, record.base, base) : false;
+  const merged = record !== null && record.base !== base ? (await proveBranchMerged(ctx, repo, record.base, base)).kind === "merged" : false;
   refuseReplace(request(repo, base), [], record, merged);
   return replayBranch(ctx, repo, "agent/T-9.2", base);
 }
@@ -109,12 +110,13 @@ test("a false base stays refused, and nothing moves", async () => {
   assert.deepEqual(branchRecord("false", "agent/T-9.2"), noted);
 });
 
-test("bottomInBase: only a stack branch noted against origin/<b>", async () => {
+test("the proof of a bottom: only a stack branch noted against origin/<b>", async () => {
   const s = stack("only");
   g(s.work, "merge", "-q", "--no-ff", "-m", "m", "bottom");
   publishMain(s.work, "only");
-  assert.equal(await bottomInBase(ctx, "only", "agent/T-9.1", "origin/main"), true);
-  assert.equal(await bottomInBase(ctx, "only", "origin/main", "origin/main"), false);
-  assert.equal(await bottomInBase(ctx, "only", "agent/T-9.1", "agent/T-9.2"), false);
-  assert.equal(await bottomInBase(ctx, "only", "agent/T-0.9", "origin/main"), false);
+  const kind = async (noted: string, base: string) => (await proveBranchMerged(ctx, "only", noted, base)).kind;
+  assert.equal(await kind("agent/T-9.1", "origin/main"), "merged");
+  // Aucune branche d'équipe de ce nom, ou une base qui n'est pas dans le miroir d'origine : jamais fusionnée.
+  assert.notEqual(await kind("origin/main", "origin/main"), "merged");
+  assert.notEqual(await kind("agent/T-0.9", "origin/main"), "merged");
 });

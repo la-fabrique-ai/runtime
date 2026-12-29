@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "../../shared/src/system/context.ts";
 import { recordBranch, setBuiltOn } from "../src/services/git/branch-records.ts";
-import { replayBranch, treeInBase } from "../src/services/git/replay.ts";
+import { proveBranchMerged, replayBranch } from "../src/services/git/replay.ts";
 import { repoOriginMirror, repoTeamMirror } from "../src/services/project/project.ts";
 
 // T-190 (le cas de T-184) : une pile livrée, la base avance sur un fichier commun sans conflit de texte, la forge
@@ -77,32 +77,43 @@ function delivered(name: string, merge: (own: string, main1: string) => void): s
   return copy;
 }
 
+// T-220 : la même réponse en lecture et en replacement réel, sans rejeu : la branche ne bouge pas.
+async function mergedBoth(branch: string): Promise<void> {
+  const before = tipOf(repoTeamMirror(REPO), `refs/heads/${branch}`);
+  const found = await proveBranchMerged(ctx, REPO, branch, "origin/main");
+  assert.equal(found.kind, "merged", `${branch}: ${JSON.stringify(found)}`);
+  assert.equal((await replayBranch(ctx, REPO, branch, "origin/main", { dryRun: true })).kind, "no-object", branch);
+  assert.equal((await replayBranch(ctx, REPO, branch, "origin/main")).kind, "no-object", branch);
+  assert.equal(tipOf(repoTeamMirror(REPO), `refs/heads/${branch}`), before, branch);
+}
+
 test("T-184 : fusion de la pull request avec les commits d'origine après un rejeu : dite fusionnée", async () => {
   delivered("ff", (own) => { g("merge", "-q", "--no-ff", "-m", "Merge pull request", own); });
-  const r = await replayBranch(ctx, REPO, "agent/ff.1", "origin/main", { dryRun: true });
-  assert.equal(r.kind, "no-object");
+  await mergedBoth("agent/ff.1");
 });
 
 test("T-184 : fusion par rebase des commits d'origine après un rejeu : dite fusionnée", async () => {
   delivered("rb", (own) => { execFileSync("git", ["cherry-pick", own], { cwd: work, encoding: "utf8", env: { ...ENV, GIT_COMMITTER_NAME: "GitHub", GIT_COMMITTER_DATE: "2026-02-01T10:00:00+0000" } }); });
-  const r = await replayBranch(ctx, REPO, "agent/rb.1", "origin/main", { dryRun: true });
-  assert.equal(r.kind, "no-object");
+  await mergedBoth("agent/rb.1");
 });
 
 test("T-184 : fusion par écrasement après un rejeu : dite fusionnée", async () => {
   delivered("sq", (own) => { g("cherry-pick", "--no-commit", own); g("commit", "-q", "-m", "squash"); });
-  const r = await replayBranch(ctx, REPO, "agent/sq.1", "origin/main", { dryRun: true });
-  assert.equal(r.kind, "no-object");
+  await mergedBoth("agent/sq.1");
 });
 
-test("T-184 : fusion par rebase, puis la base retouche les lignes de la branche : dite fusionnée", async () => {
+// Ce cas ne passait que par le contenu par fichier (`changesInBase`, retiré). L'épreuve unique répond « pas prouvé » (conflit) : la
+// fusion de la branche dans la base entre en conflit avec la retouche de la ligne voisine. Jamais « non » ni « fusionnée » ; la
+// question est posée au mainteneur (compte rendu de T-220.1) : un second critère limité, ou le geste de l'humain.
+test("T-184 : fusion par rebase, puis la base retouche les lignes de la branche : « pas prouvé », conflit", async () => {
   delivered("lt", (own) => {
     execFileSync("git", ["cherry-pick", own], { cwd: work, encoding: "utf8", env: { ...ENV, GIT_COMMITTER_NAME: "GitHub", GIT_COMMITTER_DATE: "2026-02-01T10:00:00+0000" } });
     write("shared.txt", lines(30, { 2: "mine", 29: "theirs", 3: "later" }));
     commit("feat: later change on the same file");
   });
-  const r = await replayBranch(ctx, REPO, "agent/lt.1", "origin/main", { dryRun: true });
-  assert.equal(r.kind, "no-object");
+  const found = await proveBranchMerged(ctx, REPO, "agent/lt.1", "origin/main");
+  assert.deepEqual([found.kind, found.kind === "unproven" && found.reason], ["unproven", "conflict"]);
+  assert.notEqual((await replayBranch(ctx, REPO, "agent/lt.1", "origin/main", { dryRun: true })).kind, "no-object");
 });
 
 // Une pile de deux commits qui retouchent la même ligne (A puis B), fusionnée par écrasement : la base n'a que B.
@@ -128,8 +139,7 @@ function twoCommits(name: string, squash: boolean): void {
 
 test("T-184 : deux commits sur la même ligne, fusion par écrasement après un rejeu : dite fusionnée", async () => {
   twoCommits("tc", true);
-  const r = await replayBranch(ctx, REPO, "agent/tc.1", "origin/main", { dryRun: true });
-  assert.equal(r.kind, "no-object");
+  await mergedBoth("agent/tc.1");
 });
 
 test("une branche qui diffère de la base d'un seul octet n'est jamais dite fusionnée", async () => {
@@ -146,8 +156,9 @@ test("une branche qui diffère de la base d'un seul octet n'est jamais dite fusi
   g("add", "-A"); g("commit", "-q", "-m", "squash");
   publishMain();
   assert.ok(c1);
-  const r = await replayBranch(ctx, REPO, "agent/ob.1", "origin/main", { dryRun: true });
-  assert.notEqual(r.kind, "no-object");
+  // Un octet de plus dans la base : la fusion entre en conflit (« pas prouvé ») ou change l'arbre (« non ») ; jamais « fusionnée ».
+  assert.notEqual((await proveBranchMerged(ctx, REPO, "agent/ob.1", "origin/main")).kind, "merged");
+  assert.notEqual((await replayBranch(ctx, REPO, "agent/ob.1", "origin/main", { dryRun: true })).kind, "no-object");
 });
 
 test("une branche sans commit propre, ou dont les commits ne changent rien, n'est pas dite fusionnée", async () => {
@@ -158,19 +169,19 @@ test("une branche sans commit propre, ou dont les commits ne changent rien, n'es
   // Sans commit propre : la pointe est celle de la base de départ (une sous-tâche qui vient d'être donnée).
   publish("agent/em.1", main0);
   note("agent/em.1", "origin/main", main0);
-  assert.notEqual((await replayBranch(ctx, REPO, "agent/em.1", "origin/main", { dryRun: true })).kind, "no-object");
+  const none = await proveBranchMerged(ctx, REPO, "agent/em.1", "origin/main");
+  assert.deepEqual([none.kind, none.kind === "unproven" && none.reason], ["unproven", "no-own-commit"]);
   // Un commit propre vide : l'arbre de la branche est celui de sa base de départ.
   g("checkout", "-q", "-B", "em2-work", main0);
   g("commit", "-q", "--allow-empty", "-m", "chore: nothing");
   publish("agent/em2.1", g("rev-parse", "HEAD"));
   note("agent/em2.1", "origin/main", main0);
-  // (Le rejeu d'avant dit déjà « sans objet » pour un commit vide ; la preuve par l'arbre, elle, ne le dit pas.)
-  const onto = tipOf(repoOriginMirror(REPO), "refs/heads/main");
-  assert.equal(await treeInBase(ctx, repoTeamMirror(REPO), { tip: g("rev-parse", "HEAD"), onto, builtOn: main0 }), false);
-  assert.equal(await treeInBase(ctx, repoTeamMirror(REPO), { tip: main0, onto, builtOn: main0 }), false);
+  const empty = await proveBranchMerged(ctx, REPO, "agent/em2.1", "origin/main");
+  assert.deepEqual([empty.kind, empty.kind === "unproven" && empty.reason], ["unproven", "no-own-commit"]);
+  assert.notEqual((await replayBranch(ctx, REPO, "agent/em2.1", "origin/main", { dryRun: true })).kind, "replaced");
 });
 
-test("la preuve par l'arbre ne vaut que pour une base du miroir origin/ et ne change pas le vrai replacement", async () => {
+test("l'épreuve par l'arbre ne vaut que pour une base du miroir origin/", async () => {
   g("checkout", "-q", "-B", "ag-work", main0);
   write("shared.txt", lines(30, { 2: "A" }));
   write("ag.txt", "x\n");
@@ -185,4 +196,5 @@ test("la preuve par l'arbre ne vaut que pour une base du miroir origin/ et ne ch
   publish("agent/ag.1", g("rev-parse", "HEAD"));
   assert.ok(c1);
   assert.notEqual((await replayBranch(ctx, REPO, "agent/ag.2", "agent/ag.1", { dryRun: true })).kind, "no-object");
+  assert.equal((await proveBranchMerged(ctx, REPO, "agent/ag.2", "agent/ag.1")).kind, "no");
 });
