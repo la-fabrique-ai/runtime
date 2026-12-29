@@ -1,5 +1,5 @@
 // T-225.2: `forge tickets` and the loop of `forge` show the host's alerts, read in `status` when the host announces
-// `status.host-alerts`, else in the list; each line once, an unread line like the others, the control's problems kept.
+// `status.host-alerts`, else in the list; an unread line like the others, the control's problems kept.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
