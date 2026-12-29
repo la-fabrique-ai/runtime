@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { IssueSummary } from "../console/engine/contract.ts";
 import { TeamPageStore } from "../console/screen-next/store/team-page-store.ts";
 import { keepQueueOrder } from "../console/screen-next/team/queue-order.ts";
-import { queueLayout } from "../console/screen-next/team/queue-layout.ts";
+import { bannerHeight, queueLayout } from "../console/screen-next/team/queue-layout.ts";
 import { queueListModel, type QueueListModel } from "../console/screen-next/team/queue-list.ts";
 import { make } from "./console-next-fixture.ts";
 
@@ -84,15 +84,17 @@ test("a title is cut, never in the middle of a character, and so is a hostile st
   assert.ok(m.rows[1]!.line.length < 200);
 });
 
-test("the banner's presence moves nothing: its place is held, so every row stands at the same height with or without it", () => {
+test("the banner takes its place only when drawn: with none the list starts at the top, with one it is pushed down by exactly the banner's height and gap", () => {
   const rows = [{ group: "running" as const }, { group: "waiting" as const }, { group: "waiting" as const }];
   for (const compact of [false, true]) {
     const without = queueLayout(rows, false, compact);
     const withBanner = queueLayout(rows, true, compact);
-    assert.deepEqual(withBanner.tops, without.tops, `compact=${compact}`);
-    assert.equal(withBanner.listTop, without.listTop);
+    assert.equal(without.listTop, 0, "nothing is held for a banner that is not there");
+    assert.equal(withBanner.listTop, bannerHeight(true));
+    assert.deepEqual(withBanner.tops, without.tops.map((top) => top + bannerHeight(true)), `compact=${compact}`);
     assert.ok(without.tops.every((top, i) => i === 0 || top > without.tops[i - 1]!), "the rows go down");
   }
+  assert.equal(bannerHeight(false), 0);
   assert.ok(queueLayout(rows, false, true).tops[1]! - queueLayout(rows, false, true).tops[0]! > queueLayout(rows, false, false).tops[1]! - queueLayout(rows, false, false).tops[0]!, "a compact row is taller: its state goes under the title");
 });
 

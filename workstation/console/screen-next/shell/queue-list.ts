@@ -1,4 +1,4 @@
-// The list « Par priorité » of the page « Équipe »: the banner's slot (held, empty when no gesture holds a ticket), the section « En cours », the section « En attente, par
+// The list « Par priorité » of the page « Équipe »: the banner (only when a gesture holds a ticket), the section « En cours », the section « En attente, par
 // priorité », and a note. Every row has the same height for its width (`queue-layout.ts`); a held row is dashed, one that waits for the human is yellow. Under 1200 px the
 // state pill goes under the title, so nothing scrolls sideways. A title is drawn as text, cut by « … » at the height of one line. The whole row opens its ticket.
 import { div } from "gpui-kit";
@@ -42,19 +42,19 @@ function queueRow(row: QueueRow, place: number, compact: boolean, onOpen: (key: 
   return shaped.child(h_flex().gap(10).items_center().child(v_flex().flex_1().min_w_0().gap(4).child(head).child(h_flex().pl(INDENT).child(line))).child(statePill(row)));
 }
 
+/** The banner, or nothing: no place is held for one that is not there. */
 export function bannerSlot(banner: QueueBanner | null, onOpen: (key: string) => void) {
-  const slot = div().id("queue-banner-slot").flex_none().h(BANNER_SLOT);
-  if (banner === null) return slot;
-  return slot.child(h_flex().id("queue-banner").h(BANNER_SLOT - 8).px(14).gap(12).items_center().rounded(8).border_1().border_color(`${YELLOW.fg}99`).bg(YELLOW.bg)
+  if (banner === null) return [];
+  return [div().id("queue-banner-slot").flex_none().h(BANNER_SLOT).child(h_flex().id("queue-banner").h(BANNER_SLOT - 8).px(14).gap(12).items_center().rounded(8).border_1().border_color(`${YELLOW.fg}99`).bg(YELLOW.bg)
     .child(div().flex_1().min_w_0().truncate().text_size(13).font_semibold().text_color(YELLOW.fg).child(banner.text))
-    .child(button("queue-banner-open", q.open, { primary: true }, () => onOpen(banner.key))));
+    .child(button("queue-banner-open", q.open, { primary: true }, () => onOpen(banner.key))))];
 }
 
 const header = (id: string, text: string) => div().id(id).flex_none().h(HEADER_HEIGHT).pt(8).text_size(11).font_semibold().text_color(COLORS.faint).child(text.toUpperCase());
 
 export type QueueView = { model: QueueListModel; widths: ShellWidths; onOpen(key: string): void; /** The two-position switch of the views, drawn on the right of the title. */ switcher?: ReturnType<typeof div> };
 
-/** The queue's section of the page, with « La file » as its title and the count on its right. The slot of the old reading stays (empty when fresh). */
+/** The queue's section of the page, with « La file » as its title and the count on its right. The line of an old reading is drawn only when the reading is old. */
 export function queueSection(view: QueueView) {
   const { model } = view;
   const compact = !view.widths.sideBeside;
@@ -63,22 +63,22 @@ export function queueSection(view: QueueView) {
   const title = h_flex().flex_none().h(28).items_center().justify_between()
     .child(div().text_size(15).font_semibold().text_color(COLORS.text).child(q.title))
     .child(h_flex().gap(14).items_center().child(div().text_size(12.5).text_color(COLORS.muted).child(count)).children(view.switcher === undefined ? [] : [view.switcher]));
-  const old = div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(stale);
+  const old = stale === "" ? [] : [div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(stale)];
   const body = (() => {
     switch (model.phase) {
-      case "reading": return [bannerSlot(null, view.onOpen), ...[0, 1, 2].map((i) => v_flex().id(`queue-skeleton-${i}`).flex_none().h(rowHeight(compact)).px(14).gap(8).justify_center().rounded(8).border_1().border_color(COLORS.lineSoft).bg(COLORS.card).child(shape(220 + i * 40, 10)).child(shape(320, 10)))];
+      case "reading": return [...[0, 1, 2].map((i) => v_flex().id(`queue-skeleton-${i}`).flex_none().h(rowHeight(compact)).px(14).gap(8).justify_center().rounded(8).border_1().border_color(COLORS.lineSoft).bg(COLORS.card).child(shape(220 + i * 40, 10)).child(shape(320, 10)))];
       case "failed": return [div().text_size(14).text_color(COLORS.warning).child(q.failed), div().text_size(13).text_color(COLORS.faint).child(model.error)];
       case "ready": {
-        if (model.empty) return [bannerSlot(null, view.onOpen), div().id("queue-empty").flex_none().p(16).rounded(8).border_1().border_color(COLORS.lineSoft).bg(COLORS.card).text_size(13.5).text_color(COLORS.muted).child(q.empty)];
+        if (model.empty) return [div().id("queue-empty").flex_none().p(16).rounded(8).border_1().border_color(COLORS.lineSoft).bg(COLORS.card).text_size(13.5).text_color(COLORS.muted).child(q.empty)];
         const run = model.rows.filter((r) => r.group === "running");
         const wait = model.rows.filter((r) => r.group === "waiting");
         const rows = (list: QueueRow[]) => list.map((r, i) => queueRow(r, i + 1, compact, view.onOpen));
-        return [bannerSlot(model.banner, view.onOpen),
+        return [...bannerSlot(model.banner, view.onOpen),
           ...(run.length > 0 ? [header("queue-head-running", q.running(run.length)), ...rows(run)] : []),
           ...(wait.length > 0 ? [header("queue-head-waiting", q.waiting(wait.length)), ...rows(wait)] : []),
           div().flex_none().pt(8).text_size(12.5).text_color(COLORS.muted).child(q.note)];
       }
     }
   })();
-  return v_flex().id("queue-section").flex_none().gap(ROW_GAP).child(title).child(old).children(body);
+  return v_flex().id("queue-section").flex_none().gap(ROW_GAP).child(title).children(old).children(body);
 }
