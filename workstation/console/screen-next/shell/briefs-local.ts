@@ -14,7 +14,7 @@ import { checkbox } from "./checkbox.ts";
 import { shape } from "./skeleton.ts";
 
 const W = WORDS.briefs;
-export type LocalHandlers = { onToggle(name: string): void; onChange(name: string): void; onReread(): void; onSend(): void };
+export type LocalHandlers = { onToggle(name: string): void; onChange(name: string): void; onReread(): void; onSend(): void; onSendOne(name: string): void };
 export type LocalView = { block: LocalBlock; sent: BriefsModel["sent"]; sending: boolean; rereading: boolean; change: { name: string; read: Loadable<Change> } | null; narrow: boolean; handlers: LocalHandlers };
 
 const PILL_PX = 120;
@@ -40,9 +40,10 @@ function row(view: LocalView, r: LocalRow) {
     ? v_flex().flex_1().min_w_0().gap(4).child(title).child(h_flex().gap(8).items_center().child(pill(p.text, p.tone)).child(div().flex_1().min_w_0().truncate().text_size(12.5).text_color(COLORS.muted).child(line)))
     : v_flex().flex_1().min_w_0().gap(2).child(title).child(div().min_w_0().truncate().text_size(12.5).text_color(COLORS.muted).child(line));
   const see = r.state === "modified" ? [button(`briefs-change-${r.name}`, view.narrow ? W.local.seeChangeShort : view.change?.name === r.name ? W.local.hideChange : W.local.seeChange, { title: W.local.seeChangeTitle }, () => view.handlers.onChange(r.name))] : [];
+  const send = r.selectable ? [button(`briefs-send-${r.name}`, W.local.sendOne, { primary: true, disabled: view.sending, title: W.local.sendOneTitle }, () => view.handlers.onSendOne(r.name))] : [];
   const box = r.selectable ? checkbox(`briefs-box-${r.name}`, r.checked, !view.sending, r.name, () => view.handlers.onToggle(r.name)) : div().flex_none().w(18);
   return h_flex().id(`briefs-local-${r.name}`).flex_none().min_h(view.narrow ? 66 : 62).px(14).py(8).gap(12).items_center().rounded(8).border_1().border_color(warm ? `${COLORS.warning}66` : COLORS.lineSoft).bg(warm ? "#2A2517" : COLORS.card)
-    .child(box).child(text).children(view.narrow ? [] : [pill(p.text, p.tone)]).children(see);
+    .child(box).child(text).children(view.narrow ? [] : [pill(p.text, p.tone)]).children(see).children(send);
 }
 
 /** The differences of a modified brief, under its line: the files whose text differs, with a few lines of each (the engine bounded and cleaned them). */

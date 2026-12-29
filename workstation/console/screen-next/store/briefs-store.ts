@@ -248,9 +248,10 @@ export class BriefsStore {
    * The only gesture that sends: the briefs ticked in what is on screen, one at a time, each by its own action. Nothing is sent with nothing ticked. A brief that failed stays ticked;
    * an outcome that is not known stops the rest (read back first). The result of each brief is kept in `sent`; the folder is read again after.
    */
-  async sendSelection(): Promise<void> {
+  async sendSelection(only?: string): Promise<void> {
     const host = this.shell.host;
-    const names = [...this.ticked];
+    // « Envoyer » on a line sends that one brief, ticked or not, through the same path as the selection.
+    const names = only === undefined ? [...this.ticked] : [only];
     if (host === null || this.sending || names.length === 0) return;
     this.sending = true;
     this.sent = [];

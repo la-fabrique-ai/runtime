@@ -193,6 +193,7 @@ export const WORDS = {
       seeChange: "Voir ce qui change", seeChangeShort: "Voir", hideChange: "Masquer", seeChangeTitle: "Compare le fichier de ce poste à la version de l’hôte (rien n’est envoyé)",
       selected: (n: number) => `${n === 0 ? "Aucun brief sélectionné" : n === 1 ? "1 brief sélectionné" : `${n} briefs sélectionnés`} · rien ne part avant votre clic`,
       send: "Déposer la sélection", sending: "Dépôt…", sendTitle: "Dépose les briefs cochés, un par un",
+      sendOne: "Envoyer", sendOneTitle: "Dépose ce brief seul, sans toucher à la sélection",
     },
     change: {
       reading: "Lecture des différences…", none: "Aucune différence de fichier à montrer.", failed: "Les différences n’ont pas pu être lues.",

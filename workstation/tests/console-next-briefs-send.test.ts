@@ -133,3 +133,13 @@ test("an unknown outcome stays with the first brief when the order of the ticked
   assert.equal(p.s.sent.find((r) => r.name === "a.md")?.ok, false, "the other was not sent");
   assert.deepEqual(pushed(p), ["b.md"]);
 });
+
+test("« Envoyer » on a line sends that one brief only, ticked or not, and leaves the other ticks alone", async () => {
+  const p = page();
+  p.s.open(); await settle(); p.s.model();
+  await p.s.sendSelection("mod.md"); // not ticked: its own button still sends it
+  assert.deepEqual(pushed(p), ["mod.md"]);
+  assert.deepEqual(p.s.sent.map((r) => [r.name, r.ok]), [["mod.md", true]]);
+  const m = p.s.model();
+  assert.deepEqual(m.local.kind === "ready" && m.local.rows.filter((r) => r.checked).map((r) => r.name), ["one.md", "two.md"]);
+});
