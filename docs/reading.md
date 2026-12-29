@@ -1693,7 +1693,7 @@ instance read for the alerts. `forge team status --quick` reads nothing of it. N
 the display. When the file is **absent, unreadable, of an unknown version or older than 3 minutes**, the reading puts one line first:
 `host monitoring: not read yet …`, `host monitoring: not read for N minutes …` or `host monitoring: its kept result is unreadable …`.
 It never answers an empty list for a result it did not read, and the last kept lines of a too old result stay after that line.
-No field or capability is added: the number age is in `forge team status` (`host alerts computed N s ago`); a structured age comes
+No field or capability is added: the numeric age is in `forge team status` (`host alerts computed N s ago`); a structured age comes
 with T-225.
 
 **The trace of a `tickets.list` read (T-208.2).** Outside the protocol (no verb, field or capability), the host times its own
