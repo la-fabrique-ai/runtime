@@ -60,6 +60,7 @@ export function readCitations(store: string, set: string): CitationsResult {
       const st = lstatSync(join(dir, name));
       const e = entry ?? (st.isDirectory() ? `${name}/` : name);
       if (st.isDirectory()) {
+        if (++count > B.files) return "files"; // un dossier compte comme un fichier : un jeu de dossiers vides est borné aussi
         if (entry === null) {
           if (!isBriefPath(name)) continue;
           if (!files.has(e) && files.size >= B.entries) return "entries";
