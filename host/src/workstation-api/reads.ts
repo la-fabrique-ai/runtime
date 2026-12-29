@@ -12,6 +12,7 @@ import { HOST_GIT_CWD } from "../services/git/mirror.ts";
 import { branchRecord } from "../services/git/branch-records.ts";
 import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../services/briefs/store.ts";
 import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
+import { readCitations } from "../services/briefs/citations.ts";
 import { listSets } from "../services/briefs/receive.ts";
 import { inspectImage } from "../container-api/captures.ts";
 import { CAPTURE_BYTES_MAX } from "../../../shared/src/container-api/qa-captures.ts";
@@ -569,6 +570,13 @@ export function readBrief(p: ProjectConfig, params: Params<"brief.read">): Resul
     }
   }
   return { path: raw, bytes: f.bytes, text };
+}
+
+// `briefs.citations` (T-215.1) : lecture seule, recalculée à chaque appel ; le calcul est dans services/briefs/citations.ts.
+export function readBriefCitations(p: ProjectConfig, params: Params<"briefs.citations">): Result<"briefs.citations"> {
+  const store = briefsDir(p);
+  if (!isSetFolder(store, params.set)) throw new RpcError("not-found", `no brief set ${params.set}`);
+  return readCitations(store, params.set);
 }
 
 // briefs.list : ce que `forge team briefs-list` sait, en valeurs.

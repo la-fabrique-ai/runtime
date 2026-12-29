@@ -81,6 +81,16 @@ export const briefsRequestsResult = z.looseObject({
 });
 export const briefsRequestWithdrawResult = z.looseObject({ set: str, entry: str, withdrawn: z.literal(true) });
 export const briefsOptionsSetResult = z.looseObject({ set: str, entry: str, options: z.array(str) });
+// T-215.1. Les citations d'un jeu : les entrées (un fichier de la racine, ou un dossier avec sa barre finale) que d'autres entrées du même
+// jeu citent par leur nom, avec les noms de celles qui les citent (`by`, au plus 50 ; `count` en dit le nombre). Jamais un texte de brief.
+// `computed: false` : une borne dure a été passée, rien n'est rendu. `skipped` : les fichiers trop gros, non lus.
+export const briefsCitationsResult = z.union([
+  z.looseObject({
+    set: str, computed: z.literal(true), skipped: z.number().int().nonnegative(),
+    cited: z.array(z.looseObject({ entry: str, by: z.array(str).max(50), count: z.number().int().min(1) })),
+  }),
+  z.looseObject({ set: str, computed: z.literal(false), reason: z.enum(["entries", "files", "bytes", "work"]) }),
+]);
 export const briefsVersionsResult = z.looseObject({
   entries: z.record(str, z.looseObject({ version: z.number().int().nonnegative(), files: z.record(str, str) })),
 });
