@@ -33,10 +33,10 @@ function tab(model: NotebookModel, id: TabId, handlers: ControlHandlers) {
     .child(div().flex_none().w(COUNT_PX).text_size(12).font_semibold().text_color(on ? COLORS.accentText : COLORS.faint).child(count === null ? "" : count > 999 ? "999+" : String(count)));
 }
 
-/** The one line under the tabs: a refusal of the host, an old reading, what the tab shows of how many, or that the page reads. */
+/** The one line under the tabs: a refusal of the host, an old reading, what the tab shows of how many, (nothing while the page reads). */
 export function sayLine(model: NotebookModel, said: string | null): { text: string; warn: boolean } {
   if (said !== null) return { text: said, warn: true };
-  if (model.state === "reading") return { text: W.reading, warn: false };
+  // While the page reads, no line: the ready state may have none either, and a line drawn only while reading would push every row up when it goes.
   if (model.state !== "ready") return { text: "", warn: false };
   if (model.stale !== null) return { text: W.old(model.stale), warn: true };
   // A text searched: the result of the tab shown (the number found of the number it holds), and when the search ran on a part only, the line says so.
