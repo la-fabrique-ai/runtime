@@ -2,7 +2,7 @@
 
 Two words say where a ticket is and who has to act. The host calculates them in one place, for the list and for the ticket read whole: `forge tickets`, `forge ticket` and the console show what it says, so they no longer each cross a status with half a dozen fields and give different answers.
 
-Nothing is recorded: the host reads what the ticket already carries (its status, its preparation, its requests, its problems, its waits) each time you ask. The list of statuses does not change, and the old fields (`awaits`, `held`, `waiting`, `retained`, `mirrorWait`…) stay in the answers: [the fields](reading.md#forge-tickets---json-ticketslist) are in the reading reference.
+Nothing is recorded, and the pause of an executor is calculated by the control, from the host's executor status (T-223): the host reads what the ticket already carries (its status, its preparation, its requests, its problems, its waits) each time you ask. The list of statuses does not change, and the old fields (`awaits`, `held`, `waiting`, `retained`, `mirrorWait`…) stay in the answers: [the fields](reading.md#forge-tickets---json-ticketslist) are in the reading reference.
 
 ## The stages
 
@@ -64,7 +64,7 @@ The reason is a code of a closed list, with at most one identifier (a ticket or 
 | `waiting` | `ticket` + `id` | it waits for that ticket |
 | `waiting` | `mirror` | its repository mirror lacks the merged work; the host refreshes it |
 | `waiting` | `executor-free` | a sub-task is ready, no executor is free |
-| `waiting` | `executor-paused` + `id` | the executor `id` is paused and holds a mission of the ticket (the control learns it from the executor status of the host, T-223) |
+| `waiting` | `executor-paused` + `id` | the executor `id` is paused and holds a mission of the ticket (the control learns it from the executor status of the host, T-223; the host adds nothing to the state when it reads) |
 
 For `you`, the first eight reasons and `held` are the values of `awaits` (with `held` first); `paused` and `change` are not (see `parked` and `changing` in [reading](reading.md#forge-tickets---json-ticketslist)).
 

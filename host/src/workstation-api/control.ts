@@ -101,6 +101,8 @@ function projectRead(req: ReadRequest, reply: Record<string, unknown>): unknown 
         preparation: reply.preparation ?? null, questions: reply.questions ?? [], revisions: reply.revisions ?? [],
         problems: reply.problems ?? [], dependsOn: reply.dependsOn ?? [], retained: reply.retained === true, startsFrom: reply.startsFrom ?? null,
         resumes: reply.resumes ?? null, resumedBy: isArray(reply.resumedBy) ? reply.resumedBy : [],
+        // T-223 : les pauses faites des exécuteurs qui tiennent une mission du ticket, rangées par le contrôle ; absent sans pause.
+        paused: isArray(reply.paused) ? reply.paused : [],
       };
     }
     case "mission":
