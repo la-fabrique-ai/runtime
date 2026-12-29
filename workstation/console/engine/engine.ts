@@ -164,6 +164,14 @@ async function hostAnnounces(forge: Forge, home: string, capability: string): Pr
   return capabilities.includes(capability);
 }
 
+/** `status.host-alerts` as the list reads it: a `hello` that fails is « unread » (not kept, unlike `hostAnnounces`), so that the list says its alerts could not be read (T-225.5). */
+async function hostAlertsAnnounced(forge: Forge, home: string): Promise<boolean | "unread"> {
+  const seen = announced.get(`${home}\0${forge.host}`);
+  if (seen !== undefined && Date.now() - seen.at < 60_000) return seen.capabilities.includes("status.host-alerts");
+  try { await call(forge.host, "hello", {}); } catch { return "unread"; }
+  return hostAnnounces(forge, home, "status.host-alerts");
+}
+
 // T-238.1: the connection is asked of ssh's own check (no signature, nothing opened); the team of a repository is what the host's project says (`project.read`, the answer of `forge team for-repo`), read only over an open connection.
 const hostConnected = async (host: string): Promise<boolean> => {
   const known = loadHosts().find((h) => h.name === host);
@@ -552,7 +560,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       },
       "issues.list": async ({ all }) => {
         // `all`: every status, the done and the cancelled too (a page that lists the whole project); the host's `statuses` parameter says it.
-        const list = await tickets(forge, all === true ? [...TICKET_STATUSES] : undefined, () => hostAnnounces(forge, home, "status.host-alerts"));
+        const list = await tickets(forge, all === true ? [...TICKET_STATUSES] : undefined, () => hostAlertsAnnounced(forge, home));
         // The captures kept for a ticket that is not in the list (finished or cancelled) go with it: only a list without those says which they are.
         // A whole list says it by `done` and `cancelled`: the open ones are the others.
         try { capturesCache().prune(new Set(list.tickets.filter((t) => all !== true || (t.status !== "done" && t.status !== "cancelled")).map((t) => t.id))); } catch { /* the list does not depend on the cache */ }
@@ -755,7 +763,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       "missions.list": async () => {
-        const list = await tickets(forge, undefined, () => hostAnnounces(forge, home, "status.host-alerts"));
+        const list = await tickets(forge, undefined, () => hostAlertsAnnounced(forge, home));
         const data = list.tickets.flatMap((line) => {
           const { key, title, missionStage, waits, waitingSince, working, subtasks, problems, phase } = issueOf(line, kept(line.id).opened);
           return missionStage ? [{ issueKey: key, title, stage: missionStage, host, phase,

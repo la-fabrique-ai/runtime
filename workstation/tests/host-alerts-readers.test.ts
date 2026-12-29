@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdTickets } from "../src/commands/ticket/list.ts";
 import { cmdGuide } from "../src/commands/guide/index.ts";
-import { problemsReader } from "../src/services/host/host-alerts.ts";
+import { HOST_ALERTS_UNREAD, problemsReader } from "../src/services/host/host-alerts.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { requests, rpcAnswers } from "../../tests/lib/fake-rpc.ts";
@@ -35,7 +35,7 @@ const status = (lines: string[]): ExecRule => rpcAnswers("status", { members: []
 const list = (problems: string[]): ExecRule => rpcAnswers("tickets.list", { tickets: [], problems });
 
 test("forge tickets: the alerts are read in `status` when announced, once each, with the control's problems", async () => {
-  const ctx = fakeContext({ rules: [list([CONTROL, MEMORY]), hello(["status.host-alerts"]), status([MEMORY, UNREAD])] });
+  const ctx = fakeContext({ rules: [list([CONTROL]), hello(["status.host-alerts"]), status([MEMORY, UNREAD])] });
   assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
   assert.deepEqual(ctx.out_lines.filter((l) => l.startsWith("problem:")), [`problem: ${CONTROL}`, `problem: ${MEMORY}`, `problem: ${UNREAD}`]);
   assert.equal(requests(ctx).filter((r) => r.verb === "status").length, 1);
@@ -57,7 +57,7 @@ test("forge tickets --json is the list's line, with no alert added", async () =>
 
 test("the loop of forge shows the alerts at the home, read in `status` when announced and in the list otherwise", async () => {
   for (const [capabilities, expected] of [[["status.host-alerts"], [`! ${MEMORY}`, `! ${UNREAD}`]], [[], [`! ${MEMORY}`]]] as const) {
-    const ctx = fakeContext({ rules: [list([MEMORY]), hello([...capabilities]), status([MEMORY, UNREAD])], answers: [7] });
+    const ctx = fakeContext({ rules: [list(capabilities.length ? [] : [MEMORY]), hello([...capabilities]), status([MEMORY, UNREAD])], answers: [7] });
     assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
     assert.deepEqual(ctx.out_lines.filter((l) => l.startsWith("! ")), expected);
   }
@@ -67,11 +67,16 @@ test("the reader reads `status` at most once in 30 seconds and shows each line o
   const ctx = fakeContext({ rules: [hello(["status.host-alerts"]), status([MEMORY])] });
   let clock = 0;
   const read = problemsReader(ctx, host, () => clock);
-  assert.deepEqual(await read([MEMORY, CONTROL]), [CONTROL, MEMORY]);
+  assert.deepEqual(await read([CONTROL]), [CONTROL, MEMORY]);
   clock = 29_999;
   await read([]);
   assert.equal(requests(ctx).filter((r) => r.verb === "status").length, 1);
   clock = 30_000;
   await read([]);
   assert.equal(requests(ctx).filter((r) => r.verb === "status").length, 2);
+});
+
+test("the reader says the alerts could not be read when `status` fails on a host that announces them", async () => {
+  const ctx = fakeContext({ rules: [hello(["status.host-alerts"]), rpcAnswers("status", { members: [], problems: null, tickets: null, hostAlerts: "malformed" })] });
+  assert.deepEqual(await problemsReader(ctx, host)([CONTROL]), [CONTROL, HOST_ALERTS_UNREAD]);
 });

@@ -104,6 +104,8 @@ export const ALERTS_MS = 30_000;
 const alertsKept = new Map<string, { at: number; lines: string[] }>();
 /** The tests' door: what was kept of the hosts' alerts is forgotten, as a new process would have it. */
 export function forgetHostAlerts(): void { alertsKept.clear(); }
+/** The line shown when the host's alerts cannot be read (the read is not kept: the next list tries again). */
+export const ALERTS_UNREAD = "The host's alerts could not be read (status did not answer).";
 const keepAlerts = (host: string, lines: string[]): void => { alertsKept.set(host, { at: Date.now(), lines }); };
 
 /** The host's alerts as `status` keeps them: kept 30 seconds (a `status` read for another reason refreshes them, with no read of its own). */
@@ -118,20 +120,21 @@ async function hostAlertLines(forge: Forge): Promise<string[]> {
 
 /**
  * The host's tickets. Without `statuses`, the host leaves out those done or cancelled.
- * `alertsInStatus`: the host announces `status.host-alerts`: its alerts are then read in `status` (at most every 30 seconds), and the
- * ones the list still carries are left out of the list's own, so that no line shows twice; without it, the list's problems are all there is.
+ * `alertsInStatus`: whether the host announces `status.host-alerts` (`"unread"`: `hello` could not be read). The host's alerts are then read in
+ * `status` (at most every 30 seconds); the list carries only the control's problems. A `status` or `hello` that fails shows one line saying
+ * the alerts could not be read, never nothing (T-225.5); without the capability, the list's problems are all there is.
  */
-export async function tickets(forge: Forge, statuses?: Params<"tickets.list">["statuses"], alertsInStatus?: () => Promise<boolean>): Promise<{ tickets: TicketLine[]; problems: string[] }> {
+export async function tickets(forge: Forge, statuses?: Params<"tickets.list">["statuses"], alertsInStatus?: () => Promise<boolean | "unread">): Promise<{ tickets: TicketLine[]; problems: string[] }> {
   const { data } = await call(forge.host, "tickets.list", statuses ? { statuses } : {});
   const { tickets, problems } = data as unknown as { tickets: TicketLine[]; problems: string[] };
   const control = problems.filter((text) => text.trim());
   let alerts: string[] = [];
-  if (alertsInStatus !== undefined && await alertsInStatus()) {
-    // A failed `status` read leaves the list as it is: an alert is not lost for it.
-    try { alerts = (await hostAlertLines(forge)).filter((text) => text.trim()); } catch { alerts = []; }
+  const announced = alertsInStatus === undefined ? false : await alertsInStatus();
+  if (announced === "unread") alerts = [ALERTS_UNREAD];
+  else if (announced) {
+    try { alerts = (await hostAlertLines(forge)).filter((text) => text.trim()); } catch { alerts = [ALERTS_UNREAD]; }
   }
-  const own = new Set(alerts);
-  return { tickets, problems: [...control.filter((text) => !own.has(text)), ...alerts].map((text) => `${forge.host}: ${text}`) };
+  return { tickets, problems: [...control, ...alerts].map((text) => `${forge.host}: ${text}`) };
 }
 
 export async function ticket(forge: Forge, id: string, fresh = false): Promise<TicketWhole> {
