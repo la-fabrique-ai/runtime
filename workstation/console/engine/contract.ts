@@ -35,6 +35,11 @@ export interface Project {
    * is shown as no state.
    */
   connection?: "connected" | "unreachable" | "awaiting-human";
+  /**
+   * T-225.3: the host's alerts (memory, disk, a pause that lasts, « not read for N minutes »), one text per line, cleaned and bounded by the engine; read from the `status` the engine makes
+   * for this list anyway. Absent when the host says none or does not announce `status.host-alerts`. Only the Hosts page of the new console draws it.
+   */
+  alerts?: string[];
 }
 
 /** T-206.2: what a folder is to the repository of the project: its clone (the main working tree), another working tree of it, another repository (or one with no GitHub origin), or no git working tree. */

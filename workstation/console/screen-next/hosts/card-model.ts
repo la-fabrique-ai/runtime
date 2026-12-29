@@ -172,7 +172,8 @@ export function hostCardModel(input: CardInput): HostCardModel {
   const { project, card } = input;
   const state = stateOf(project);
   const lima = card?.kind === "lima";
-  const rows: HostRow[] = [];
+  // T-225.3: one row per alert of the host, first on the card; the text is the engine's cleaned line, drawn as text. None for a host with no alert.
+  const rows: HostRow[] = (project.alerts ?? []).map((text, i) => row(`alert-${i}`, W.rows.alert, text, { tone: "warning" }));
   const connection = connectionRow(input, state);
   if (card === undefined && input.reading) {
     rows.push(readingRow("installed", W.rows.installed), readingRow("version", W.rows.version), readingRow("project", W.rows.project), readingRow("briefs", W.rows.briefs));
