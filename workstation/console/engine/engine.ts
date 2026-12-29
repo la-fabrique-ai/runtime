@@ -168,8 +168,10 @@ async function hostAnnounces(forge: Forge, home: string, capability: string): Pr
 async function hostAlertsAnnounced(forge: Forge, home: string): Promise<boolean | "unread"> {
   const seen = announced.get(`${home}\0${forge.host}`);
   if (seen !== undefined && Date.now() - seen.at < 60_000) return seen.capabilities.includes("status.host-alerts");
-  try { await call(forge.host, "hello", {}); } catch { return "unread"; }
-  return hostAnnounces(forge, home, "status.host-alerts");
+  let capabilities: readonly string[];
+  try { capabilities = (await call(forge.host, "hello", {})).data.capabilities ?? []; } catch { return "unread"; }
+  announced.set(`${home}\0${forge.host}`, { at: Date.now(), capabilities });
+  return capabilities.includes("status.host-alerts");
 }
 
 // T-238.1: the connection is asked of ssh's own check (no signature, nothing opened); the team of a repository is what the host's project says (`project.read`, the answer of `forge team for-repo`), read only over an open connection.
