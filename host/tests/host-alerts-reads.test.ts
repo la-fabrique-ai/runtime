@@ -26,7 +26,7 @@ test("the three readings return a fresh kept result as it is, and run no df or s
   writeHostAlerts([ALERT], new Date(Date.now() - 20_000));
   const list = await readTickets(s.ctx, s.p, {});
   assert.deepEqual(list.problems, [ALERT, "orchestrator line"]);
-  assert.deepEqual((await readStatus(s.ctx, s.p)).problems, [ALERT]);
+  assert.deepEqual((await readStatus(s.ctx, s.p)).hostAlerts?.lines, [ALERT]);
   assert.equal(await status(s.ctx, s.p, false, false), 0);
   assert.ok(s.ctx.out_lines.includes(ALERT));
   assert.ok(s.ctx.out_lines.some((l) => /^host alerts computed (19|20|21|22) s ago$/.test(l)), s.ctx.out_lines.join("\n"));
@@ -37,7 +37,7 @@ test("an absent, unreadable or too old result is a line of non-reading, never an
   const s = setup();
   const read = async () => [
     (await readTickets(s.ctx, s.p, {})).problems[0]!,
-    (await readStatus(s.ctx, s.p)).problems![0]!,
+    (await readStatus(s.ctx, s.p)).hostAlerts!.lines[0]!,
   ];
   for (const line of await read()) assert.match(line, NOT_READ);
   writeHostAlerts([], new Date());

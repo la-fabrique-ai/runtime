@@ -63,7 +63,7 @@ import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Rev
 import type { HeldMission } from "../../../shared/src/container-api/missions.ts";
 import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
 import { humanCall, readControl } from "./control.ts";
-import { hostAlertLines } from "../services/project/host-alerts.ts";
+import { hostAlertLines, hostAlertsField } from "../services/project/host-alerts.ts";
 import { startTrace, type TraceDeps } from "./list-trace.ts";
 
 const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
@@ -230,8 +230,9 @@ export function pauseText(p: PauseState): string {
 export async function readStatus(ctx: Context, p: ProjectConfig): Promise<Result<"status">> {
   const { members } = await memberStatuses(ctx, p, null);
   const pilotRestart = pilotRestartReading();
-  // T-224.2 : les alertes de l'hôte gardées, avec la ligne de non-lecture quand le résultat manque ou est trop vieux.
-  return { members, problems: hostAlertLines().lines, tickets: null, ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}), ...updateLockField(new Date()) };
+  // T-224.2 : `problems` porte les alertes de l'hôte gardées, avec la ligne de non-lecture quand le résultat manque ou est trop vieux ;
+  // T-225.1 : le champ `hostAlerts` (capacité `status.host-alerts`) porte les mêmes lignes et l'instant du calcul.
+  return { members, problems: hostAlertLines().lines, tickets: null, hostAlerts: hostAlertsField(), ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}), ...updateLockField(new Date()) };
 }
 
 // `tickets.list` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.
