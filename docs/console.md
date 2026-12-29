@@ -442,8 +442,8 @@ requests stays (no second list), or, before the pull-request stage, what it will
   closed refusals told), each field with its own draft. « Demander des correctifs » opens it on the ticket with an empty zone and **creates nothing**.
   The toggle **« Terminal »** opens the page « Pilote » of this console, whose body is the Pilot's terminal in a window over the page (T-200).
 - **The sample tickets** of the test console (`sample/data.ts`) gain one ticket of each state: a question (T-4), a plan to approve (T-5), a wait for
-  another ticket (T-6), pull requests (T-7), a replacement (T-8), and a slow one (T-9, its detail comes after a minute). A ticket's page is reached only
-  by a click, and `herdr-app do` cannot click in a module: the capture command cannot reach it.
+  another ticket (T-6), pull requests (T-7), a replacement (T-8), and a slow one (T-9, its detail comes after a minute). A ticket's page and each of its tabs are
+  reached with no click (`next.openAt`): `sh workstation/console/shot.sh console next-ticket-development`.
 
 ### The page « Équipe » in the new console (T-202)
 
