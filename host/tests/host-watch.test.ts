@@ -35,7 +35,7 @@ test("the service computes at start, keeps the result, and the timer recomputes"
   const first = readHostAlerts();
   assert.ok(first.read);
   const at = first.computedAt;
-  let again = first;
+  let again: ReturnType<typeof readHostAlerts> = first;
   for (let i = 0; i < 100 && (!again.read || again.computedAt === at); i++) { await tick(10); again = readHostAlerts(); }
   assert.ok(again.read && again.computedAt !== at);
   assert.deepEqual(JSON.parse(readFileSync(hostAlertsPath(), "utf8")).lines, []);
