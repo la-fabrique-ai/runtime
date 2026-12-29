@@ -3,6 +3,7 @@
 // The tab keeps the order its questions were first shown in, so an answer going down never moves the field being typed in. No Herdr here: the field is any
 // object with a value.
 import { keepOrder } from "../state/stable-order.ts";
+import { plain } from "../ticket/document.ts";
 import type { HeadQuestion } from "../ticket/head-block.ts";
 
 export type DraftField = { value(): string; set_value(text: string): void };
@@ -44,10 +45,10 @@ export class AnswerDrafts<F extends DraftField> {
     return p !== undefined && (p === "other" || p < q.choices.length) ? p : q.choices.length > 0 ? 0 : "other";
   }
   pick(q: Asked, which: number | "other"): void { this.picks.set(keyOf(q), which); }
-  /** « Répondre » on the tab: the picked proposal goes as it is; « Autre réponse » goes as the field says. The same gesture and guards as `send`; the field is kept when a proposal went. */
+  /** « Répondre » on the tab: the picked proposal goes as the tab shows it (its plain words: what is read is what is sent); « Autre réponse » goes as the field says. The same gesture and guards as `send`; the field is kept when a proposal went. */
   sendPicked(q: HeadQuestion): Promise<boolean> {
     const p = this.picked(q);
-    return p === "other" ? this.send(q) : this.answer(q, q.choices[p]!);
+    return p === "other" ? this.send(q) : this.answer(q, plain(q.choices[p]!));
   }
   /** The answered questions, folded until asked. */
   answeredOpen(): boolean { return this.foldOpen; }

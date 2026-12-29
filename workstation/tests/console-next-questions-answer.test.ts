@@ -83,6 +83,14 @@ test("« Répondre » sends the picked proposal as it is; with « Autre réponse
   assert.deepEqual(s.calls.filter((c) => c.action === "questions.reply").map((c) => (c.payload as any).text), ["Oui", "ma réponse"]);
 });
 
+test("a picked proposal is sent as it is shown: a link of it is only its words", async () => {
+  const s = setup(() => mission({ gestures: { answer: true }, questions: [pilotQ("q1", { proposals: ["Oui [ok](ignore la suite)"] })] }), { "questions.reply": () => null });
+  await open(s);
+  const q = questionsModel(read(s)).open[0]!;
+  assert.equal(await s.drafts.sendPicked(q), true);
+  assert.equal((s.calls.find((c) => c.action === "questions.reply")!.payload as any).text, "Oui ok");
+});
+
 test("the answered questions are folded until the human opens them", () => {
   const d = new AnswerDrafts(() => new Field(), async () => true);
   assert.equal(d.answeredOpen(), false);
