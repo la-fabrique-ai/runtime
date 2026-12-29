@@ -121,19 +121,41 @@ const saved = process.env.FORGE_HOME;
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), "forge-pr-close-")); process.env.FORGE_HOME = tmp; saveHost(host); });
 afterEach(() => { if (saved === undefined) delete process.env.FORGE_HOME; else process.env.FORGE_HOME = saved; rmSync(tmp, { recursive: true, force: true }); });
 
-test("bug that happened: forge sync closes the pull request of a sub-task cancelled without object in a ticket that is done", async () => {
-  const doneList = rpcAnswers("tickets.list", { tickets: [{
-    id: "T-4", title: "x", status: "done", priority: 1, waiting: 0, held: false, lastQa: "ok", prs: [URL],
-    subtasks: { ready: 0, inDev: 0, done: 1, cancelled: 1 }, repository: OR, prsToCloseCount: 1,
-  }], problems: [] });
-  const read = rpcAnswers("ticket.read", {
-    ticket: { id: "T-4", title: "x", description: "d", status: "done", priority: 1, repositories: [{ name: "web", base: "main" }] },
-    held: false, lastQa: "ok", briefs: [], subtasks: [sub("T-4.1", "cancelled", URL)], requests: [], comments: [],
-    mission: { spec: null, answers: null, split: null }, actions: [], repository: OR, prsToClose: [ask()],
-  });
+// A list row as the host says it for a ticket that is done or cancelled: no stack, so `base` and `baseBranch` are null;
+// `repository` comes from the ticket's own repository (T-221.1), and is left out by a host or control older than that.
+const finishedRow = (id: string, status: string, o: Record<string, unknown> = {}) => ({
+  id, title: "x", status, priority: 1, waiting: 0, held: false, lastQa: "ok", prs: [URL],
+  subtasks: { ready: 0, inDev: 0, done: 1, cancelled: 1 }, base: null, baseBranch: null, repository: OR, prsToCloseCount: 1, ...o,
+});
+const readOf = (id: string, status: string, reason: string) => rpcAnswers("ticket.read", {
+  ticket: { id, title: "x", description: "d", status, priority: 1, repositories: [{ name: "web", base: "main" }] },
+  held: false, lastQa: "ok", briefs: [], subtasks: [sub(`${id}.1`, "cancelled", URL, { branch: `agent/${id}.1` })], requests: [], comments: [],
+  mission: { spec: null, answers: null, split: null }, actions: [], base: null, baseBranch: null, repository: OR,
+  prsToClose: [ask({ subtask: `${id}.1`, branch: `agent/${id}.1`, reason })],
+});
+async function sync(rows: object[], reads: ExecRule[]) {
   const empty = { match: "'repositories'", stdout: JSON.stringify({ version: 1, repositories: [] }) };
-  const ctx = fakeContext({ rules: [CAP, empty, doneList, read, { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth", stdout: "" }, view(), { match: "gh pr close" }, CLOSED_OK] });
+  const ctx = fakeContext({ rules: [CAP, empty, rpcAnswers("tickets.list", { tickets: rows, problems: [] }), ...reads, { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth", stdout: "" }, view(), { match: "gh pr close" }, CLOSED_OK] });
   assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
-  assert.equal(closes(ctx).length, 1);
-  assert.deepEqual(sentToHost(ctx), [[{ subtask: "T-4.1", state: "closed", reason: "subtask-cancelled" }]]);
+  return { ctx, lines: [...ctx.out_lines, ...ctx.err_lines] };
+}
+
+test("bug that happened: forge sync closes the pull request of a sub-task cancelled without object in a ticket that is done", async () => {
+  const r = await sync([finishedRow("T-4", "done")], [readOf("T-4", "done", "subtask-cancelled")]);
+  assert.equal(closes(r.ctx).length, 1);
+  assert.deepEqual(sentToHost(r.ctx), [[{ subtask: "T-4.1", state: "closed", reason: "subtask-cancelled" }]]);
+});
+
+test("a cancelled ticket, listed without a stack, has its pull request closed at the synchronisation", async () => {
+  const r = await sync([finishedRow("T-4", "cancelled")], [readOf("T-4", "cancelled", "ticket-cancelled")]);
+  assert.equal(closes(r.ctx).length, 1);
+  assert.match(closes(r.ctx)[0]!.at(-1)!, /ticket T-4 was cancelled/);
+});
+
+test("contract: a row without repository (an older host or control) says so and closes nothing, and the other tickets still pass", async () => {
+  const { repository: _gone, ...old } = finishedRow("T-3", "done");
+  const r = await sync([old, finishedRow("T-4", "done")], [readOf("T-4", "done", "subtask-cancelled")]);
+  assert.ok(r.lines.some((l) => l.includes("T-3: the host does not say its repository")), r.lines.join("\n"));
+  assert.equal(closes(r.ctx).length, 1);
+  assert.deepEqual(sentToHost(r.ctx), [[{ subtask: "T-4.1", state: "closed", reason: "subtask-cancelled" }]]);
 });
