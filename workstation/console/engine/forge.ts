@@ -79,7 +79,9 @@ export async function projects(names: Map<string, string>): Promise<Project[]> {
       }
     };
     try {
-      await call(host, "status", {});
+      // This read is made for every command already: the alerts it carries are kept (T-225.2), so the lists need no read of their own.
+      const { data } = await call(host, "status", {});
+      if (data.hostAlerts) keepAlerts(host, data.hostAlerts.lines);
       return { host, name: names.get(host) ?? host, reachable: true, connection: "connected", ...await forge() };
     } catch (error) {
       // A host that does not answer stays selectable: its reason goes with it. One that waits for the human (a signature asked
@@ -90,11 +92,39 @@ export async function projects(names: Map<string, string>): Promise<Project[]> {
   }));
 }
 
-/** The host's tickets. Without `statuses`, the host leaves out those done or cancelled. */
-export async function tickets(forge: Forge, statuses?: Params<"tickets.list">["statuses"]): Promise<{ tickets: TicketLine[]; problems: string[] }> {
+/** How long a host's alerts, read in `status`, are kept before `status` is read again (T-225.2). */
+export const ALERTS_MS = 30_000;
+const alertsKept = new Map<string, { at: number; lines: string[] }>();
+/** The tests' door: what was kept of the hosts' alerts is forgotten, as a new process would have it. */
+export function forgetHostAlerts(): void { alertsKept.clear(); }
+const keepAlerts = (host: string, lines: string[]): void => { alertsKept.set(host, { at: Date.now(), lines }); };
+
+/** The host's alerts as `status` keeps them: kept 30 seconds (a `status` read for another reason refreshes them, with no read of its own). */
+async function hostAlertLines(forge: Forge): Promise<string[]> {
+  const seen = alertsKept.get(forge.host);
+  if (seen !== undefined && Date.now() - seen.at < ALERTS_MS) return seen.lines;
+  const { data } = await call(forge.host, "status", {});
+  const lines = data.hostAlerts?.lines ?? [];
+  keepAlerts(forge.host, lines);
+  return lines;
+}
+
+/**
+ * The host's tickets. Without `statuses`, the host leaves out those done or cancelled.
+ * `alertsInStatus`: the host announces `status.host-alerts`: its alerts are then read in `status` (at most every 30 seconds), and the
+ * ones the list still carries are left out of the list's own, so that no line shows twice; without it, the list's problems are all there is.
+ */
+export async function tickets(forge: Forge, statuses?: Params<"tickets.list">["statuses"], alertsInStatus?: () => Promise<boolean>): Promise<{ tickets: TicketLine[]; problems: string[] }> {
   const { data } = await call(forge.host, "tickets.list", statuses ? { statuses } : {});
   const { tickets, problems } = data as unknown as { tickets: TicketLine[]; problems: string[] };
-  return { tickets, problems: problems.filter((text) => text.trim()).map((text) => `${forge.host}: ${text}`) };
+  const control = problems.filter((text) => text.trim());
+  let alerts: string[] = [];
+  if (alertsInStatus !== undefined && await alertsInStatus()) {
+    // A failed `status` read leaves the list as it is: an alert is not lost for it.
+    try { alerts = (await hostAlertLines(forge)).filter((text) => text.trim()); } catch { alerts = []; }
+  }
+  const own = new Set(alerts);
+  return { tickets, problems: [...control.filter((text) => !own.has(text)), ...alerts].map((text) => `${forge.host}: ${text}`) };
 }
 
 export async function ticket(forge: Forge, id: string, fresh = false): Promise<TicketWhole> {
@@ -135,6 +165,7 @@ export async function members(forge: Forge, fresh = false): Promise<Member[]> {
 /** `status` whole: the members, and whether the Pilot's session runs on old instructions (a host that does not say it says no). */
 export async function teamStatus(forge: Forge, fresh = false): Promise<{ members: Member[]; pilotStale: boolean; pilotRestart?: NonNullable<ProjectStatus["pilotRestart"]> }> {
   const { data } = await call(forge.host, "status", {}, fresh ? { fresh } : {});
+  if (data.hostAlerts) keepAlerts(forge.host, data.hostAlerts.lines);
   return { members: data.members as unknown as Member[], pilotStale: data.pilotStale === true, ...(data.pilotRestart ? { pilotRestart: data.pilotRestart } : {}) };
 }
 

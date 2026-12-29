@@ -366,6 +366,15 @@ export async function readTickets(ctx: Context, host: LaptopHost, statuses: stri
   return { raw, reply: value as unknown as TicketsReply };
 }
 
+/** The host's alerts as `status` keeps them (`hostAlerts.lines`, T-225); none when the host does not give the field. A field of another shape is refused. */
+export async function readHostAlerts(ctx: Context, host: LaptopHost): Promise<string[]> {
+  const { value } = await ask(ctx, host, "status", {});
+  const alerts = value.hostAlerts;
+  if (alerts === undefined) return [];
+  if (!isObj(alerts) || !list(alerts.lines, str)) throw unlike(host, "a status with the host's alerts");
+  return alerts.lines;
+}
+
 export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string): Promise<{ raw: string; reply: TicketWhole }> {
   const { raw, value: v } = await ask(ctx, host, "ticket.read", { id });
   const bad = () => unlike(host, "a ticket");

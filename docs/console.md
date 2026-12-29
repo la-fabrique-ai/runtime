@@ -68,6 +68,8 @@ m'attend ? » first; when it has replaced the old one, the old one will be remov
 modules (`mods/console/`, `mods/console-next/`, each with its own `code.json`, the stamp of the code it was made
 from) and both layouts; what the old console installs is unchanged.
 
+**The host's alerts in the old console** (T-225). The yellow notes above the lists (memory, disk, a pause that lasts, the host's monitoring not read for N minutes), prefixed with the host's name, are fed by the engine. When the host announces `status.host-alerts` the engine takes them from the `status` reading it already makes for each command (no reading of its own, never one more per 6-second turn of the lists) and leaves out of the list's `problems` the lines it also carries, so a line shows once; a host without the capability keeps the list's lines. The new console shows them on its « Hôtes » page (a later sub-task of the same ticket).
+
 - **Which opens.** The layout the app opens on is **the last one chosen** of the two: Herdr keeps it as `layout` in
   `shared.json`, however it was chosen (the switch of either console, or by hand), and neither the installer nor
   `launch.sh` replaces it any more. A new installation, or a value that is neither of the two, gets **the old

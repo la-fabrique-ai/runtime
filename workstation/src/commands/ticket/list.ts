@@ -4,6 +4,7 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { baseNote, dependsNote, guarded, pendingNote, refusedNote, pausedNote, pilotNote, readTickets, stageNote, stuckLines, waitsFor, Unreachable, type ReadingOptions, type TicketLine } from "../../services/host/reading.ts";
+import { problemsReader } from "../../services/host/host-alerts.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { effectiveNote, handOutOrder, shownEffective } from "../../../../shared/src/ticket/effective-priority.ts";
 import { priorityWord } from "../../../../shared/src/ticket/priority-words.ts";
@@ -16,7 +17,7 @@ const p = (s: string) => printableText(s);
 export type TicketsOptions = ReadingOptions & { watch?: boolean; stop?: AbortSignal; tty?: boolean };
 
 // The readable form: one string per line, and the tickets that wait for the human.
-function render(reply: { tickets: TicketLine[]; awaitingReview?: number; problems: string[] }): { lines: string[]; waiting: string[] } {
+function render(reply: { tickets: TicketLine[]; awaitingReview?: number }, problems: string[]): { lines: string[]; waiting: string[] } {
   const lines: string[] = [];
   if (reply.tickets.length === 0) lines.push("no ticket under way");
   // In the order the hand-out takes them: the effective priority (T-79: a ticket waited for takes the priority of
@@ -40,7 +41,7 @@ function render(reply: { tickets: TicketLine[]; awaitingReview?: number; problem
   if (waiting.length > 0) lines.push(`${waiting.length} ${waiting.length === 1 ? "ticket waits" : "tickets wait"} for you.`);
   // T-134: the number that sets the pace, as the host counts it; an older host says nothing, and nothing is guessed.
   if (reply.awaitingReview !== undefined) lines.push(`${reply.awaitingReview} ${reply.awaitingReview === 1 ? "ticket awaits" : "tickets await"} your review.`);
-  for (const pr of reply.problems) if (!shown.has(pr)) lines.push(`problem: ${p(pr)}`);
+  for (const pr of problems) if (!shown.has(pr)) lines.push(`problem: ${p(pr)}`);
   return { lines, waiting: waiting.map((t) => t.id) };
 }
 
@@ -51,11 +52,16 @@ export async function cmdTickets(ctx: Context, statuses: string[], opts: Tickets
     if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${p(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
   }
   const host = await selectHost(ctx, opts.host);
+  // T-225: the host's alerts are read in `status` when the host announces it (once per reading, at most every 30 seconds in the watch), else they are the list's.
+  const problems = problemsReader(ctx, host);
   if (opts.watch) {
     // The reading is the same call, over the shared connection; the watch only repeats it.
     return guarded(ctx, false, () => watch(ctx, host, {
       stop: opts.stop, tty: opts.tty, unreachable: (e) => e instanceof Unreachable,
-      read: async () => render((await readTickets(ctx, host, statuses)).reply),
+      read: async () => {
+        const { reply } = await readTickets(ctx, host, statuses);
+        return render(reply, await problems(reply.problems));
+      },
     }));
   }
   return guarded(ctx, opts.json, async () => {
@@ -64,7 +70,7 @@ export async function cmdTickets(ctx: Context, statuses: string[], opts: Tickets
       ctx.out(raw);
       return 0;
     }
-    for (const l of render(reply).lines) ctx.out(l);
+    for (const l of render(reply, await problems(reply.problems)).lines) ctx.out(l);
     return 0;
   });
 }

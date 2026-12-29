@@ -74,7 +74,7 @@ test("home, a ticket, a gesture, back, quit", async () => {
     answers: [1, 2, true, 7, 8],
   });
   assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
-  assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "ticket.read", "ticket.cancel", "hello", "ticket.read", "tickets.list"]);
+  assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "hello", "ticket.read", "ticket.cancel", "hello", "ticket.read", "tickets.list"]);
 });
 
 test("Ctrl-C or Esc in a ticket's menu goes back to the home; at the home, it quits", async () => {
@@ -87,7 +87,7 @@ test("Ctrl-C or Esc in a ticket's menu goes back to the home; at the home, it qu
     answers: [1, null, null],
   });
   assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
-  assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "ticket.read", "tickets.list"]);
+  assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "hello", "ticket.read", "tickets.list"]);
 });
 
 test("the Pilot: a send is bound to the conversation just read", async () => {
@@ -102,8 +102,8 @@ test("the Pilot: a send is bound to the conversation just read", async () => {
     answers: [4, 1, "What next?", 3, 7],
   });
   assert.equal(await cmdGuide(ctx, { host: "forge-local" }), 0);
-  assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "pilot.messages", "pilot.send", "pilot.messages", "tickets.list"]);
-  assert.deepEqual(requests(ctx)[2]!.params, { text: "What next?", conversation });
+  assert.deepEqual(requests(ctx).map((r) => r.verb), ["tickets.list", "hello", "pilot.messages", "pilot.send", "pilot.messages", "tickets.list"]);
+  assert.deepEqual(requests(ctx)[3]!.params, { text: "What next?", conversation });
 });
 
 test("a failed reading of the tickets is said, and not followed by nothing waits", async () => {

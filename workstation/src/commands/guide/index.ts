@@ -5,6 +5,7 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { readTickets, type TicketLine } from "../../services/host/reading.ts";
+import { problemsReader } from "../../services/host/host-alerts.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { cmdConsole } from "../machine/console.ts";
 import { briefsMenu } from "./briefs.ts";
@@ -17,21 +18,23 @@ import { cmdReviewSetup } from "../git/review-setup.ts";
 /** The loop: the home until Quit, or Ctrl-C or Esc at the home (anywhere else, they go one level up). */
 export async function cmdGuide(ctx: Context, opts: { host?: string }): Promise<number> {
   const host = await selectHost(ctx, opts.host);
+  // T-225: one reader for the session, so the host's alerts are read in `status` at most every 30 seconds however often the home is shown.
+  const problems = problemsReader(ctx, host);
   for (;;) {
-    if ((await home(ctx, host)) === "quit") return 0;
+    if ((await home(ctx, host, problems)) === "quit") return 0;
   }
 }
 
 type Entry = { label: string; run?: () => Promise<Leave | void> };
 
-async function home(ctx: Context, host: LaptopHost): Promise<Leave> {
+async function home(ctx: Context, host: LaptopHost, problems: (listProblems: string[]) => Promise<string[]>): Promise<Leave> {
   let tickets: TicketLine[] = [];
   // Une lecture refusée ne dit pas que rien n'attend : l'erreur seule est dite.
   let read = true;
   try {
     const { reply } = await readTickets(ctx, host, []);
     tickets = reply.tickets;
-    for (const problem of reply.problems) ctx.out(`! ${printableText(problem)}`);
+    for (const problem of await problems(reply.problems)) ctx.out(`! ${printableText(problem)}`);
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
     ctx.err(e.message);

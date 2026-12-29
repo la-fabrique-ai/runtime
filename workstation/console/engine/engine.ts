@@ -13,7 +13,7 @@ import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.t
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
-import { answer as answerTicket, closeAfterCancelling, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, writeCi, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
+import { forgetHostAlerts, answer as answerTicket, closeAfterCancelling, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, writeCi, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { GestureRun, recordRelease } from "./gesture-times.ts";
 import { performance } from "node:perf_hooks";
 import { searchTickets } from "./ticket-search.ts";
@@ -200,6 +200,7 @@ export function forgetEngineState(): void {
   shownLists.clear();
   launchSeen.clear();
   announced.clear();
+  forgetHostAlerts();
   forgetReadsInFlight();
 }
 
@@ -551,7 +552,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       },
       "issues.list": async ({ all }) => {
         // `all`: every status, the done and the cancelled too (a page that lists the whole project); the host's `statuses` parameter says it.
-        const list = await tickets(forge, all === true ? [...TICKET_STATUSES] : undefined);
+        const list = await tickets(forge, all === true ? [...TICKET_STATUSES] : undefined, () => hostAnnounces(forge, home, "status.host-alerts"));
         // The captures kept for a ticket that is not in the list (finished or cancelled) go with it: only a list without those says which they are.
         // A whole list says it by `done` and `cancelled`: the open ones are the others.
         try { capturesCache().prune(new Set(list.tickets.filter((t) => all !== true || (t.status !== "done" && t.status !== "cancelled")).map((t) => t.id))); } catch { /* the list does not depend on the cache */ }
@@ -754,7 +755,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       "missions.list": async () => {
-        const list = await tickets(forge);
+        const list = await tickets(forge, undefined, () => hostAnnounces(forge, home, "status.host-alerts"));
         const data = list.tickets.flatMap((line) => {
           const { key, title, missionStage, waits, waitingSince, working, subtasks, problems, phase } = issueOf(line, kept(line.id).opened);
           return missionStage ? [{ issueKey: key, title, stage: missionStage, host, phase,
