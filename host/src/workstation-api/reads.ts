@@ -250,7 +250,7 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   const r = await trace.time("control", () => readControl(ctx, { op: "tickets", ...(statuses.length > 0 ? { status: statuses } : {}) }));
   const { tickets, problems } = r as { tickets: Record<string, unknown>[]; problems: string[] };
   // Une seule commande git par miroir répond pour tous les tickets, au lieu d'un `git rev-parse` par ticket.
-  const wanted = tickets.map(({ stack, rebasing }) => baseWanted(p, stack, rebasing === true));
+  const wanted = tickets.map(({ stack, rebasing, repositoryName }) => baseWanted(p, stack, rebasing === true, repositoryName));
   const asked = new Map<string, Set<string>>();
   for (const w of wanted) if (w.tip) (asked.get(w.tip.mirror) ?? asked.set(w.tip.mirror, new Set()).get(w.tip.mirror)!).add(w.tip.ref);
   const tips = new Map<string, Map<string, string>>();
@@ -260,7 +260,7 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   // Une annotation : si la lecture des exécuteurs échoue, la liste des tickets se lit quand même.
   const seen = await trace.time("members", () => memberStatuses(ctx, p, null, undefined, { marks: true, instances }).then((r) => r.members, () => []));
   const pauses = pauseLines(seen);
-  const lines = trace.time("assembly", () => tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
+  const lines = trace.time("assembly", () => tickets.map(({ stack: _stack, rebasing: _rebasing, repositoryName: _repositoryName, ...line }, i) => {
     const w = wanted[i]!;
     const paused = pauses.get(String(line.id));
     // La pause d'un exécuteur (T-131) : le contrôle ne la voit pas, l'hôte la pose sur l'état que le canal a calculé.
@@ -288,12 +288,15 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
 type BaseState = { base: "current" | "behind" | "rebasing" | null; baseBranch: string | null; repository: string | null };
 // Ce que l'état de la base d'un ticket demande : sa réponse toute faite, ou la pointe d'une réf d'un miroir à lire
 // (`tip`) et comment conclure une fois lue (`settle`).
-export function baseWanted(p: ProjectConfig, stack: unknown, rebasing: boolean):
+// T-221.4 : `ticketRepository`, le nom du dépôt du ticket, donne `repository` quand la pile est nulle (un ticket fini ou annulé),
+// sans rien dire de plus sur la base ; absent d'un contrôle d'avant, le résultat est alors celui d'avant.
+export function baseWanted(p: ProjectConfig, stack: unknown, rebasing: boolean, ticketRepository?: unknown):
   { state: BaseState; tip?: undefined; settle?: undefined } | { tip: { mirror: string; ref: string }; settle: (tip: string | null) => BaseState; state?: undefined } {
   const s = stack as { repository?: unknown; branch?: unknown; base?: unknown } | null | undefined;
   if (typeof s !== "object" || s === null || typeof s.repository !== "string" || typeof s.branch !== "string" || typeof s.base !== "string" ||
     !Object.hasOwn(p.repositories, s.repository)) {
-    return { state: { base: null, baseBranch: null, repository: null } };
+    const named = typeof ticketRepository === "string" && Object.hasOwn(p.repositories, ticketRepository) ? p.repositories[ticketRepository]!.repo : null;
+    return { state: { base: null, baseBranch: null, repository: named } };
   }
   const repository = p.repositories[s.repository]!.repo;
   const plain = s.base.startsWith("stack:") ? null : s.base;
@@ -307,8 +310,8 @@ export function baseWanted(p: ProjectConfig, stack: unknown, rebasing: boolean):
   };
 }
 
-export async function baseState(ctx: Context, p: ProjectConfig, stack: unknown, rebasing: boolean): Promise<BaseState> {
-  const w = baseWanted(p, stack, rebasing);
+export async function baseState(ctx: Context, p: ProjectConfig, stack: unknown, rebasing: boolean, ticketRepository?: unknown): Promise<BaseState> {
+  const w = baseWanted(p, stack, rebasing, ticketRepository);
   return w.tip ? w.settle(await mirrorTip(ctx, w.tip.mirror, w.tip.ref)) : w.state;
 }
 
@@ -378,7 +381,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const rebasing = reply.subtasks.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
   // Ce que attend une revue déposée : un ticket annulé ou terminé la clôt (T-26).
   const pendingWait = fixesWait(tk.status, { rebasing, waiting: (reply.requests ?? []).filter((x) => x.answer === null || x.answer === undefined).length });
-  const { base, baseBranch, repository } = await baseState(ctx, p, stack, rebasing);
+  const { base, baseBranch, repository } = await baseState(ctx, p, stack, rebasing, repo?.name);
   // Depuis quand il attend l'humain (#240, lot 3), par la règle de la liste.
   const held = heldForHuman(tk, comments);
   // Les demandes des développeurs (`requests`) et les questions du Pilote : ce qu'attend sa préparation passe avant.

@@ -877,6 +877,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             ...(toClose.length > 0 ? { prsToCloseCount: toClose.length } : {}),
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
+            // T-221.4 : le dépôt du ticket, avec ou sans pile (un ticket fini n'en a plus) ; optionnel, un contrôle d'avant ne le dit pas.
+            ...(repo === undefined ? {} : { repositoryName: repo.name }),
             rebasing,
           };
         } catch (e) {

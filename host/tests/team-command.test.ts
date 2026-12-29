@@ -1094,7 +1094,8 @@ test("ticket.read says whether the ticket's stack is on its base's tip, behind i
   const rebasing = { ...TICKET_REPLY, subtasks: [...TICKET_REPLY.subtasks,
     { id: "T-1.5", ticket: "T-1", repository: "web", position: 1, rank: 5, status: "ready", kind: "fix", fixes: "T-1.1", reason: "rebase", branch: null, pr: null, text: "Rebase" }] };
   assert.deepEqual(await read(rebasing), ["rebasing", "main", "o/web"]);
-  assert.deepEqual(await read({ ...TICKET_REPLY, subtasks: [] }), [null, null, null]);
+  // T-221.4: no stack, but the ticket still names its repository.
+  assert.deepEqual(await read({ ...TICKET_REPLY, subtasks: [] }), [null, null, "o/web"]);
 });
 
 // #240, lot 3 : la sous-tâche d'un commentaire est celle que la base garde, jamais relue de son texte.
