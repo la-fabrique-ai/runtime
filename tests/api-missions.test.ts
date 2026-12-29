@@ -654,7 +654,7 @@ test("release unsets the key and stops the session", async () => {
 test("status: none only with hc up and no mission; held without terminal is lost; stopped or hc down is unknown", async () => {
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Stopped", config: { [MISSION_KEY]: JSON.stringify(held()) } });
   let r = await call(CONTROL, { op: "status" });
-  assert.deepEqual(r, { ok: true, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY], executors: [
+  assert.deepEqual(r, { ok: true, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, "executors.pause-state"], executors: [
     { name: E1, mission: null, session: "none" },
     { name: E2, mission: held(), session: "unknown" },
   ] });
@@ -671,7 +671,7 @@ test("status: a free executor whose clone has tracked changes, or whose git stat
   sessions[E2] = "working";
   setup([{ match: "/workspace/api -c core.fsmonitor=false", stdout: " M a.ts\n" }]);
   let r = await call(CONTROL, { op: "status" });
-  assert.deepEqual(r, { ok: true, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY], executors: [
+  assert.deepEqual(r, { ok: true, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, "executors.pause-state"], executors: [
     { name: E1, mission: null, session: "unknown" },
     { name: E2, mission: held(), session: "working" },
   ] });

@@ -906,6 +906,20 @@ those of T-184 above: no value is added to `redo` (an orchestrator of T-184 woul
   `… runs a CI check of <branch>: the next tick retries`: an older orchestrator reads the sentence and writes the problem as before, a newer one
   gives the mission to another executor, without a delay for the sub-task and without a problem. When no executor is free, the mission waits.
 
+### The pause an executor is in, for the orchestrator (T-223)
+
+Capability `executors.pause-state` of `hello`. A host without it says none of what follows: the orchestrator knows no pause of an executor.
+
+- **The orchestrator's read** (the control container's socket): `status` accepts `pause: true`, apart from `marks` and `ci`, and then each executor
+  whose pause is **done** (the mark `user.forge.paused`, above) carries `pause`: `{by, since}`, `by` being `human` or `preview` and `since` an ISO 8601
+  date. Nothing else is in it: the owner and the date go through the readers of the marks, so a mark edited by hand with a free text, an unreadable owner
+  or a date that is not one reads `human` and `1970-01-01T00:00:00.000Z`, never the text. The orchestrator asks only after the host announced the
+  capability in a previous answer (the answer lists `capabilities`, now with `executors.pause-state`); without `pause` in the request an older
+  orchestrator receives the shape it had.
+- **What it is not**: a pause only asked for (`user.forge.drain`, the executor waits for its rest) and the stop of a mission carry no `pause`, though
+  their `session` already reads `paused`. The field says the pause done, and nothing more: it gives the orchestrator no verb, the pause stays the
+  gesture of the human or of a preview, written by the host alone.
+
 ### An executor that loses its missions (T-183)
 
 Capability `executors.set-aside` of `hello`. A host without it knows none of what follows, and a workstation offers nothing of it.
