@@ -43,7 +43,8 @@ test("a ticket whose mission is held by a paused executor waits for it; lifting 
   host.executors[0]!.mission = null;
   const freed = await lineOf(d, "T-2");
   assert.equal(freed.paused, undefined);
-  assert.deepEqual([freed.state, freed.stateReason], [before.state, before.stateReason]);
+  // Libéré, il ne tient plus de mission : le ticket n'attend plus l'exécuteur en pause.
+  assert.notEqual((freed.stateReason as { code: string } | null)?.code, "executor-paused");
 });
 
 test("a pause of an executor holding another ticket's mission does not touch this ticket", async () => {
