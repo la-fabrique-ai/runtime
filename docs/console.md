@@ -348,14 +348,18 @@ the size of what is coming hold the places.
   none decides a label, a colour, the sensitivity or a gesture. The engine hands it over as `mission.qaFolder` (`engine/qa-folder.ts`), built from the
   `dossier`, `tour` and `qa` fields `ticket.read` already carries: no field, verb or capability is added. **Not shown, no host data**: the line of the QA's
   security pass (the reading of the ticket does not carry it).
-- **Questions** lists every question and answer, the Pilot's and the executors', open ones first. **It answers** (T-204): under each open question, its
-  proposals as buttons (the host's order, the recommended one first), a free field and **Envoyer**. A proposal clicked **fills the field and sends
-  nothing**; only **Envoyer** sends. It is the same gesture as the head of « Suivi » (`questions.reply` with the question's revision, `requests.answer`
-  for an executor's request; no new verb) with the same guards: a question already answered, a revision that changed or an offer the host withdrew
-  sends nothing, and the screen reads again. There is **one draft per question**, shared with the head of « Suivi » (which still shows only the first
-  open question): a send empties only its own field, the others stay as they were, and every draft is emptied when another ticket opens. One send at a
-  time (the ticket's own). Open questions keep the order they were first shown in, so an answered one leaving never moves the field being typed in.
-  The tab is yellow while a question waits. The date, author, type and step of a question are **not given by the host** and not shown.
+- **Questions** lists every question and answer, the Pilot's and the executors', open ones first, as cards the width of the page (T-227). **The question is read whole**
+  (the tab bounds only a hostile size, far above any question), as the agent's text in plain blocks: a fenced block of the text (` ``` ` or `~~~`) is a block of
+  its own in a fixed-width font, never a line made one by its look; no link is followed, no image loaded, no button made by the text. The context follows,
+  quieter. **It answers**: under an open question, its options as radio rows (the host's order): **the recommended answer (the first proposal) is already
+  picked**, and **Autre réponse** opens a field the width of the card (the field is made before the drawing, as in « Suivi »: picking creates no state while
+  drawing). Picking sends nothing; only **Répondre** sends, with the picked proposal as it is or the field's text. It is the same gesture as the head of
+  « Suivi » (`questions.reply` with the question's revision, `requests.answer` for an executor's request; no new verb) with the same guards: a question already
+  answered, a revision that changed or an offer the host withdrew sends nothing, and the screen reads again. There is **one draft per question**, shared with the
+  head of « Suivi », and every draft is emptied when another ticket opens. One send at a time. Open questions keep the order they were first shown in. **Pills**:
+  « vous attend » on an open question, who asks (the Pilot, or the executor and its sub-task, as the list a question comes from says), and the type and the step
+  **only when the host gives them**: it gives neither today (`ticket.read` carries no such field, and none is added), so none is drawn and no sentence says
+  they are missing. The answered questions are **folded** under « Déjà répondues · n », until clicked. The tab is yellow while a question waits.
 - **Revue** (T-180.3) exists when the host gives a walkthrough (`tour`) or a review report. It is **the walkthrough, code first**: at the head the notes
   (an incomplete walkthrough, steps started again, a ticket that moved since the QA, a fetch that did not go through); then **the steps in a carousel on
   ONE line**: a pill per step (its number, its title, a dot in the colour of the host's sensitivity, a tick once seen). When the pills do not fit the width

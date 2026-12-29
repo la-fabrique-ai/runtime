@@ -758,7 +758,8 @@ export const WORDS = {
   questions: {
     open: "À répondre", answered: "Répondues", none: "Aucune question sur ce ticket.", pilot: "Pilote", executor: (subtask: string | null) => subtask === null ? "Exécuteur" : `Exécuteur · ${subtask}`,
     answer: "Réponse", noAnswer: "Pas encore de réponse", proposals: "Réponses proposées :", reading: "Lecture des questions…",
-    missing: "La date, l’auteur, le type et l’étape d’une question ne sont pas donnés par l’hôte : ils ne sont pas montrés.",
+    waiting: "vous attend", yourAnswer: "Votre réponse", other: "Autre réponse", recommended: (from: string) => `recommandé par ${from === "pilot" ? "le Pilote" : "l’exécuteur"}`,
+    answeredFold: (n: number) => `Déjà répondues · ${n}`, reply: "Répondre",
   },
   stack: {
     pullTitle: "LA PILE, DE LA BASE VERS LE HAUT", base: (name: string) => `la base · ${name}`, baseUnknown: "la base du dépôt",

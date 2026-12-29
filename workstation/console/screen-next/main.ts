@@ -523,7 +523,8 @@ export default class NextConsole extends View {
       },
       questions: {
         field: (q) => this.answers?.field(q), order: (qs) => this.answers!.order(qs),
-        onChoice: (q, text) => this.answers?.choose(q, text), onSend: (q) => void this.answers?.send(q),
+        picked: (q) => this.answers?.picked(q) ?? "other", onPick: (q, which) => { this.answers?.pick(q, which); this.cx?.notify(); },
+        onSend: (q) => void this.answers?.sendPicked(q), answeredOpen: () => this.answers?.answeredOpen() ?? false, onToggleAnswered: () => { this.answers?.toggleAnswered(); this.cx?.notify(); },
       },
       page, widths: widthsFor(this.width ?? viewportWidth()), panelField: field, menuFocus: this.menuFocus,
       // « Retour » says the page the ticket was opened from (the page of a brief, « Tickets », « Briefs », else « À vous »).
