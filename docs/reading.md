@@ -273,7 +273,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `resumes`, `resumedBy` | `{ticket, branch}` or `null`; a list of ticket ids | the link of a **resumed ticket** (T-146; capability `ticket.resume-cancelled`): `resumes` names the cancelled ticket it resumes and the branch it starts from (`agent/<sub-task>`, `null`: the base of its repository), `resumedBy` the tickets that resume this one; the same fields in `ticket.read`; absent from a host without the capability |
 | `changing` | `{by, at, file, revision}` or `null` | the **open change** of the ticket (T-146): who asked for a change of the spec or the plan after the launch, when (ISO 8601), the file (`spec` or `split`, or `brief` when a brief changed: `revision` is then the number of the change of the briefs) and the version they saw; `null` without one, and from a ticket base whose adapter does not keep the mark; absent from an older host (capability `ticket.change`). While it is open the ticket's transitions are held and no mission is stopped. A ticket in that state reads `state: "you"`, `stateReason: {"code": "change"}`, `stateSince` the time of the request, and `waitingSince: null`. A paused ticket reads `paused` first |
 | `parked` | `{by, at}` or `null` | the **pause of the ticket** (T-145): who paused it and when (ISO 8601); `null` without a pause, and from a ticket base whose adapter does not keep the mark; absent from an older host. It is a gesture of the human on the whole ticket, and not the pause of an executor, which is the field `paused` below. A ticket in that state reads `state: "you"`, `stateReason: {"code": "paused"}`, `stateSince` the time of the pause, and `waitingSince: null` (a ticket held back does not count in the time a ticket waits for you). In the `dependsOn` lines of a ticket that waits for it, the line of the paused ticket carries `parked: true` (absent otherwise) |
-| `paused` | list of `{executor, subtask, by, since}` | the missions of the ticket that wait behind an executor's pause (T-30): who holds it, the sub-task, who paused it (`human` or `preview`) and since when (ISO 8601); absent when no executor of the ticket is paused, and from an older host |
+| `paused` | list of `{executor, subtask, by, since}` | the missions of the ticket that wait behind an executor's pause (T-30): who holds it, the sub-task, who paused it (`human` or `preview`) and since when (ISO 8601); absent when no executor of the ticket is paused, and from an older host. Since T-223 it is the control's, given as it is by `tickets.list` and `forge team status`; the host reads no pause mark for it |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
 | `problems` | strings | one line each: the tickets the base could not read, a line per VM that holds a mission and stays stopped because it does not fit (named, with the figures; the host starts it once it fits), and the host's `memory:` line when the limits in place of the running instances plus the host's reserve pass the host's RAM and at least one VM runs in that sum (the figures, one limit per running instance as Incus gives it (the instance's own key, else its profile's), and what to do; a host of containers only never gets it) |
 
@@ -867,7 +867,8 @@ carries `pause`:
   failure leaves it stopped and marked or free without a mark). The read `executor.branch` of a paused executor is
   refused (`refused`), and a converge leaves it stopped.
 - A sub-task held by a paused executor shows on its ticket line: `paused` of `tickets.list`, `forge tickets`, `forge team status`
-  and the screens.
+  and the screens. Since T-223 the host does not compute it: it comes from the control's list (the control files it, see below), and
+  the host puts nothing on the state when it reads.
 
 ### An executor to redo or being rebuilt (T-184)
 
@@ -924,6 +925,10 @@ Capability `executors.pause-state` of `hello`. A host without it says none of wh
   them: `waiting` for `executor-paused`, by the shared display rule. The control's `tickets` list puts `paused` on a line that has some, and its `ticket`
   op returns the same `paused` (one `status` read for that ticket), so the Pilot reads it in `forge-team ticket --json`; its text output does not change.
   A host that does not answer, or has no capability: no pause, as before. The control has no pause verb.
+- **What the host does with it** (T-223.3): `tickets.list` and `forge team status` give the state and `paused` of each line as the control computed them, and
+  `ticket.read` computes its state from the control's `paused` (the `ticket` op of the control returns it, and the host's read of the control passes it on).
+  The host reads no pause mark of the executors for any of these; the list keeps its read of the instances only for the `problems` of a pause that
+  lasts. The contract seen from a station does not change: `paused`, `stage`, `state` and `stateReason` have the same shape.
 
 ### An executor that loses its missions (T-183)
 

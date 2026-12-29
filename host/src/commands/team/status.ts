@@ -4,10 +4,10 @@ import { execAsAgentArgv } from "../../services/incus/incus.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import type { PauseLine, ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
+import type { ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
 import { pilotInstructionsStale } from "../../services/sessions/pilot.ts";
 import { pilotRestartReading } from "../../services/sessions/pilot-stale.ts";
-import { baseState, memberStatuses, pauseLines, pauseProblems } from "../../workstation-api/reads.ts";
+import { baseState, memberStatuses, pauseProblems } from "../../workstation-api/reads.ts";
 import { currentDiskProblems } from "../../services/project/disk-state.ts";
 import { currentMemoryProblems } from "../../services/project/memory-state.ts";
 
@@ -34,7 +34,7 @@ async function orchestratorProblems(ctx: Context, running: boolean): Promise<str
 // problèmes ; null si le contrôle ou le canal ne répond pas.
 const UNDER_WAY = ["spec", "dev", "qa", "human-review", "pr-review"];
 
-async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean, pauses: Map<string, PauseLine[]>): Promise<StatusTicketLine[] | null> {
+async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean): Promise<StatusTicketLine[] | null> {
   if (!running) return null;
   const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "tickets", "--json", ...UNDER_WAY], { timeoutMs: PROBLEMS_MS });
   if (r.timedOut || r.code !== 0) return null;
@@ -48,8 +48,7 @@ async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean,
     if (!Array.isArray(v) || !v.every(ok)) return null;
     const lines: StatusTicketLine[] = [];
     for (const { stack, rebasing, ...bare } of v as (StatusTicketLine & { stack?: unknown; rebasing?: unknown })[]) {
-      const paused = pauses.get(bare.id);
-      const line = paused === undefined ? bare : { ...bare, paused };
+      const line = bare;
       if (stack === undefined) {
         lines.push(line);
         continue;
@@ -89,7 +88,7 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
   const problems = quick ? null : await orchestratorProblems(ctx, controlUp);
   const pilotStale = pilotInstructionsStale();
   const pilotRestart = pilotRestartReading();
-  const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp, pauseLines(members));
+  const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp);
   // Un état déjà en dépassement (T-18.2) est un problème de l'hôte, que le contrôle ne voit pas.
   const memory = quick ? [] : [...await currentMemoryProblems(ctx), ...await currentDiskProblems(ctx), ...pauseProblems(members)];
   // Un orchestrateur muet ne se cache pas derrière le problème de mémoire : la liste le dit aussi.

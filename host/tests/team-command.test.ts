@@ -454,6 +454,17 @@ test("status shows the kind of a mission that is not dev", async () => {
   assert.ok(fixRows.includes("agent-executor-2 executor Running idle fix T-1.3 of T-1.1 (web)"), fixRows.join("\n"));
 });
 
+test("status takes the paused lines of the control's ticket list as they are: the host reads no pause mark for it", async () => {
+  const fake = FakeIncus.withRuntime({ proxy: true });
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  const paused = [{ executor: "agent-executor-1", subtask: "T-1.1", by: "human", since: "2026-12-29T10:00:00.000Z" }];
+  const list = [{ id: "T-1", title: "Paginate", status: "dev", priority: 2, waiting: 0, paused }];
+  const { ctx } = project(fake, [LIVE_IDLE, { match: "forge-team tickets --json", stdout: JSON.stringify(list) }, { match: "forge-team problems --json", stdout: "[]" }]);
+  assert.equal(await cmdTeam(ctx, ["status"], { json: true }), 0);
+  const out = JSON.parse(ctx.out_lines.join("\n")) as { tickets: { id: string; paused?: unknown }[] };
+  assert.deepEqual(out.tickets.find((t) => t.id === "T-1")!.paused, paused);
+});
+
 test("status prints the tickets under way, by priority, and says when one waits for an answer; unreachable, unavailable", async () => {
   const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });

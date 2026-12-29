@@ -11,7 +11,7 @@ import { FakeIncus } from "./lib/fake-incus.ts";
 import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { retryWaitingExecutors } from "../host/src/container-api/restarts.ts";
-import { memberStatuses, pauseLines, pauseOf, pauseProblems } from "../host/src/workstation-api/reads.ts";
+import { memberStatuses, pauseOf, pauseProblems } from "../host/src/workstation-api/reads.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { handleMission, inspectBranch, MISSION_KEY, SESSIONS_KEY } from "../host/src/container-api/missions.ts";
 import { humanPause, humanResume, lookAndPause, resumeOrphanedPauses } from "../host/src/container-api/pause.ts";
@@ -350,9 +350,9 @@ test("a pause is seen: who, since when, and the ticket whose mission waits behin
   const members = [
     { name: E1, kind: "executor", present: true, mission: HELD, session: "paused", pause: pauseOf(keys(E1))! },
     { name: E2, kind: "executor", present: true, mission: null, session: "paused", pause: pauseOf(keys(E2))! },
-  ] as Parameters<typeof pauseLines>[0];
-  // Seule une mission tenue attend derrière la pause : l'exécuteur libre n'arrête aucun ticket.
-  assert.deepEqual([...pauseLines(members)], [["T-1", [{ executor: E1, subtask: "T-1.1", by: "human", since: "2026-12-14T10:01:00.000Z" }]]]);
+  ];
+  // Le rangement par ticket est celui du contrôle (T-223) : ici l'hôte ne dit que la pause de chaque exécuteur.
+  assert.deepEqual(members.map((m) => m.pause.state), ["paused", "pausing"]);
 });
 
 test("the regular tick of the service resumes what a dead preview left paused, and leaves the human's", async () => {
@@ -387,7 +387,7 @@ test("a second pause looking at an executor already paused rewrites nothing: the
   assert.equal(keys(E1)[PAUSED_KEY], first);
 });
 
-test("the ticket list reads pauses from the host marks: an executor whose session never answers delays nothing", async () => {
+test("the host member read sees pauses from the marks: an executor whose session never answers delays nothing", async () => {
   busy();
   instance(E1).status = "Stopped";
   keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION, by: "human" });
@@ -400,7 +400,7 @@ test("the ticket list reads pauses from the host marks: an executor whose sessio
   ]);
   assert.notEqual(r, "late");
   const { members } = r as Awaited<ReturnType<typeof memberStatuses>>;
-  assert.deepEqual([...pauseLines(members)], [["T-1", [{ executor: E1, subtask: "T-1.1", by: "human", since: "2026-12-14T10:01:00.000Z" }]]]);
+  assert.deepEqual(members.find((m) => m.name === E1)!.pause, { state: "paused", by: "human", since: "2026-12-14T10:01:00.000Z" });
   assert.equal(members.find((m) => m.name === E2)!.session, "unknown");
 });
 

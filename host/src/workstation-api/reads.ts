@@ -49,7 +49,7 @@ import { acceptableEarly, acceptanceOfLast, awaitsDossier } from "../../../share
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
 import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
-import { stageAndState, stageFields, withPauses, type Stage, type State, type StateReason } from "../../../shared/src/ticket/stage-state.ts";
+import { stageAndState, stageFields } from "../../../shared/src/ticket/stage-state.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { CONTROL, ORCHESTRATOR, projectMembers, repoOriginMirror, type ProjectMember } from "../services/project/project.ts";
 import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
@@ -75,17 +75,6 @@ export function pauseOf(config: Record<string, string> | undefined): PauseState 
   if (done !== null) return { state: "paused", by: done.by, since: done.at };
   const asked = readDrain(config?.[DRAIN_KEY]);
   return asked === null ? null : { state: "pausing", by: asked.by, since: asked.at };
-}
-
-// Les missions qui attendent derrière une pause, par ticket : sur sa ligne, le ticket dit que rien n'avance.
-export function pauseLines(members: ProjectMemberStatus[]): Map<string, PauseLine[]> {
-  const by = new Map<string, PauseLine[]>();
-  for (const m of members) {
-    if (m.pause?.state !== "paused" || m.mission === null) continue;
-    const line: PauseLine = { executor: m.name, subtask: m.mission.subtask, by: m.pause.by, since: m.pause.since };
-    by.set(m.mission.ticket, [...(by.get(m.mission.ticket) ?? []), line]);
-  }
-  return by;
 }
 
 // Une pause de preview qui dure trop : un preview oublié ouvert garde des exécuteurs arrêtés et leurs missions en attente. La durée
@@ -260,14 +249,10 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   const instances = await trace.time("members", () => listInstances(ctx));
   // Une annotation : si la lecture des exécuteurs échoue, la liste des tickets se lit quand même.
   const seen = await trace.time("members", () => memberStatuses(ctx, p, null, undefined, { marks: true, instances }).then((r) => r.members, () => []));
-  const pauses = pauseLines(seen);
   const lines = trace.time("assembly", () => tickets.map(({ stack: _stack, rebasing: _rebasing, repositoryName: _repositoryName, ...line }, i) => {
     const w = wanted[i]!;
-    const paused = pauses.get(String(line.id));
-    // La pause d'un exécuteur (T-131) : le contrôle ne la voit pas, l'hôte la pose sur l'état que le canal a calculé.
-    const placed = paused === undefined || line.state === undefined ? {} : stageFields(withPauses(
-      { stage: (line.stage ?? null) as Stage | null, state: line.state as State | null, reason: (line.stateReason ?? null) as StateReason | null, since: (line.stateSince ?? null) as string | null }, paused));
-    return { ...line, ...placed, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(paused === undefined ? {} : { paused }) };
+    // T-223 : l'état et `paused` sont ceux que le contrôle a calculés (il apprend la pause de l'hôte) ; l'hôte n'y pose plus rien.
+    return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state) };
   }));
   // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
   // T-134 : combien de tickets attendent la revue de l'humain (`awaits: "review"`, retenus après deux QA compris) : c'est ce nombre qui
@@ -364,6 +349,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     resumes?: { ticket: string; branch: string | null } | null; resumedBy?: string[];
     // T-161.1 : sa place dans la file du Pilote, ou null ; absent d'un contrôle d'avant.
     queueRank?: number | null;
+    // T-223 : les pauses faites des exécuteurs qui tiennent une mission du ticket, comme le contrôle les range ; absent sans pause ou d'un contrôle d'avant.
+    paused?: PauseLine[];
   };
   const mission = m as { spec: string | null; answers: string | null; split: string | null };
   const prep = reply.preparation ?? null;
@@ -400,7 +387,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     status: tk.status, prep, held, requests: [...reply.requests, ...questions], revisions, comments, parked: tk.parked ?? null, changing: tk.changing ?? null, pilotGaveUp: gaveUpOf(prep, comments),
     refusedFixes: pendingWait === "closed" ? 0 : refusedReviews(comments).length,
     problems: (reply.problems ?? []).flatMap((x) => x.code === undefined ? [] : [{ code: x.code }]), dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
-    subtasks: reply.subtasks, paused: pauseLines(members).get(id) ?? [], ready: reply.subtasks.filter((x) => x.status === "ready").length, working,
+    subtasks: reply.subtasks, paused: reply.paused ?? [], ready: reply.subtasks.filter((x) => x.status === "ready").length, working,
   });
   return {
     ...stageFields(stageState),
