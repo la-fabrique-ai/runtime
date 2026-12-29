@@ -249,7 +249,7 @@ export const WORDS = {
       request: {
         titleNone: "TICKETS DE CE BRIEF · AUCUN", create: "Créer les tickets", creating: "Envoi…",
         createTitle: "Envoie la demande au Pilote : il lit le brief et crée les tickets. Rien ne part en développement sans votre approbation.",
-        noteLabel: "Un mot pour le Pilote", notePlaceholder: "facultatif · une ligne · n’écrivez pas de secret", noteMax: 300, noteCount: (n: number) => `${n} / 300`,
+        noteLabel: "Un mot pour le Pilote", fieldPlaceholder: "facultatif · une ligne", notePlaceholder: "facultatif · une ligne · n’écrivez pas de secret", noteMax: 300, noteCount: (n: number) => `${n} / 300`,
         none: "Aucun ticket n’est encore créé pour ce brief. Le Pilote les crée à votre demande, sans autre confirmation.",
         queued: (rank: number) => `Demande en file, ${rank}${rank === 1 ? "re" : "e"}`,
         waits: (kind: string | null, ticket: string | null) => (kind === "ticket" && ticket !== null ? `derrière la préparation de ${ticket}` : kind === "notices" ? "derrière d’autres demandes faites au Pilote" : kind === "pilot" ? "le Pilote est occupé" : ""),

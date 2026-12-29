@@ -122,6 +122,8 @@ export default class NextConsole extends View {
   private notebookField: InputState | null = null;
   /** The field of the CI being edited on the Project page, and the repository it was last filled for. */
   private ciField: InputState | null = null;
+  /** The word for the Pilote of « Créer les tickets »: one line, kept by the brief page's store. */
+  private briefNoteField: InputState | null = null;
   private ciFieldFor: string | null = null;
 
   init(_props: unknown, cx: Pick<Context, "timer" | "notify" | "focus_handle" | "open_url">) {
@@ -190,6 +192,8 @@ export default class NextConsole extends View {
     this.notebookField.on("change", () => { notebook.typeSearch(this.notebookField?.value() ?? ""); cx.notify(); });
     this.ciField = InputState.new({ placeholder: WORDS.projectPage.ciField.placeholder });
     this.ciField.on("change", () => { project.edits.typeCi(this.ciField?.value() ?? ""); });
+    this.briefNoteField = InputState.new({ placeholder: WORDS.briefs.page.request.fieldPlaceholder });
+    this.briefNoteField.on("change", () => { briefPage.setNote(this.briefNoteField?.value() ?? ""); cx.notify(); });
     this.briefsSearchField = InputState.new({ placeholder: WORDS.briefs.search });
     this.briefsSearchField.on("change", () => { briefs.typeSearch(this.briefsSearchField?.value() ?? ""); cx.notify(); });
     const watch = () => {
@@ -623,10 +627,12 @@ export default class NextConsole extends View {
     };
     return {
       model, widths: widthsFor(this.width ?? viewportWidth()), change: s.briefs.change !== null && b.open !== null && s.briefs.change.name === b.open.entry ? s.briefs.change : null, pilotOpen,
-      menu: { file: b.fileMenu, plus: b.plusMenu, index: b.menuIndex, focus: this.menuFocus },
+      menu: { file: b.fileMenu, plus: b.plusMenu, index: b.menuIndex, focus: this.menuFocus }, noteField: this.briefNoteField,
       handlers: {
         onOpenTicket: (ticketKey) => { if (b.open !== null) s.ticket.openTicket(b.open.host, ticketKey); }, onPrepare: () => void b.prepareNext(), onOption: (option, on) => b.askOption(option, on),
         onChange: () => { if (b.open !== null) void s.briefs.showChange(b.open.entry); }, onToggleCard: (id) => b.toggleCard(id),
+        onCreate: () => void b.requestTickets(), onWithdraw: () => void b.withdraw(), onTick: (option) => b.tickOption(option),
+        onOpenPilot: () => { s.ticket.setPilot(true, null); this.readChat(s.chat); },
         onFileMenu: () => { b.toggleFileMenu(files?.index ?? 0); this.menuFocus?.focus(); }, onFileChoose: (path) => b.chooseFile(path), onFileClose: () => { b.closeMenus(); this.cx?.notify(); }, onFileKey: key,
         onYes: () => void b.accept(), onNo: () => b.decline(), onPick: () => {},
         onBack: () => b.close(), onPilot: () => { s.ticket.togglePilot(); if (s.ticket.pilot.open) this.readChat(s.chat); },
@@ -699,6 +705,8 @@ export default class NextConsole extends View {
     if (editing !== this.ciFieldFor) { this.ciFieldFor = editing; this.ciField?.set_value(s.project.edits.edits().ci?.text ?? ""); }
     const width = this.width ?? viewportWidth();
     const bp = s.briefPage;
+    // The word's field follows the store only when the store emptied it (the request left, another brief opened): typing is never overwritten.
+    if (bp.note === "" && (this.briefNoteField?.value() ?? "") !== "") this.briefNoteField?.set_value("");
     const briefModel = bp.open === null ? null : briefPageModel({ page: bp.loaded, shown: bp.shown, read: bp.shown === null ? undefined : bp.fileRead(bp.shown), card: bp.card, busy: bp.busy, confirm: bp.confirm, said: bp.said, refusal: bp.refusal, now, draft: { note: bp.note, ticked: bp.ticked, sent: bp.sent, posed: bp.posed, auto: bp.autoCard } });
     bp.shownCard = briefModel !== null && briefModel.state === "ready" ? briefModel.card : null;
     const listed0 = pageModel(store, you, ticket, s.tickets, now, s.briefs, s.pilotPage.active, briefModel, s.project, s.team, s.notebook, s.hosts);

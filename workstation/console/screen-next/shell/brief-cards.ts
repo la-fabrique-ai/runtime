@@ -10,8 +10,11 @@ import type { CardId } from "../store/brief-page-store.ts";
 import type { Change } from "../store/briefs-store.ts";
 import type { Loadable } from "../state/loadable.ts";
 import { COLORS, TONES } from "../theme.ts";
+import type { InputState } from "gpui-base";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
+import { optionsBefore } from "./brief-options-before.ts";
+import { requestBody, REQUEST_BODY_PX, type RequestHandlers } from "./brief-request-card.ts";
 import { changes } from "./briefs-local.ts";
 import { checkbox } from "./checkbox.ts";
 import { icon } from "./icon.ts";
@@ -20,7 +23,9 @@ import { shape } from "./skeleton.ts";
 const W = WORDS.briefs.page;
 export const CARD_PX = 320;
 const TICKET_ROW_PX = 58;
-export type CardHandlers = { onOpenTicket(key: string): void; onPrepare(): void; onOption(option: PageOption, on: boolean): void; onChange(): void; onToggleCard(id: CardId): void };
+export type CardHandlers = { onOpenTicket(key: string): void; onPrepare(): void; onOption(option: PageOption, on: boolean): void; onChange(): void; onToggleCard(id: CardId): void } & RequestHandlers & { onTick(option: PageOption): void };
+/** What the cards draw besides the model: the field of the word for the Pilot (one line). */
+export type CardField = InputState | null;
 
 const pill = (text: string, fg: `#${string}`, bg: `#${string}`) => h_flex().flex_none().h(20).px(7).rounded(10).items_center().border_1().border_color(`${fg}55`).bg(bg).text_size(11.5).font_semibold().text_color(fg).child(div().truncate().child(text));
 const line = (text: string, color: `#${string}` = COLORS.muted) => div().text_size(12.5).text_color(color).child(text);
@@ -39,8 +44,11 @@ export function foldCard(spec: Spec, open: boolean, onToggle: () => void) {
   return { full, chip, panel };
 }
 
-function ticketsBody(m: ReadyModel, busy: boolean, h: CardHandlers) {
+function ticketsBody(m: ReadyModel, busy: boolean, h: CardHandlers, field: CardField) {
   const t = m.tickets;
+  // A brief without ticket whose host takes the request: the card is the request, whatever its state, in a body of reserved height.
+  const asked = requestBody(t.request, field, h);
+  if (asked !== null && t.rows.length === 0) return v_flex().min_h(REQUEST_BODY_PX).gap(8).child(asked).children(t.said.map((x) => line(x)));
   const rows = t.rows.length === 0 ? [line(W.tickets.none)] : t.rows.map((r) => v_flex().id(`brief-ticket-${r.key}`).flex_none().h(TICKET_ROW_PX).py(4).gap(4).justify_center().border_b_1().border_color(COLORS.lineSoft)
     .child(h_flex().gap(8).items_center().child(div().flex_none().text_size(12).font_family("monospace").text_color(COLORS.faint).child(r.key))
       .child(div().flex_1().min_w_0().truncate().text_size(13).font_semibold().text_color(COLORS.text).child(r.title)))
@@ -53,6 +61,7 @@ function ticketsBody(m: ReadyModel, busy: boolean, h: CardHandlers) {
   const next = t.next;
   const nextButton = next.kind === "none" ? [] : [button("brief-next", busy ? W.tickets.nextBusy : W.tickets.next, { disabled: next.kind === "off" || busy, title: next.kind === "ready" ? W.tickets.nextTitle(next.key) : next.why }, h.onPrepare)];
   return v_flex().gap(8)
+    .children(asked === null ? [] : [asked])
     .children(rows)
     .children(t.unread > 0 ? [line(W.tickets.unread(t.unread), COLORS.warning)] : [])
     .children(next.kind === "off" ? [line(next.why)] : [])
@@ -72,8 +81,7 @@ function box(b: OptionBox, enabled: boolean, h: CardHandlers) {
 function optionsBody(m: ReadyModel, busy: boolean, h: CardHandlers) {
   const v = m.options.view;
   const said = m.options.said.map((x) => line(x.text, x.ok ? COLORS.ok : COLORS.warning));
-  // T-214.4 draws the boxes ticked before the creation; until then the card says its hint.
-  if (v.kind === "before") return v_flex().gap(8).child(line(v.hint)).children(said);
+  if (v.kind === "before") return optionsBefore(v, m.options.said, h.onTick);
   if (v.kind !== "ready") return v_flex().gap(8).child(line(v.text)).children(said);
   return v_flex().gap(10).children(v.boxes.map((b) => box(b, !busy, h))).child(line(v.scope, COLORS.faint)).children(v.apart === null ? [] : [line(v.apart, COLORS.faint)]).children(said);
 }
@@ -96,11 +104,11 @@ function versionsBody(m: ReadyModel, change: { name: string; read: Loadable<Chan
 }
 
 /** The three cards in their order, from the model. */
-export function cardSpecs(m: ReadyModel, change: { name: string; read: Loadable<Change> } | null, h: CardHandlers): (Spec & { id: "tickets" | "options" | "versions" })[] {
+export function cardSpecs(m: ReadyModel, change: { name: string; read: Loadable<Change> } | null, h: CardHandlers, field: CardField = null): (Spec & { id: "tickets" | "options" | "versions" })[] {
   const busy = m.busy !== null;
   return [
-    { id: "tickets", title: W.tickets.title(m.tickets.rows.length), summary: m.tickets.summary, body: () => ticketsBody(m, busy, h) },
-    { id: "options", title: W.options.title(m.options.view.kind === "ready" ? m.options.view.version : null), summary: m.options.summary, body: () => optionsBody(m, busy, h) },
+    { id: "tickets", title: m.tickets.title, summary: m.tickets.summary, body: () => ticketsBody(m, busy, h, field) },
+    { id: "options", title: m.options.view.kind === "before" ? WORDS.briefs.page.optionsBefore.title : W.options.title(m.options.view.kind === "ready" ? m.options.view.version : null), summary: m.options.summary, body: () => optionsBody(m, busy, h) },
     { id: "versions", title: W.versions.title, summary: m.versions.summary, body: () => versionsBody(m, change, h) },
   ];
 }
@@ -113,8 +121,8 @@ export function cardShapes() {
 }
 
 /** The cards placed: the three full cards (beside the text), or the chips of the band and the body of the one open (under 1200 px). While the page is read: grey shapes of the same sizes. */
-export function placeCards(m: ReadyModel | null, change: { name: string; read: Loadable<Change> } | null, h: CardHandlers) {
+export function placeCards(m: ReadyModel | null, change: { name: string; read: Loadable<Change> } | null, h: CardHandlers, field: CardField = null) {
   if (m === null) return { full: cardShapes(), chips: [shape(150, 30), shape(150, 30), shape(170, 30)], panel: null };
-  const made = cardSpecs(m, change, h).map((spec) => ({ id: spec.id, ...foldCard(spec, m.card === spec.id, () => h.onToggleCard(spec.id)) }));
+  const made = cardSpecs(m, change, h, field).map((spec) => ({ id: spec.id, ...foldCard(spec, m.card === spec.id, () => h.onToggleCard(spec.id)) }));
   return { full: made.map((c) => c.full), chips: made.map((c) => c.chip), panel: made.find((c) => c.id === m.card)?.panel ?? null };
 }
