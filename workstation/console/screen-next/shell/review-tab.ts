@@ -64,7 +64,7 @@ function acceptCard(a: NonNullable<DecideModel["accept"]>, h: ReviewHandlers) {
     .child(h_flex().gap(8).child(button("review-accept-yes", r.acceptYes, { primary: true }, () => h.onAcceptYes())).child(button("review-accept-no", r.acceptNo, {}, () => h.onAcceptNo())));
 }
 
-export type ReviewExtras = { filterField: InputState | null; confirming: boolean; failed: boolean };
+export type ReviewExtras = { filterField: InputState | null; confirming: boolean; failed: boolean; unknown: boolean };
 
 export function reviewTab(m: ReviewModel, key: string, wide: boolean, h: ReviewHandlers, decide: DecideModel, extras: ReviewExtras) {
   if (m.reading) return v_flex().id("review-tab").flex_none().w_full().gap(12).child(shape(900, 30)).child(shape(900, 90)).child(codeShape(r.reading));
@@ -78,6 +78,7 @@ export function reviewTab(m: ReviewModel, key: string, wide: boolean, h: ReviewH
   return v_flex().id("review-tab").flex_none().w_full().gap(12)
     .children(extras.confirming && decide.accept !== null ? [acceptCard(decide.accept, h)] : [])
     .children(extras.failed ? [div().id("review-terminal-failed").text_size(12.5).text_color(COLORS.warning).child(r.terminalFailed)] : [])
+    .children(extras.unknown ? [div().id("review-terminal-unknown").text_size(12.5).text_color(COLORS.warning).child(r.terminalUnknown)] : [])
     .children(notes)
     .children(m.mode === "tour" ? [reviewSteps(m, h)] : [])
     .child(h_flex().id("review-switches").w_full().gap(10).items_center().justify_end().flex_wrap().child(button("review-retry", r.retry, { disabled: m.fetching, title: r.retryTitle }, () => h.onRetry())).child(kinds).child(modes))

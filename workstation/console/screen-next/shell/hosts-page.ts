@@ -15,18 +15,19 @@ import { shape } from "./skeleton.ts";
 
 const W = WORDS.hostsPage;
 export type HostsHandlers = { onAddToggle(): void; onAdd(kind: "attach" | "install-new"): void } & HostCardHandlers;
-export type HostsView = { model: HostsPageModel; widths: ShellWidths; terminalFailed: boolean; handlers: HostsHandlers };
+export type HostsView = { model: HostsPageModel; widths: ShellWidths; terminalFailed: boolean; terminalUnknown: boolean; handlers: HostsHandlers };
 
 const note = (id: string, text: string, color: `#${string}`) => div().id(id).flex_none().px(12).py(8).rounded(8).border_1().border_color(COLORS.line).bg(COLORS.menu).text_size(12.5).text_color(color).child(text);
 
 export function hostsPage(view: HostsView) {
   const { model, handlers } = view;
   const ready = model.add.attach !== null && model.add.install !== null;
-  if (model.none) return hostsEmpty(ready, view.terminalFailed, { onAdd: handlers.onAdd });
+  if (model.none) return hostsEmpty(ready, view.terminalFailed, view.terminalUnknown, { onAdd: handlers.onAdd });
   const notes = [
     ...(model.unreadable !== null ? [note("hosts-unreadable", `${W.unreadable} ${model.unreadable}`, COLORS.warning)] : []),
     ...(model.stale !== null ? [note("hosts-stale", `${W.stale} ${model.stale}`, COLORS.warning)] : []),
     ...(view.terminalFailed ? [note("hosts-terminal-failed", W.terminalFailed, COLORS.warning)] : []),
+    ...(view.terminalUnknown ? [note("hosts-terminal-unknown", W.terminalUnknown, COLORS.warning)] : []),
   ];
   const frame = () => v_flex().id("hosts-page").flex_1().min_h_0().overflow_y_scrollbar().px(24).pt(8).pb(32).gap(14);
   const rows = { onGesture: () => {} };

@@ -22,7 +22,7 @@ export type ProjectHandlers = {
   onCiSave(): void; onCiCancel(): void; picker: PickerHandlers; send: SendHandlers; remove: RemoveHandlers;
 };
 /** `ciField`: the console's field of the CI being edited (what is typed lives there). */
-export type ProjectView = { model: ProjectModel; widths: ShellWidths; terminalFailed: boolean; ciField: InputState | null; handlers: ProjectHandlers };
+export type ProjectView = { model: ProjectModel; widths: ShellWidths; terminalFailed: boolean; terminalUnknown: boolean; ciField: InputState | null; handlers: ProjectHandlers };
 
 const note = (id: string, text: string, color: `#${string}`) => div().id(id).flex_none().px(12).py(8).rounded(8).border_1().border_color(COLORS.line).bg(COLORS.menu).text_size(12.5).text_color(color).child(text);
 const reading = (id: string, label: string): Row => ({ id, label, value: "", mono: false, tone: "normal", detail: null, detailTone: "quiet", gestures: [], reading: true });
@@ -36,6 +36,7 @@ export function projectPage(view: ProjectView) {
     ...(model.stale !== null ? [note("project-stale", `${W.stale} ${model.stale}`, COLORS.warning)] : []),
     ...(model.omitted ? [note("project-omitted", W.omitted, COLORS.muted)] : []),
     ...(view.terminalFailed ? [note("project-terminal-failed", W.terminalFailed, COLORS.warning)] : []),
+    ...(view.terminalUnknown ? [note("project-terminal-unknown", W.terminalUnknown, COLORS.warning)] : []),
   ];
   // One frame for every state, so nothing moves when the first read arrives; the notes close the page, below the sections.
   const frame = () => v_flex().id("project-page").flex_1().min_h_0().overflow_y_scrollbar().px(24).pt(8).pb(32).gap(14);

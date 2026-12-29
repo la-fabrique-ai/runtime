@@ -10,6 +10,7 @@ import { reviewModel } from "../console/screen-next/ticket/review-model.ts";
 import { ReviewStore } from "../console/screen-next/store/review-store.ts";
 import { widthsFor } from "../console/screen-next/state/widths.ts";
 import { detail, engine } from "./console-next-fixture.ts";
+import { fakeMarker } from "./console-next-marker-fake.ts";
 
 const BIN = "/opt/forge/bin/forge";
 const commands = (over: Record<string, unknown> = {}) => ({ fetch: [BIN, "fetch", "T-1", "--host", "a"], ship: [BIN, "ship", "T-1", "--host", "a"], ...over });
@@ -29,7 +30,7 @@ function launcher() {
   };
   return { l, calls, shown, setAlive: (v: boolean) => { alive = v; }, setFail: (v: boolean) => { fail = v; } };
 }
-const store = (l: Launcher) => new DecideStore(l, () => "/home/x", () => {});
+const store = (l: Launcher) => new DecideStore(l, fakeMarker().marker, () => "/home/x", () => {});
 
 test("« Livrer… » is offered only for a ticket the human reviews, on a page that is current, and only with the command the engine wrote for this ticket and this host", () => {
   assert.deepEqual(decideModel(review(), "ready", "T-1", "a").ship, commands().ship);
@@ -69,6 +70,7 @@ test("« Livrer… » opens one terminal with the fixed command and nothing else
   assert.equal(await s.open("ship", "a/T-1", "T-1", "a", [BIN, "ship", "T-9", "--host", "a"], "t"), "refused");
   assert.equal(calls.length, 1, "a command that is not this ticket's is never started");
   setAlive(false); setFail(true);
+  assert.equal(await s.open("ship", "a/T-1", "T-1", "a", commands().ship, "t"), "unknown", "its terminal is gone and nothing says the command is over: told first");
   assert.equal(await s.open("ship", "a/T-1", "T-1", "a", commands().ship, "t"), "failed");
   assert.equal(s.failed, "ship");
 });

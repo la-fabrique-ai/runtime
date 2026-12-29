@@ -8,7 +8,7 @@ export type DeliveryKind = "ship" | "accept" | "relaunch" | "project" | "update"
 /** The kinds of the Hosts page: the first three name a host; the last two name none (the host given is not read). */
 export const HOST_KINDS: readonly DeliveryKind[] = ["update", "install-host", "remove-host", "attach", "install-new"];
 const NO_HOST: readonly DeliveryKind[] = ["attach", "install-new"];
-/** The kinds whose terminal is shown again, never started a second time beside one that is alive (a second `forge update` or `forge ship` may be writing). Accept and relaunch start afresh. */
+/** The kinds whose terminal is kept, one per gesture and ticket (or host): shown again while the command runs, started again in a new terminal once it is over (T-246.1), never beside one that runs (a second `forge update` or `forge ship` may be writing). Accept and relaunch start afresh. */
 export const REUSED: readonly DeliveryKind[] = ["ship", "project", ...HOST_KINDS];
 
 const TICKET = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
@@ -38,20 +38,28 @@ export function terminalArgv(kind: DeliveryKind, argv: readonly string[] | undef
   return want.every((w, i) => argv[i + 1] === w) ? [...argv] : null;
 }
 
-/** The fixed scripts of the terminals: the argv is given as arguments, never joined into a shell line. A relaunch reads the human's instruction typed in the terminal (a line, then Ctrl-D). */
+/** What a script runs after the command: the shell stays open so the human reads the output. */
+const STAY = 'exec "${SHELL:-/bin/sh}" -l';
+/**
+ * The fixed scripts of the terminals: the argv is given as arguments, never joined into a shell line. The kinds of `REUSED` take the marker's path as their first argument (a token the console
+ * drew; T-246.1): the script writes `start` into it, runs the command, then writes `exit <code>` (a neighbouring file, renamed: one gesture) before leaving the shell open. The marker is
+ * what tells the console that the command is over; the text of the terminal is never read. A relaunch reads the human's instruction typed in the terminal (a line, then Ctrl-D).
+ */
+const MARKED = `m="$1"; shift; umask 077; printf 'start\\n' > "$m"; "$@"; c=$?; printf 'exit %s\\n' "$c" > "$m.tmp" && mv "$m.tmp" "$m"; ${STAY}`;
 const SCRIPTS: Record<DeliveryKind, string> = {
-  ship: '"$@"; exec "${SHELL:-/bin/sh}" -l',
-  project: '"$@"; exec "${SHELL:-/bin/sh}" -l',
-  update: '"$@"; exec "${SHELL:-/bin/sh}" -l',
-  "install-host": '"$@"; exec "${SHELL:-/bin/sh}" -l',
-  "remove-host": '"$@"; exec "${SHELL:-/bin/sh}" -l',
-  attach: '"$@"; exec "${SHELL:-/bin/sh}" -l',
-  "install-new": '"$@"; exec "${SHELL:-/bin/sh}" -l',
-  accept: '"$@"; exec "${SHELL:-/bin/sh}" -l',
-  relaunch: 'echo "Dites ce que vous voulez voir essayer, puis Ctrl-D."; cat | "$@"; exec "${SHELL:-/bin/sh}" -l',
+  ship: MARKED,
+  project: MARKED,
+  update: MARKED,
+  "install-host": MARKED,
+  "remove-host": MARKED,
+  attach: MARKED,
+  "install-new": MARKED,
+  accept: `"$@"; ${STAY}`,
+  relaunch: `echo "Dites ce que vous voulez voir essayer, puis Ctrl-D."; cat | "$@"; ${STAY}`,
 };
 
-/** The `hc` arguments that start the command in a terminal of this machine, from `cwd`. */
-export function terminalStart(kind: DeliveryKind, argv: readonly string[], cwd: string): string[] {
-  return ["run", "--json", "--bg", "--no-parent", "--cwd", cwd, "--", "/bin/sh", "-c", SCRIPTS[kind], "sh", ...argv];
+/** The `hc` arguments that start the command in a terminal of this machine, from `cwd`. `marker` is the path the console drew for this launch (only the kinds of `REUSED` take it). */
+export function terminalStart(kind: DeliveryKind, argv: readonly string[], cwd: string, marker?: string): string[] {
+  const given = REUSED.includes(kind) ? [marker ?? ""] : [];
+  return ["run", "--json", "--bg", "--no-parent", "--cwd", cwd, "--", "/bin/sh", "-c", SCRIPTS[kind], "sh", ...given, ...argv];
 }
