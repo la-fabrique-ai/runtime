@@ -91,6 +91,9 @@ export const VERBS = {
   // Les jeux de briefs de l'hôte, et le projet avec la taille de la forge : deux lectures de ce que l'hôte sait,
   // sans l'agent SSH, sans rien écrire. `project.read` répond aussi sans projet (`project: null`).
   "briefs.list": read(30_000, z.strictObject({}), r.briefsListResult, BASE),
+  // T-215.1 (capacité `briefs.citations`) : les entrées d'un jeu que d'autres entrées du même jeu citent par leur nom de fichier. Une lecture :
+  // rien n'est gardé ni écrit, la réponse ne porte que des noms d'entrées du jeu, jamais un texte de brief.
+  "briefs.citations": read(30_000, z.strictObject({ set: setName }), r.briefsCitationsResult, [...BASE, "not-found"]),
   // Les valeurs de colonne d'un brief rangé dans une base du Studio (capacité `briefs.columns`), par le canal réservé.
   "briefs.columns": write(30_000, z.strictObject({
     set: setName, path: z.string().refine(isBriefPath, "a path inside a brief set"),

@@ -42,6 +42,7 @@ export const HANDLERS: Handlers = {
   "ticket.revision": async (ctx, _p, params) => (await reads()).readRevision(ctx, params),
   "brief.read": async (_ctx, p, params) => (await reads()).readBrief(p, params),
   "briefs.list": async (_ctx, p) => (await reads()).readBriefSets(p),
+  "briefs.citations": async (_ctx, p, params) => (await reads()).readBriefCitations(p, params),
   "briefs.columns": async (ctx, p, params) => (await import("./brief-columns.ts")).writeColumns(ctx, p, params),
   // T-160 : le retrait d'un brief, l'accusé de réception et la lecture des numéros. L'envoi et la réception d'un jeu restent par SSH.
   "briefs.remove": async (ctx, p, params) => (await briefs()).removeBrief(ctx, p, params),

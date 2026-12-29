@@ -9,6 +9,9 @@ export const CAPABILITIES: readonly string[] = [
   // T-196 : `brief.read` d'un jeu ajoute à chaque fichier `modified`, sa date d'écriture sur l'hôte en millisecondes (optionnel,
   // jamais deviné : un lien n'est pas lu). Un hôte sans elle ne le donne pas : le poste ne date rien.
   "briefs.dates",
+  // T-215.1 : le verbe `briefs.citations`, les entrées d'un jeu que d'autres entrées du même jeu citent par leur nom de fichier (une lecture,
+  // rien n'est gardé). Un hôte sans elle ne rend pas ce verbe : le poste ne classe aucun brief en référence et le dit.
+  "briefs.citations",
   // T-197 : `brief.read` d'un fichier ajoute `image: {format, width, height, data}` (base64) quand le fichier est un PNG ou un JPEG
   // de 1 Mio au plus et de 4096 px de côté au plus (signature lue dans le contenu). Un hôte sans elle n'en donne pas : le poste
   // montre le nom et le poids.
