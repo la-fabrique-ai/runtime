@@ -14,8 +14,8 @@ function line(row: FateRow, handlers: SubtaskHandlers) {
   const key = row.id ?? "new";
   const meta = row.line === null ? WORDS.follow.planChange.noSubtask : [row.line.repository, row.line.state, row.line.executor, row.line.duration].filter((x): x is string => x !== null && x !== "").join(" · ");
   const text = v_flex().flex_1().min_w_0().gap(3)
-    .child(h_flex().gap(8).items_center().children(row.id === null ? [] : [div().text_size(12).font_semibold().text_color(COLORS.faint).child(row.id)]).child(div().text_size(14).text_color(COLORS.text).child(row.title)))
-    .child(div().text_size(12).text_color(COLORS.faint).child(`${meta} · ${row.does}`));
+    .child(h_flex().gap(8).items_start().children(row.id === null ? [] : [div().flex_none().text_size(12).font_semibold().text_color(COLORS.faint).child(row.id)]).child(div().flex_1().min_w_0().text_size(14).text_color(COLORS.text).child(row.title)))
+    .child(div().w_full().min_w_0().text_size(12).text_color(COLORS.faint).child(`${meta} · ${row.does}`));
   const report = row.line?.report ?? null;
   return v_flex().id(`fate-${key}`).flex_none().py(12).gap(8).border_b_1().border_color(COLORS.lineSoft)
     .child(h_flex().gap(10).items_center().child(text)

@@ -3,6 +3,7 @@
 import { stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import type { IssueDetail, IssueSummary } from "../../engine/contract.ts";
 import { headBlockOf, type HeadBlock } from "./head-block.ts";
+import { planModel, type PlanModel } from "./plan-cards.ts";
 import { journalOf, type JournalLine } from "./journal.ts";
 import { stackModel, type StackModel } from "./stack.ts";
 import { stageOf } from "./stages.ts";
@@ -12,6 +13,8 @@ export type FollowModel = {
   head: HeadBlock | null;
   /** The pull-request stage and the replacement: « Suivi » has the head block alone. */
   plain: boolean;
+  /** The plan as cards (T-228.1); null: the detail is not read yet, or the plain stages (no plan there). */
+  plan: PlanModel | null;
   journal: JournalLine[] | null;
   /** What the ticket waits for from other tickets; null: it waits for none (no block). */
   waits: WaitsModel | null;
@@ -33,7 +36,7 @@ export function followModel(summary: IssueSummary | undefined, detail: IssueDeta
   const head = headBlockOf(summary, detail, now);
   const waits = plain ? null : waitsOf(summary, detail, list, now);
   return {
-    head, plain, waits, stack: plain ? stackModel(replacement ? "replacement" : "pull-request", summary, detail) : null, waitsAsHead: waits !== null && waits.unsatisfied > 0 && head !== null && !head.asking,
+    head, plain, waits, plan: plain ? null : planModel(detail, now), stack: plain ? stackModel(replacement ? "replacement" : "pull-request", summary, detail) : null, waitsAsHead: waits !== null && waits.unsatisfied > 0 && head !== null && !head.asking,
     journal: plain || detail === undefined ? null : journalOf(detail),
     replacement,
     comment: !plain && detail?.mission?.gestures?.comment === true,

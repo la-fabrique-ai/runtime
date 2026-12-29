@@ -646,6 +646,8 @@ export const WORDS = {
       } as Record<string, (running: boolean) => string>,
       noSubtask: "nouvelle sous-tâche",
     },
+    // « Suivi »: the plan as cards.
+    plan: { title: "Le plan", count: (n: number) => `Le plan · ${n} sous-tâche${n > 1 ? "s" : ""}, l’une sur l’autre`, on: (id: string) => `sur ${id}` },
     // The sub-tasks, one line each.
     subtasks: {
       title: "Sous-tâches", none: "Aucune sous-tâche pour le moment.", report: "Compte rendu", reportHide: "Masquer le compte rendu", cancel: "Annuler la sous-tâche",

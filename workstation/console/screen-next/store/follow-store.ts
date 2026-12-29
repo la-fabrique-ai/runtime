@@ -18,6 +18,8 @@ export class FollowStore {
   constructor(ticket: TicketStore, now: () => number) { this.t = ticket; this.now = now; }
 
   reportOpen(id: string): boolean { return this.opened.has(id); }
+  /** « Compte rendu » on a card of « Suivi »: the report is open when « Développement » is shown. */
+  openReport(id: string): void { this.opened.add(id); this.t.changed(); }
   toggleReport(id: string): void { if (!this.opened.delete(id)) this.opened.add(id); this.t.changed(); }
 
   /** « Approuver » names the version on its button: it goes with that version, and the host's refusal (the version changed) is said while the screen reads again. */
