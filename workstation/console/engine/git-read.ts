@@ -13,6 +13,7 @@
 //    then two reads of git with fixed arguments (`rev-parse --show-toplevel`, `config --get remote.origin.url`), bounded in time and in output, under the same options and environment as every call here.
 //  - T-210.2, the lag of a host (`behindCount`, `originDistance`): reads of this machine's forge clone only (no network, no fetch), by commit ids that pass `SHA`: is the commit the host said in `hello` an object of the clone,
 //    an ancestor of its tip, and how many commits lie between; and how far the clone is from `refs/remotes/origin/main` as the last fetch left it.
+//  - T-238.1, the team source (`declareTeamRemote`): the ONE write of the engine in a clone's configuration, the same keys `forge fetch` writes for `forge-<team>` and nothing else, after the team name and the host alias passed their rules; it never changes an address that is there.
 //  - the fetch writes only review references (`refs/remotes/…`), from addresses this machine already knows, with no tag, no prune, no submodule, no FETCH_HEAD.
 import { spawn } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
@@ -199,6 +200,35 @@ export async function knownTeamRemote(root: string, alias: string): Promise<{ te
   return null;
 }
 
+/** A team name as the host gives it (the rule of `forge fetch`), bounded; it becomes a git remote's name, so nothing else gets through. */
+export const TEAM_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+/** A host alias of this machine's inventory (`validHostName`): it starts the address of the team source, never with a dash or a space. */
+const HOST_ALIAS = /^forge-[a-z0-9][a-z0-9-]*$/;
+export const teamNameIsSafe = (team: string): boolean => team.length <= 60 && TEAM_NAME.test(team);
+export const hostAliasIsSafe = (alias: string): boolean => alias.length <= 80 && HOST_ALIAS.test(alias);
+
+/**
+ * Declares the team source in a clone that never had it, with what `forge fetch` (`ensureForgeRemote`) writes for it and nothing else: the address `<alias>:team-<team>`, the program that serves
+ * the mirror, « no tags », « no tag pruning », and the usual fetch line of the remote's own references. The address is written last, so a write that stopped halfway leaves no source that looks known.
+ * Both names are checked before any call to git. An address already there that is not this one is never changed. True when the source is there at the end.
+ */
+export async function declareTeamRemote(root: string, alias: string, team: string): Promise<boolean> {
+  if (!hostAliasIsSafe(alias) || !teamNameIsSafe(team)) return false;
+  const remote = `forge-${team}`, url = `${alias}:team-${team}`;
+  const was = await runGit(root, ["config", "--local", "--get-all", `remote.${remote}.url`], PICKER);
+  if (was.timedOut || was.capped) return false;
+  if (was.code === 0) { if (was.stdout.trim() !== url) return false; } else if (was.code !== 1) return false;
+  const wanted: [string, string][] = [
+    ["uploadpack", `forge-host team upload-pack ${team}`], ["tagOpt", "--no-tags"], ["pruneTags", "false"],
+    ["fetch", `+refs/heads/*:refs/remotes/${remote}/*`], ["url", url],
+  ];
+  for (const [name, value] of wanted) {
+    const w = await runGit(root, ["config", "--local", "--", `remote.${remote}.${name}`, value], PICKER);
+    if (w.code !== 0) return false;
+  }
+  return true;
+}
+
 /** The address of `origin` as the clone configured it, when it is a GitHub address (`parse` is `parseGithubUrl`); never run through `insteadOf`. */
 export async function originAddress(root: string, parse: (url: string) => string | null): Promise<string | null> {
   const r = await runGit(root, ["config", "--get", "remote.origin.url"]);
@@ -212,7 +242,7 @@ export async function originAddress(root: string, parse: (url: string) => string
  * `.git/config` are not touched. `uploadPack`: the program that serves the repository on the other side (for the team mirror, forge's own).
  */
 export async function fetchReviewRefs(
-  root: string, address: string, refspecs: readonly string[], opts: { uploadPack?: string; protocols?: readonly string[] } = {},
+  root: string, address: string, refspecs: readonly string[], opts: { uploadPack?: string; protocols?: readonly string[]; timeoutMs?: number } = {},
 ): Promise<{ ok: boolean; why: string }> {
   if (address.startsWith("-") || /\s/.test(address)) return { ok: false, why: "address" };
   const specs = refspecs.filter((s) => /^\+refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*:refs\/remotes\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(s) && !s.includes(".."));
@@ -221,7 +251,7 @@ export async function fetchReviewRefs(
   const r = await runGit(root, [
     ...allow, "fetch", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-gc", "--no-show-forced-updates", "--quiet",
     ...(opts.uploadPack === undefined ? [] : [`--upload-pack=${opts.uploadPack}`]), "--", address, ...specs,
-  ], { network: true, timeoutMs: LIMITS.fetchMs });
+  ], { network: true, timeoutMs: opts.timeoutMs ?? LIMITS.fetchMs });
   if (r.code === 0) return { ok: true, why: "" };
   return { ok: false, why: r.timedOut ? "timeout" : "failed" };
 }

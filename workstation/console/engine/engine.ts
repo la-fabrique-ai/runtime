@@ -39,7 +39,9 @@ import { capturesOf } from "./captures-view.ts";
 import { CapturesCache } from "../../src/services/captures/cache.ts";
 import { decodeCapture } from "../../src/services/captures/sync.ts";
 import { issueOf, missionOf, offersSplitApproval, planChangeOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
-import { codeFetch, codeRead, repositoryOf as ticketRepository, type CodeDeps } from "./code-read.ts";
+import { codeFetch, codeRead, repositoryOf as ticketRepository, teamInProject, type CodeDeps } from "./code-read.ts";
+import { connectionOpen } from "../../src/services/host/connection.ts";
+import { createContext } from "../../../shared/src/system/context.ts";
 import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
@@ -152,7 +154,17 @@ async function hostAnnounces(forge: Forge, home: string, capability: string): Pr
   return capabilities.includes(capability);
 }
 
-const codeDeps: CodeDeps = { clonePath: (host, repository) => loadHosts().find((h) => h.name === host)?.clones?.[repository] };
+// T-238.1: the connection is asked of ssh's own check (no signature, nothing opened); the team of a repository is what the host's project says (`project.read`, the answer of `forge team for-repo`), read only over an open connection.
+const codeDeps: CodeDeps = {
+  clonePath: (host, repository) => loadHosts().find((h) => h.name === host)?.clones?.[repository],
+  connected: async (host) => {
+    const known = loadHosts().find((h) => h.name === host);
+    return known !== undefined && (await connectionOpen(createContext(), known).catch(() => false));
+  },
+  teamOf: async (host, ownerRepo) => {
+    try { return teamInProject((await call(host, "project.read", {})).data.project, ownerRepo); } catch { return { none: "unsaid" }; }
+  },
+};
 
 function saveSnapshot(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });

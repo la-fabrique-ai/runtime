@@ -156,6 +156,7 @@ export function reviewModel(detail: IssueDetail | undefined, key: string, reads:
     const v = reply.value;
     if (v.state === "no-clone") blocked ??= { kind: "no-clone", why: v.why, repository };
     else if (v.state === "no-remote") blocked ??= { kind: "no-remote", repository };
+    else if (v.state === "connection-closed") blocked ??= { kind: "unreadable", error: "connection-closed" };
     else {
       if (v.fetchError !== null) notes.push({ kind: "fetch-failed", why: v.fetchError });
       if (v.atTour === false) moved = true;

@@ -134,15 +134,20 @@ export type NoClone = { state: "no-clone"; why: "not-set" | "not-a-clone"; repos
 /** The branches of a ticket's stack in this clone, as a fetch left them. `present`: the review ref of the branch holds a commit. */
 export type BranchState = { subtask: string; branch: string | null; present: boolean };
 
+/** Why a fetch did not go through, from a closed list: never git's text nor the host's (hostile text). */
+export type FetchWhy = "timeout" | "failed";
+
 export type CodeFetchReply =
   | NoClone
-  /** This clone has never fetched from this host's team mirror: nothing to read yet (`forge fetch <ticket>` once, in a terminal, adds the remote). */
-  | { state: "no-remote"; repository: string }
+  /** T-238.1: the connection to the host is closed: nothing was fetched and no signature was asked; the screen offers « Rouvrir ». */
+  | { state: "connection-closed"; repository: string }
+  /** This clone has no source of the team and the engine could not make one: `team-unknown`, the host does not say the team of this repository (or does not know the repository); the last resort is `forge fetch <ticket>` in a terminal. */
+  | { state: "no-remote"; repository: string; why: "team-unknown" }
   | {
     state: "fetched";
     repository: string;
-    /** Null: the fetch went through. Else why it did not (`failed`, `timeout`, …): what the clone already holds is still read. */
-    fetchError: string | null;
+    /** Null: the fetch went through. Else why it did not (`timeout`, `failed`): what the clone already holds is still read. */
+    fetchError: FetchWhy | null;
     branches: BranchState[];
     /** The commit the QA validated (the walkthrough's), and whether the top of the stack is there now: false = the ticket moved; null = no walkthrough or no top. */
     tourCommit: string | null;

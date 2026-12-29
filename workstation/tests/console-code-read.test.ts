@@ -24,9 +24,9 @@ before(() => {
 after(() => execFileSync("rm", ["-rf", f.dir]));
 
 test("without a clone set, or a clone that is no clone, the answer is named, not an error; a clone that never fetched from the team has no remote yet", async () => {
-  const none = await codeFetch(HOST, ticketOf(ids, tip2), "runtime", { clonePath: () => undefined });
+  const none = await codeFetch(HOST, ticketOf(ids, tip2), "runtime", { clonePath: () => undefined, connected: async () => true, teamOf: async () => ({ none: "unsaid" }) });
   assert.deepEqual(none, { state: "no-clone", why: "not-set", repository: "runtime" });
-  const wrong = await codeRead(HOST, ticketOf(ids, tip2), "runtime", "T-1.1", undefined, { clonePath: () => f.dir });
+  const wrong = await codeRead(HOST, ticketOf(ids, tip2), "runtime", "T-1.1", undefined, { ...f.deps, clonePath: () => f.dir });
   assert.deepEqual(wrong, { state: "no-clone", why: "not-a-clone", repository: "runtime" });
   const bare = makeFixture();
   try {

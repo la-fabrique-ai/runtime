@@ -3,16 +3,23 @@
 // a branch is exactly `agent/<sub-task id>`, a ref is a full `refs/remotes/…` name resolved to a commit id, a path comes from git and goes after `--`.
 // The step-by-step reading: a request is one sub-task, its branch against the one below it in the stack (or against the base), never the whole ticket at once.
 import { realpathSync } from "node:fs";
-import { parsePatch, type BranchState, type CodeFetchReply, type CodeReadReply, type FileState, type FileView, LINE_MAX, visible } from "../../../shared/src/console-engine/code-diff.ts";
+import { parsePatch, type BranchState, type CodeFetchReply, type FetchWhy, type CodeReadReply, type FileState, type FileView, LINE_MAX, visible } from "../../../shared/src/console-engine/code-diff.ts";
 import { parseGithubUrl } from "../../src/services/git/clone.ts";
 import type { TicketWhole } from "./forge.ts";
-import { baseIsSafe, fetchReviewRefs, knownTeamRemote, LIMITS, mergeBase, numstat, originAddress, patchOf, pathIsSafe, refIsSafe, resolveRef, runGit, SUBTASK_BRANCH, teamRef } from "./git-read.ts";
+import { baseIsSafe, declareTeamRemote, fetchReviewRefs, hostAliasIsSafe, teamNameIsSafe, knownTeamRemote, LIMITS, mergeBase, numstat, originAddress, patchOf, pathIsSafe, refIsSafe, resolveRef, runGit, SUBTASK_BRANCH, teamRef } from "./git-read.ts";
+
+/** What the host says of the team of a repository: its name, or nothing (`unsaid`: it did not answer or gave nothing usable; `unknown`: its project does not hold the repository). */
+export type TeamAnswer = { team: string } | { none: "unsaid" | "unknown" };
 
 export type CodeDeps = {
   /** The working clone set for a repository on this machine (`hosts.json`, `clones`), or undefined. */
   clonePath(host: string, repository: string): string | undefined;
+  /** T-238.1: whether the connection to the host is open now, asked of ssh's own check (it opens nothing and asks for no signature). A closed one: no fetch, no read of the host. */
+  connected(host: string): Promise<boolean>;
+  /** T-238.1: the team of a GitHub repository (`owner/repo`, the one the clone's `origin` names), as the host's project says it (what `forge team for-repo` answers). Only asked of an open connection. */
+  teamOf(host: string, ownerRepo: string): Promise<TeamAnswer>;
   /** Test seam: what `fetchReviewRefs` is given besides its checked arguments (a local address and its protocol); never reached by a request. */
-  fetchOptions?: { address?: (team: string) => string; uploadPack?: string; protocols?: readonly string[] };
+  fetchOptions?: { address?: (team: string) => string; uploadPack?: string; protocols?: readonly string[]; timeoutMs?: number };
 };
 
 type Sub = TicketWhole["subtasks"][number];
@@ -68,12 +75,35 @@ async function atTour(root: string, whole: TicketWhole, stack: Sub[], remote: st
   return tip === null ? false : tip.startsWith(tour) || tour.startsWith(tip);
 }
 
-/** Fetches the branches of the ticket's stack (and the base) as review references, then says which are there. Writes nothing else in the clone. */
+/** What `project.read` gives (`project.repositories`, each with its `repo`) said as a team: the name of the entry whose `repo` is `ownerRepo` (case apart), as `forge team for-repo` answers. */
+export function teamInProject(project: unknown, ownerRepo: string): TeamAnswer {
+  const repositories = (project as { repositories?: unknown } | null | undefined)?.repositories;
+  if (typeof repositories !== "object" || repositories === null) return { none: "unsaid" };
+  const found = Object.entries(repositories).find(([, r]) => typeof (r as { repo?: unknown } | null)?.repo === "string" && ((r as { repo: string }).repo).toLowerCase() === ownerRepo.toLowerCase());
+  return found === undefined ? { none: "unknown" } : { team: found[0] };
+}
+
+const failure = (why: string | undefined): FetchWhy => (why === "timeout" ? "timeout" : "failed");
+
+/** Fetches the branches of the ticket's stack (and the base) as review references, then says which are there. A clone that has no source of the team gets it first (`declareTeamRemote`); nothing else is written in the clone. */
 export async function codeFetch(host: string, whole: TicketWhole, repository: string, deps: CodeDeps): Promise<CodeFetchReply> {
+  // A host alias that is not one of this machine's inventory's has no clone: refused before any call to git.
+  if (!hostAliasIsSafe(host)) return { state: "no-clone", why: "not-set", repository };
   const clone = await cloneOf(host, repository, deps);
   if ("state" in clone) return clone;
-  const known = await knownTeamRemote(clone.root, host);
-  if (known === null) return { state: "no-remote", repository };
+  // A closed connection: nothing is fetched, nothing is asked of the host, no signature is asked of the agent. Only the human's « Rouvrir » opens it.
+  if (!(await deps.connected(host))) return { state: "connection-closed", repository };
+  let known = await knownTeamRemote(clone.root, host);
+  if (known === null) {
+    const origin = await originAddress(clone.root, parseGithubUrl);
+    const ownerRepo = origin === null ? null : parseGithubUrl(origin);
+    const said = ownerRepo === null ? null : await deps.teamOf(host, ownerRepo);
+    // The team is the repository's own name on the host: a clone that names another repository is not this one's.
+    if (said === null || !("team" in said) || said.team !== repository || !teamNameIsSafe(said.team)) return { state: "no-remote", repository, why: "team-unknown" };
+    if (!(await declareTeamRemote(clone.root, host, said.team))) return { state: "fetched", repository, fetchError: "failed", branches: [], tourCommit: tourOf(whole), atTour: null };
+    known = await knownTeamRemote(clone.root, host);
+    if (known === null) return { state: "fetched", repository, fetchError: "failed", branches: [], tourCommit: tourOf(whole), atTour: null };
+  }
   const stack = stackOf(whole, repository);
   const refspec = (s: Sub): string | null => {
     const ref = teamRef(known.remote, s.id, s.branch);
@@ -81,8 +111,8 @@ export async function codeFetch(host: string, whole: TicketWhole, repository: st
   };
   const specs = stack.flatMap((s) => refspec(s) ?? []);
   const address = deps.fetchOptions?.address?.(known.team) ?? `${host}:team-${known.team}`;
-  const options = { uploadPack: deps.fetchOptions?.uploadPack ?? `forge-host team upload-pack ${known.team}`, ...(deps.fetchOptions?.protocols ? { protocols: deps.fetchOptions.protocols } : {}) };
-  let fetchError: string | null = null;
+  const options = { uploadPack: deps.fetchOptions?.uploadPack ?? `forge-host team upload-pack ${known.team}`, ...(deps.fetchOptions?.protocols ? { protocols: deps.fetchOptions.protocols } : {}), ...(deps.fetchOptions?.timeoutMs ? { timeoutMs: deps.fetchOptions.timeoutMs } : {}) };
+  let fetchError: FetchWhy | null = null;
   if (specs.length > 0) {
     let r = await fetchReviewRefs(clone.root, address, specs, options);
     // One branch the mirror does not hold (not published yet) must not hide the others: each is then asked alone.
@@ -91,14 +121,14 @@ export async function codeFetch(host: string, whole: TicketWhole, repository: st
       for (const one of specs) any = (await fetchReviewRefs(clone.root, address, [one], options)).ok || any;
       r = any ? { ok: true, why: "" } : r;
     }
-    if (!r.ok) fetchError = r.why;
+    if (!r.ok) fetchError = failure(r.why);
   }
   const base = baseRef(whole, repository, known.remote);
   if (base?.origin != null) {
     const url = await originAddress(clone.root, parseGithubUrl);
     if (url !== null) {
       const b = await fetchReviewRefs(clone.root, url, [`+refs/heads/${base.origin}:${base.ref}`], {});
-      if (!b.ok && fetchError === null) fetchError = `base-${b.why}`;
+      if (!b.ok && fetchError === null) fetchError = failure(b.why);
     }
   }
   const branches: BranchState[] = [];
