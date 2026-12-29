@@ -21,6 +21,9 @@ const ENTRIES: { key: string; icon: MenuIcon; opens: { kind: "here"; page: PageK
   { key: "project", icon: "sliders", opens: { kind: "here", page: "project" } },
 ];
 
+/** The pages of the menu, in order: each has a sample state that shows it (tests/console-next-sample-states.test.ts). */
+export const MENU_PAGE_KEYS: readonly string[] = ENTRIES.map((e) => e.key);
+
 export type MenuModel = { project: string | null; entries: MenuEntry[] };
 
 /** The notebook's count is the observations waiting for a consolidation (no « à lire »: nothing says it). Not known: no count at all. */

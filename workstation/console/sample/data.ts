@@ -2,6 +2,7 @@
 // No name of a person, no address, no host: a key (T-1), a repository (web) and plain words. Shapes are those the real engine
 // reads from the host (src/services/host/reading.ts), so the pure functions of engine/from-runtime.ts turn them into what the screen reads.
 import type { Member, TicketLine, TicketWhole } from "../engine/forge.ts";
+import { STRESS_ID, STRESS_LINE, stressExtras, stressSubtasks } from "./stress-ticket.ts";
 import { T10_FOLDER, T2_FOLDER } from "./qa-folder.ts";
 
 /** The alias the sample engine answers for: not a host, nothing is dialled. */
@@ -57,6 +58,8 @@ export const LINES: TicketLine[] = [
   // Held after two refusals of the QA (T-180.1): the « QA » tab shows the last round.
   { id: "T-40", title: "Discount codes", status: "human-review", priority: 2, waiting: 1, held: true, lastQa: "ko", prs: [], subtasks: counts(0, 0, 2), stage: "review", state: "you", stateReason: { code: "held" }, stateSince: "2026-01-02T01:00:00Z",
     repository: "web", repositories: ["web"], awaits: "review", updatedAt: "2026-01-02T01:00:00Z" },
+  // Tickets that put the screens to the test (T-231.2): a long title, three-digit numbers, an agent's text of several lines with a command.
+  STRESS_LINE,
 ] as unknown as TicketLine[];
 
 // An address of a pull request, as the host notes it (an `https` one), written so that the sample carries no address.
@@ -105,6 +108,8 @@ Object.assign(WHOLES["T-1"]!, { prsToClose: [{ subtask: "T-1.4", url: prUrl(21),
 Object.assign(WHOLES["T-2"]!, { comments: [{ id: 1, author: "orchestrator", kind: "note", subtask: null, at: "2026-01-02T08:00:00Z", text: `[forge pr] closed: T-2.3 ${prUrl(22)} subtask-cancelled\nstate closed\n`, gesture: null, by: null }] });
 Object.assign(WHOLES["T-2"]!, T2_FOLDER);
 WHOLES["T-40"] = Object.assign(whole(LINES.find((l) => l.id === "T-40")!, "Let a person enter a discount code.", [subtask("T-40.1", "done", "Code field\n\nA field in the basket."), subtask("T-40.2", "done", "Apply the code\n\nThe total takes it.")]), T10_FOLDER);
+
+WHOLES[STRESS_ID] = Object.assign(whole(STRESS_LINE, "Let a person move a whole order history to another account, with the dates, the totals and the notes kept as they were.", stressSubtasks(subtask, prUrl)), stressExtras());
 
 export const TEAM: Member[] = [
   { name: "control", kind: "control", present: true, mission: null, session: "idle", orchestrator: "active" },

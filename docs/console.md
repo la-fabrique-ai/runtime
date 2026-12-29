@@ -1620,7 +1620,7 @@ install or a check failed. It is not part of `pnpm test`.
 
 ### The test console and the capture
 
-`sh workstation/console/shot.sh console <state> [folder]` shows the screen of the
+`sh workstation/console/shot.sh console <state>... [--width 1440|960] [--out <folder>]` shows the screen of the
 clone on sample data and takes a capture of it with `herdr-app shot`, without a
 physical screen. It prints the path of the PNG on its last line. It runs a test
 console of its own, never the person's:

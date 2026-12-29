@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { installScreens, isConsoleHome } from "../install.ts";
 import { STATES } from "./states.ts";
 
+// `--list` prints the names of the states, one per line: what « all the states » of shot.sh reads (nothing is installed).
+if (process.argv[2] === "--list") { console.log(Object.keys(STATES).join("\n")); process.exit(0); }
 const [home, state] = process.argv.slice(2);
 if (home === undefined || !isConsoleHome(resolve(home))) { console.error("usage: install-sample.ts <home holding .mission-control> <state>"); process.exit(1); }
 const shared = STATES[state ?? ""];

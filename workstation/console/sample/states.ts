@@ -35,3 +35,24 @@ STATES["next-hosts"] = { layout: "console-next", "next.page": "hosts" };
 // The page of a brief without ticket and the states of the request « Créer les tickets » (T-214.4), one per brief of the sample set: ideas (the button), search (queued), alerts (running),
 // invoices (ended with no ticket), refunds (tickets made), legacy (host too old). Reached with no click.
 for (const name of ["ideas", "search", "alerts", "invoices", "refunds", "legacy"]) STATES[`next-brief-${name}`] = { layout: "console-next", "next.page": `brief:notes/${name}.md` };
+
+// The page of a ticket, one state per tab, opened with no click (`next.openAt`, read once at the start). T-150 is the ticket that puts the screens to the test (stress-ticket.ts):
+// a title that does not fit, counts of three digits, an agent's text of several lines with a command, a question with a long context. The others show what T-150 cannot:
+// a ticket with nothing to list (T-3, the empty tabs), a held QA (T-40), the walkthrough and the captures of a QA that passed (T-2), pull requests (T-7), a plan to approve (T-5).
+const ticketAt = (ticket: string, tab: string) => ({ layout: "console-next", "next.openAt": { ticket, tab } });
+STATES["next-ticket-follow"] = ticketAt("T-150", "follow");
+STATES["next-ticket-need"] = ticketAt("T-150", "need");
+STATES["next-ticket-questions"] = ticketAt("T-150", "questions");
+STATES["next-ticket-spec"] = ticketAt("T-150", "spec");
+STATES["next-ticket-plan"] = ticketAt("T-150", "plan");
+STATES["next-ticket-development"] = ticketAt("T-150", "development");
+STATES["next-ticket-qa"] = ticketAt("T-150", "qa");
+STATES["next-ticket-review"] = ticketAt("T-150", "review");
+STATES["next-ticket-pull-request"] = ticketAt("T-150", "pull-request");
+STATES["next-ticket-empty-follow"] = ticketAt("T-3", "follow");
+STATES["next-ticket-empty-development"] = ticketAt("T-3", "development");
+STATES["next-ticket-plan-approve"] = ticketAt("T-5", "plan");
+STATES["next-ticket-qa-held"] = ticketAt("T-40", "qa");
+STATES["next-ticket-qa-passed"] = ticketAt("T-2", "qa");
+STATES["next-ticket-review-walkthrough"] = ticketAt("T-2", "review");
+STATES["next-ticket-pull-request-open"] = ticketAt("T-7", "pull-request");
