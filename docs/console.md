@@ -393,6 +393,16 @@ requests stays (no second list), or, before the pull-request stage, what it will
   « vous attend » on an open question, who asks (the Pilot, or the executor and its sub-task, as the list a question comes from says), and the type and the step
   **only when the host gives them**: it gives neither today (`ticket.read` carries no such field, and none is added), so none is drawn and no sentence says
   they are missing. The answered questions are **folded** under « Déjà répondues · n », until clicked. The tab is yellow while a question waits.
+- **Revue fetches its branches by itself** (T-238.2). Opening the tab calls `code.fetch` once per opening; the tab says « Récupère les branches de <ticket>… »
+  in place of the diff, on grey shapes that hold the place (nothing moves when the code arrives), while the row of steps and the list of « Fichiers » stay
+  readable, during the fetch and after a failure. **« Récupérer de nouveau »** (at the top right of the tab, off while a fetch is out) calls `code.fetch` once more;
+  nothing else does: not a refresh of the ticket, not a change of step, not coming back to the tab without having left it. What the console writes in the clone is
+  only the review references of the team and, for a clone that never fetched from the team, the declaration of that source (see « Reading the code »). A failure
+  is one of the engine's closed reasons, said in words with its gesture, never git's text or the host's: **connection closed** → « Rouvrir » (the Hosts page's
+  gesture; the console never reopens by itself, and a closed connection fetches nothing and asks for no signature; once reopened, « Récupérer de nouveau » fetches);
+  **no clone set, or a folder that is no longer a clone** → « Ouvrir le réglage du projet »; **the host does not say the team of the repository** → said, with no
+  gesture, and the last resort, `forge fetch <ticket>` in a terminal; **too long, or failed** → « Récupérer de nouveau » (the clone's own references are still read,
+  and the last resort is named when it repeats).
 - **Revue** (T-180.3) exists when the host gives a walkthrough (`tour`) or a review report. It is **the walkthrough, code first**: at the head the notes
   (an incomplete walkthrough, steps started again, a ticket that moved since the QA, a fetch that did not go through); then **the steps in a carousel on
   ONE line**: a pill per step (its number, its title, a dot in the colour of the host's sensitivity, a tick once seen). When the pills do not fit the width

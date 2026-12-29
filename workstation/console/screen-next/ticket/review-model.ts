@@ -45,10 +45,16 @@ export type Note =
   | { kind: "reset" }
   | { kind: "no-visit" }
   | { kind: "moved" }
-  | { kind: "fetch-failed"; why: string }
+  | { kind: "fetch-failed"; why: "timeout" | "failed"; gesture: "retry" }
   | { kind: "omitted-steps"; n: number };
 /** Why no code is drawn for a repository: no clone set (the project's setting says where), the clone never fetched this team, or the ticket moved and the human has not asked for what is there. */
-export type Blocked = { kind: "no-clone"; why: "not-set" | "not-a-clone"; repository: string } | { kind: "no-remote"; repository: string } | { kind: "moved" } | { kind: "unreadable"; error: string };
+/** `gesture`: what the tab offers for the reason (`reopen`: the Hosts page's « Rouvrir »; `project`: the project's setting; `retry`: « Récupérer de nouveau »; null: nothing the console can do). `manual`: the last resort, `forge fetch <ticket>` in a terminal, is given too. The reason is from the engine's closed list, never a text of git or of the host. */
+export type Blocked =
+  | { kind: "no-clone"; why: "not-set" | "not-a-clone"; repository: string; gesture: "project"; manual: false }
+  | { kind: "no-remote"; repository: string; gesture: null; manual: true }
+  | { kind: "connection-closed"; gesture: "reopen"; manual: false }
+  | { kind: "fetch-failed"; gesture: "retry"; manual: true }
+  | { kind: "moved" };
 
 /** One line of the list of « Fichiers »: a file the ticket changes, in a sub-task, with the numbers of the steps that name it. */
 export type FileRow = { subtask: string; path: string; status: FileView["status"]; added: number | null; removed: number | null; state: FileView["state"]; steps: number[]; selected: boolean };
@@ -82,6 +88,8 @@ export type ReviewModel = {
   reading: boolean;
   /** The branches are being fetched into this machine's clone. */
   fetching: boolean;
+  /** The repositories of the finished sub-tasks: what « Récupérer de nouveau » fetches. */
+  repositories: string[];
   ticket: string;
   notes: Note[];
   /** `tour`: the QA's walkthrough; `files`: no walkthrough, the ticket's files by sub-task. */
@@ -118,7 +126,7 @@ export function reviewModel(detail: IssueDetail | undefined, key: string, reads:
   const done = live.filter((l) => l.status === "done");
   const view = reads.mode() ?? (width >= SPLIT_FROM_PX && widths.sideBeside ? "split" : "unified");
   const empty: ReviewModel = {
-    reading: detail === undefined, fetching: false, ticket: key, notes: [], mode: "tour", canVisit: false, files: null, pills: [], row: carousel([], 0, 0, null), current: 0, banner: null, blocked: null, blocks: [], view,
+    reading: detail === undefined, fetching: false, repositories: [], ticket: key, notes: [], mode: "tour", canVisit: false, files: null, pills: [], row: carousel([], 0, 0, null), current: 0, banner: null, blocked: null, blocks: [], view,
     foot: { canPrev: false, canNext: false, canMark: false, seen: 0, total: 0, atLast: false, busy: true }, wants: { fetch: null, reads: [] }, commit: null,
   };
   if (detail === undefined) return empty;
@@ -151,14 +159,14 @@ export function reviewModel(detail: IssueDetail | undefined, key: string, reads:
   for (const repository of repositories) {
     const reply = replies.get(repository);
     if (reply === undefined) continue;
-    if (reply.phase === "failed") { blocked ??= { kind: "unreadable", error: reply.error }; continue; }
+    if (reply.phase === "failed") { blocked ??= { kind: "fetch-failed", gesture: "retry", manual: true }; continue; }
     if (reply.phase !== "ready") continue;
     const v = reply.value;
-    if (v.state === "no-clone") blocked ??= { kind: "no-clone", why: v.why, repository };
-    else if (v.state === "no-remote") blocked ??= { kind: "no-remote", repository };
-    else if (v.state === "connection-closed") blocked ??= { kind: "unreadable", error: "connection-closed" };
+    if (v.state === "no-clone") blocked ??= { kind: "no-clone", why: v.why, repository, gesture: "project", manual: false };
+    else if (v.state === "no-remote") blocked ??= { kind: "no-remote", repository, gesture: null, manual: true };
+    else if (v.state === "connection-closed") blocked ??= { kind: "connection-closed", gesture: "reopen", manual: false };
     else {
-      if (v.fetchError !== null) notes.push({ kind: "fetch-failed", why: v.fetchError });
+      if (v.fetchError !== null) notes.push({ kind: "fetch-failed", why: v.fetchError, gesture: "retry" });
       if (v.atTour === false) moved = true;
     }
   }
@@ -200,7 +208,7 @@ export function reviewModel(detail: IssueDetail | undefined, key: string, reads:
   const busy = fetching || blocks.some((b) => b.state === "loading");
   const total = steps.length;
   return {
-    reading: false, fetching, ticket: key, notes, mode, canVisit: tourSteps > 0, files: mode === "files" ? filesModel(shown, steps, rows, reads.filter(key).slice(0, MAX_FILTER), needle, picked, blocked !== null || fetching) : null, pills, row, current,
+    reading: false, fetching, repositories, ticket: key, notes, mode, canVisit: tourSteps > 0, files: mode === "files" ? filesModel(shown, steps, rows, reads.filter(key).slice(0, MAX_FILTER), needle, picked, blocked !== null || fetching) : null, pills, row, current,
     banner: step === undefined || mode === "files" ? null : {
       n: current + 1, title: step.generated ? "" : step.title, generated: step.generated, sensitivity: step.sensitivity, subtasks: step.subtasks, files: step.files.length,
       text: step.text, reason: step.reason, open: reads.bannerOpen(),

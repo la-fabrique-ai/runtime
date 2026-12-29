@@ -729,6 +729,9 @@ export default class NextConsole extends View {
       onStep: (i) => review.goTo(id, i, total), onSlide: (first) => review.slideTo(id, first),
       onFile: (key, open) => review.toggleFile(id, key, open), onMore: (key) => review.moreLines(id, key),
       onBanner: () => review.toggleBanner(), onMode: (mode) => review.setMode(mode), onReadHere: () => review.acceptMoved(id), onProject: this.openProjectPage,
+      // The only two things that fetch again: this click and the opening of the tab. « Rouvrir » is the Hosts page's gesture; it fetches nothing.
+      onRetry: () => { if (o !== null && m !== null) review.refetch(o.host, id, o.key, m.repositories); },
+      onReopen: () => { if (o !== null) void this.stores?.hosts.gestures.reopen(o.host); },
       onPrev: () => review.goTo(id, now - 1, total),
       onMark: () => { if (m?.commit != null) { review.markSeen(id, m.commit, now); review.goTo(id, now + 1, total); } },
       onFixes: () => { t.askFixes(); this.readChat(chat); }, fixes: page.header?.buttons.includes("fixes") === true,
