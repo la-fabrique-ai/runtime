@@ -69,3 +69,9 @@ test("a ticket's version of an entry is the highest of its links to the entry's 
   assert.equal(entryVersion("notes", "a", [{ path: "notes/a/x.md" }]), null);
   assert.equal(entryVersion("notes", "a", [{ path: "other/a/x.md", version: 4 }]), null);
 });
+
+test("« suivant » is for the tickets left in todo only: every ticket opened gives none, one left in todo gives that one", () => {
+  const opened = (key: string) => t(key, { status: "spec", phase: "spec", preparing: "spec-review", canPrepare: false, ticketStage: "spec" });
+  assert.deepEqual(nextToPrepare([opened("T-1"), opened("T-2")]), { state: "none" });
+  assert.deepEqual(nextToPrepare([opened("T-1"), t("T-3"), opened("T-2")]), { state: "ready", key: "T-3" });
+});

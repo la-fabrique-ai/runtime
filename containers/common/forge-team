@@ -88,7 +88,7 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team discard-fixes <id> <review>               (discard a review that forge refused, the reason on stdin: the human reads it with what was removed)
        forge-team notebook-add <id>                         (a JSON object {kind, title, text, files?} on stdin: a point of the human's review that does not block; kind: old-defect, vulnerability, improvement, idea; the answer is "ok" and nothing else)
        forge-team create-ticket <from>                      (a JSON object {title, text, priority?, on?} on stdin; on: tickets it waits for)
-       forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs, priority?, on?} on stdin)
+       forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs, priority?, on?} on stdin; each ticket is created with its preparation open)
        forge-team priority <id> <0-4>                       (1 the most urgent, 4 the least, 0 none)
        forge-team set-depends-on <id> [<ticket>…]           (the tickets <id> waits for, all of them; none clears it; before <id> is launched)
        forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)

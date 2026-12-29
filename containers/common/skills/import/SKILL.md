@@ -37,7 +37,7 @@ forge-team create-tickets <<'EOF'
 EOF
 ```
 
-Each ticket starts `todo`, from `main` unless you give a `base`. Run again with the same list after an interruption, the command creates only what is missing. Then tell the human which ticket to open first, and how: `forge pilot <ticket>` from their machine. When you open a ticket later, its briefs are listed by `forge-team ticket <id>` (under `/workspace/briefs/`): read them with its spec.
+Each ticket is created from `main` unless you give a `base`, and its preparation is already open (`spec`, interview): do not run `forge-team open` for them. Run again with the same list after an interruption, the command creates only what is missing and opens what it left unopened. Then tell the human that the questions and the specs arrive ticket by ticket, as your queue gives you each one (`forge-team inbox`). When you open a ticket later, its briefs are listed by `forge-team ticket <id>` (under `/workspace/briefs/`): read them with its spec.
 
 `forge-team link-briefs <id>` (a JSON array of `<set>/<path>` on stdin) replaces the brief files of a ticket, when the human agrees that a ticket comes from other files.
 
