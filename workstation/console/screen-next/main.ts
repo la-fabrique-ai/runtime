@@ -700,6 +700,7 @@ export default class NextConsole extends View {
     const width = this.width ?? viewportWidth();
     const bp = s.briefPage;
     const briefModel = bp.open === null ? null : briefPageModel({ page: bp.loaded, shown: bp.shown, read: bp.shown === null ? undefined : bp.fileRead(bp.shown), card: bp.card, busy: bp.busy, confirm: bp.confirm, said: bp.said, refusal: bp.refusal, now, draft: { note: bp.note, ticked: bp.ticked, sent: bp.sent, posed: bp.posed, auto: bp.autoCard } });
+    bp.shownCard = briefModel !== null && briefModel.state === "ready" ? briefModel.card : null;
     const listed0 = pageModel(store, you, ticket, s.tickets, now, s.briefs, s.pilotPage.active, briefModel, s.project, s.team, s.notebook, s.hosts);
     const listed = listed0.state === "tickets" ? listed0.model : undefined;
     const briefsListed = listed0.state === "briefs" ? listed0.model : undefined;

@@ -58,6 +58,8 @@ export class BriefPageStore {
   posed = false;
   /** T-214: the folded tickets card (960 px) opens by itself until the human picks a card or a menu. */
   autoCard = true;
+  /** The card the page shows folded open (the model's `card`, set by the screen at each draw): what the chip of an automatically opened card closes. */
+  shownCard: CardId | null = null;
   said: Said = null;
   /** The host's sentence when it refused the removal. */
   refusal: string | null = null;
@@ -131,7 +133,7 @@ export class BriefPageStore {
 
   closeMenus(): void { this.card = null; this.fileMenu = false; this.plusMenu = false; this.autoCard = false; }
 
-  toggleCard(id: CardId): void { const open = this.card === id; this.closeMenus(); this.card = open ? null : id; this.changed(); }
+  toggleCard(id: CardId): void { const open = (this.card ?? (this.autoCard ? this.shownCard : null)) === id; this.closeMenus(); this.card = open ? null : id; this.changed(); }
   toggleFileMenu(current: number): void { const open = this.fileMenu; this.closeMenus(); this.fileMenu = !open; this.menuIndex = current; this.changed(); }
   togglePlus(): void { const open = this.plusMenu; this.closeMenus(); this.plusMenu = !open; this.menuIndex = 0; this.changed(); }
 

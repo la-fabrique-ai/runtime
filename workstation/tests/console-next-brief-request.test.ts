@@ -200,3 +200,15 @@ test("the folded card opens by itself for a new brief, and stops once a menu or 
   s.openBrief("a", "notes", "e.md");
   assert.equal(s.autoCard, true);
 });
+
+test("the chip of the card that opened by itself folds it, and the chip of another card opens that one", () => {
+  const s = store(engine(() => NONE));
+  s.openBrief("a", "notes", "d.md");
+  s.shownCard = "tickets";
+  s.toggleCard("tickets");
+  assert.deepEqual([s.card, s.autoCard], [null, false]);
+  s.openBrief("a", "notes", "e.md");
+  s.shownCard = "tickets";
+  s.toggleCard("options");
+  assert.deepEqual([s.card, s.autoCard], ["options", false]);
+});
