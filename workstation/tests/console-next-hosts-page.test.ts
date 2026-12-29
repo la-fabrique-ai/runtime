@@ -40,10 +40,10 @@ test("the lag is not said when it was counted for another commit than the one th
   assert.equal(rowOf(m, "version")?.mark, null);
 });
 
-test("an attached host has neither « Mettre à jour », « Installer » nor « Supprimer »; what the update left is unknown, never nothing", () => {
+test("an attached host has neither « Mettre à jour », « Installer » nor « Supprimer » (it carries « Détacher »); what the update left is unknown, never nothing", () => {
   const m = model(project(), card({ attached: true, commands: {} }));
   assert.deepEqual(gestures(m, "version"), []);
-  assert.deepEqual(m.gestures, []);
+  assert.deepEqual(m.gestures.map((g) => g.id), ["detach"]);
   assert.equal(rowOf(m, "left")?.value, "inconnu sur ce poste");
   assert.equal(rowOf(m, "redo")?.value, "inconnu sur ce poste");
 });
@@ -82,12 +82,12 @@ test("a silent host never read says so, and the inventory stands in", () => {
   assert.equal(rowOf(m, "state")?.command, null);
 });
 
-test("a closed connection: the row says refused and what to do, as text, with no gesture", () => {
+test("a closed connection: the row says refused and offers « Rouvrir » in full colour, with what to do under it", () => {
   const m = model(project({ connection: "awaiting-human" }), card());
   assert.equal(m.state, "closed");
   assert.equal(rowOf(m, "connection")?.dot, "alert");
-  assert.deepEqual(rowOf(m, "connection")?.gestures, []);
-  assert.equal(m.note?.command, "forge connection open --host h");
+  assert.deepEqual(rowOf(m, "connection")?.gestures.map((g) => [g.id, "look" in g ? g.look : undefined]), [["reopen", "primary"]]);
+  assert.equal(m.note?.refused, null);
 });
 
 test("a card whose side of this machine is not read yet has shapes in its place; no host: the page has none", () => {

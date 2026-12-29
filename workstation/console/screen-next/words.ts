@@ -302,7 +302,20 @@ export const WORDS = {
     },
     redo: { value: "à refaire", canWait: "peut attendre", cannotWait: "ne devrait pas attendre", unknown: "inconnu sur ce poste", unknownAttached: "cet hôte n’est pas mis à jour d’ici : le poste d’origine garde ce qui reste à faire", unknownNever: "aucune mise à jour faite depuis ce poste n’a laissé de trace" },
     output: { head: (date: string) => `sortie de la mise à jour du ${date}`, empty: "La sortie est vide.", clipped: "Seules les dernières lignes sont gardées." },
-    connection: { open: "ouverte", openDetail: "la console lit cet hôte ; elle ne demande rien de plus", closed: "refusée", closedDetail: "l’agent SSH n’a pas signé : la console ne réessaie pas seule", closedFix: "Déverrouillez votre gestionnaire de clés, puis rouvrez la connexion", reopen: (host: string) => `forge connection open --host ${host}` },
+    connection: { open: "ouverte", openDetail: "la console lit cet hôte ; elle ne demande rien de plus", closed: "refusée", closedDetail: "l’agent SSH n’a pas signé : la console ne réessaie pas seule", closedFix: "Déverrouillez votre gestionnaire de clés, puis « Rouvrir ».", closedNote: "Une seule demande de signature part à chaque clic. Tant que la connexion est fermée, les pages gardent ce qu’elles avaient lu." },
+    reopen: "Rouvrir", reopening: "Demande en cours…", reopenRefused: "La connexion est restée fermée : l’agent SSH n’a pas signé. Déverrouillez votre gestionnaire de clés, puis cliquez de nouveau.",
+    reopenFailed: "La connexion n’a pas pu être rouverte.",
+    detach: {
+      label: "Détacher", title: (name: string) => `Détacher ${name} de ce poste ?`, cancel: "Annuler", confirm: "Détacher", detaching: "Détachement…",
+      text: "L’hôte n’est pas touché : ses tickets et son travail restent. Ce poste oublie son alias SSH, sa clé épinglée et ses machines Herdr ; vos clones et votre dossier de briefs restent.",
+      failed: "L’hôte n’a pas pu être détaché.",
+    },
+    picker: {
+      pick: "Choisir un dossier", close: "Fermer", choose: "Choisir ce dossier", choosing: "Enregistrement…", open: "Ouvrir", parent: "Dossier parent", reading: "Lecture du dossier…",
+      readFailed: "Le dossier n’a pas pu être lu.", chooseFailed: "Le dossier n’a pas pu être choisi.", truncated: "La liste est coupée : tous les dossiers ne sont pas montrés.",
+      note: "Ce dossier est celui que « Briefs » lit et dépose pour cet hôte.",
+      holds: (briefs: number, markdown: number) => briefs === 0 ? "vide" : markdown > 0 && markdown !== briefs ? `${briefs} brief${briefs > 1 ? "s" : ""} · ${markdown} fichier${markdown > 1 ? "s" : ""} Markdown` : markdown > 0 ? `${markdown} fichier${markdown > 1 ? "s" : ""} Markdown` : `${briefs} dossier${briefs > 1 ? "s" : ""}`,
+    },
     project: {
       value: (repositories: number, executors: number | null, mode: "supervised" | "contributor" | null) => [`${repositories} dépôt${repositories > 1 ? "s" : ""}`, ...(executors === null ? [] : [`${executors} exécuteur${executors > 1 ? "s" : ""}`]), ...(mode === null ? [] : [mode === "supervised" ? "mode supervisé" : "mode contributeur"])].join(" · "),
       inventory: "ce que ce poste en sait", none: "aucun dépôt connu",

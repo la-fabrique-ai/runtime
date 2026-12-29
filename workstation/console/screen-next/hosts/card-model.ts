@@ -5,8 +5,10 @@ import type { HostCard, Project, StationState } from "../../engine/contract.ts";
 import { ageMs, ageWords } from "../state/since.ts";
 import { WORDS } from "../words.ts";
 import { oneLine } from "../project/clean.ts";
+import { NO_GESTURES, type GestureStates } from "./gesture-types.ts";
+import { pickerModel } from "./picker-model.ts";
 import { mark, readingRow, row, terminal } from "./row.ts";
-import type { HostCardModel, HostCardState, HostGesture, HostRow } from "./types.ts";
+import type { HostAsk, HostCardModel, HostCardState, HostGesture, HostRow } from "./types.ts";
 
 const W = WORDS.hostsPage;
 const SHOWN_LEFT = 3;
@@ -20,6 +22,8 @@ export type CardInput = {
   reading: boolean;
   now: number;
   outputOpen: boolean;
+  /** What the human has open on the cards (T-211.2); none when absent. */
+  gestures?: GestureStates;
 };
 
 export const stateOf = (p: Project): HostCardState => (p.connection === "awaiting-human" ? "closed" : p.reachable === false || p.connection === "unreachable" ? "silent" : "answering");
@@ -100,10 +104,14 @@ function updateRows(input: CardInput, state: HostCardState): HostRow[] {
 }
 
 function connectionRow(input: CardInput, state: HostCardState): { row: HostRow | null; note: HostCardModel["note"] } {
-  if (state === "answering") return { row: row("connection", W.rows.connection, W.connection.open, { dot: "ok", detail: W.connection.openDetail }), note: null };
+  const reopen = (input.gestures ?? NO_GESTURES).reopen.get(input.project.host);
+  const busy = reopen?.phase === "asking";
+  // « Rouvrir » keeps its place whatever it is doing: a button when the connection is closed, a plain link when it is open; its request in flight greys it and says so.
+  const gesture = (primary: boolean): HostGesture[] => [{ kind: "here", id: "reopen", label: busy ? W.reopening : W.reopen, ...(primary ? { look: "primary" as const } : {}), ...(busy ? { busy: true as const } : {}) }];
+  if (state === "answering") return { row: row("connection", W.rows.connection, W.connection.open, { dot: "ok", detail: W.connection.openDetail, gestures: gesture(false) }), note: null };
   if (state === "closed") {
-    const command = W.connection.reopen(input.project.host);
-    return { row: row("connection", W.rows.connection, W.connection.closed, { dot: "alert", tone: "alert", detail: W.connection.closedDetail }), note: { title: W.connection.closedFix, command } };
+    const refused = reopen?.phase === "refused" ? reopen.message : null;
+    return { row: row("connection", W.rows.connection, W.connection.closed, { dot: "alert", tone: "alert", detail: W.connection.closedDetail, gestures: gesture(true) }), note: { title: W.connection.closedFix, text: W.connection.closedNote, refused } };
   }
   return { row: null, note: null };
 }
@@ -125,9 +133,26 @@ function briefsRow(input: CardInput, state: HostCardState): HostRow | null {
   const { card } = input;
   if (card === undefined) return null;
   const old = state !== "answering";
-  if (card.briefs === undefined) return row("briefs", W.rows.briefs, W.briefs.none, { tone: "quiet", old, detail: W.briefs.noneDetail });
-  if (card.briefs.folder === null) return row("briefs", W.rows.briefs, W.briefs.outside, { tone: "quiet", old, detail: W.briefs.outsideDetail });
-  return row("briefs", W.rows.briefs, card.briefs.folder, { mono: true, old, detail: W.briefs.detail(card.briefs.set) });
+  // The folder is on this machine's inventory: it can be chosen whether or not the host answers. The gesture is « Fermer » while the picker is open.
+  const open = (input.gestures ?? NO_GESTURES).picker.has(input.project.host);
+  const gestures: HostGesture[] = [{ kind: "here", id: "briefs-pick", label: open ? W.picker.close : W.picker.pick }];
+  if (card.briefs === undefined) return row("briefs", W.rows.briefs, W.briefs.none, { tone: "quiet", old, detail: W.briefs.noneDetail, gestures });
+  if (card.briefs.folder === null) return row("briefs", W.rows.briefs, W.briefs.outside, { tone: "quiet", old, detail: W.briefs.outsideDetail, gestures });
+  return row("briefs", W.rows.briefs, card.briefs.folder, { mono: true, old, detail: W.briefs.detail(card.briefs.set), gestures });
+}
+
+/** « Détacher » is carried by an attached host that is not a Lima VM; « Supprimer » by a host installed from this machine; never both. */
+function headGestures(card: HostCard | undefined): HostGesture[] {
+  if (card === undefined) return [];
+  if (card.attached) return card.kind === "lima" ? [] : [{ kind: "here", id: "detach", label: W.detach.label }];
+  return terminal("remove", W.remove, card.commands.remove);
+}
+
+function detachAsk(input: CardInput, name: string): HostAsk | null {
+  const detach = (input.gestures ?? NO_GESTURES).detach.get(input.project.host);
+  const card = input.card;
+  if (detach === undefined || card === undefined || !card.attached || card.kind === "lima") return null;
+  return { title: W.detach.title(name), text: W.detach.text, busy: detach.phase === "detaching", error: detach.error };
 }
 
 function stateRow(input: CardInput): HostRow {
@@ -163,13 +188,14 @@ export function hostCardModel(input: CardInput): HostCardModel {
   }
   const output = input.outputOpen && card?.update.state === "read"
     ? { head: W.output.head(dateWords(card.update.at) ?? ""), lines: card.update.output } : null;
+  const name = oneLine(project.name, 60) || project.host;
+  const picker = (input.gestures ?? NO_GESTURES).picker.get(project.host);
   return {
-    host: project.host, name: oneLine(project.name, 60) || project.host,
+    host: project.host, name,
     kindText: lima ? W.kinds.lima : card === undefined ? "" : W.kinds.remote, alias: card === undefined || lima ? null : project.host,
     state, pill: W.pills[state] ?? "",
     frame: state === "silent" ? "warning" : "normal",
-    // « Supprimer » is carried by a host installed from this machine; an attached host will carry « Détacher » (T-211), never both.
-    gestures: card === undefined ? [] : terminal("remove", W.remove, card.commands.remove),
-    rows, output, note: connection.note,
+    gestures: headGestures(card),
+    rows, output, note: connection.note, ask: detachAsk(input, name), picker: picker === undefined || card === undefined ? null : pickerModel(picker),
   };
 }

@@ -4,16 +4,22 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import type { HostGesture, HostRow, HostTone } from "../hosts/types.ts";
 import { COLORS, MONO } from "../theme.ts";
+import { button } from "./button.ts";
 import { shape } from "./skeleton.ts";
 
 export type HostRowHandlers = { onGesture(gesture: HostGesture): void };
 
 const LABEL_PX = 150;
+export const REOPEN_PX = 124;
 const TONE: Record<HostTone, `#${string}`> = { normal: COLORS.text, warning: COLORS.warning, ok: COLORS.ok, alert: "#FF8A80", quiet: COLORS.muted };
 
 /** A gesture: accent text, with « › » when it opens the terminal. */
 export function hostGesture(id: string, gesture: HostGesture, handlers: HostRowHandlers) {
   const terminal = gesture.kind === "terminal";
+  const here = gesture.kind === "here" ? gesture : null;
+  // « Rouvrir » of a closed connection is a button, and keeps its width while its request is out; a gesture whose request is in flight takes no second click.
+  if (here !== null && "look" in here && here.look === "primary") return button(`${id}-${gesture.id}`, gesture.label, { primary: true, disabled: here.busy === true, minWidth: REOPEN_PX }, () => handlers.onGesture(gesture));
+  if (here !== null && "busy" in here && here.busy === true) return div().id(`${id}-${gesture.id}`).flex_none().text_size(12.5).text_color(COLORS.muted).child(gesture.label);
   return div().id(`${id}-${gesture.id}`).flex_none().text_size(12.5).text_color(COLORS.accentText).cursor_pointer().hover((style) => style.text_color(COLORS.text))
     .tooltip(terminal ? `forge ${gesture.argv.slice(1).join(" ")}` : gesture.label).on_click(() => handlers.onGesture(gesture)).child(terminal ? `${gesture.label} ›` : gesture.label);
 }

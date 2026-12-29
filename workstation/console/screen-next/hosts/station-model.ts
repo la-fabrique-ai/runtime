@@ -1,5 +1,5 @@
 // « Ce poste » (T-210.3): the folder `forge` runs from, its version, whether it is up to date with origin/main (as the last fetch left it, no network), whether its dependencies are installed,
-// and the version of the assembled screen. A value this machine cannot read honestly is « inconnue », never guessed. « Recharger » is T-211's.
+// and the version of the assembled screen. A value this machine cannot read honestly is « inconnue », never guessed. There is no « Recharger » (see docs/console.md).
 import type { StationState } from "../../engine/contract.ts";
 import { WORDS } from "../words.ts";
 import { readingRow, row } from "./row.ts";

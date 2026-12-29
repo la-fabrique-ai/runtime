@@ -10,6 +10,8 @@ export type HostTone = "normal" | "warning" | "ok" | "alert" | "quiet";
 export type HostGesture =
   | { kind: "terminal"; id: "update" | "install" | "remove" | "attach" | "install-new"; label: string; argv: string[] }
   | { kind: "here"; id: "output"; label: string }
+  /** The gestures of T-211 that act on the page: « Rouvrir » (`look: primary` when the connection is closed; `busy` while its one request is out), « Détacher », « Choisir un dossier » / « Fermer ». */
+  | { kind: "here"; id: "reopen" | "detach" | "briefs-pick"; label: string; look?: "primary"; busy?: true }
   | { kind: "page"; id: "project"; label: string };
 
 export type HostRow = {
@@ -28,6 +30,15 @@ export type HostRow = {
   reading?: true;
 };
 
+/** What the human has open on a card, as the page draws it (T-211.2). */
+export type HostAsk = { title: string; text: string; busy: boolean; error: string | null };
+export type PickerEntry = { name: string; detail: string; selected: boolean };
+export type PickerModel = {
+  shown: string; hasParent: boolean; truncated: boolean;
+  body: { kind: "reading" } | { kind: "failed"; error: string } | { kind: "list"; entries: PickerEntry[] };
+  canChoose: boolean; choosing: boolean; error: string | null;
+};
+
 export type HostCardState = "answering" | "silent" | "closed";
 export type HostOutput = { head: string; lines: string[] };
 export type HostCardModel = {
@@ -41,8 +52,12 @@ export type HostCardModel = {
   rows: HostRow[];
   /** The output of the last update, when « Voir la sortie » is open. */
   output: HostOutput | null;
-  /** The note under the connection row when the connection is closed. */
-  note: { title: string; command: string } | null;
+  /** The note under the connection row when the connection is closed: what to do, and the refusal of the last « Rouvrir » when there was one. */
+  note: { title: string; text: string; refused: string | null } | null;
+  /** The question of « Détacher », in the card, under its head. */
+  ask: HostAsk | null;
+  /** The folder picker of the briefs row, open under it. */
+  picker: PickerModel | null;
 };
 
 export type StationModel = { phase: "reading" | "ready" | "failed"; rows: HostRow[] };
