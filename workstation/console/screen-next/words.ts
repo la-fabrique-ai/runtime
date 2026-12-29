@@ -517,7 +517,10 @@ export const WORDS = {
     stepVersion: (n: number) => `v${n}`,
     stepOf: (done: number, total: number) => `${done} sur ${total}`, stepWaits: (n: number) => `attend ${n} ticket${n > 1 ? "s" : ""}`,
     replacement: { "waiting-executor": "attend un exécuteur", running: "en cours", recheck: "à revérifier" } as Record<string, string>,
-    tabs: { follow: "Suivi", need: "Besoin", spec: "Spec", plan: "Plan", qa: "QA", questions: "Questions", review: "Revue" } as Record<string, string>,
+    tabs: { follow: "Suivi", need: "Besoin", spec: "Spec", plan: "Plan", development: "Développement", qa: "QA", questions: "Questions", review: "Revue", "pull-request": "Pull request" } as Record<string, string>,
+    // What an empty tab to come says it will show (the tab line, T-226).
+    tabWillShow: { review: "Ici : la relecture du code, quand la QA aura rendu son dossier.", "pull-request": "Ici : les pull requests du ticket, une fois livré." } as Record<string, string>,
+    tabQaRound: (n: number) => `tour ${n}`,
     tabOpenQuestions: (n: number) => `${n} à répondre`, tabToApprove: "à approuver",
     noEntries: "Aucun geste offert pour ce ticket.",
     watch: "Voir tourner", watchTitle: "Lance le ticket sur cette machine : ce geste se fait dans l’ancienne console.", fixes: "Demander des correctifs", fixesTitle: "Ouvre le panneau du Pilote sur ce ticket. Rien n’est créé.",
