@@ -72,6 +72,8 @@ function box(b: OptionBox, enabled: boolean, h: CardHandlers) {
 function optionsBody(m: ReadyModel, busy: boolean, h: CardHandlers) {
   const v = m.options.view;
   const said = m.options.said.map((x) => line(x.text, x.ok ? COLORS.ok : COLORS.warning));
+  // T-214.4 draws the boxes ticked before the creation; until then the card says its hint.
+  if (v.kind === "before") return v_flex().gap(8).child(line(v.hint)).children(said);
   if (v.kind !== "ready") return v_flex().gap(8).child(line(v.text)).children(said);
   return v_flex().gap(10).children(v.boxes.map((b) => box(b, !busy, h))).child(line(v.scope, COLORS.faint)).children(v.apart === null ? [] : [line(v.apart, COLORS.faint)]).children(said);
 }

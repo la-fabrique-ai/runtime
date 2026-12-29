@@ -7,7 +7,7 @@ import { summaryOf } from "../../../shared/src/console-engine/brief-summary.ts";
 import { nextToPrepare, optionsCard, versionsCard, waitingForSpec, type PageTicket } from "../../../shared/src/console-engine/brief-page.ts";
 import { BriefImageCache, checkImage } from "../../src/services/briefs/image-cache.ts";
 import { under } from "../engine/captures-view.ts";
-import { CommandError, type BriefPage, type BriefPageFileRead, type BriefPageTicket, type Results } from "../engine/contract.ts";
+import { CommandError, type BriefPage, type BriefPageRequest, type BriefPageFileRead, type BriefPageTicket, type Results } from "../engine/contract.ts";
 import { issueOf } from "../engine/from-runtime.ts";
 import { HOST, LINES } from "./data.ts";
 import { IMAGES } from "./captures.ts";
@@ -46,6 +46,19 @@ function ticketsOf(entry: string): BriefPageTicket[] {
   return refs.map((r) => ticketOf(r.key, { status: r.status, options: [], canPrepare: false }));
 }
 
+/** The request of each sample brief: one per state (the host's own words are replaced by these fixed ones; the sample asks nothing and sends nothing). */
+function requestOf(entry: string): BriefPageRequest {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  switch (entry) {
+    case "search.md": return { supported: true, view: { state: "queued", at: ago(60_000), note: "Tranche dans la spec où garder ce que la mise à jour a laissé.", rank: 2, waits: "ticket", ticket: "T-210" } };
+    case "alerts.md": return { supported: true, view: { state: "running", at: ago(150_000), told: ago(120_000), note: "" } };
+    case "invoices.md": return { supported: true, view: { state: "done", at: ago(600_000), note: "" } };
+    case "refunds.md": return { supported: true, view: { state: "done", at: ago(30_000), note: "" } };
+    case "legacy.md": return { supported: false, view: { state: "none" } };
+    default: return { supported: true, view: { state: "none" } };
+  }
+}
+
 export function samplePage(set: unknown, entry: unknown): Results["briefs.page"] {
   const brief = DEPOSITED.find((d) => d.set === set && d.name === entry);
   if (brief === undefined) throw new CommandError("Ce brief n’est plus sur l’hôte : relisez la liste des briefs.");
@@ -58,7 +71,7 @@ export function samplePage(set: unknown, entry: unknown): Results["briefs.page"]
     host: HOST, set: brief.set, entry: brief.name, kind: brief.kind, title: brief.title, files, main: files[0]!.path, version: brief.version, ...(brief.modified === undefined ? {} : { modified: brief.modified }),
     summary: summaryOf(tickets.map((t) => ({ key: t.key, status: t.status, ...(t.ticketStage === undefined ? {} : { ticketStage: t.ticketStage }), ...(t.ticketState === undefined ? {} : { ticketState: t.ticketState }), phase: t.status }))),
     tickets, unread: 0, unreadTickets: 0, options: optionsCard(tickets), next: nextToPrepare(tickets), waiting: waitingForSpec(tickets), versions: versionsCard(brief.version, tickets),
-    ...(brief.name === "exports" ? { local: "modified" as const } : {}), removable: brief.name !== "ideas.md", support: { images: true, options: true, protocol: true },
+    ...(brief.name === "exports" ? { local: "modified" as const } : {}), removable: brief.name !== "ideas.md", support: { images: true, options: true, protocol: true }, request: requestOf(brief.name),
   };
   return page;
 }

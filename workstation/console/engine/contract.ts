@@ -845,7 +845,23 @@ export interface BriefPage {
   removable: boolean | null;
   /** What the host announces: a page of a host without one says so instead of breaking. */
   support: { images: boolean; options: boolean; protocol: boolean };
+  /** T-214: the request « Créer les tickets » of this brief (read with the page; the read sends nothing). */
+  request: BriefPageRequest;
 }
+
+/**
+ * Where the request « Créer les tickets » of a brief stands, as the host says it (T-214; every text cleaned). `queued`: her line waits (`rank` 1 is next; `waits`: what she
+ * waits for, `ticket` naming the preparation in front of her); `running`: the line is typed (`told`: when); `done`: the Pilot is back at rest, whatever he answered (the host does
+ * not know it). `none`: no request. `unread`: the host could not say now (never read as none).
+ */
+export type BriefRequestView =
+  | { state: "none" }
+  | { state: "unread" }
+  | { state: "queued"; at: string | null; note: string; rank: number; waits: "ticket" | "notices" | "pilot" | null; ticket: string | null }
+  | { state: "running"; at: string | null; told: string | null; note: string }
+  | { state: "done"; at: string | null; note: string };
+/** `supported`: the host announces the verbs (capability `briefs.requests`); without it nothing is asked of it and the card says the host is too old. */
+export type BriefPageRequest = { supported: boolean; view: BriefRequestView };
 
 /** One file of a deposited brief, read (`briefs.pageFile`, T-197). The text is cleaned and whole; an image is a path under the app's folder, or null. */
 export type BriefPageFileRead = { host: string; set: string; path: string; shown: string; bytes: number } & (
@@ -964,6 +980,12 @@ export interface Payloads {
   "briefs.diff": OnHost & { brief: string };
   /** T-197: the page of one deposited brief: its files, tickets, options, versions. `entry` is a name of the root of the set (never a path, never `.forge`). */
   "briefs.page": OnHost & { set: string; entry: string };
+  /** T-214 (capability `briefs.requests`): « Créer les tickets » of a brief without ticket. The options ticked (`options`, a list of the closed set) are written first; a failed write stops the gesture. `note`: the human's word, cleaned and refused above 300 characters. */
+  "briefs.requestTickets": OnHost & { set: string; entry: string; note?: string; options?: string[] };
+  /** T-214: « Retirer la demande », while her line is not typed (the host says `stale` otherwise). */
+  "briefs.requestWithdraw": OnHost & { set: string; entry: string };
+  /** T-214: the options ticked on a brief without ticket, tied to its text. */
+  "briefs.optionsSet": OnHost & { set: string; entry: string; options: string[] };
   /** T-197: one file of that brief, its text cleaned and whole, or its image kept in this machine's cache. `path` is the entry or a path inside it. */
   "briefs.pageFile": OnHost & { set: string; entry: string; path: string };
   /** List a named set's files. Omitting set requests the host inventory, currently brief_inventory_unavailable. */
@@ -1145,6 +1167,9 @@ export interface Results {
   "briefs.diff": { host: string; set: string; brief: string; files: BriefFileChange[]; more: number };
   "briefs.page": BriefPage;
   "briefs.pageFile": BriefPageFileRead;
+  "briefs.requestTickets": { host: string; set: string; entry: string; state: "queued"; rank: number };
+  "briefs.requestWithdraw": { host: string; set: string; entry: string; withdrawn: true };
+  "briefs.optionsSet": { host: string; set: string; entry: string; options: string[] };
   /** text indicates a text file. Only metadata is returned. */
   "briefs.list": BriefSet & { files: { path: string; bytes: number; text: boolean; modified?: number }[] };
   "briefs.sets": { host: string; sets: BriefFolder[] };
