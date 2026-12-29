@@ -4,7 +4,7 @@
 // over the page as on the other pages. Nothing here is drawn from the text of a brief or a ticket but the text itself, as data.
 import { div } from "gpui-kit";
 import type { FocusHandle } from "gpui-kit";
-import type { TextareaState } from "gpui-base";
+import type { InputState, TextareaState } from "gpui-base";
 import { h_flex, v_flex } from "gpui-base";
 import type { BriefPageModel, ReadyModel } from "../briefs/brief-page-model.ts";
 import type { Change } from "../store/briefs-store.ts";
@@ -32,6 +32,8 @@ export type BriefPageView = {
   handlers: BriefPageHandlers;
   change: { name: string; read: Loadable<Change> } | null;
   menu: { file: boolean; plus: boolean; index: number; focus: FocusHandle | null };
+  /** The one-line field of the word for the Pilote (« Créer les tickets »). */
+  noteField: InputState | null;
   pilotOpen: boolean;
   pilot: { model: PilotPanelModel; field: TextareaState | null; handlers: PilotPanelHandlers } | null;
 };
@@ -58,7 +60,7 @@ function body(view: BriefPageView, m: ReadyModel | null) {
   const h = view.handlers;
   const narrow = !view.widths.sideBeside;
   const text = textCard(m, view.menu.focus, view.menu.index, view.menu.file, h);
-  const cards = placeCards(m, view.change, h);
+  const cards = placeCards(m, view.change, h, view.noteField);
   if (narrow) {
     return v_flex().id("brief-body").flex_1().min_h_0().overflow_y_scrollbar().p(24).gap(12)
       .child(h_flex().id("brief-band").flex_none().gap(8).items_center().flex_wrap().children(cards.chips))

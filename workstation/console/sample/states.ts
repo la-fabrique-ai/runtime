@@ -31,3 +31,7 @@ STATES["next-notebook"] = { layout: "console-next", "next.page": "notebook" };
 
 // The page « Hôtes » (T-210.3): the three sample hosts (answering and behind, a Lima VM that does not answer, one whose connection is closed) and this machine. Reached with no click.
 STATES["next-hosts"] = { layout: "console-next", "next.page": "hosts" };
+
+// The page of a brief without ticket and the states of the request « Créer les tickets » (T-214.4), one per brief of the sample set: ideas (the button), search (queued), alerts (running),
+// invoices (ended with no ticket), refunds (tickets made), legacy (host too old). Reached with no click.
+for (const name of ["ideas", "search", "alerts", "invoices", "refunds", "legacy"]) STATES[`next-brief-${name}`] = { layout: "console-next", "next.page": `brief:notes/${name}.md` };
