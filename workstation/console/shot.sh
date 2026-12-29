@@ -8,6 +8,7 @@
 # `non prise : <state> <width> : <why>`; the path is the last word of the line of a capture taken.
 # It runs a test console of its own: a throwaway Herdr App home, the screen of this clone, the sample engine (sample/) and the sample tickets: no forge,
 # no host, no token, and never your own HERDR_APP_HOME, HOME or console settings. The app's own terminal core is a separate one too (its own runtime folder).
+# A program or display the machine lacks is said ("non prise", exit 2) before node is needed, so it holds without node on the PATH.
 # The width is the one of the virtual screen (Xvfb, from the xvfb package; or the session's own when there is no xvfb-run). Herdr App opens a window of
 # min(1280, width of the screen) x 820 and has no option to size it: at 1440 the window is 1280 px wide (the maintainer accepted it, T-231).
 # The app reads its state at its start only: it is started once per state and width.
@@ -33,19 +34,20 @@ done
 if [ -n "$width" ]; then
   case " $WIDTHS " in *" $width "*) ;; *) echo "largeur refusée : $width (permises : 1440 et 960)" >&2; exit 1 ;; esac
 fi
+widths="${width:-$WIDTHS}"
+# Each result line is said for every state and width; a program that is absent says it for all of them, and exits 2.
+absent() { for st in $states; do for w in $widths; do echo "non prise : $st $w : $1"; done; done; exit 2; }
+# What the machine lacks is said before anything that needs node: a capture not possible here is "non prise" (2), never an error of the tool.
+command -v "$bin" >/dev/null 2>&1 || absent "herdr-app est absent"
+if [ -z "${FORGE_SHOT_INSIDE:-}" ] && ! command -v xvfb-run >/dev/null 2>&1 && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then absent "ni xvfb-run ni session graphique (DISPLAY, WAYLAND_DISPLAY)"; fi
 # The states the tool knows: the names of sample/states.ts, one per line. A name given on the command line must be one of them.
 known="$(node "$here/sample/install-sample.ts" --list)" || { echo "échec : la liste des états est illisible" >&2; exit 1; }
 if [ "$states" = " all" ]; then states=" $(echo "$known" | tr '\n' ' ')"; fi
 for st in $states; do
   echo "$known" | grep -Fqx -- "$st" || { echo "état inconnu : $st (permis : sample/states.ts, ou all)" >&2; exit 1; }
 done
-widths="${width:-$WIDTHS}"
-# Each result line is said for every state and width; a program that is absent says it for all of them, and exits 2.
-absent() { for st in $states; do for w in $widths; do echo "non prise : $st $w : $1"; done; done; exit 2; }
-command -v "$bin" >/dev/null 2>&1 || absent "herdr-app est absent"
 if [ -z "${FORGE_SHOT_INSIDE:-}" ]; then
   # One virtual display per width (a program of the xvfb package); an existing session is used only when there is none to start.
-  if ! command -v xvfb-run >/dev/null 2>&1 && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then absent "ni xvfb-run ni session graphique (DISPLAY, WAYLAND_DISPLAY)"; fi
   out="${out:-$(mktemp -d)}"; mkdir -p "$out"
   worst=0
   for w in $widths; do
