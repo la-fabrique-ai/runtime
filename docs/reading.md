@@ -725,7 +725,7 @@ the terminal (absent from an older host's answer), else:
 
 - `phase`: `interview`, `spec-writing`, `spec-review`, `splitting`,
   `split-review` or `launched`; `since`: when it entered it. `openedBy`: the
-  name given with `ticket.prepare` (its `by`). `interviewEnded`: the Pilot said it has no
+  name given with `ticket.prepare` (its `by`), `orchestrator` for a ticket the Pilot created from a brief (opened by `create-tickets`, no gesture), or `null`. `interviewEnded`: the Pilot said it has no
   more questions.
 - `pilot`: who owes the next step, computed from the ticket, never told by a
   session. `state` is `waiting` today for every ticket and has no third value

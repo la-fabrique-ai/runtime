@@ -49,10 +49,13 @@ included.
 proposes the tickets (a title, a few lines of text saying what the story asks
 for and where the brief says it, the repository, the brief files it comes
 from, and the order to open them in when the briefs name dependencies), and
-creates them only once you agree. One story gives one ticket; each starts
-`todo`, from `main` unless the Pilot names another base. A ticket points to
-its brief files; it does not copy them. Open the first one with
-`forge pilot <ticket>`.
+creates them only once you agree. One story gives one ticket; each is
+created from `main` unless the Pilot names another base, and its preparation
+is opened at once (`spec`, interview): the brief is the request, so no gesture
+"prepares" it. The Pilot reads them one at a time as its queue gives them, and
+questions and specs arrive ticket by ticket. A ticket points to its brief
+files; it does not copy them. Only a ticket left in `todo` (one made without a
+brief, or made before this) is opened with `forge pilot <ticket>`.
 
 **The Pilot writes a brief.** From your conversation (a technical task you
 describe, a story you update together), the Pilot can write a Markdown file

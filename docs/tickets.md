@@ -445,9 +445,22 @@ a script): a `todo` ticket, priority 0, on the repository's default branch
 (`base` for another, `repository` when the project declares several). The
 host checks the base first, as for an import. The screen chooses the gesture
 id: sent twice, the gesture creates one ticket. Nobody is woken: preparing it
-or `forge pilot` opens it next.
+or `forge pilot` opens it next. A ticket the Pilot creates from a brief
+(`create-tickets`) is the exception: it is opened as it is created (below), and
+never waits in `todo`.
 
-Preparing the ticket (`ticket.prepare`) sets it `spec`, gives it a **preparation** in its
+A ticket born of a brief needs no gesture to be prepared: once `create-tickets`
+has written its brief links, its waits and the brief's options, the
+orchestrator opens its preparation itself (`spec`, phase `interview`, opened
+by `orchestrator`), for each ticket of the call in the order of the list, and
+a replay after a cut opens what was left. It wakes nobody: the Pilot is the
+one who called. It prepares them one at a time through its queue (priority,
+then age, so the order of the list), and a ticket that waits its turn is not
+yours. Only a ticket with a link to a brief is opened this way; a ticket made
+with `ticket.new` or `create-ticket`, and every ticket already in `todo`,
+stays there.
+
+Preparing the ticket (`ticket.prepare`), for those, sets it `spec`, gives it a **preparation** in its
 first phase, `interview`, brings the Pilot's clones up to date from the
 host's mirrors (without your key: keep them fresh with a deploy key or
 `forge sync`) and wakes the Pilot. From there, the runtime holds the order of

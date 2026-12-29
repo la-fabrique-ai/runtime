@@ -498,13 +498,29 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
     if (it.on.length > 0) await writeDependsOn(d, t.id, it.on, "create-tickets");
     fresh.push({ id: t.id, links: it.links });
     all.push(t);
-    ids.push(t.id);
     created += 1;
+    ids.push(t.id);
   }
   // Les options des briefs passent aux tickets de cet appel, ensemble, puis sont retirées (T-139).
   await applyBriefOptions(d, fresh);
+  // Puis chaque ticket de l'appel s'ouvre, dans l'ordre de la liste (T-217) : après ses liens, ses attentes et ses options.
+  for (const id of ids) await openFromBrief(d, id);
   d.log(`create-tickets: ${created} created, ${ids.length - created} already there`);
   return { ok: true, tickets: ids };
+}
+
+// Un ticket né d'un brief s'ouvre à sa création (T-217) : le brief est la demande. Préparation en `interview` (ouverte par
+// l'orchestrateur, jamais `forge-auto`), puis statut `spec` ; rejoué, il ne change rien, et il reprend une coupure entre les deux.
+// Seuls les tickets de l'appel (ils viennent d'avoir leurs liens) passent ici ; un ticket plus avancé n'est pas touché.
+async function openFromBrief(d: ChannelDeps, id: string): Promise<void> {
+  const { tickets } = d;
+  const t = await tickets.getTicket({ id });
+  if (t.status !== "todo" && t.status !== "spec") return;
+  if (await tickets.getPreparation({ ticket: id }) === null) {
+    await tickets.setPreparation({ ticket: id, phase: "interview", openedBy: "orchestrator" });
+  }
+  if (t.status === "todo") await tickets.setTicketStatus({ id, status: "spec" });
+  d.log(`create-tickets ${id}: preparation opened, interview`);
 }
 
 // Les options que l'envoi des briefs a posées (T-133, `forge briefs push`) passent aux tickets créés depuis eux par cet appel,
