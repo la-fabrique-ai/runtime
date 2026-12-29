@@ -1,5 +1,4 @@
-// The controls above the briefs: the search field (with « Effacer » when it holds a text), the sort, then the tabs. A tab is a pill with its count in a place of its own (the same width
-// whether the number is there, short or long), so a count arriving moves nothing; the tabs wrap onto a second line when the page is narrow, and the line under them holds its height.
+// The controls above the briefs: the search field (with « Effacer » when it holds a text), the sort, then the tabs. A tab is a pill with its count with a least width, growing with its number on one line; the tabs scroll sideways rather than wrap when the page is narrow, and the line under them holds its height.
 import { div } from "gpui-kit";
 import { h_flex, Input, v_flex } from "gpui-base";
 import type { InputState } from "gpui-base";
@@ -12,14 +11,14 @@ import { icon } from "./icon.ts";
 export type BriefsControlHandlers = { onTab(id: TabId): void; onSortMenu(): void; onClearSearch(): void };
 const COUNT_PX = 22;
 export const SORT_PX = 250;
-const countText = (count: number | null): string => (count === null ? "" : count > 999 ? "999+" : String(count));
+const countText = (count: number | null): string => (count === null ? "" : count > 9999 ? "9999+" : String(count));
 
 function tab(model: BriefsModel, id: TabId, count: number | null, handlers: BriefsControlHandlers) {
   const on = model.view.tab === id;
-  return h_flex().id(`briefs-tab-${id}`).flex_none().h(28).pl(12).pr(10).gap(6).items_center().rounded(14).border_1().border_color(on ? COLORS.accent : COLORS.line)
+  return h_flex().id(`briefs-tab-${id}`).flex_none().whitespace_nowrap().h(28).pl(12).pr(10).gap(6).items_center().rounded(14).border_1().border_color(on ? COLORS.accent : COLORS.line)
     .bg(on ? COLORS.accentSoft : "#00000000").cursor_pointer().hover((style) => style.bg(on ? COLORS.accentSoft : COLORS.card)).on_click(() => handlers.onTab(id))
     .child(div().text_size(12.5).font_semibold().text_color(on ? COLORS.text : COLORS.muted).child(WORDS.briefs.tabs[id]!))
-    .child(div().flex_none().w(COUNT_PX).text_size(12).font_semibold().text_color(on ? COLORS.accentText : COLORS.faint).child(countText(count)));
+    .child(div().flex_none().min_w(COUNT_PX).whitespace_nowrap().text_size(12).font_semibold().text_color(on ? COLORS.accentText : COLORS.faint).child(countText(count)));
 }
 
 export function briefsControls(model: BriefsModel, sortOpen: boolean, handlers: BriefsControlHandlers, field: InputState | null, phrase: string) {
@@ -34,6 +33,6 @@ export function briefsControls(model: BriefsModel, sortOpen: boolean, handlers: 
   const sort = model.searching ? sortBox.opacity(0.5) : sortBox.cursor_pointer().hover((style) => style.bg(COLORS.card)).on_click(() => handlers.onSortMenu());
   return v_flex().flex_none().px(24).pt(20).pb(12).gap(12)
     .child(h_flex().gap(12).items_center().child(search).child(sort))
-    .child(h_flex().flex_wrap().gap(8).items_center().children(model.tabs.map((t) => tab(model, t.id, t.count, handlers))))
+    .child(h_flex().id("briefs-tabs").min_w_0().overflow_x_scroll().gap(8).items_center().children(model.tabs.map((t) => tab(model, t.id, t.count, handlers))))
     .child(div().h(18).flex_none().min_w_0().truncate().text_size(12.5).text_color(COLORS.muted).child(phrase));
 }
