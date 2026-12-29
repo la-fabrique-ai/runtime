@@ -5,6 +5,7 @@ import { stateOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import type { IssueDetail, IssueSummary } from "../../engine/contract.ts";
 import type { Tone } from "../theme.ts";
 import { WORDS } from "../words.ts";
+import { mainGesture, type MainGesture } from "./main-gesture.ts";
 import { stageOf } from "./stages.ts";
 
 export type Pill = { text: string; tone: Tone };
@@ -23,6 +24,8 @@ export type HeaderView = {
   sensitivity: string | null;
   waiters: string[];
   buttons: StepButton[];
+  /** The one gesture the step in progress waits for from the human, from what the host offers; null when nothing waits. */
+  main: MainGesture | null;
 };
 
 /** The brief a ticket comes from, in a few words: the entry's folder, or the file's name without its extension; `+ n` when it comes from several. */
@@ -63,6 +66,6 @@ export function headerOf(summary: IssueSummary, detail: IssueDetail | undefined,
     title: summary.title, key: summary.key,
     brief: briefName(summary.briefs ?? detail?.briefs), changeBrief: gestures?.decideBrief === true,
     sensitivity: summary.sensitivity ?? detail?.sensitivity ?? null,
-    waiters: waitersOf(list, summary.key), buttons,
+    waiters: waitersOf(list, summary.key), buttons, main: mainGesture(summary, detail),
   };
 }

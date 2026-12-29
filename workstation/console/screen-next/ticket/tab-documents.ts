@@ -6,6 +6,7 @@ import type { Loadable } from "../state/loadable.ts";
 import { WORDS } from "../words.ts";
 import { approvalWords } from "./approval.ts";
 import { parseDocument, type Block } from "./document.ts";
+import { approveOffer, type ApproveOffer } from "./main-gesture.ts";
 
 export type DocTab = "need" | "spec" | "plan";
 /** `chain`: an approval drawn as the button in two parts (T-216), the version not being launched yet. `start`: « Donner le départ », on the plan only, when the host offers it. */
@@ -28,6 +29,8 @@ export type DocModel = {
   /** The options that act on the next version (the screen's sentences). */
   options: string[];
   gestures: DocGesture[];
+  /** The yellow band above the text: the host offers to approve the current version (the same gestures as the main button); null otherwise. */
+  banner: { title: string; offer: ApproveOffer } | null;
   /** A sentence of the screen when there is no text to show. */
   empty: string | null;
   /** The date of an older version, as the host gives it. */
@@ -117,14 +120,24 @@ function fileModel(file: "spec" | "split", detail: IssueDetail | undefined, read
   if (!old && detail !== undefined) gestures.push({ id: "talk", label: WORDS.follow.gestures.talk, primary: false });
   return {
     tab, blocks, versions, shown, current, old, wants, note, at, gestures,
+    banner: banner(mission, file, gestures),
     approval: old || last === undefined ? null : approvalWords(last.approval),
     options: old ? [] : options(mission, file),
     empty: message ?? (blocks !== null && blocks.length === 0 ? empty : null),
   };
 }
 
+/** The band says what waits, from the gesture the host offers on the version the text shows; a text never makes it appear. */
+function banner(mission: MissionDetail | undefined, file: "spec" | "split", gestures: DocGesture[]): DocModel["banner"] {
+  const shown = gestures.find((g) => g.id === "approve");
+  const offer = shown === undefined ? null : approveOffer(mission, file);
+  if (offer === null || offer.revision !== shown?.revision) return null;
+  const h = WORDS.follow.head;
+  return { offer, title: file === "spec" ? h.specApproval(offer.revision) : h.splitApproval(offer.revision) };
+}
+
 const bare = (tab: DocTab, blocks: Block[] | null, empty: string | null): DocModel =>
-  ({ tab, blocks, versions: [], shown: null, current: null, old: false, wants: null, approval: null, note: null, options: [], gestures: [], empty, at: null });
+  ({ tab, blocks, banner: null, versions: [], shown: null, current: null, old: false, wants: null, approval: null, note: null, options: [], gestures: [], empty, at: null });
 
 /** « Besoin »: the ticket's text as the host gave it. Its reprise of the old « Demande » is here; the local clarifications are not (said on the page). */
 export function needModel(detail: IssueDetail | undefined): DocModel {

@@ -224,6 +224,16 @@ plan, then the other tabs and the Pilot's panel (below).
 - **At 960 px the line never wraps**: it scrolls sideways (`overflow_x_scroll` with a `ScrollHandle`, made in `init()`), the open tab is brought into view
   with `ScrollHandle.scroll_to_item(index)` (one request per ticket and tab, `ticket/tabs-scroll.ts`; Herdr App reveals the child with the smallest scroll
   and consumes the request once after layout), and the long labels shorten (« Dév. », « PR »).
+- **The main button** (T-226.3), at the top right of the header, is the one gesture the step in progress waits for from the human, whatever tab is open:
+  « Répondre » (opens « Questions »), « Approuver la spec », « Approuver le plan », « Relire » (opens « Revue »); nothing waits, no button
+  (`ticket/main-gesture.ts`). It exists only for what the host offers (`gestures`: the approval of a version, the answer, the reason `review`); a
+  text an agent wrote (a note, a question, a spec) never makes it appear. The approvals approve at once, without opening the document; the arrow's menu
+  holds « Approuver et lancer » (the plan: approve then start if the host offers it; the spec: the options « plan » and « départ », then the approval) and
+  « Demander un changement », each only when the host offers it. The gesture goes with the version drawn, the ticket read again just before the send:
+  a version that changed is not approved and the page says so. The button keeps its width from one step to the next, is inactive while a gesture is
+  under way, and a second click sends nothing. « Pilote » and « Plus » stay to its right; the options of the ticket stay in « Plus ». **On « Spec » and
+  « Plan »**, a yellow banner above the text carries the same gestures (« Demander un changement », « Approuver et lancer », « Approuver »), with the same
+  version check. No new gesture towards the host.
 - **The Pilot's panel** opens and closes by the button, keeps its state from one page to the next (`next.pilotPanel`) and says on which ticket it is
   open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation is described under T-171.4 below. From 1360 px it takes its 340 px from the page; under 1360 px it is drawn over the page (the same on the page « Tickets »).
 - **Reading and widths.** The frame (the tabs, with their state from the list) is drawn at once; the header's pills, title and line are grey shapes of their
