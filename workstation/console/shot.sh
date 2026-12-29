@@ -37,15 +37,20 @@ fi
 widths="${width:-$WIDTHS}"
 # Each result line is said for every state and width; a program that is absent says it for all of them, and exits 2.
 absent() { for st in $states; do for w in $widths; do echo "non prise : $st $w : $1"; done; done; exit 2; }
-# What the machine lacks is said before anything that needs node: a capture not possible here is "non prise" (2), never an error of the tool.
-command -v "$bin" >/dev/null 2>&1 || absent "herdr-app est absent"
-if [ -z "${FORGE_SHOT_INSIDE:-}" ] && ! command -v xvfb-run >/dev/null 2>&1 && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then absent "ni xvfb-run ni session graphique (DISPLAY, WAYLAND_DISPLAY)"; fi
+# What the machine lacks: a capture not possible here is "non prise" (2), never an error of the tool.
+lacking() {
+  command -v "$bin" >/dev/null 2>&1 || absent "herdr-app est absent"
+  if [ -z "${FORGE_SHOT_INSIDE:-}" ] && ! command -v xvfb-run >/dev/null 2>&1 && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then absent "ni xvfb-run ni session graphique (DISPLAY, WAYLAND_DISPLAY)"; fi
+}
+# Without node the states cannot be read: the machine's lack is then said first (the names are those given); with node, a wrong name is an error first.
+command -v node >/dev/null 2>&1 || lacking
 # The states the tool knows: the names of sample/states.ts, one per line. A name given on the command line must be one of them.
 known="$(node "$here/sample/install-sample.ts" --list)" || { echo "échec : la liste des états est illisible" >&2; exit 1; }
 if [ "$states" = " all" ]; then states=" $(echo "$known" | tr '\n' ' ')"; fi
 for st in $states; do
   echo "$known" | grep -Fqx -- "$st" || { echo "état inconnu : $st (permis : sample/states.ts, ou all)" >&2; exit 1; }
 done
+lacking
 if [ -z "${FORGE_SHOT_INSIDE:-}" ]; then
   # One virtual display per width (a program of the xvfb package); an existing session is used only when there is none to start.
   out="${out:-$(mktemp -d)}"; mkdir -p "$out"
