@@ -16,7 +16,7 @@ const SKELETON = 2;
 
 function line(row: SubtaskRow, widths: ShellWidths, busy: string | null, handlers: SubtaskHandlers) {
   const tone = TONES[row.tone];
-  const meta = [row.repository, row.executor, row.duration, row.kind, row.resolves].filter((x): x is string => x !== null && x !== "").join(" · ");
+  const meta = [row.repository, row.executor, row.duration, row.kind, row.resolves, row.pr].filter((x): x is string => x !== null && x !== "").join(" · ");
   const gestures = h_flex().gap(8).items_center()
     .children(row.report === null ? [] : [button(`subtask-report-${row.id}`, handlers.reportOpen(row.id) ? WORDS.follow.subtasks.reportHide : WORDS.follow.subtasks.report, {}, () => handlers.onReport(row.id))])
     .children(row.cancel === null ? [] : [button(`subtask-cancel-${row.id}`, WORDS.follow.subtasks.cancel, { disabled: busy !== null }, () => handlers.onCancel(row.id))]);

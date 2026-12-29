@@ -288,7 +288,7 @@ export interface VersionApproval { kind: "gesture" | "automatic"; by: string | n
 export interface LastVersion { version: number; approval?: VersionApproval; /** When the host recorded this version (T-171.2: the journal dates it); absent when the host did not say. */ writtenAt?: string }
 
 /** One sub-task of a ticket as its page draws it (T-171.2): what the host says of its runs and the report the forge filed under it. `seconds`: the runs the host ended; `since`: the start of the run still open. */
-export interface SubtaskLine { id: string; title: string; repository: string; kind: string; status: string; executor?: string; seconds?: number; since?: string; report?: { at: string; text: string }; resolves?: string }
+export interface SubtaskLine { id: string; title: string; repository: string; kind: string; status: string; executor?: string; seconds?: number; since?: string; report?: { at: string; text: string }; resolves?: string; /** T-221.3: its pull request has no object: `to-close` (forge closes it at the next synchronisation) or `closed`; absent: nothing to say (and from an older host). */ pr?: "to-close" | "closed" }
 /** The dated marks the host gives on a ticket (T-171.2): its pause, the change asked, the « pass now ». */
 export interface TicketMarks { parked?: { by: string; at: string }; changing?: { by: string; at: string; file: string; revision: number }; pass?: { by: string; at: string } }
 

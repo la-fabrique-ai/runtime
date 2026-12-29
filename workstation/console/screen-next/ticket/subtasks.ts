@@ -9,6 +9,8 @@ import { WORDS } from "../words.ts";
 export type SubtaskRow = {
   id: string; title: string; repository: string; executor: string | null; duration: string | null; state: string; tone: Tone;
   kind: string | null; resolves: string | null;
+  /** T-221.3: « pull request à fermer… » or « pull request fermée »; null: nothing to say (also from an older host). */
+  pr: string | null;
   /** The report the forge filed under it; null: none (the comment thread may hold it). */
   report: { at: string; text: string } | null;
   /** « Annuler la sous-tâche » and what the host says of its consequences; null: the host does not offer it. */
@@ -32,6 +34,7 @@ export function subtaskRows(detail: IssueDetail | undefined, now: number): Subta
     id: s.id, title: s.title, repository: s.repository, executor: s.executor ?? null, duration: durationOf(s, now),
     state: WORDS.follow.subtasks.state[s.status] ?? s.status, tone: TONE[s.status] ?? "neutral",
     kind: WORDS.follow.subtasks.kind[s.kind] ?? null, resolves: s.resolves === undefined ? null : WORDS.follow.subtasks.resolves(s.resolves),
+    pr: s.pr === undefined ? null : WORDS.follow.subtasks.pr[s.pr] ?? null,
     report: s.report ?? null, cancel: cancellable.get(s.id) ?? null,
   }));
 }
