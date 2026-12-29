@@ -28,6 +28,8 @@ export type BriefSummary = {
   tickets: number;
   /** Those that wait for the human (the rule of « À vous »). */
   awaiting: number;
+  /** The first of them that waits (the lowest number), for the gesture « Ouvrir <le ticket> »; null when none waits. */
+  awaitingKey: string | null;
   /** Those not finished (waiting for the human included). */
   open: number;
   /** Those finished or cancelled. */
@@ -58,6 +60,7 @@ export function summaryOf(tickets: readonly SummaryTicket[]): BriefSummary {
   let awaiting = 0, finished = 0, unknown = 0;
   const stages = new Map<string | null, number>();
   let last: number | null = null;
+  let awaitingKey: { key: string; n: number | null } | null = null;
   for (const t of tickets) {
     const n = numberOf(t.key);
     if (n !== null && (last === null || n > last)) last = n;
@@ -65,7 +68,10 @@ export function summaryOf(tickets: readonly SummaryTicket[]): BriefSummary {
     if (category === "done" || category === "cancelled") { finished += 1; continue; }
     // A state the host did not give and a status word this console does not know: where the ticket stands is not known.
     const notKnown = category === "unknown" || (t.ticketState === undefined && t.ticketStage === undefined && !isKnownStatus(t.status));
-    if (category === "you") awaiting += 1;
+    if (category === "you") {
+      awaiting += 1;
+      if (awaitingKey === null || (n !== null && (awaitingKey.n === null || n < awaitingKey.n))) awaitingKey = { key: t.key, n };
+    }
     else if (notKnown) unknown += 1;
     const stage = stageOf(statedOf(t));
     stages.set(stage, (stages.get(stage) ?? 0) + 1);
@@ -74,7 +80,7 @@ export function summaryOf(tickets: readonly SummaryTicket[]): BriefSummary {
   const category: BriefCategory = awaiting > 0 ? "awaits" : open > 0 ? "running" : tickets.length > 0 ? "done" : "none";
   const rank = (s: string | null): number => (s === null ? ORDER.length + 1 : ORDER.includes(s) ? ORDER.indexOf(s) : ORDER.length);
   return {
-    category, tickets: tickets.length, awaiting, open, finished, unknown,
+    category, tickets: tickets.length, awaiting, awaitingKey: awaitingKey === null ? null : awaitingKey.key, open, finished, unknown,
     byStage: [...stages].map(([stage, count]) => ({ stage, count })).sort((a, b) => rank(a.stage) - rank(b.stage)),
     lastTicket: last,
   };

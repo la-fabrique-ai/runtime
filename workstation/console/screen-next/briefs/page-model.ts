@@ -2,32 +2,38 @@
 // sort, the search's answer and the boxes ticked, the blocks and the tabs in their order, each with its state. Blocks and tabs are ordered lists (`BLOCKS`, `TABS`): the
 // « Brouillons » block and its tab of another brief are added to them, nothing else of the page is redone. A title, a file name and a ticket's title are data: only numbers,
 // dates, the engine's closed words and the order decide a filter, a count or a place (tests/console-next-briefs-page.test.ts).
-import type { BriefSearchReply, BriefsLocal, BriefTicketRef, DepositedBrief, LocalBrief } from "../../engine/contract.ts";
+import type { BriefSearchReply, BriefsLocal, BriefTicketRef, DepositedBrief, LocalBrief, Results } from "../../engine/contract.ts";
 import type { BriefSummary } from "../../../../shared/src/console-engine/brief-summary.ts";
 import { keepOrder } from "../state/stable-order.ts";
 import type { Loadable } from "../state/loadable.ts";
 
-export type TabId = "all" | "toSend" | "awaits" | "running" | "done" | "none";
-/** The tabs in their order; a tab of drafts is added here (and to `SHOWS`) when drafts exist. */
-export const TABS: readonly TabId[] = ["all", "toSend", "awaits", "running", "done", "none"];
+export type TabId = "todo" | "running" | "done" | "refs" | "all";
+/** The tabs in their order (T-215): the list opens on « À traiter »; a tab of drafts is added here (and to `SHOWS`) when drafts exist. */
+export const TABS: readonly TabId[] = ["todo", "running", "done", "refs", "all"];
 export type BlockId = "local" | "deposited";
 /** The blocks in the order of « Tous »: the posted drafts will come first, then this machine's folder against the host, then the briefs the host holds. */
 export const BLOCKS: readonly BlockId[] = ["local", "deposited"];
-/** Which blocks a tab shows: « À envoyer » is the block of this machine, the four others are the briefs of the host, « Tous » is both. */
+/** Which blocks a tab shows: « À traiter » holds the briefs of this machine to send and the briefs of the host to handle, « Tous » is both, the three others are briefs of the host. */
 export const SHOWS: Record<TabId, readonly BlockId[]> = {
-  all: BLOCKS, toSend: ["local"], awaits: ["deposited"], running: ["deposited"], done: ["deposited"], none: ["deposited"],
+  todo: BLOCKS, running: ["deposited"], done: ["deposited"], refs: ["deposited"], all: BLOCKS,
 };
-export type SortId = "recent" | "name";
-export const SORTS: readonly SortId[] = ["recent", "name"];
+/** `recent`: the date a brief was deposited, the most recent first (the default). `modified`: the date of its most recent file. The host gives one date per file, which is both: the page of a brief shows it as « déposée le » (`page.modified`), so the two orders agree until the host gives a date of deposit of its own. */
+export type SortId = "recent" | "name" | "modified";
+export const SORTS: readonly SortId[] = ["recent", "name", "modified"];
 /** The longest search the page sends (the engine bounds it too). */
 export const SEARCH_MAX = 80;
 
 export type View = { tab: TabId; sort: SortId; search: string };
-export const START: View = { tab: "all", sort: "recent", search: "" };
+export const START: View = { tab: "todo", sort: "recent", search: "" };
 
 /** What the page said of a brief it sent: sent, or not, and why (the engine's reason, cleaned). */
 export type SendResult = { name: string; ok: boolean; text: string };
-export type Deposited = { entries: DepositedBrief[]; sets: string[]; failed: string[] };
+export type Deposited = { entries: DepositedBrief[]; sets: string[]; failed: string[]; /** Absent from a reading of an older engine: read as `unsupported`. */ citations?: Results["briefs.deposited"]["citations"] };
+
+/** Where a brief of the host stands in the tabs (T-215). */
+export type Bucket = "todo" | "running" | "done" | "refs";
+/** The gesture of a row of « À traiter »: « Créer les tickets » for a brief with no ticket, « Ouvrir <le ticket qui attend> » for one a ticket of which waits for the human. */
+export type RowGesture = { kind: "create" } | { kind: "open"; ticket: string };
 
 export type LocalRow = {
   name: string;
@@ -65,12 +71,43 @@ export type DepositedRow = {
   title: string;
   version: number | null;
   summary: BriefSummary;
+  /** The date of deposit (ms) the host gives; absent when it gives none. */
+  at: number | null;
+  /** The tab it belongs to: from its tickets, then from its request, then from the briefs that cite it. */
+  bucket: Bucket;
+  /** The request « Créer les tickets » while it is queued or running (T-214). */
+  request: NonNullable<DepositedBrief["request"]> | null;
+  /** The briefs of the same set that cite it by file name, still on the host (their keys, the host's bound at most): set only for a reference. */
+  citedBy: { count: number; by: string[] } | null;
+  /** The gesture of its line in « À traiter »; null for any other row. */
+  gesture: RowGesture | null;
 };
+
+/**
+ * Which tab a deposited brief belongs to. A ticket decides first (one waits: to handle; one runs: in progress; all finished: done); a brief with none is « en cours » while its
+ * request is queued or running, a reference when briefs of its set cite it, and to handle otherwise. `cited` is what the model checked of `citedBy`.
+ */
+export function bucketOf(e: Pick<DepositedBrief, "summary" | "request">, cited: boolean): Bucket {
+  switch (e.summary.category) {
+    case "awaits": return "todo";
+    case "running": return "running";
+    case "done": return "done";
+    case "none": return e.request !== undefined ? "running" : cited ? "refs" : "todo";
+  }
+}
+
+/** The citations the model believes: keys of briefs that are on the host now, in the same set, other than the brief itself (a brief withdrawn, of another set or itself cites nobody). */
+function citedOf(e: DepositedBrief, keys: ReadonlySet<string>): { count: number; by: string[] } | null {
+  if (e.citedBy === undefined || e.summary.tickets > 0) return null;
+  const by = [...new Set(e.citedBy.by)].filter((k) => k !== e.key && keys.has(k) && k.startsWith(`${e.set}/`));
+  return by.length === 0 ? null : { count: by.length < e.citedBy.by.length ? by.length : Math.max(by.length, e.citedBy.count), by };
+}
 
 export type DepositedBlock =
   | { kind: "reading" }
   | { kind: "failed"; error: string }
-  | { kind: "ready"; rows: DepositedRow[]; stale: string | null; /** The host holds more than one set: the name of the set is shown. */ multiSets: boolean; /** Sets that could not be read. */ failedSets: number; /** No date from the host: the order falls back on the last ticket. */ undated: boolean; total: number };
+  | { kind: "ready"; rows: DepositedRow[]; stale: string | null; /** The host holds more than one set: the name of the set is shown. */ multiSets: boolean; /** Sets that could not be read. */ failedSets: number; /** No date from the host: the order falls back on the last ticket. */ undated: boolean; total: number;
+    /** What the host said of references: `computed`, `not-computed` (a bound of the host: no brief is a reference) or `unsupported` (an older host: the same). */ citations: NonNullable<Deposited["citations"]> };
 
 export type BriefsModel = {
   view: View;
@@ -146,7 +183,14 @@ export function briefsModel(input: Input): BriefsModel {
   const depAll: DepositedBrief[] = depRead?.phase === "ready" ? depRead.value.entries : [];
   const dates = new Map(depAll.map((e) => [e.key, e.modified]));
   const undated = depAll.some((e) => e.modified === undefined);
-  const depRows: DepositedRow[] = depAll.map((e) => ({ key: e.key, set: e.set, name: e.name, kind: e.kind, files: e.files, title: e.title, version: e.version, summary: e.summary }));
+  const keys = new Set(depAll.map((e) => e.key));
+  const depRows: DepositedRow[] = depAll.map((e) => {
+    const citedBy = citedOf(e, keys);
+    const row = { key: e.key, set: e.set, name: e.name, kind: e.kind, files: e.files, title: e.title, version: e.version, summary: e.summary, at: e.modified ?? null, request: e.request ?? null, citedBy };
+    const bucket = bucketOf(e, citedBy !== null);
+    const gesture: RowGesture | null = bucket !== "todo" ? null : e.summary.awaitingKey !== null ? { kind: "open", ticket: e.summary.awaitingKey } : e.summary.tickets === 0 ? { kind: "create" } : null;
+    return { ...row, bucket, gesture };
+  });
 
   // The search keeps what it found, in its order (relevance); without one the sort decides.
   const localPlace = found === null ? null : new Map(found.local.map((n, i) => [n, i]));
@@ -157,9 +201,9 @@ export function briefsModel(input: Input): BriefsModel {
   // Counts of the tabs: over what the search found (or the whole when none), null while what they count is read.
   const localReading = localRead.kind === "reading", depReading = depRead === undefined || depRead.phase === "loading";
   const count = (id: TabId): number | null => {
-    const fromDep = (category: string): number | null => (depReading ? null : depKept.filter((r) => r.summary.category === category).length);
+    const fromDep = (bucket: Bucket): number | null => (depReading ? null : depKept.filter((r) => r.bucket === bucket).length);
     switch (id) {
-      case "toSend": return localReading ? null : toSendOf(localKept);
+      case "todo": return localReading || depReading ? null : toSendOf(localKept) + depKept.filter((r) => r.bucket === "todo").length;
       case "all": return localReading || depReading ? null : toSendOf(localKept) + depKept.length;
       default: return fromDep(id);
     }
@@ -167,13 +211,14 @@ export function briefsModel(input: Input): BriefsModel {
 
   // The rows of the tab, ordered.
   const tab = view.tab;
-  const depForTab = tab === "all" ? depKept : tab === "toSend" ? [] : depKept.filter((r) => r.summary.category === tab);
+  const depForTab = tab === "all" ? depKept : depKept.filter((r) => r.bucket === tab);
   const orderKey = JSON.stringify([input.host, tab, view.sort, view.search, found?.text ?? null]);
   let localOrdered: LocalRow[], depOrdered: DepositedRow[];
   if (found !== null) {
     localOrdered = [...localKept].sort((a, b) => localPlace!.get(a.name)! - localPlace!.get(b.name)!);
     depOrdered = [...depForTab].sort((a, b) => depPlace!.get(a.key)! - depPlace!.get(b.key)!);
   } else {
+    // The block of this machine shows what a click could send (« À traiter ») or all its rows (« Tous »).
     localOrdered = view.sort === "name" ? [...localKept].sort((a, b) => byName(a.name, b.name)) : localKept;
     depOrdered = view.sort === "name" ? [...depForTab].sort((a, b) => byName(a.name, b.name)) : newestFirst(depForTab, dates, undated);
   }
@@ -189,7 +234,7 @@ export function briefsModel(input: Input): BriefsModel {
   let deposited: DepositedBlock;
   if (depRead === undefined || depRead.phase === "loading") deposited = { kind: "reading" };
   else if (depRead.phase === "failed") deposited = { kind: "failed", error: depRead.error };
-  else deposited = { kind: "ready", rows: depShown, stale: depRead.stale ? depRead.error ?? "" : null, multiSets: depRead.value.sets.length > 1, failedSets: depRead.value.failed.length, undated: undated && depAll.length > 0, total: depAll.length };
+  else deposited = { kind: "ready", rows: depShown, stale: depRead.stale ? depRead.error ?? "" : null, multiSets: depRead.value.sets.length > 1, failedSets: depRead.value.failed.length, undated: undated && depAll.length > 0, total: depAll.length, citations: depRead.value.citations ?? "unsupported" };
 
   return {
     view,

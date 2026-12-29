@@ -14,6 +14,7 @@ const LOCAL = {
 } as any;
 const DEPOSITED = { entries: [dep("old.md", "done", 100), dep("new.md", "awaits", 300), dep("mid.md", "running", 200), dep("free.md", "none", 50)], sets: ["notes"], failed: [] } as any;
 
+const ALL = { ...START, tab: "all" } as const;
 const input = (over: Partial<Input> = {}): Input => ({ local: arrived(LOCAL), deposited: arrived(DEPOSITED), view: START, answer: null, chosen: new Map(), sent: [], sending: false, order: NOTHING_ORDER, host: "a", ...over });
 const names = (m: ReturnType<typeof briefsModel>) => (m.local.kind === "ready" ? m.local.rows.map((r) => r.name) : []);
 const depKeys = (m: ReturnType<typeof briefsModel>) => (m.deposited.kind === "ready" ? m.deposited.rows.map((r) => r.name) : []);
@@ -30,28 +31,29 @@ test("a new brief is ticked at first; a modified one that tickets cite never is;
   assert.deepEqual(chosen.local.kind === "ready" && chosen.local.rows.filter((r) => r.checked).map((r) => r.name), ["m.md"]);
 });
 
-test("the tabs: « À envoyer » is the block of this machine, the four others the briefs of the host, « Tous » both; each has its count and a tab with no brief stays, at zero", () => {
-  const all = briefsModel(input());
-  assert.deepEqual(all.tabs.map((t) => [t.id, t.count]), [["all", 7], ["toSend", 3], ["awaits", 1], ["running", 1], ["done", 1], ["none", 1]]);
-  assert.deepEqual(all.shown, ["local", "deposited"]);
-  assert.deepEqual(all.summary, { toSend: 3, deposited: 4 });
-  const send = briefsModel(input({ view: { ...START, tab: "toSend" } }));
-  assert.deepEqual([send.shown, depKeys(send)], [["local"], []]);
-  const awaits = briefsModel(input({ view: { ...START, tab: "awaits" } }));
-  assert.deepEqual([awaits.shown, depKeys(awaits)], [["deposited"], ["new.md"]]);
+test("the tabs: the list opens on « À traiter » (this machine's briefs to send and the host's to handle), the three others are briefs of the host, « Tous » is both; a tab with no brief stays, at zero", () => {
+  const todo = briefsModel(input());
+  assert.equal(todo.view.tab, "todo");
+  assert.deepEqual(todo.tabs.map((t) => [t.id, t.count]), [["todo", 5], ["running", 1], ["done", 1], ["refs", 0], ["all", 7]]);
+  assert.deepEqual([todo.shown, depKeys(todo)], [["local", "deposited"], ["new.md", "free.md"]]);
+  assert.deepEqual(todo.summary, { toSend: 3, deposited: 4 });
+  const running = briefsModel(input({ view: { ...START, tab: "running" } }));
+  assert.deepEqual([running.shown, depKeys(running)], [["deposited"], ["mid.md"]]);
+  const all = briefsModel(input({ view: ALL }));
+  assert.deepEqual([all.shown, depKeys(all).length], [["local", "deposited"], 4]);
   const empty = briefsModel(input({ deposited: arrived({ entries: [], sets: ["notes"], failed: [] }) }));
-  assert.deepEqual(empty.tabs.map((t) => t.count), [3, 3, 0, 0, 0, 0]);
+  assert.deepEqual(empty.tabs.map((t) => t.count), [3, 0, 0, 0, 3]);
 });
 
 test("while a side is read its counts are null (the place holds), and a folder with no setting or an old host says so while the rest works", () => {
   const reading = briefsModel(input({ local: undefined, deposited: LOADING }));
-  assert.deepEqual(reading.tabs.map((t) => t.count), [null, null, null, null, null, null]);
+  assert.deepEqual(reading.tabs.map((t) => t.count), [null, null, null, null, null]);
   assert.deepEqual([reading.local.kind, reading.deposited.kind], ["reading", "reading"]);
   for (const status of ["no-folder", "folder-missing", "host-outdated"]) {
     const m = briefsModel(input({ local: arrived({ host: "a", status, how: "x", why: "absent", folder: "f", set: "s" } as any) }));
     assert.equal(m.local.kind, status);
     assert.equal(m.deposited.kind, "ready");
-    assert.equal(m.tabs.find((t) => t.id === "toSend")!.count, 0);
+    assert.equal(m.tabs.find((t) => t.id === "todo")!.count, 2);
   }
 });
 
@@ -59,40 +61,40 @@ test("a read that fails keeps the list of before, marked old; with nothing befor
   const kept = briefsModel(input({ deposited: missed(arrived(DEPOSITED), "down"), local: missed(arrived(LOCAL), "down") }));
   assert.equal(kept.deposited.kind === "ready" && kept.deposited.stale, "down");
   assert.equal(kept.local.kind === "ready" && kept.local.stale, "down");
-  assert.equal(depKeys(kept).length, 4);
+  assert.equal(depKeys(kept).length, 2);
   const first = briefsModel(input({ deposited: missed(undefined, "down") }));
   assert.deepEqual([first.deposited.kind, first.local.kind], ["failed", "ready"]);
 });
 
 test("the briefs of the host come newest first by the host's date, by the last ticket when it gives no date, or by name", () => {
-  assert.deepEqual(depKeys(briefsModel(input())), ["new.md", "mid.md", "old.md", "free.md"]);
+  assert.deepEqual(depKeys(briefsModel(input({ view: ALL }))), ["new.md", "mid.md", "old.md", "free.md"]);
   const undated = { ...DEPOSITED, entries: [dep("a.md", "running", undefined, { summary: summary("running", { lastTicket: 3 }) }), dep("b.md", "running", undefined, { summary: summary("running", { lastTicket: 9 }) }), dep("c.md", "none")] };
-  const m = briefsModel(input({ deposited: arrived(undated as any) }));
+  const m = briefsModel(input({ deposited: arrived(undated as any), view: ALL }));
   assert.deepEqual(depKeys(m), ["b.md", "a.md", "c.md"]);
   assert.equal(m.deposited.kind === "ready" && m.deposited.undated, true);
-  assert.deepEqual(depKeys(briefsModel(input({ view: { ...START, sort: "name" } }))), ["free.md", "mid.md", "new.md", "old.md"]);
+  assert.deepEqual(depKeys(briefsModel(input({ view: { ...ALL, sort: "name" } }))), ["free.md", "mid.md", "new.md", "old.md"]);
 });
 
 test("a search shows what was found in the engine's order, counts the tabs over it, and with no answer yet the list of before stays", () => {
   const answer = { text: "x", local: ["m.md"], deposited: ["notes/old.md", "notes/new.md"], counts: { all: 3, toSend: 1, awaits: 1, running: 0, done: 1, none: 0 } };
-  const m = briefsModel(input({ view: { ...START, search: "x" }, answer }));
+  const m = briefsModel(input({ view: { ...ALL, search: "x" }, answer }));
   assert.deepEqual([names(m), depKeys(m), m.searching], [["m.md"], ["old.md", "new.md"], true]);
-  assert.deepEqual(m.tabs.map((t) => t.count), [3, 1, 1, 0, 1, 0]);
-  const waiting = briefsModel(input({ view: { ...START, search: "x" }, answer: null }));
+  assert.deepEqual(m.tabs.map((t) => t.count), [2, 0, 1, 0, 3]);
+  const waiting = briefsModel(input({ view: { ...ALL, search: "x" }, answer: null }));
   assert.deepEqual([names(waiting).length, depKeys(waiting).length, waiting.searching], [5, 4, false]);
 });
 
 test("a row that arrives while the view is the same goes after the others and moves none; a new view orders afresh", () => {
-  const first = briefsModel(input());
+  const first = briefsModel(input({ view: ALL }));
   const more = { ...DEPOSITED, entries: [...DEPOSITED.entries, dep("latest.md", "awaits", 999)] };
-  const next = briefsModel(input({ deposited: arrived(more as any), order: first.order }));
+  const next = briefsModel(input({ deposited: arrived(more as any), view: ALL, order: first.order }));
   assert.deepEqual(depKeys(next), ["new.md", "mid.md", "old.md", "free.md", "latest.md"]);
-  assert.deepEqual(depKeys(briefsModel(input({ deposited: arrived(more as any), view: { ...START, tab: "awaits" }, order: first.order }))), ["latest.md", "new.md"]);
+  assert.deepEqual(depKeys(briefsModel(input({ deposited: arrived(more as any), view: { ...START, tab: "todo" }, order: first.order }))), ["latest.md", "new.md", "free.md"]);
 });
 
 test("a title that looks like a word of the page decides no tab and no state: only the summary's category does", () => {
   const hostile = { ...DEPOSITED, entries: [dep("x.md", "none", 1, { title: "terminé · attend votre geste" })] };
   const m = briefsModel(input({ deposited: arrived(hostile as any), view: { ...START, tab: "done" } }));
   assert.deepEqual(depKeys(m), []);
-  assert.equal(briefsModel(input({ deposited: arrived(hostile as any), view: { ...START, tab: "none" } })).deposited.kind === "ready", true);
+  assert.deepEqual(depKeys(briefsModel(input({ deposited: arrived(hostile as any), view: START }))), ["x.md"]);
 });
