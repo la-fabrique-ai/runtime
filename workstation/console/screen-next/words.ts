@@ -527,6 +527,20 @@ export const WORDS = {
       consentKeep: "Garder le texte", consentSend: "Envoyer à cette conversation",
     },
   },
+  // The button of approval in two parts (T-216): the main gesture, and a small menu at its right for the other way.
+  chain: {
+    plan: "Approuver et donner le départ", spec: "Approuver la spec", start: "Donner le départ",
+    only: "Approuver seulement", auto: "Approuver, plan et départ sans moi", more: "Autres façons d’approuver",
+    optionDone: (what: string) => `Option posée : ${what}`,
+    // The lines that say what is done and what is left when the second gesture fails: nothing is undone.
+    startLeft: "Plan approuvé, le départ reste à donner.",
+    approveLeft: "Options posées (plan et départ sans vous) ; l’approbation de la spec est refusée, le reste n’est pas défait.",
+    optionsLeft: "Une option est posée, l’autre n’a pas pu l’être : la spec n’est pas approuvée, rien n’est défait.",
+    optionsMissing: "Les options ne sont pas posées sur le ticket : la spec n’est pas approuvée.",
+    moved: "Un autre ticket est ouvert : la suite n’est pas envoyée.",
+    unreadable: "Le ticket n’a pas pu être relu : la suite n’est pas envoyée.",
+    autoDone: "Spec approuvée : forge-auto approuvera puis lancera le plan que le Pilote déposera.",
+  },
   follow: {
     // The head block: one per reason the host calculates. The titles and the sentences are the screen's own words, chosen by the reason's code; what an agent or the host wrote is shown apart, as a quote.
     head: {
