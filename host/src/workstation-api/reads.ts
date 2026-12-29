@@ -45,7 +45,7 @@ import { tourReading } from "../../../shared/src/container-api/qa-tour.ts";
 import { tourOf, tourStateOf } from "../../../shared/src/ticket/tour.ts";
 import { dossierOf, dossierReading, dossierWrittenOf } from "../../../shared/src/ticket/dossier.ts";
 import { proposalsOf, reviewOf, toShip, withCurrentFollowUp } from "../../../shared/src/ticket/review.ts";
-import { acceptableEarly, acceptanceOfLast, awaitsDossier } from "../../../shared/src/ticket/accept.ts";
+import { acceptableEarly, acceptanceOfLast, awaitsDossier, heldNotAccepted } from "../../../shared/src/ticket/accept.ts";
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
 import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
@@ -371,7 +371,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const pendingWait = fixesWait(tk.status, { rebasing, waiting: (reply.requests ?? []).filter((x) => x.answer === null || x.answer === undefined).length });
   const { base, baseBranch, repository } = await baseState(ctx, p, stack, rebasing, repo?.name);
   // Depuis quand il attend l'humain (#240, lot 3), par la règle de la liste.
-  const held = heldForHuman(tk, comments);
+  const held = heldNotAccepted(tk, comments);
   // Les demandes des développeurs (`requests`) et les questions du Pilote : ce qu'attend sa préparation passe avant.
   const { awaits, waitingSince } = awaitsAndSince(tk.status, held, prep, [...reply.requests, ...questions], revisions, comments);
   // Un contrôle d'avant le lot 3 : ni passages, ni titres, ni date (null, jamais deviné).
@@ -399,7 +399,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
       options: optionsList(tk.options) },
     held,
     // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
-    heldReason: heldReason(tk, comments),
+    heldReason: held ? heldReason(tk, comments) : null,
     // T-155 : « three-refusals » quand la QA a refusé trois fois de suite en nommant des défauts (champ de plus : `heldReason` garde
     // ses valeurs) ; `offered` : les gestes de l'humain que cet état offre. Absents d'un hôte d'avant.
     heldCause: heldCause(tk, comments),

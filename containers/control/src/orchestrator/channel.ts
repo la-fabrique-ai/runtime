@@ -67,7 +67,7 @@ import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses, reviewSeen,
 import { RELAUNCH_CLOSE, RELAUNCH_MAX, RELAUNCH_OPEN, relaunchesOf, relaunchNote } from "../../../../shared/src/ticket/relaunch.ts";
 import { fixesOf } from "./fix-groups.ts";
 import { writeAcceptedPrTexts } from "./accept-texts.ts";
-import { acceptableEarly, awaitsDossier, acceptanceNote, acceptancesOf, stoppedNote, acceptedObservations, acceptedPrText, acceptedReviewNote, defectsOfVerdict, securityFirst } from "../../../../shared/src/ticket/accept.ts";
+import { acceptableEarly, awaitsDossier, heldNotAccepted, acceptanceNote, acceptancesOf, stoppedNote, acceptedObservations, acceptedPrText, acceptedReviewNote, defectsOfVerdict, securityFirst } from "../../../../shared/src/ticket/accept.ts";
 import { chainOfBriefs, optionEntriesOf, optionsOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
 import { AUTO_APPROVER, approvalOf, approvalOption, optionsList } from "../../../../shared/src/ticket/approval.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
@@ -886,7 +886,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const wait = fixesWait(t.status, { rebasing, waiting: waiting[i]! });
           const toClose = prsToClose(t.status, subs, comments);
           return {
-            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, refusedFixes: wait === "closed" ? 0 : refusedReviews(comments).length, held: heldForHuman(t, comments), heldReason: heldReason(t, comments), heldCause: heldCause(t, comments), awaiting: awaitsDossier(t, comments) ? "dossier" as const : null, lastQa: lastVerdict(comments)?.verdict ?? null,
+            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, refusedFixes: wait === "closed" ? 0 : refusedReviews(comments).length, held: heldNotAccepted(t, comments), heldReason: heldNotAccepted(t, comments) ? heldReason(t, comments) : null, heldCause: heldCause(t, comments), awaiting: awaitsDossier(t, comments) ? "dossier" as const : null, lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             // T-221 : combien de pull requests sans objet le poste doit fermer ; absent quand il n'y en a aucune.
             ...(toClose.length > 0 ? { prsToCloseCount: toClose.length } : {}),
