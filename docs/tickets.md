@@ -1221,8 +1221,11 @@ GitHub and never changes a pull request.
 You merge the pull requests on GitHub, bottom first. After each merge, GitHub
 rebases the rest of the stack and signs the rewritten commits itself (GitHub as
 committer). Then `forge comments
-<ticket>` sees every pull request merged and sets the ticket `done`. A pull
-request closed without a merge is said, and the ticket stays in `pr-review`.
+<ticket>` reads every pull request as merged and says so; it marks nothing
+(it never did anything but read: the host's proof closes a ticket, see "A merged
+pull request leaves the stack"). Run `forge sync`, which has the host prove each
+branch and sets the ticket `done`. A pull request closed without a merge is said,
+and the ticket stays in `pr-review`.
 
 ### Pull requests nobody needs any more (T-221)
 
@@ -1289,34 +1292,23 @@ case.
   ticket that starts from it stops and says so. `undepend` does not help: the
   channel refuses it on a started ticket. Reopen the pull request, or cancel the
   ticket and create it again on the default branch.
-  **A merge is read from the ancestry first.** A branch whose tip is in its
-  base (the default branch) is merged: the program replaces nothing, no agent is
-  asked for, and the sub-task is closed without object, or, with a pull request,
-  waits for `forge sync` to note the merge. A replacement never plays again a
-  commit the base already holds under the same id, so the rest of a stack whose
-  bottom was merged by a merge commit is put on the default branch without a
-  conflict with the commits just merged. The comparison of changes stays as the
-  fallback: a squash merge, a branch replaced since its delivery, a team that was
-  not aligned (a repository whose mirror does not carry the signed branches).
-  **A branch GitHub rewrote when it merged it is merged too.** Merging a stack
-  one pull request after the other makes GitHub rewrite the branches above the
-  one merged, so the commits in the default branch are no longer those of the
-  host's mirror, and neither the ancestry nor the replay proves them. The host
-  then compares the changes: a branch is merged when each of its own commits has
-  a commit that makes the same change (compared character for character, no
-  tree attribute read, no working tree, a bounded number of commits and time)
-  among what the base received since the commit the branch was built on. One
-  commit without its twin, a change present only in part, or a branch with no
-  commit of its own is not merged. Between two such merges the orchestrator
-  sends nothing back to QA and replaces nothing: the rest of the stack waits,
-  and is replaced only when it conflicts with the base or when a fix is asked on
-  it, never within a short delay after the last merge noted on the ticket. A
-  replacement the host refuses because the branch below is not yet proven merged
-  opens no mission (no agent could return it): the next turn asks again. When
-  every live implementation sub-task is proven merged by the host, the ticket is
-  `done` from `dev`, `qa`, `human-review` or `pr-review`; the mission is
-  withdrawn, the executor released and the open request of a merged sub-task is
-  closed as without object, with a note saying why.
+  **One proof of "merged", on the host (T-220).** "Is this branch in its base?" has a single
+  answer, from one function of the host, the same to read and to act on (the replacement, `forge sync`,
+  `forge ticket <id> merged`, the closing of tickets, the state of the pull requests, the refusal to cancel a
+  merged sub-task, the review of a stack): a branch is merged when it is in its base by ancestry, or when
+  merging it into the base changes nothing in the base's tree (a merge commit, a squash, a rebase, a base that
+  moved after the merge). The proof is made on the tip of the team's branch against the host's `origin/<base>`
+  mirror, so a team that carries a fix GitHub does not have yet is not merged. The branch needs a commit of
+  its own beyond the base it was built on, and its tree must differ from that base: a branch emptied by an
+  agent is never merged, and git attributes are neutralised during the proof. It has three values: **merged**;
+  **not** (the base does not contain this change); **not proven**, with a closed reason (the mirror is not up
+  to date, with its date; no common ancestor; the trial merge conflicts; the branch has no commit of its own;
+  its start base is unknown; a time limit; an error of git). Not proven is not "not": nothing changes on the
+  ticket, and forge refreshes the mirror and asks again at the next pass. A branch above is never merged because
+  the one below is. A replacement does not play a branch the proof says merged, in reading or in action.
+  A stack merged one pull request at a time and then rewritten by GitHub can leave a middle branch whose
+  trial merge conflicts (a later branch re-edits the same file, already in the base): it is not proven, and
+  the ticket is closed by your word (below), never by a second criterion.
   The signature header `forge ship` wrote is dropped when a signed branch is
   replayed: the replayed commit is unsigned, and `forge ship` signs it again.
   **The host decides for itself.** It refuses to replace a branch an executor
@@ -1351,21 +1343,25 @@ case.
 - **A merge is recognised in any state of the ticket.** A ticket that left
   `pr-review` (replaced in `dev`, sent back to `qa`, in `human-review`) is
   still read by `forge sync`. Before replacing a branch that has a pull
-  request, the orchestrator asks the host's repository whether it is already in
-  its base (its tip is there, or replaying it gives nothing: a squash merge
-  too; or, T-190, merging it into the base changes nothing in the base's tree,
-  whatever the commit ids: a stack replayed by the program, then merged with
-  the original commits, is recognised; the branch must have at least one
-  commit of its own that changes its tree, and the base must be one of the
-  host's `origin/` mirrors); such a branch is not sent to an agent, it is noted merged, the mission
-  replacing it is withdrawn and its executor released, and a ticket whose
-  sub-tasks are all merged is `done`, without passing the QA again. When
-  nothing reads the pull requests, `forge ticket <id> merged` is the same
-  gesture by hand: the host checks every branch in its repository, says what
-  it undoes, asks, and refuses naming the branch that is not in the base.
-  Outside `pr-review` the host does not take the machine's word for a merge
-  that `forge sync` reports: it acts only on the branches it finds in its own
-  repository's base, and the next pass retries the others.
+  request, the orchestrator asks the host for the proof above; a branch it
+  proves merged is not sent to an agent, it is noted merged, the mission
+  replacing it is withdrawn and its executor released. **A ticket becomes
+  `done` only when every live implementation sub-task is proven by the host.**
+  The note `[forge pr] merged:` carries a mark of how it was written: `proof
+  host` (written after the proof: it is a proof everywhere), `proof human`
+  (you closed the ticket on your word) or `proof poster` (written on what
+  `forge sync` said, the host's proof not made yet). A note without a mark, from
+  before, reads as `poster`: the host proves the branch again before the ticket
+  goes `done`, and the word of your machine alone never closes a ticket.
+  `forge sync` says, for each branch the host does not prove, which branch, against
+  which base and why, and leaves the ticket as it is. `forge ticket <id> merged`
+  is the same gesture by hand: the host proves every branch, says what it undoes,
+  asks, and refuses naming the branch, the base and what is missing when the
+  base does not contain the change. When the proof is "not proven" it shows the
+  reason and asks whether to close the ticket on your word: the note then says
+  it was closed by you without proof. Nothing closes by itself on "not proven".
+  There is no other way to mark a ticket merged: `forge comments` no longer does
+  it (the old host command `forge-host team merged`, which proved nothing, is removed).
   A merged sub-task is never cancelled, it is marked merged. If the
   replacement sent a half-delivered ticket (the bottom merged, a branch never
   pushed) back to `dev` or `qa`, `forge ship` still delivers what is missing,

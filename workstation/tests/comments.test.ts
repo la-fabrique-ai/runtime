@@ -113,14 +113,12 @@ test("comments reads the detailed receipt of a full batch and explains older hos
   }
 });
 
-test("every pull request merged: forge team merged is called and the ticket is said done", async () => {
+// T-220 : « fusionnée » se prouve sur l'hôte, par `forge sync` ; cette commande ne marque plus rien et le dit.
+test("every pull request merged: nothing is marked on the host, and forge sync is named", async () => {
   const ctx = ctxWith([ticket([url(1), url(2)]), state(1, "MERGED"), state(2, "MERGED")]);
   assert.equal(await comments(ctx), 0);
-  assert.notEqual(sentTo(ctx, "merged"), undefined);
-  // A refusal of the host (the ticket went back to dev): exit 1.
-  const back = ctxWith([ticket([url(1)]), state(1, "MERGED"),
-    { match: "'forge-host' 'team' 'merged' 'T-3'", code: 1, stderr: "T-3 is dev: only a ticket in pr-review is merged\n" }]);
-  assert.equal(await comments(back), 1);
+  assert.equal(sentTo(ctx, "merged"), undefined);
+  assert.match(ctx.out_lines.join("\n"), /forge sync/);
 });
 
 test("a ticket never shipped is refused", async () => {

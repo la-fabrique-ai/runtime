@@ -133,7 +133,7 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team pause-ticket <ticket> | resume-ticket <ticket>   (the human's pause of a whole ticket, and its resumption; not the pause of an executor)
        forge team accept-ticket <ticket> [<verdict> confirm]   (the human's "accept despite the QA's refusal" on a ticket held for them: without confirm it reads the verdict and its defects; with the verdict read and confirm it accepts)
        forge team relaunch-ticket <ticket>   (the human's "relaunch with an instruction" on a ticket held after three refusals of the QA; the instruction on stdin)
-       forge team ticket <ticket> | shipped <ticket> | shipped-tips | merged <ticket> | peer-comments <ticket>
+       forge team ticket <ticket> | shipped <ticket> | shipped-tips | peer-comments <ticket>
          (read by forge fetch, forge ship and forge comments; shipped, shipped-tips and peer-comments read JSON on stdin)
        forge team briefs-push <set> <seen> | briefs-versions <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change> | briefs-remove <set>
        forge team pr-states <ticket>   (called by forge sync: merged sub-tasks, and their merge commits, as JSON on stdin)

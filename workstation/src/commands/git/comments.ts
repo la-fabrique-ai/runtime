@@ -86,20 +86,12 @@ export async function cmdComments(ctx: Context, ticket: string | undefined, opts
     }
   }
 
-  // Every pull request merged: the ticket is done.
+  // Every pull request merged: this command marks nothing (T-220). Only the host's proof closes a ticket, and `forge sync`
+  // carries what GitHub says to it.
   const all = rows.filter((r) => r.state !== null);
-  let done = false;
-  if (all.length === t.subtasks.length && all.every((r) => r.state === "merged")) {
-    const r = await remoteExec(ctx, host, ["forge-host", "team", "merged", t.id]);
-    if (r.code !== 0) {
-      report(ctx, t.id, t.status, t.title, rows);
-      ctx.err(printable(r.stderr.trim()) || `forge team merged ${t.id} failed: exit code ${r.code}`);
-      return 1;
-    }
-    done = true;
-  }
+  const everyMerged = all.length === t.subtasks.length && all.every((r) => r.state === "merged");
 
-  report(ctx, t.id, done ? "done" : t.status, t.title, rows);
+  report(ctx, t.id, t.status, t.title, rows);
   if (added > 0) {
     if (noticeProblems.length) {
       ctx.out(`${plural(added, "new comment")} stored in the ticket.`);
@@ -125,7 +117,7 @@ export async function cmdComments(ctx: Context, ticket: string | undefined, opts
   for (const r of rows.filter((x) => x.state === "closed")) {
     ctx.out(`${r.branch}'s pull request was closed without a merge: reopen it, or ship again.`);
   }
-  if (done) ctx.out(`${t.id}: every pull request is merged, the ticket is done.`);
+  if (everyMerged) ctx.out(`${t.id}: every pull request is merged: run forge sync, which has the host prove it and close the ticket.`);
   return 0;
 }
 

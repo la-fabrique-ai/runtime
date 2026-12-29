@@ -120,9 +120,9 @@ test("a gesture through the socket answers 0 with its line, and 2 when nothing a
   ensureSocketDir();
   await serve(humanSocketPath(), (l, s) => { if (!l.includes("silent")) reply({ ok: true, already: false })(l, s); });
   const f = fakeContext();
-  assert.deepEqual(await humanClient(f, { op: "merged", id: "T-1" }), { code: 0, reply: '{"ok":true,"already":false}' });
+  assert.deepEqual(await humanClient(f, { op: "merge-ticket", id: "T-1" }), { code: 0, reply: '{"ok":true,"already":false}' });
   assert.equal(f.calls.length, 0);
-  const g = await Promise.race([humanClient(f, { op: "merged", id: "silent" }), new Promise<null>((r) => setTimeout(() => r(null), 100))]);
+  const g = await Promise.race([humanClient(f, { op: "merge-ticket", id: "silent" }), new Promise<null>((r) => setTimeout(() => r(null), 100))]);
   assert.equal(g, null, "the silent request is still waiting, it did not block the answered one above");
 });
 

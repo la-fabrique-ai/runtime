@@ -10,6 +10,7 @@ import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { live } from "../../../../shared/src/ticket/model.ts";
 import { FORGE_ANSWERER } from "../../../../shared/src/ticket/waiting.ts";
 import { HostError, type HostApi } from "./host-client.ts";
+import type { UnprovenReason } from "../../../../shared/src/container-api/merged-proof.ts";
 
 // Les exécuteurs libérés. Une erreur de l'hôte ou de la base remonte : la note est déjà écrite, l'appelant
 // la dit et la reprise (le tour suivant, ou le même envoi) refait ce qui manque.
@@ -66,13 +67,34 @@ export async function releaseQa(host: HostApi | null | undefined, ticket: string
   return released;
 }
 
-// Une branche de sous-tâche est-elle dans le socle de son dépôt ? Lue par le programme de l'hôte, jamais sur la
-// parole d'un agent ni du poste : le sommet est dans le socle, ou son rejeu sur lui est vide (la fusion par
-// écrasement). Une erreur de l'hôte remonte : « je ne sais pas » n'est jamais « fusionnée ».
-export async function branchInBase(host: HostApi, ticket: Ticket, s: Subtask): Promise<{ merged: boolean; base: string }> {
+// Une branche de sous-tâche est-elle dans le socle de son dépôt ? Lue par l'épreuve unique de l'hôte (T-220), jamais sur la
+// parole d'un agent ni du poste. Trois valeurs, que tous les appelants lisent de la même façon :
+// `merged` (fusionnée), `no` (la base ne contient pas ce changement), `unproven` (l'hôte n'a pas pu l'établir : miroir pas à jour,
+// conflit… ; ce n'est pas « non », le ticket ne change pas et forge réessaie). `why` dit quelle branche, contre quelle base, et ce
+// qui manque ; vide quand elle est fusionnée. Un hôte sans la capacité (ou une réponse de l'ancienne forme) ne sait dire que oui ou
+// non : `legacy`, et tout ce qui n'est pas fusionné y est `no`, comme avant. Une erreur de l'hôte remonte : « je ne sais pas »
+// n'est jamais « fusionnée ».
+export type InBase = {
+  state: "merged" | "no" | "unproven"; merged: boolean; branch: string; base: string; why: string;
+  reason?: UnprovenReason; detail?: string; legacy: boolean;
+};
+
+export function inBaseText(branch: string, base: string, o: Pick<InBase, "state" | "reason" | "detail"> & { teamAhead?: boolean }): string {
+  if (o.state === "merged") return "";
+  if (o.state === "unproven") return `${branch} is not proven in ${base} (${o.reason ?? "unknown"}): ${o.detail ?? "the host could not tell"}`;
+  return `${branch} is not in ${base}: ${o.teamAhead === true ? "the team holds commits of this branch that GitHub does not have" : "the base does not contain this change"}`;
+}
+
+export async function branchInBase(host: HostApi, ticket: Ticket, s: Subtask): Promise<InBase> {
   const repo = ticket.repositories.find((r) => r.name === s.repository);
   if (!repo || repo.base.startsWith("stack:")) throw new HostError(`${s.id}: the base of ${s.repository} is not a branch of the repository`);
   const base = `origin/${repo.base}`;
-  const out = await host.inBase({ repository: s.repository, branch: `agent/${s.id}`, base });
-  return { merged: out.kind === "no-object", base };
+  const branch = `agent/${s.id}`;
+  const out = await host.inBase({ repository: s.repository, branch, base }, { proof: true });
+  if (out.kind === "no-object") return { state: "merged", merged: true, branch, base, why: "", legacy: false };
+  if (out.kind === "unproven") {
+    return { state: "unproven", merged: false, branch, base, why: inBaseText(branch, base, { state: "unproven", reason: out.reason, detail: out.detail }), reason: out.reason, detail: out.detail, legacy: false };
+  }
+  const legacy = out.kind !== "not-merged";
+  return { state: "no", merged: false, branch, base, why: inBaseText(branch, base, { state: "no", teamAhead: out.kind === "not-merged" && out.teamAhead }), legacy };
 }

@@ -47,13 +47,13 @@ import { relayReadyCommand } from "./relay-ready.ts";
 import { repoCheckCommand } from "./repo-check.ts";
 import { shippedCommand } from "./shipped.ts";
 import { shippedTipsCommand } from "./shipped-tips.ts";
-import { acceptTicketCommand, chainTicketCommand, mergedCommand, mergeTicketCommand, pauseTicketCommand, passTicketCommand, relaunchTicketCommand } from "./merged.ts";
+import { acceptTicketCommand, chainTicketCommand, mergeTicketCommand, pauseTicketCommand, passTicketCommand, relaunchTicketCommand } from "./merged.ts";
 import { briefsListCommand } from "./briefs-list.ts";
 import { receiveCommand } from "./receive.ts";
 import { prepareReadCommand, prepareRemoveCommand, preparePushCommand } from "./prepare.ts";
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "shipped-tips", "merged", "merge-ticket", "chain-ticket", "pass-ticket", "pause-ticket", "resume-ticket", "relaunch-ticket", "accept-ticket", "peer-comments", "pr-states", "pr-closed",
+  "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "shipped-tips", "merge-ticket", "chain-ticket", "pass-ticket", "pause-ticket", "resume-ticket", "relaunch-ticket", "accept-ticket", "peer-comments", "pr-states", "pr-closed",
   "briefs-receive", "briefs-push", "briefs-versions", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
   "project-read", "project-write", "project-waits", "prepare-push", "prepare-read", "prepare-remove", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key", "relay-ready", "contributor",
 ];
@@ -108,7 +108,6 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "ticket": return ticketCommand(ctx, p, a);
     case "shipped": return shippedCommand(ctx, a, opts);
     case "shipped-tips": return shippedTipsCommand(ctx, opts);
-    case "merged": return mergedCommand(ctx, a);
     case "merge-ticket": return mergeTicketCommand(ctx, a, b);
     case "chain-ticket": return chainTicketCommand(ctx, a, b, args[3]);
     case "pass-ticket": return passTicketCommand(ctx, a, b, args[3]);

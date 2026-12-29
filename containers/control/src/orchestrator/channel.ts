@@ -12,7 +12,7 @@
 //
 // Le même code sert une seconde socket, le canal réservé (plan 3d) : ses
 // verbes sont les gestes de l'humain qui changent un statut (`shipped`,
-// `merged`), et les commentaires des pairs qu'il importe de GitHub
+// `merge-ticket`), et les commentaires des pairs qu'il importe de GitHub
 // (`peer-comments`, plan 3e), et les gestes d'un écran sur un ticket qu'il
 // prépare (#240, lot 4), qu'aucun client du canal du Pilote ne peut envoyer. Sa socket est
 // en 600 à l'utilisateur de l'orchestrateur : seul l'hôte, qui lance le client
@@ -84,7 +84,7 @@ import { changesStack, fatesOf, FatesError, replayPlan, type FatePlan } from "./
 import { allMerged, branchInBase, releaseQa, retireMerged } from "./merge-learned.ts";
 import { resumeCancelled, resumedView, ResumeError } from "./resume.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
-import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
+import { COMMITS_MAX, commitsOf, mergedOf, mergedText, provenOf } from "../../../../shared/src/ticket/merged.ts";
 import { CLOSE_REASONS, CLOSE_STATES, closedText, closedOf, isClosedNoted, prsToClose, type CloseReason, type CloseState } from "../../../../shared/src/ticket/pr-closing.ts";
 import { ALIGN_LISTS_MAX, alignListText, alignListsOf, parseAlignList, type AlignList } from "../../../../shared/src/ticket/aligned.ts";
 import { isAddedNote } from "../../../../shared/src/ticket/follow-up.ts";
@@ -157,7 +157,6 @@ type VerbSet = Record<string, { need: string[]; may?: string[] }>;
 const HUMAN_VERBS: VerbSet = {
   // `alignments` (T-74.3, facultatif) : la correspondance (commit de l'équipe, commit signé) de chaque branche livrée, gardée dans le ticket.
   shipped: { need: ["id", "prs"], may: ["alignments"] },
-  merged: { need: ["id"] },
   "peer-comments": { need: ["id", "comments"] },
   "brief-changed": { need: ["id", "change", "paths"] },
   // Les valeurs de colonne d'un brief rangé dans une base du Studio : réservé à l'humain, ni le Pilote ni un exécuteur n'ont ce verbe.
@@ -1282,15 +1281,6 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "new":
       return newTicket(d, req);
-    case "merged": {
-      const id = ticketId(req.id);
-      const t = await tickets.getTicket({ id });
-      if (t.status === "done") return { ok: true };
-      if (t.status !== "pr-review") throw new ChannelError(`${id} is ${t.status}: only a ticket in pr-review is merged`);
-      await tickets.setTicketStatus({ id, status: "done" });
-      d.log(`merged ${id}`);
-      return { ok: true };
-    }
     case "merge-ticket":
       return mergeTicket(d, req);
     case "chain-ticket":
@@ -1489,11 +1479,15 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
 
 // `merge-ticket` (T-72), le geste de l'humain « ce ticket est fusionné », dans tout état où du code vit (dev, qa,
 // human-review, pr-review). Il ne se fie ni à un agent ni au poste : chaque branche d'implémentation vivante doit
-// être dans le socle de son dépôt selon l'hôte (`branchInBase`), sinon il refuse en nommant les branches qui n'y
-// sont pas, sans rien écrire. Sans `confirm` il ne fait que lire : il rend ce qu'il défait (les missions retirées,
-// les exécuteurs libérés, la QA qui ne partira pas) pour que l'écran le montre et demande ; avec `confirm` il
-// refait la vérification (le dépôt a pu bouger), puis écrit dans l'ordre de `pr-states` : les notes de fusion, les
-// missions retirées et exécuteurs libérés, la QA libérée, le ticket `done`. Chaque étape est sans effet rejouée.
+// être prouvée dans le socle de son dépôt par l'épreuve unique de l'hôte (`branchInBase`, T-220), sauf celle dont une note de
+// fusion vaut déjà preuve (écrite après l'épreuve, ou sur la parole de l'humain) : une note écrite sur la seule parole du poste
+// est reprouvée. Trois réponses par branche : fusionnée ; « non » (la base ne contient pas ce changement), qui refuse en
+// nommant la branche, la base et ce qui manque, sans rien écrire ; « pas prouvé » (miroir pas à jour, conflit…), que la lecture
+// montre avec sa raison (`unproven`) : l'humain peut fermer le ticket sur sa parole, par `confirm`, et la note dit qu'il l'a
+// fait sans preuve. Sans `confirm` il ne fait que lire : il rend ce qu'il défait (les missions retirées, les exécuteurs libérés,
+// la QA qui ne partira pas) pour que l'écran le montre et demande ; avec `confirm` il refait la vérification (le dépôt a pu
+// bouger), puis écrit dans l'ordre de `pr-states` : les notes de fusion, les missions retirées et exécuteurs libérés, la QA
+// libérée, le ticket `done`. Rien ne se ferme de soi-même sur un « pas prouvé » : seul ce geste. Chaque étape est sans effet rejouée.
 async function mergeTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
   const id = ticketId(req.id);
@@ -1504,22 +1498,25 @@ async function mergeTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   if (!PR_STATES_STATUSES.includes(t.status)) throw new ChannelError(`${id} is ${t.status}: a ticket is merged from dev, qa, human-review or pr-review`, "phase");
   if (!d.host) throw new ChannelError("the host does not answer", "refused");
   const subtasks = await tickets.listSubtasks({ ticket: id });
-  const known = mergedOf((await tickets.listComments({ ticket: id })).comments);
+  const comments = (await tickets.listComments({ ticket: id })).comments;
+  const proven = provenOf(comments);
   const impl = subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
   if (impl.length === 0) throw new ChannelError(`merge-ticket: ${id} has no sub-task to merge`, "refused");
-  // Une note de fusion déjà écrite vient de `pr-states` (vérifiée) ou de l'orchestrateur : elle vaut sans relecture.
   const fresh: string[] = [];
   const missing: string[] = [];
-  let base = "";
+  const unproven: { subtask: string; branch: string; base: string; reason: string; detail: string }[] = [];
+  const unprovenWhy: string[] = [];
   for (const s of impl) {
-    if (known.has(s.id)) continue;
+    if (proven.has(s.id)) continue;
     const r = await branchInBase(d.host, t, s);
-    base = r.base;
-    if (r.merged) fresh.push(s.id);
-    else missing.push(`agent/${s.id}`);
+    if (r.state === "merged") fresh.push(s.id);
+    else if (r.state === "unproven") {
+      unproven.push({ subtask: s.id, branch: r.branch, base: r.base, reason: r.reason ?? "unknown", detail: r.detail ?? "" });
+      unprovenWhy.push(r.why);
+    } else missing.push(r.why);
   }
   if (missing.length > 0) {
-    throw new ChannelError(`merge-ticket: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not in ${base}: ${id} is not merged, nothing was changed`, "refused");
+    throw new ChannelError(`merge-ticket: ${missing.join("; ")}${unprovenWhy.length > 0 ? `; ${unprovenWhy.join("; ")}` : ""}: ${id} is not merged, nothing was changed`, "refused");
   }
   // Ce que le geste défait : les missions qui tiennent ce code (la sous-tâche, ses correctifs) et la QA.
   const mine = new Set(subtasks.filter((s) => s.kind === "implementation" ? impl.some((x) => x.id === s.id) : impl.some((x) => x.id === s.fixes)).map((s) => s.id));
@@ -1532,10 +1529,17 @@ async function mergeTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   }
   const undoes = [...held.map((h) => `${h.name} is released (${h.what})`), `${id} goes ${t.status} -> done, with no QA`];
   const phase = await phaseOf(tickets, id);
-  if (req.confirm !== true) return { ok: true, already: false, confirmed: false, merged: impl.map((s) => s.id), undoes, phase, wake: false };
+  if (req.confirm !== true) {
+    return { ok: true, already: false, confirmed: false, merged: impl.map((s) => s.id), undoes, ...(unproven.length > 0 ? { unproven } : {}), phase, wake: false };
+  }
+  // Après l'épreuve : `host`. Sur la parole de l'humain, sans épreuve : `human`, et la note dit lesquelles et pourquoi.
   if (fresh.length > 0) {
-    await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: fresh.length === 1 ? fresh[0]! : null, text: mergedText(fresh) });
-    for (const x of fresh) known.add(x);
+    await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: fresh.length === 1 ? fresh[0]! : null, text: mergedText(fresh, new Map(), "host") });
+  }
+  if (unproven.length > 0) {
+    const ids = unproven.map((u) => u.subtask);
+    const said = unproven.map((u) => `closed by the human without proof: ${u.branch} in ${u.base} (${u.reason}: ${u.detail.replace(/\s+/g, " ").slice(0, 300)})`);
+    await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: ids.length === 1 ? ids[0]! : null, text: mergedText(ids, new Map(), "human", said) });
   }
   try {
     await retireMerged(tickets, d.host, id, subtasks, impl.map((s) => s.id));
@@ -1544,7 +1548,7 @@ async function mergeTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     throw new ChannelError(`merge-ticket ${id}: the merge is noted, but ${e instanceof Error ? e.message : String(e)}; send it again`, "refused");
   }
   await tickets.setTicketStatus({ id, status: "done" });
-  d.log(`merge-ticket ${id}: ${impl.length} sub-task${impl.length === 1 ? "" : "s"} merged, done`);
+  d.log(`merge-ticket ${id}: ${impl.length} sub-task${impl.length === 1 ? "" : "s"} merged, done${unproven.length > 0 ? ` (${unproven.length} on the human's word, without proof)` : ""}`);
   return { ok: true, already: false, confirmed: true, merged: impl.map((s) => s.id), undoes, phase: await phaseOf(tickets, id), wake: false };
 }
 
@@ -1971,17 +1975,31 @@ async function prStates(d: ChannelDeps, id: string, rawIn: unknown, rawCommitsIn
   // Hors `pr-review`, la parole du poste ne suffit plus (T-72) : ce passage défait une mission, libère un exécuteur et
   // peut finir le ticket sans QA. Chaque branche doit être dans le socle selon le dépôt de l'hôte ; celle qu'il ne
   // trouve pas (le miroir pas encore rafraîchi, une panne) est laissée de côté, le passage suivant la reprend.
+  // T-220 : la même épreuve unique que partout, avec ses trois valeurs ; « non » comme « pas prouvé » laissent le ticket tel quel et
+  // sont dits avec leur raison (`why`, un id vers une phrase : quelle branche, contre quelle base, ce qui manque).
   const unproven: string[] = [];
+  const why: Record<string, string> = {};
+  const proveHere = async (sid: string): Promise<boolean> => {
+    const s = subtasks.find((x) => x.id === sid)!;
+    try {
+      if (!d.host) throw new HostError("the host does not answer");
+      const r = await branchInBase(d.host, t, s);
+      if (r.merged) return true;
+      why[sid] = r.why;
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      why[sid] = `agent/${sid} could not be proven: ${e.message.split("\n", 1)[0]}`;
+    }
+    if (!unproven.includes(sid)) unproven.push(sid);
+    return false;
+  };
+  const provenNow = new Set<string>();
   if (t.status !== "pr-review") {
     const proven: string[] = [];
     for (const sid of new Set(raw as string[])) {
-      const s = subtasks.find((x) => x.id === sid)!;
-      try {
-        if (d.host && (await branchInBase(d.host, t, s)).merged) proven.push(sid);
-        else unproven.push(sid);
-      } catch (e) {
-        if (!(e instanceof HostError)) throw e;
-        unproven.push(sid);
+      if (await proveHere(sid)) {
+        proven.push(sid);
+        provenNow.add(sid);
       }
     }
     raw = proven;
@@ -2003,6 +2021,7 @@ async function prStates(d: ChannelDeps, id: string, rawIn: unknown, rawCommitsIn
   }
   const { comments } = await tickets.listComments({ ticket: id });
   const known = mergedOf(comments);
+  const provenBefore = provenOf(comments);
   const fresh = [...new Set(raw as string[])].filter((x) => !known.has(x));
   // Seuls les commits que le ticket ne garde pas encore sont écrits ; un ticket déjà noté fusionné les reçoit aussi.
   const have = commitsOf(comments);
@@ -2012,9 +2031,21 @@ async function prStates(d: ChannelDeps, id: string, rawIn: unknown, rawCommitsIn
     if (missing.length > 0) newCommits.set(sid, missing);
   }
   // Sur une seule sous-tâche, il en parle ; sur plusieurs, il parle du ticket (#240, lot 3).
-  const noted = fresh.length > 0 ? fresh : [...newCommits.keys()];
-  if (noted.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: noted.length === 1 ? noted[0]! : null, text: mergedText(noted, newCommits) });
+  // La marque de la note dit comment elle est écrite : `host` après l'épreuve, `poster` sur la seule parole du poste (en `pr-review`),
+  // que l'hôte reprouve avant « terminé » ; une note qui ne porte que des commits de fusion ne marque rien.
+  if (fresh.length > 0) {
+    const byProof = fresh.filter((x) => provenNow.has(x));
+    const byPoster = fresh.filter((x) => !provenNow.has(x));
+    for (const [ids, mark] of [[byProof, "host"], [byPoster, "poster"]] as const) {
+      if (ids.length === 0) continue;
+      const mine = new Map([...newCommits].filter(([k]) => ids.includes(k)));
+      await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: ids.length === 1 ? ids[0]! : null, text: mergedText([...ids], mine, mark) });
+      for (const k of mine.keys()) newCommits.delete(k);
+    }
+  }
+  if (newCommits.size > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: newCommits.size === 1 ? [...newCommits.keys()][0]! : null, text: mergedText([...newCommits.keys()], newCommits) });
   for (const x of fresh) known.add(x);
+  for (const x of provenNow) provenBefore.add(x);
   d.log(`pr-states ${id}: ${fresh.length} merged`);
   // Une fusion apprise en retard remet le ticket d'aplomb (T-72) : la sous-tâche est `done`, sa mission de
   // replacement retirée et son exécuteur libéré. Pour chaque id envoyé, connu ou non : un envoi répété finit
@@ -2026,7 +2057,18 @@ async function prStates(d: ChannelDeps, id: string, rawIn: unknown, rawCommitsIn
   } catch (e) {
     throw new ChannelError(`pr-states ${id}: the merge is noted, but a mission on it was not retired: ${e instanceof Error ? e.message : String(e)}; send it again`, "refused");
   }
-  const done = allMerged(subtasks, known);
+  // Un ticket ne passe à « terminé » que si chaque branche est prouvée : une note sur la seule parole du poste (celle-ci, ou une
+  // d'avant, sans marque) est reprouvée ici par l'hôte ; la parole du poste seule ne ferme jamais un ticket.
+  let done = allMerged(subtasks, known);
+  if (done) {
+    for (const s of subtasks.filter((x) => x.kind === "implementation" && x.status !== "cancelled")) {
+      if (provenBefore.has(s.id)) continue;
+      if (await proveHere(s.id)) {
+        await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: s.id, text: mergedText([s.id], new Map(), "host") });
+        provenBefore.add(s.id);
+      } else done = false;
+    }
+  }
   if (done) {
     // Sans QA : une QA en cours sur un code entièrement fusionné n'a plus d'objet, son exécuteur est libéré.
     try {
@@ -2040,7 +2082,7 @@ async function prStates(d: ChannelDeps, id: string, rawIn: unknown, rawCommitsIn
   if (released.length > 0) d.log(`pr-states ${id}: released ${released.join(", ")}`);
   // `unproven` (optionnel, un poste d'avant l'ignore) : les ids envoyés que l'hôte n'a pas prouvés dans sa base, pour que
   // `forge sync` les nomme au lieu de dire « fusionné » d'un ticket qui reste ouvert.
-  return unproven.length > 0 ? { ok: true, done, unproven } : { ok: true, done };
+  return unproven.length > 0 ? { ok: true, done, unproven, why } : { ok: true, done };
 }
 
 // `pr-closed` (T-221), le geste de l'hôte que lance le poste après avoir fermé des pull requests sans objet. Le contrôle refait le
