@@ -485,12 +485,18 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   if (marks !== undefined) detail.marks = marks;
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
   if (detail.delivery === "held") detail.lastRound = lastRoundOf(whole, true);
-  if (detail.delivery === "held") {
-    // Only the two words the engine knows, from the host's own list: a text of an agent never says a gesture is offered.
+  if (detail.delivery === "held" || detail.delivery === "human-review") {
+    // Only the two words the engine knows, from the host's own list: a text of an agent never says a gesture is offered. « relaunch » stays offered after the human accepted the refusal.
     const offered = (whole as { offered?: unknown }).offered;
     const words = Array.isArray(offered) ? offered : [];
-    const heldOffers = { ...(words.includes("accept") ? { accept: true as const } : {}), ...(words.includes("relaunch") ? { relaunch: true as const } : {}) };
+    const heldOffers = { ...(words.includes("accept") && detail.delivery === "held" ? { accept: true as const } : {}), ...(words.includes("relaunch") ? { relaunch: true as const } : {}) };
     if (Object.keys(heldOffers).length > 0) detail.heldOffers = heldOffers;
+  }
+  // T-237.2: a refusal the human accepted: who, when, how many defects: never the text of a defect.
+  const accepted = detail.delivery === "human-review" ? (whole as { accepted?: { by?: unknown; at?: unknown; defects?: unknown } | null }).accepted : null;
+  if (accepted != null && typeof accepted.by === "string" && typeof accepted.at === "string") {
+    const short = (x: string, max: number) => stripHidden(x.replace(/\s+/g, " ")).trim().slice(0, max);
+    detail.acceptedRefusal = { by: short(accepted.by, 80), at: short(accepted.at, 40), defects: Array.isArray(accepted.defects) ? accepted.defects.length : 0 };
   }
   if (ticket.status === "pr-review") detail.delivery = "pr-review";
   if (detail.delivery !== undefined && whole.reviewReport != null) detail.reviewReport = agentText(whole.reviewReport.text);

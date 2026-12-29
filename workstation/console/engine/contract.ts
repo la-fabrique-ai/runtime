@@ -614,6 +614,8 @@ export interface MissionDetail extends Mission {
   deliveryCommands?: { fetch: string[]; ship: string[]; preview?: string[]; previewRepository?: string; /** T-180.4: only when the host offers the gesture (`offered` of ticket.read): `forge ticket <id> accept` and `relaunch`, in a terminal. */ accept?: string[]; relaunch?: string[] };
   /** T-180.4: the gestures of the human the host offers on a held ticket (`offered` of ticket.read, closed list): "relaunch" after three refusals, "accept" despite the last refusal. Absent: none. */
   heldOffers?: { accept?: true; relaunch?: true };
+  /** T-237.2: the human accepted the last refusal of the QA despite it (the ticket is then to review, and ships): who, when, how many defects; never a defect's text. Absent: not accepted, or an older host. */
+  acceptedRefusal?: { by: string; at: string; defects: number };
   problems?: TicketProblem[];
   /** forge sync's reading of each sub-task's pull request on GitHub, while the ticket waits for the merge (pr-review). */
   pullRequests?: PullRequestState[];

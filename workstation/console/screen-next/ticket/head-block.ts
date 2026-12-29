@@ -141,7 +141,11 @@ export function headBlockOf(summary: IssueSummary | undefined, detail: IssueDeta
       const lines = [...(at === null ? [] : [h.pausedSince(ageWords(at))]), ...(mission?.marks?.parked ? [h.pausedBy(mission.marks.parked.by)] : []), h.pausedKept];
       return { ...base, title: h.paused, lines, quoted: [], gestures: g?.resume === true ? [one("resume", WORDS.follow.gestures.resume, true)] : [] };
     }
-    case "review": return { ...base, title: h.review, lines: [h.reviewLine], quoted: [], gestures: mission?.reviewReport !== undefined ? [one("read", WORDS.follow.gestures.readReview, true, { tab: "review" })] : [] };
+    case "review": {
+      const a = mission?.acceptedRefusal;
+      const when = a === undefined ? null : ageMs(a.at, now);
+      return { ...base, title: a === undefined ? h.review : h.acceptedTitle, lines: [a === undefined ? h.reviewLine : h.acceptedLine(a.by, when === null ? null : ageWords(when), a.defects)], quoted: [], gestures: mission?.reviewReport !== undefined ? [one("read", WORDS.follow.gestures.readReview, true, { tab: "review" })] : [] };
+    }
     case "merge": return { ...base, title: h.merge, lines: [h.mergeLine], quoted: [], gestures: [] };
     case "held": case "refused-review": {
       const round = mission?.lastRound !== undefined && mission.lastRound !== "unread" ? mission.lastRound.last : undefined;
