@@ -500,6 +500,8 @@ function printControl(req, reply) {
           queueRank: reply.queueRank ?? null,
           // Ce que reproche le dernier tour de QA d'un ticket retenu (T-173), nettoyé par le contrôle, ou null.
           lastRound: reply.lastRound ?? null,
+          // Les missions qui attendent derrière la pause d'un exécuteur (T-223), vide sans pause.
+          paused: reply.paused ?? [],
         }));
       }
       const t = reply.ticket;
