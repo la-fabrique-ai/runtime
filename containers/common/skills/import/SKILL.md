@@ -27,6 +27,8 @@ For each ticket, propose:
 
 Show the whole list to the human, and wait for their explicit agreement. Change it with them as often as they want. Create nothing before they agree.
 
+One case needs no further agreement: the line `[forge] brief <set>/<name>: the human asks you to create the tickets of this brief, by a gesture of the console…` (the Pilot's instructions describe it). The gesture is the agreement: read the brief and create its tickets with `create-tickets` at once, then propose them and name them to the human. In every other case, keep the explicit agreement above.
+
 ## Create them
 
 Once the human agrees:
