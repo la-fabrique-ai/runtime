@@ -21,12 +21,14 @@ export type ShellWidths = {
   gesturesBelow: boolean;
   /** The Pilot's panel goes over the page (else beside it, and the page is that much narrower). */
   panelOver: boolean;
+  /** A document's outline sits on its right (over 960 px): part of the key, so a resize across 960 px redraws. */
+  outline: boolean;
 };
 
 export function widthsFor(width: number): ShellWidths {
   const menuIcons = width < HALF;
   const sideBeside = width >= SIDE_BESIDE_FROM;
-  return { railPx: menuIcons ? 52 : 60, menuPx: menuIcons ? 56 : sideBeside ? 216 : 192, menuIcons, sideBeside, gesturesBelow: !sideBeside, panelOver: width < PANEL_BESIDE_FROM };
+  return { railPx: menuIcons ? 52 : 60, menuPx: menuIcons ? 56 : sideBeside ? 216 : 192, menuIcons, sideBeside, gesturesBelow: !sideBeside, panelOver: width < PANEL_BESIDE_FROM, outline: outlineBeside(width) };
 }
 
 /** What redraws the shell: two widths with the same key draw the same. */

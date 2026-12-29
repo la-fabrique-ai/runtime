@@ -1,6 +1,7 @@
 // The view « Dépendances » of the page « Équipe »: four bands from top to bottom (running, leaving next, waiting for a ticket, further), the most urgent on the left, cards that wrap
 // inside their band, a page that scrolls down only. No line is drawn between cards (see `docs/console.md`): a held card has a coloured edge on its left and says which ticket it
 // waits for, and passing over a card lights its neighbours. A card has the same size whatever it says (text is not measured: the title is cut), so nothing moves when data arrive.
+import { titleText } from "./inline-text.ts";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import type { ShellWidths } from "../state/widths.ts";
@@ -45,7 +46,7 @@ function depsCard(card: DepsCard, index: number, widths: ShellWidths, h: DepsHan
     .child(div().flex_1().min_w_0().truncate().text_size(11.5).text_color(warm ? YELLOW.fg : COLORS.accentText).child(card.waitsFor === null ? "" : d.waitsFor(card.waitsFor.key, card.waitsFor.more)));
   const content = v_flex().flex_1().min_w_0().h_full().px(8).py(8).gap(4)
     .child(head)
-    .child(div().flex_none().h(18).truncate().text_size(13).font_semibold().text_color(COLORS.text).child(card.title))
+    .child(div().flex_none().h(18).truncate().text_size(13).font_semibold().text_color(COLORS.text).child(titleText(card.title)))
     .child(bars(card))
     .child(div().flex_none().h(16).truncate().text_size(11.5).text_color(warm ? YELLOW.fg : COLORS.muted).child(card.loop ? d.loop : card.line));
   const base = h_flex().id(`deps-card-${card.openKey ?? `n${index}`}`).flex_none().w(cardWidth(widths)).h(CARD_HEIGHT).rounded(8).overflow_hidden()

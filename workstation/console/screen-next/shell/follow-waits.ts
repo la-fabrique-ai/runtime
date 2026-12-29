@@ -1,6 +1,7 @@
 // What the ticket waits for from other tickets: one line per awaited ticket (which one, its step and the count of its sub-tasks, how far it is awaited),
 // the cross where the host accepts to stop waiting, the state of the « enchaîner » option under the line that lends its branch, and « Attendre un autre
 // ticket » where the host accepts it. A title is a datum. When nothing waits for the human the block is the head of the page.
+import { titleText } from "./inline-text.ts";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import type { WaitRow, WaitsModel } from "../ticket/waits.ts";
@@ -18,7 +19,7 @@ function line(row: WaitRow, busy: string | null, handlers: WaitsHandlers) {
   const badges = [...(row.rank === "furthest" ? [badge(w.furthestBadge, "merge")] : []), ...(row.rank === "far" ? [badge(w.far, "neutral")] : []), ...(row.asksYou ? [badge(w.asksYou, "held")] : [])];
   const top = h_flex().gap(10).items_center()
     .child(v_flex().flex_1().min_w_0().gap(3)
-      .child(h_flex().gap(8).items_center().child(div().text_size(12).font_semibold().text_color(COLORS.faint).child(row.key)).child(div().text_size(14).text_color(COLORS.text).child(row.title ?? "")))
+      .child(h_flex().gap(8).items_center().child(div().text_size(12).font_semibold().text_color(COLORS.faint).child(row.key)).child(div().text_size(14).text_color(COLORS.text).child(titleText(row.title ?? ""))))
       .child(div().text_size(12).text_color(COLORS.faint).child(row.where)))
     .children(badges).child(div().flex_none().text_size(12.5).text_color(row.cancelled ? TONES.held.fg : COLORS.muted).child(until))
     .children(row.canStop ? [button(`wait-stop-${row.key}`, "✕", { disabled: busy !== null }, () => handlers.onStop(row.key))] : []);

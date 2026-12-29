@@ -1,6 +1,7 @@
 // The column of the page « Pilote »: « Sa file » (the tickets that wait for the Pilot, in the order the host gives, a line opens the ticket) and « Session »
 // (since when, which tool, whether its instructions are up to date: a line the host does not give is not drawn). Beside the body, or over it at the right when
 // the window is narrow. The titles are agent texts, cleaned by the engine and cut by the model; they are drawn as plain text.
+import { titleText } from "./inline-text.ts";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import type { PilotPageModel } from "../pilot/page-model.ts";
@@ -32,7 +33,7 @@ function queueLines(model: PilotPageModel, now: number, onOpen: (key: string) =>
       .child(h_flex().gap(8).items_baseline()
         .child(div().flex_none().text_size(12).text_color(COLORS.faint).child(`${i + 1}`))
         .child(div().flex_none().text_size(12).font_semibold().text_color(COLORS.accentText).child(l.key))
-        .child(div().flex_1().min_w_0().truncate().text_size(13).text_color(COLORS.text).child(l.title)))
+        .child(div().flex_1().min_w_0().truncate().text_size(13).text_color(COLORS.text).child(titleText(l.title))))
       .children(what === "" ? [] : [div().pl(20).text_size(12).text_color(COLORS.muted).child(what)]);
   });
 }

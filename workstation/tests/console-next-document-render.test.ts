@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { outline, parseDocument, plain, spansOf } from "../console/screen-next/ticket/document.ts";
 import { headerOf } from "../console/screen-next/ticket/header.ts";
-import { outlineBeside } from "../console/screen-next/state/widths.ts";
+import { outlineBeside, widthsKey } from "../console/screen-next/state/widths.ts";
 
 const doc = (text: string) => parseDocument(text);
 
@@ -51,4 +51,13 @@ test("the outline is made of the headings, the title only when there is nothing 
   assert.deepEqual(outline(blocks).map((h) => h.text), ["One", "Sub", "Two"]);
   assert.deepEqual(outline(doc("# A\n\n# B")).map((h) => h.text), ["A", "B"]);
   assert.deepEqual([outlineBeside(1440), outlineBeside(961), outlineBeside(960), outlineBeside(800)], [true, true, false, false]);
+});
+
+test("the outline cut is part of what redraws the shell: 961 and 960 px draw differently, 1000 and 1100 the same", () => {
+  assert.notEqual(widthsKey(961), widthsKey(960));
+  assert.equal(widthsKey(1000), widthsKey(1100));
+});
+
+test("a title with backticks reads as plain words (the queue column, the dependency cards and the waits draw it through this)", () => {
+  assert.equal(plain("Fix `foo` parser"), "Fix foo parser");
 });
