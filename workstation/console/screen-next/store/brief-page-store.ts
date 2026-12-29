@@ -105,7 +105,6 @@ export class BriefPageStore {
     this.open = { host, set, entry };
     if (!same) { this.note = ""; this.ticked = []; this.touched = false; this.sent = false; this.posed = false; this.autoCard = true; this.page = { phase: "loading" }; this.chosen = null; this.files.clear(); this.fileReading.clear(); this.said = null; this.refusal = null; this.confirm = null; this.busy = null; }
     this.closeMenus();
-    if (!same) this.autoCard = true;
     this.keep(pageKeyOf(set, entry));
     this.changed();
     void this.refresh(true);
@@ -228,6 +227,9 @@ export class BriefPageStore {
     this.busy = "request";
     this.said = null;
     this.changed();
+    // A request that ended earlier (`done`) still reads « done » after a click that never arrived: the date of the one read before tells them apart.
+    const before = valueOf(this.page)?.request?.view;
+    const earlier = before?.state === "done" ? before.at : undefined;
     try {
       const note = this.note.trim();
       const outcome = await this.writes.send({
@@ -236,7 +238,8 @@ export class BriefPageStore {
         settle: async () => {
           const again = await this.readPage(o);
           if (again?.request === undefined || again.request.view.state === "unread") return null;
-          return again.request.view.state !== "none";
+          const view = again.request.view;
+          return view.state === "none" ? false : view.state === "done" && earlier !== undefined ? view.at !== earlier : true;
         },
       });
       const w = WORDS.briefs.page.request;
