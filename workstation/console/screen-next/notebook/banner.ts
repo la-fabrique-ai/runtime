@@ -1,5 +1,5 @@
 // The band under the tabs and the button « Consolider maintenant », from what the host says of the consolidation. Both are data with no Herdr: the view draws them, a test reads them.
-// The band keeps its place whatever it says (« none » is an empty band). The order is the old console's: running, blocked, requested, stopped.
+// The band appears only when it says something (« none » draws nothing, no empty place). The order is the old console's: running, blocked, requested, stopped.
 import type { NotebookConsolidationView } from "../../engine/contract.ts";
 
 export type BlockReason = NonNullable<NotebookConsolidationView["blocked"]>;

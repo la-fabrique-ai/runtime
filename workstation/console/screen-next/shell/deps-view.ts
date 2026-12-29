@@ -75,9 +75,9 @@ function bandSection(band: DepsBand, widths: ShellWidths, h: DepsHandlers) {
 export function depsBody(view: DepsView) {
   const { model } = view;
   switch (model.phase) {
-    case "reading": return [bannerSlot(null, () => {}), ...[0, 1, 2].map((i) => v_flex().id(`deps-skeleton-${i}`).flex_none().w(cardWidth(view.widths)).h(CARD_HEIGHT).px(10).gap(8).justify_center().rounded(8).border_1().border_color(COLORS.lineSoft).bg(COLORS.card).child(shape(120 + i * 30, 10)).child(shape(160, 10)))];
+    case "reading": return [...[0, 1, 2].map((i) => v_flex().id(`deps-skeleton-${i}`).flex_none().w(cardWidth(view.widths)).h(CARD_HEIGHT).px(10).gap(8).justify_center().rounded(8).border_1().border_color(COLORS.lineSoft).bg(COLORS.card).child(shape(120 + i * 30, 10)).child(shape(160, 10)))];
     case "failed": return [div().text_size(14).text_color(COLORS.warning).child(WORDS.team.queue.failed), div().text_size(13).text_color(COLORS.faint).child(model.error)];
-    case "ready": return [bannerSlot(model.banner, view.handlers.onOpen), ...model.bands.map((b) => bandSection(b, view.widths, view.handlers)),
+    case "ready": return [...bannerSlot(model.banner, view.handlers.onOpen), ...model.bands.map((b) => bandSection(b, view.widths, view.handlers)),
       div().flex_none().pt(8).gap(ROW_GAP).text_size(12.5).text_color(COLORS.muted).child(d.note)];
   }
 }

@@ -1,5 +1,5 @@
 // The page « Équipe »: the cards (then the queue, below) of the executors, three to a row from 1200 px and two under it (at 960 px they tighten, the page never scrolls sideways). The rows keep their
-// height whether the team is read or not, and the line for an old reading has its place held (empty when the reading is fresh), so nothing moves when a state arrives.
+// height whether the team is read or not; the line for an old reading is drawn only when the reading is old (no empty place above the cards or the list).
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import type { ShellWidths } from "../state/widths.ts";
@@ -43,8 +43,8 @@ function dependenciesSection(view: TeamView, switcher: ReturnType<typeof segment
   const title = h_flex().flex_none().h(28).items_center().justify_between()
     .child(div().text_size(15).font_semibold().text_color(COLORS.text).child(q.title))
     .child(h_flex().gap(14).items_center().child(div().text_size(12.5).text_color(COLORS.muted).child(count)).child(switcher));
-  const old = div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(deps.phase === "ready" && deps.stale !== null ? q.old : "");
-  return v_flex().id("deps-section").flex_none().gap(ROW_GAP).child(title).child(old).children(depsBody({ model: deps, widths: view.widths, handlers: { ...view.depsHandlers, onOpen: view.onOpen } }));
+  const old = deps.phase === "ready" && deps.stale !== null ? [div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(q.old)] : [];
+  return v_flex().id("deps-section").flex_none().gap(ROW_GAP).child(title).children(old).children(depsBody({ model: deps, widths: view.widths, handlers: { ...view.depsHandlers, onOpen: view.onOpen } }));
 }
 
 export function teamPage(view: TeamView) {
@@ -67,7 +67,7 @@ export function teamPage(view: TeamView) {
   ]);
   const old = model.phase === "ready" && model.stale !== null ? WORDS.team.old(model.stale) : "";
   return v_flex().id("page-area").flex_1().min_h_0().overflow_y_scrollbar().p(24).gap(GAP)
-    .child(div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(old))
+    .children(old === "" ? [] : [div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(old)])
     .children(body)
     // Under the cards: the queue, in the view the human chose (kept by `next.teamView`, see `TeamPageStore.view`); the cards above and the banner are the same in both.
     .child(view.choice === "dependencies" ? dependenciesSection(view, switcher) : queueSection({ model: view.queue, widths: view.widths, onOpen: view.onOpen, switcher }));

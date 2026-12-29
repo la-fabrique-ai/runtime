@@ -1,6 +1,6 @@
 // The controls of the page « Carnet »: the four tabs (a count in a place of its own, so a number arriving moves nothing), the kind and importance filters and the sort (each a button that goes
-// to the next choice; one that does not apply to the tab is drawn off and keeps its place), the one line under them (what the page says now), and the band of the consolidation, a fixed height
-// whether it says something or not.
+// to the next choice; one that does not apply to the tab is drawn off and keeps its place), the one line under them (what the page says now; absent when it has nothing to say), and the band of the consolidation, drawn
+// only when it says something (no empty place under the filters).
 import { div } from "gpui-kit";
 import { h_flex, Input, v_flex } from "gpui-base";
 import type { InputState } from "gpui-base";
@@ -33,10 +33,10 @@ function tab(model: NotebookModel, id: TabId, handlers: ControlHandlers) {
     .child(div().flex_none().w(COUNT_PX).text_size(12).font_semibold().text_color(on ? COLORS.accentText : COLORS.faint).child(count === null ? "" : count > 999 ? "999+" : String(count)));
 }
 
-/** The one line under the tabs: a refusal of the host, an old reading, what the tab shows of how many, or that the page reads. */
+/** The one line under the tabs: a refusal of the host, an old reading, what the tab shows of how many, (nothing while the page reads). */
 export function sayLine(model: NotebookModel, said: string | null): { text: string; warn: boolean } {
   if (said !== null) return { text: said, warn: true };
-  if (model.state === "reading") return { text: W.reading, warn: false };
+  // While the page reads, no line: the ready state may have none either, and a line drawn only while reading would push every row up when it goes.
   if (model.state !== "ready") return { text: "", warn: false };
   if (model.stale !== null) return { text: W.old(model.stale), warn: true };
   // A text searched: the result of the tab shown (the number found of the number it holds), and when the search ran on a part only, the line says so.
@@ -54,8 +54,10 @@ export function sayLine(model: NotebookModel, said: string | null): { text: stri
   return { text: "", warn: false };
 }
 
-/** « Charger la suite »: its place is kept on every tab (the line beside it is the same height), the button is drawn when the tab offers it. */
+/** « Charger la suite »: its place is kept beside the line while that is drawn, the button is drawn when the tab offers it. */
 const MORE_PX = 150;
+/** The line under the filters is drawn only when it has a text or the button « Charger la suite »: a tab with nothing to say leaves no empty place. */
+const offersMore = (model: NotebookModel): boolean => model.state === "ready" && model.more;
 function moreSlot(model: NotebookModel, loading: boolean, handlers: ControlHandlers) {
   const slot = h_flex().flex_none().w(MORE_PX).h(30).justify_end();
   if (model.state !== "ready" || !model.more) return slot;
@@ -80,15 +82,18 @@ export function notebookControls(model: NotebookModel, said: string | null, hand
     .child(search)
     .child(h_flex().flex_wrap().gap(8).items_center().children((model.state === "ready" ? model.tabs.map((t) => t.id) : model.tabs).map((id) => tab(model, id, handlers))))
     .child(h_flex().flex_wrap().gap(8).items_center().child(kind).child(importance).child(sort))
-    .child(h_flex().h(30).flex_none().gap(12).items_center()
+    .children(line.text === "" && !offersMore(model) ? [] : [h_flex().h(30).flex_none().gap(12).items_center()
       .child(div().flex_1().min_w_0().h(18).truncate().text_size(12.5).text_color(line.warn ? COLORS.warning : COLORS.muted).child(line.text))
-      .child(moreSlot(model, loading, handlers)));
+      .child(moreSlot(model, loading, handlers))]);
 }
 
-/** The band under the tabs: its height is the same empty or not. « Réessayer » is « Consolider maintenant »; « Voir l'équipe » opens the page « Équipe ». */
-export function banner(model: BannerModel | null, handlers: ControlHandlers) {
+/** The band under the tabs, drawn only when there is something to say (none otherwise: the rows start under the controls). « Réessayer » is « Consolider maintenant »; « Voir l'équipe » opens the page « Équipe ». */
+export function banner(model: BannerModel | null, handlers: ControlHandlers): ReturnType<typeof h_flex>[] {
+  return model === null || model.state === "none" ? [] : [bandOf(model, handlers)];
+}
+
+function bandOf(model: Exclude<BannerModel, { state: "none" }>, handlers: ControlHandlers) {
   const slot = h_flex().id("notebook-banner").flex_none().h(BAND_PX).px(14).gap(12).items_center().rounded(8).border_1();
-  if (model === null || model.state === "none") return slot.border_color("#00000000");
   const line = (text: string) => div().flex_1().min_w_0().truncate().text_size(13.5).font_semibold().text_color(COLORS.text).child(text);
   const retry = button("notebook-retry", W.retry, {}, handlers.onConsolidate);
   switch (model.state) {

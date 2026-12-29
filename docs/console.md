@@ -490,8 +490,9 @@ explains, `team/queue-list.ts` turns it into rows, `shell/queue-list.ts` draws t
 - **Dashed and yellow.** A row held by another ticket is dashed; one that waits for the human is yellow. **`prochain`** is the first waiting ticket that only waits for a free executor: it says where the line
   stands, not an order of departure (a held ticket higher in the list goes first once it is freed; the note under the list says so).
 - **One banner.** When a gesture of the human holds tickets (directly or through others), a single banner above the list names the gesture that holds the most (a tie: the lowest ticket number), how many
-  tickets stand behind it and a button that opens its ticket. No gesture holding anyone: no banner. **Its place is held**: an empty slot of its height stays above the list, so the banner arriving or leaving
-  moves no row (`team/queue-layout.ts` gives the places, and a test proves they do not change).
+  tickets stand behind it and a button that opens its ticket. No gesture holding anyone: no banner. **It has a place only when it is drawn**: with no banner the list starts right under « La file » (no empty band is held
+  above it), and the banner comes with the read that gives the rows (`team/queue-layout.ts` gives the places, and a test proves that none is held without it). The line « lecture ancienne » is drawn
+  only when the reading is old, on the same rule.
 - **Nothing jumps.** The order shown is kept from one read to the next (`team/queue-order.ts`, `state/stable-order.ts`): a ticket that arrives comes after the others, one that left is dropped, and a ticket whose
   priority or section changed is a real change, so the order is the model's again. Opening the page starts the order afresh.
 - **960 px.** Same sections; the state pill goes under the title (a third line), rows are a little taller and all alike, and nothing scrolls sideways.
@@ -826,7 +827,7 @@ draws what it received (`screen-next/notebook/` for the model, `store/notebook-s
   Each of the three controls is a button that goes to the next choice; one that does not apply to the tab is off and keeps its place.
 - **A subject opens under its line** (a second click closes it): its text, who wrote it and when, its observations (the first three, then « tout afficher »), its files, the tickets it comes from. A ticket number of the expected form opens
   that ticket's page; nothing else is a link. « Retenir pour un brief » and « Écarter » have their place, **off**, with the sentence that says they arrive with the brief « du carnet au brief »: they do nothing.
-- **The band** under the tabs has a fixed height, empty when there is nothing to say: a consolidation running (« Voir l'équipe » opens the page « Équipe »), blocked while an observation waits (instruction too large, notebook too large, no repository),
+- **The band** under the tabs is drawn only when it has something to say (no empty place under the filters; the line above the rows follows the same rule, kept while « Charger la suite » is offered): a consolidation running (« Voir l'équipe » opens the page « Équipe »), blocked while an observation waits (instruction too large, notebook too large, no repository),
   requested (it waits for a free executor), or stopped after failures (it no longer starts alone). « Réessayer » is the same gesture as « Consolider maintenant ».
 - **Widths.** 1440 and 960 px: under 1200 px the date leaves the row and the open subject is one column (the files and tickets under the observations). While the notebook is read, tabs and filters are there and grey rows hold the places.
 - **An old host** (no `notebook.read`) is told in one line; one that does not announce `notebook.read-page` shows the first 100 observations, and the page says so.

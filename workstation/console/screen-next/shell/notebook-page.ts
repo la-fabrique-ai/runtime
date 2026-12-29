@@ -35,7 +35,7 @@ export function notebookPage(view: NotebookView) {
   const { model, handlers } = view;
   return v_flex().id("notebook-page").flex_1().min_h_0().overflow_y_scrollbar().px(24).pt(20).pb(24).gap(12)
     .child(notebookControls(model, view.said, handlers, view.field ?? null, view.loadingMore === true))
-    .child(banner(model.state === "ready" ? model.banner : null, handlers))
+    .children(banner(model.state === "ready" ? model.banner : null, handlers))
     .children(rows(view));
 }
 
