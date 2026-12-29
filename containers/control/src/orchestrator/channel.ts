@@ -85,6 +85,7 @@ import { allMerged, branchInBase, releaseQa, retireMerged } from "./merge-learne
 import { resumeCancelled, resumedView, ResumeError } from "./resume.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
+import { CLOSE_REASONS, CLOSE_STATES, closedText, closedOf, isClosedNoted, prsToClose, type CloseReason, type CloseState } from "../../../../shared/src/ticket/pr-closing.ts";
 import { ALIGN_LISTS_MAX, alignListText, alignListsOf, parseAlignList, type AlignList } from "../../../../shared/src/ticket/aligned.ts";
 import { isAddedNote } from "../../../../shared/src/ticket/follow-up.ts";
 import { entryFrom } from "../../../../shared/src/ticket/notebook.ts";
@@ -170,6 +171,8 @@ const HUMAN_VERBS: VerbSet = {
   answer: { need: ["id", "request", "text"] },
   // `commits` (T-28) : le commit de fusion de chaque sous-tâche fusionnée, que lit l'orchestrateur pour savoir que le miroir a la fusion.
   "pr-states": { need: ["id", "merged"], may: ["commits"] },
+  // T-221 : le résultat du poste sur les pull requests sans objet qu'il devait fermer (`closed`: [{subtask, state, reason}]) ; accepte un ticket terminé ou annulé.
+  "pr-closed": { need: ["id", "closed"] },
   // Le commit que l'humain a vu en aperçu, que forge ship compare (spec de l'aperçu, §6.3).
   previewed: { need: ["id", "commit", "repository"] },
   retry: { need: ["id"] },
@@ -882,11 +885,16 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const bottom = repo === undefined ? undefined : stackOf(subs, repo.name, mergedOf(comments))[0];
           const rebasing = subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
           const wait = fixesWait(t.status, { rebasing, waiting: waiting[i]! });
+          const toClose = prsToClose(t.status, subs, comments);
           return {
             pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, refusedFixes: wait === "closed" ? 0 : refusedReviews(comments).length, held: heldForHuman(t, comments), heldReason: heldReason(t, comments), heldCause: heldCause(t, comments), awaiting: awaitsDossier(t, comments) ? "dossier" as const : null, lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
+            // T-221 : combien de pull requests sans objet le poste doit fermer ; absent quand il n'y en a aucune.
+            ...(toClose.length > 0 ? { prsToCloseCount: toClose.length } : {}),
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
+            // T-221.4 : le dépôt du ticket, avec ou sans pile (un ticket fini n'en a plus) ; optionnel, un contrôle d'avant ne le dit pas.
+            ...(repo === undefined ? {} : { repositoryName: repo.name }),
             rebasing,
           };
         } catch (e) {
@@ -1141,6 +1149,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return peerComments(d, ticketId(req.id), req.comments);
     case "brief-changed":
       return briefChanged(d, ticketId(req.id), req.change, req.paths);
+    case "pr-closed":
+      return prClosed(d, ticketId(req.id), req.closed);
     case "pr-states":
       return prStates(d, ticketId(req.id), req.merged, req.commits);
     case "answer": {
@@ -2031,6 +2041,41 @@ async function prStates(d: ChannelDeps, id: string, rawIn: unknown, rawCommitsIn
   // `unproven` (optionnel, un poste d'avant l'ignore) : les ids envoyés que l'hôte n'a pas prouvés dans sa base, pour que
   // `forge sync` les nomme au lieu de dire « fusionné » d'un ticket qui reste ouvert.
   return unproven.length > 0 ? { ok: true, done, unproven } : { ok: true, done };
+}
+
+// `pr-closed` (T-221), le geste de l'hôte que lance le poste après avoir fermé des pull requests sans objet. Le contrôle refait le
+// calcul de ce qui est à fermer (shared/src/ticket/pr-closing.ts) et n'écrit que pour une sous-tâche qu'il y trouve, avec l'adresse
+// qu'il tient lui-même : jamais celle du poste. Une fermeture déjà notée est rejouée sans rien écrire ; un ticket terminé ou annulé
+// est accepté. Un échec du poste n'est pas rendu : rien n'est noté, le champ redemande au passage suivant.
+const PR_CLOSED_MAX = 64;
+async function prClosed(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (!Array.isArray(raw) || raw.length > PR_CLOSED_MAX) throw new ChannelError(`pr-closed: closed must be a list of at most ${PR_CLOSED_MAX} results`);
+  const t = await tickets.getTicket({ id });
+  const subtasks = await tickets.listSubtasks({ ticket: id });
+  const { comments } = await tickets.listComments({ ticket: id });
+  const want = prsToClose(t.status, subtasks, comments);
+  const closed = closedOf(comments);
+  const writes: { subtask: string; url: string; reason: CloseReason; state: CloseState }[] = [];
+  let already = 0;
+  for (const x of raw) {
+    if (!isObj(x) || typeof x.subtask !== "string" || !(CLOSE_STATES as readonly unknown[]).includes(x.state) || !(CLOSE_REASONS as readonly unknown[]).includes(x.reason)) {
+      throw new ChannelError("pr-closed: each result is {subtask, state, reason} with a state of closed, already-closed or merged and a reason of subtask-cancelled or ticket-cancelled");
+    }
+    const s = subtasks.find((y) => y.id === x.subtask);
+    // Déjà notée (rejeu) : rien à écrire, rien à refuser.
+    if (s !== undefined && s.pr !== null && isClosedNoted(closed, s.id, s.pr)) {
+      already += 1;
+      continue;
+    }
+    const w = want.find((y) => y.subtask === x.subtask);
+    if (w === undefined) throw new ChannelError(`pr-closed: ${/^[A-Za-z0-9.-]{1,40}$/.test(x.subtask) ? x.subtask : "something"} is not a pull request that ${id} asks to close`, "refused");
+    if (w.reason !== x.reason) throw new ChannelError(`pr-closed: ${w.subtask} is to close for ${w.reason}, not ${x.reason}`, "refused");
+    if (!writes.some((y) => y.subtask === w.subtask)) writes.push({ subtask: w.subtask, url: w.url, reason: w.reason, state: x.state as CloseState });
+  }
+  for (const w of writes) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: w.subtask, text: closedText(w.subtask, w.url, w.reason, w.state) });
+  if (writes.length > 0) d.log(`pr-closed ${id}: ${writes.length} noted`);
+  return { ok: true, noted: writes.length, already };
 }
 
 // `brief-changed` (spec des briefs, §6.3), le geste de l'hôte à un dépôt (`forge briefs push`). Depuis T-146 il n'arrête rien : un

@@ -1224,6 +1224,16 @@ committer). Then `forge comments
 <ticket>` sees every pull request merged and sets the ticket `done`. A pull
 request closed without a merge is said, and the ticket stays in `pr-review`.
 
+### Pull requests nobody needs any more (T-221)
+
+A pull request that is left open when its sub-task is cancelled (by your gesture, by a plan that removes it, or by the replacement
+finding all its commits in the branch below, which has no gesture), or when its ticket is cancelled, has no object. forge says
+which ones in `ticket.read` (`prsToClose`, [reading](reading.md)), computed at each read, and your machine closes them (T-221's
+next sub-tasks). The note `[forge pr] closed: <sub-task> <address> <reason>` in the ticket journal records a closure, or a pull
+request found already closed or merged, and the pull request is not asked again. forge notes only what it did itself (closed or
+found merged when it closed), never the state of a pull request read elsewhere. It never closes a merged pull request, nor one of
+a live sub-task, and it never deletes a branch nor reopens a pull request. A failure changes nothing: the pull request is asked again.
+
 ### Several tickets at once
 
 Several tickets can be under way on one repository while other developers
