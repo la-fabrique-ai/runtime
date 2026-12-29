@@ -24,7 +24,8 @@ const unproven = { kind: "unproven", onto: "origin/main", reason: "conflict", de
 const legacyNo = { kind: "replaced", onto: "abc", oldTip: "def", tip: "ghi", commits: 1 } as const;
 
 async function ticketWithPrs(status: "pr-review" | "dev" | "qa" | "human-review") {
-  const { tickets } = await finished(status);
+  const { tickets } = await finished(status === "dev" ? "qa" : status);
+  if (status === "dev") await tickets.setTicketStatus({ id: "T-2", status: "dev" });
   for (const [id, n] of [["T-2.1", 1], ["T-2.2", 2]] as const) await tickets.setSubtaskLinks({ id, branch: `agent/${id}`, pr: `https://github.com/o/web/pull/${n}` });
   const host = new FakeHost(["a"]);
   return { tickets, host, d: on(tickets, host) };
