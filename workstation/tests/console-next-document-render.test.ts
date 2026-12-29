@@ -50,6 +50,7 @@ test("the outline is made of the headings, the title only when there is nothing 
   const blocks = doc("# Spec\n\n## One\n\ntext\n\n### Sub\n\n## Two");
   assert.deepEqual(outline(blocks).map((h) => h.text), ["One", "Sub", "Two"]);
   assert.deepEqual(outline(doc("# A\n\n# B")).map((h) => h.text), ["A", "B"]);
+  assert.deepEqual(outline(doc("Only words.\n\n- a list\n\n```\ncode\n```")), [], "no heading, no outline");
   assert.deepEqual([outlineBeside(1440), outlineBeside(961), outlineBeside(960), outlineBeside(800)], [true, true, false, false]);
 });
 
