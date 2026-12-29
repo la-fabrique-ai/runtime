@@ -55,7 +55,9 @@ export const WORDS = {
     search: {
       placeholder: "Chercher dans le carnet : un titre, un texte, un fichier, un ticket…", clear: "Effacer", clearTitle: "Efface la recherche et rend le carnet tel qu’il était", searching: "Recherche…", none: "Rien dans le carnet ne ressemble à cette recherche.",
       result: (found: number, total: number, text: string) => `${found} sur ${total} pour « ${text} »`,
-      partial: (missing: number, canPage: boolean) => (canPage ? `La recherche porte sur ce que la page a reçu : ${missing} observation${missing > 1 ? "s" : ""} de plus ${missing > 1 ? "ne sont" : "n’est"} pas lue${missing > 1 ? "s" : ""}.` : "La recherche porte sur ce que la page a reçu : cet hôte ne donne pas la suite des observations."),
+      partial: (missing: number, canPage: boolean, of: "observations" | "subjects" | "setAside" = "observations") => of === "subjects" ? `La recherche porte sur ce que la page a reçu : ${missing} sujet${missing > 1 ? "s" : ""} de plus ${missing > 1 ? "ne sont" : "n’est"} pas lu${missing > 1 ? "s" : ""}.`
+        : of === "setAside" ? `La recherche porte sur ce que la page a reçu : ${missing} ligne${missing > 1 ? "s" : ""} mise${missing > 1 ? "s" : ""} de côté de plus ${missing > 1 ? "ne sont" : "n’est"} pas lue${missing > 1 ? "s" : ""}.`
+        : (canPage ? `La recherche porte sur ce que la page a reçu : ${missing} observation${missing > 1 ? "s" : ""} de plus ${missing > 1 ? "ne sont" : "n’est"} pas lue${missing > 1 ? "s" : ""}.` : "La recherche porte sur ce que la page a reçu : cet hôte ne donne pas la suite des observations."),
     },
     more: "Charger la suite", loadingMore: "Chargement…", moreTitle: "Demande la page suivante d’observations à l’hôte", moreFailed: (message: string) => `La suite n’a pas pu être lue : ${message}`,
     sorts: { default: "urgence, importance", seen: "vu le plus souvent", recent: "le plus récent" } as Record<string, string>,

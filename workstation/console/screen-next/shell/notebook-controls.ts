@@ -44,7 +44,7 @@ export function sayLine(model: NotebookModel, said: string | null): { text: stri
     const s = model.search;
     if (s.phrase === null) return { text: W.search.searching, warn: false };
     const result = W.search.result(s.phrase.found, s.phrase.total, s.phrase.text);
-    return s.partial === null ? { text: result, warn: false } : { text: `${result} · ${W.search.partial(s.partial.missing, s.partial.canPage)}`, warn: false };
+    return s.partial === null ? { text: result, warn: false } : { text: `${result} · ${W.search.partial(s.partial.missing, s.partial.canPage, s.partial.of)}`, warn: false };
   }
   if (model.view.tab === "pending" && model.unread > 0) return { text: W.missing(model.unread), warn: true };
   if (model.view.tab === "observations") {

@@ -12,7 +12,7 @@ const subject = (id: string, over: Record<string, unknown> = {}) => ({ id, title
 const data = (over: Record<string, unknown> = {}): NotebookData => ({ host: "h", canPage: true, entries: [], truncated: false, ...over }) as NotebookData;
 const reply = (over: Record<string, unknown> = {}): NotebookSearchReply => ({
   text: "x", hits: { subjects: [], pending: [], observations: [], setAside: [] }, counts: { subjects: 0, pending: 0, observations: 0, setAside: 0 },
-  read: { observations: 0, missing: 0, canPage: true }, entries: [], ...over,
+  read: { observations: 0, missing: 0, canPage: true }, cut: { subjects: 0, setAside: 0 }, entries: [], ...over,
 }) as NotebookSearchReply;
 const hit = (id: string) => ({ id, title: [] });
 const ready = (d: NotebookData, view: Partial<View>, answer: NotebookSearchReply | null) => {
@@ -53,9 +53,16 @@ test("before the first answer the page keeps its own numbers and says it searche
 });
 
 test("a search made on a part of the notebook says so: a host that does not page, or a bound reached", () => {
-  const part = ready(PAGE, { search: "mot" }, reply({ ...ANSWER, read: { observations: 2, missing: 5, canPage: false } }));
-  assert.deepEqual(part.search?.partial, { missing: 5, canPage: false });
-  assert.equal(ready(PAGE, { search: "mot" }, ANSWER).search?.partial, null);
+  const part = ready(PAGE, { search: "mot", tab: "observations" }, reply({ ...ANSWER, read: { observations: 2, missing: 5, canPage: false } }));
+  assert.deepEqual(part.search?.partial, { missing: 5, canPage: false, of: "observations" });
+  assert.equal(ready(PAGE, { search: "mot", tab: "observations" }, ANSWER).search?.partial, null);
+});
+
+test("a host that cut its subjects or its set-aside lines: the search of that tab says it ran on what was received", () => {
+  const cut = data({ ...PAGE, subjectsNotReturned: 3, setAsideNotReturned: 7 });
+  assert.deepEqual(ready(cut, { search: "mot", tab: "subjects" }, ANSWER).search?.partial, { missing: 3, canPage: false, of: "subjects" });
+  assert.deepEqual(ready(cut, { search: "mot", tab: "setAside" }, ANSWER).search?.partial, { missing: 7, canPage: false, of: "setAside" });
+  assert.equal(ready(PAGE, { search: "mot", tab: "subjects" }, ANSWER).search?.partial, null);
 });
 
 test("« Charger la suite » is for the tab « Observations » with no search, when the host pages and some are missing", () => {

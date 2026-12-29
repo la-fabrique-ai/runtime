@@ -24,6 +24,8 @@ export type NotebookSearchReply = {
   counts: Record<NotebookTab, number>;
   /** What the search ran on: how many observations it had, how many the host holds that it did not give, and whether the host gives the next pages. */
   read: { observations: number; missing: number; canPage: boolean };
+  /** The subjects and the set-aside lines the host holds and cut from its reply (its bounds): the search did not read them. */
+  cut: { subjects: number; setAside: number };
   /** The observations the lines of the tabs « En attente », « Observations » and « Mises de côté » name, the best first, at most `ROWS_MAX`: the page holds only the first page of the notebook, the search read all of it. */
   entries: NotebookEntryView[];
 };
@@ -105,5 +107,5 @@ export function searchNotebook(data: NotebookData, request: NotebookSearchReques
   const wanted = [...hits.observations.map((h) => h.id), ...hits.setAside.map((h) => h.id)];
   const given: NotebookEntryView[] = [];
   for (const id of new Set(wanted)) { const e = byId.get(id); if (e !== undefined && given.length < ROWS_MAX) given.push(e); }
-  return { text, hits, counts, read, entries: given };
+  return { text, hits, counts, read, cut: { subjects: data.subjectsNotReturned ?? 0, setAside: data.setAsideNotReturned ?? 0 }, entries: given };
 }

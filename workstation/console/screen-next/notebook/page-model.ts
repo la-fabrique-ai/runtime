@@ -47,7 +47,7 @@ export type SearchState = {
   /** The lines the tab shown found, and the lines the tab holds without a search (the page's own number). */
   phrase: { found: number; total: number; text: string } | null;
   /** Observations the search did not read (the host does not page, or a bound was reached): it ran on what was received. */
-  partial: { missing: number; canPage: boolean } | null;
+  partial: { missing: number; canPage: boolean; of: "observations" | "subjects" | "setAside" } | null;
 };
 
 export type NotebookInput =
@@ -111,8 +111,12 @@ export function notebookModel(input: NotebookInput, view: View, asking: boolean,
   const search: SearchState | null = !asked ? null : {
     text: view.search, answered: answer !== null,
     phrase: answer === null ? null : { found: answer.counts[view.tab], total, text: answer.text },
-    partial: answer !== null && answer.read.missing > 0 ? { missing: answer.read.missing, canPage: answer.read.canPage }
-      : answer === null && (data.notReturned ?? 0) > 0 ? { missing: data.notReturned ?? 0, canPage: data.canPage } : null,
+    partial: view.tab === "subjects" || view.tab === "setAside"
+      // The host cuts its subjects and set-aside lines (and never gives their next page): the search ran on what was received.
+      ? ((view.tab === "subjects" ? data.subjectsNotReturned : data.setAsideNotReturned) ?? 0) > 0
+        ? { missing: (view.tab === "subjects" ? data.subjectsNotReturned : data.setAsideNotReturned) ?? 0, canPage: false, of: view.tab } : null
+      : answer !== null && answer.read.missing > 0 ? { missing: answer.read.missing, canPage: answer.read.canPage, of: "observations" }
+      : answer === null && (data.notReturned ?? 0) > 0 ? { missing: data.notReturned ?? 0, canPage: data.canPage, of: "observations" } : null,
   };
   return {
     state: "ready", stale: input.stale ? input.error ?? "" : null, view,
