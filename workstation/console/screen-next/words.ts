@@ -520,6 +520,10 @@ export const WORDS = {
     tabs: { follow: "Suivi", need: "Besoin", spec: "Spec", plan: "Plan", development: "Développement", qa: "QA", questions: "Questions", review: "Revue", "pull-request": "Pull request" } as Record<string, string>,
     // What an empty tab to come says it will show (the tab line, T-226).
     tabWillShow: { review: "Ici : la relecture du code, quand la QA aura rendu son dossier.", "pull-request": "Ici : les pull requests du ticket, une fois livré." } as Record<string, string>,
+    // At 960 px the long labels shorten, so the line holds more before it scrolls.
+    tabShort: { development: "Dév.", "pull-request": "PR" } as Record<string, string>,
+    tabStates: { done: "fait", waiting: "attend votre geste", running: "en cours", todo: "à venir" } as Record<string, string>,
+    tabPrInFollow: "Les pull requests du ticket sont dans « Suivi ».",
     tabQaRound: (n: number) => `tour ${n}`,
     tabOpenQuestions: (n: number) => `${n} à répondre`, tabToApprove: "à approuver",
     noEntries: "Aucun geste offert pour ce ticket.",

@@ -211,19 +211,24 @@ plan, then the other tabs and the Pilot's panel (below).
   the host no longer offers the gesture; a change goes with the version the panel named and is refused if the host offers another one now; one
   gesture at a time, an unknown outcome read back first. « Faire passer maintenant » first asks the host what it would do (the read without
   `confirm`) and shows its words before the « Oui ».
-- **The thread of steps**: demande, besoin, spec, plan, prêt, développement, QA, votre revue, pull request, terminé, in the order of
-  `shared/src/ticket/stage-state.ts`. Past steps are ticked, with the **version of the spec and of the plan only when the engine gives it**
-  (`versions`, read from the revisions of the ticket's preparation; the old fixed « version 1 » is never named); the current one says where it
-  stands (« 2 sur 3 », « attend 2 tickets »); a **replacement is inserted after the development** when there is one. A stage this screen
-  does not know marks no step.
-- **The tabs**: Suivi, Besoin, Spec, Plan, QA, Questions, and Revue when the host gives a review report. No tab for the Pilot (a panel). A tab turns
-  **yellow** when something there waits for the human: a question or an executor's request without an answer, a version of the spec or the plan the
-  host offers to approve. The current tab is kept per ticket (`next.tabs`).
+- **One line of nine tabs** (T-226; the thread of steps is gone): Suivi, Besoin, Questions, Spec, Plan, Développement, QA, Revue, Pull request. No tab for
+  the Pilot (a panel). Each step tab carries **its state**, worked out from the host's `stage` and `state` (`ticket/tabs.ts`, never from a text): a green
+  tick (done), a yellow dot (waits for the human), a blue dot (under way), an empty ring (to come). « Suivi » has no state; **« Questions » is yellow
+  with the count of what is open, at any stage** (a question of an executor during the development counts), and has no step state. A finished or
+  cancelled ticket ticks what is done and the header still says the state. The note beside the label is the version (« v1 »), « 1 sur 3 » for the
+  development, the round of the QA; a zero is never shown. **« Revue » and « Pull request » are always there**; one still to come says in a line what it
+  will show.
+- **Which tab opens**: a link that names one (a line of « À vous », « Ouvrir » of a brief) wins; else **the first yellow tab, in the order of the line**;
+  else the tab kept from an earlier visit (`next.tabs`, per ticket); else « Suivi ». It is settled once per visit, when the detail first arrives
+  (the store, never a drawing), and a tab the human clicks is not taken back.
+- **At 960 px the line never wraps**: it scrolls sideways (`overflow_x_scroll` with a `ScrollHandle`, made in `init()`), the open tab is brought into view
+  with `ScrollHandle.scroll_to_item(index)` (one request per ticket and tab, `ticket/tabs-scroll.ts`; Herdr App reveals the child with the smallest scroll
+  and consumes the request once after layout), and the long labels shorten (« Dév. », « PR »).
 - **The Pilot's panel** opens and closes by the button, keeps its state from one page to the next (`next.pilotPanel`) and says on which ticket it is
   open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation is described under T-171.4 below. From 1360 px it takes its 340 px from the page; under 1360 px it is drawn over the page (the same on the page « Tickets »).
-- **Reading and widths.** The frame (the labels of the steps, the tabs) is drawn at once; the header's pills, title and line are grey shapes of their
+- **Reading and widths.** The frame (the tabs, with their state from the list) is drawn at once; the header's pills, title and line are grey shapes of their
   size until the list is read; a detail that arrives moves nothing; a read that fails keeps what was shown, marked old. The same two widths as the rest
-  of the shell: at 960 px the thread and the line fold onto a second line, the buttons keep their place.
+  of the shell: at 960 px the line of tabs scrolls sideways and the buttons keep their place.
 - **« Ouvrir dans l'ancienne console »** is a quiet link at the end of the header's line, outside the « Plus » menu: it opens this ticket in the
   old console (the target key above, on the host of the ticket) for what the page does not take over (the Pilot's terminal, the preparation, the gestures of a terminal).
 - **What the engine gives for it (nothing needed a new field of the host).** `MissionDetail.gestures` (every gesture of `actions`, with the version
@@ -239,8 +244,8 @@ plan, then the other tabs and the Pilot's panel (below).
 
 #### « Suivi », the first tab (T-171.2)
 
-The tab opens on **a block that says what the ticket waits for**, then the sub-tasks on the left and « Vos gestes et l'équipe » with « Commenter »
-on the right (under the sub-tasks at 960 px, where a sub-task's gestures also go under its text). While the list or the detail is read, grey shapes of
+The tab opens on **a block that says what the ticket waits for**, then « Vos gestes et l'équipe » with « Commenter » (the sub-tasks are no longer
+here: they are in « Développement », T-226). While the list or the detail is read, grey shapes of
 the size of what is coming hold the places.
 
 - **The head block: one per reason the host calculates** (`stateReason`, a closed code). The code alone chooses the title, the colour (the table of the
@@ -284,7 +289,7 @@ the size of what is coming hold the places.
   is not written. **What it does not contain** (said under the list): the moment of the launch, of a priority change, of an answer, a replacement's own
   notes (the host dates none of them).
 - **« Commenter »** (`tickets.comment`, when the host offers it): read by the agent at its next mission; nothing stops. Sent once, with an id made for this
-  send. At the **pull-request stage and in the replacement**, « Suivi » keeps the head block alone: no sub-tasks, no journal, no « Commenter » (the
+  send. At the **pull-request stage and in the replacement**, « Suivi » keeps the head block alone: no journal, no « Commenter » (the
   mock-ups of those two steps).
 - **What the engine reads more** (nothing new from the host): `MissionDetail.subtaskLines` (the sub-tasks with executor, duration and filed report),
   `MissionDetail.marks` (who and when of the pause, the change asked, the « pass now ») and `LastVersion.writtenAt`.
@@ -313,6 +318,12 @@ the size of what is coming hold the places.
   offer while a change is open), talk to the Pilot. Under it, **the fate of each sub-task if the human approves**: kept, to redo, added, removed. The fate
   is the closed code of the forge's calculation (T-164, `PlanChange.items[].code`); the sentence comes from the code and from whether the mission runs
   (« à refaire »: its mission is stopped, it restarts from the same commits, no commit is erased); a title never changes any of it.
+
+#### « Développement » (T-226)
+
+The sub-tasks, one line each, and their reports (« Compte rendu »), moved from « Suivi »: one list per tab. When the plan the human is about to approve
+changed, the same place shows the fate of each sub-task instead. « Pull request » shows a line that sends to « Suivi », where the stack of pull
+requests stays (no second list), or, before the pull-request stage, what it will show.
 
 #### The other tabs, the stack of pull requests and the Pilot's panel (T-171.4)
 
