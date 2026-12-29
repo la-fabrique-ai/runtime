@@ -150,3 +150,9 @@ test("the engine's answer carries the observations its lines name, the best firs
   assert.equal(r.counts.observations, ROWS_MAX + 20);
   assert.equal(r.entries.length, ROWS_MAX);
 });
+
+test("the result never says more found than the tab holds: the page holds the first page, the search read the whole notebook", () => {
+  const wide = reply({ ...ANSWER, counts: { subjects: 2, pending: 1, observations: 150, setAside: 0 }, read: { observations: 150, missing: 0, canPage: true } });
+  const m = ready(PAGE, { search: "mot", tab: "observations" }, wide);
+  assert.deepEqual([m.search?.phrase?.found, m.search?.phrase?.total], [150, 150]);
+});

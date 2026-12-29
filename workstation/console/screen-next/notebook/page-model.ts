@@ -104,7 +104,9 @@ export function notebookModel(input: NotebookInput, view: View, asking: boolean,
   const button = consolidateButton(pendingIds.length, data.consolidation, asking);
   const kinds = [...KNOWN_KINDS, ...[...new Set([...(data.subjects ?? []).map((s) => s.kind), ...entries.map((e) => e.kind)])].filter((k) => !KNOWN_KINDS.includes(k))];
   const own: { id: TabId; count: number }[] = [{ id: "subjects", count: subjects.length }, { id: "pending", count: pendingIds.length }, { id: "observations", count: entries.length }, { id: "setAside", count: setAside.length }];
-  const total = own.find((t) => t.id === view.tab)!.count;
+  // What the tab holds: the page's own number, or for the observations what the search ran on (it read past the page's first page); never fewer than found.
+  const ran = answer === null ? 0 : answer.read.observations + answer.read.missing;
+  const total = Math.max(own.find((t) => t.id === view.tab)!.count, answer === null ? 0 : answer.counts[view.tab], view.tab === "observations" ? ran : 0);
   const asked = view.search !== "";
   const search: SearchState | null = !asked ? null : {
     text: view.search, answered: answer !== null,
