@@ -30,8 +30,6 @@ export class DecideStore {
   unknown: string | null = null;
   private terminals = new Map<string, string>();
   private starting = new Set<string>();
-  /** The slots whose click found the state unknown and said so: the next click, once no terminal of it is alive, starts (the human was told to close it). */
-  private warned = new Set<string>();
   private launcher: Launcher;
   private marker: Marker;
   private home: () => string;
@@ -72,7 +70,6 @@ export class DecideStore {
         const address = await this.launcher.start(terminalStart(kind, checked, this.home(), marker ?? undefined));
         if (address !== null) {
           this.terminals.set(slot, address);
-          this.warned.delete(slot);
           if (marker !== null) void this.marker.address(slot, address).catch(() => {});
           this.launcher.show(address, title);
           result = "opened";
@@ -88,19 +85,30 @@ export class DecideStore {
 
   /**
    * What a click on a kept gesture does, from the marker (a fact of this machine, never the terminal's text): a command that runs comes back and nothing starts; a command that is over starts
-   * again in a new terminal (the old one is neither closed nor typed in); a state that cannot be told starts nothing, shows the terminal if there is one and says to close it, then click again.
+   * again in a new terminal (the old one is neither closed nor typed in); a state that cannot be told starts nothing while a terminal of the launch is alive (shown, and said), and nothing at all when no terminal is known; once Herdr no longer lists the terminal as live, the command cannot be going on and the next click starts it.
    */
   private async judge(slot: string, title: string): Promise<"start" | "shown" | "unknown"> {
     let reading: MarkerReading | null = null;
     try { reading = await this.marker.read(slot); } catch { reading = null; }
     const kept = this.terminals.get(slot) ?? reading?.address;
     const live = kept !== undefined && this.launcher.alive(kept);
-    if (reading !== null && reading.state === "none" && kept === undefined) return "start";
     if (reading !== null && reading.state === "finished") return "start";
-    if (reading !== null && reading.state === "running" && kept !== undefined && live) { this.launcher.show(kept, title); return "shown"; }
-    // Unknown: a marker that cannot be read, a beginning without an end whose terminal is not alive (or not found), a terminal with no marker. Shown if it exists, never started beside it.
-    if (live) { this.launcher.show(kept!, title); this.unknown = slot.split("|")[0]!; this.warned.add(slot); this.changed(); return "unknown"; }
-    if (!this.warned.has(slot)) { this.warned.add(slot); this.unknown = slot.split("|")[0]!; this.changed(); return "unknown"; }
-    return "start";
+    if (reading !== null && reading.state === "none" && kept === undefined) return "start";
+    if (live) {
+      if (reading !== null && (reading.state === "running" || reading.state === "none")) { this.launcher.show(kept, title); return "shown"; }
+      // A terminal that is there and a marker that cannot be told: shown, never started beside it, on every click.
+      this.launcher.show(kept, title);
+      return this.say(slot);
+    }
+    // Not alive. The terminal of this launch (its address, from this console or from the index the engine kept) is gone, so its command cannot be going on: that is the fact that lifts the doubt.
+    if (kept !== undefined) return "start";
+    // No terminal known and no end written: nothing says the command is over.
+    return this.say(slot);
+  }
+
+  private say(slot: string): "unknown" {
+    this.unknown = slot.split("|")[0]!;
+    this.changed();
+    return "unknown";
   }
 }

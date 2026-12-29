@@ -61,7 +61,8 @@ test("a marker that cannot be told starts nothing: the terminal is shown if ther
   assert.equal(await click(s, c), "unknown");
   assert.equal(s.unknown, "ship");
   assert.deepEqual([started.length, shown.at(-1)], [1, "term-1"]);
-  assert.equal(await click(s, c), "unknown", "still open: still nothing started");
+  assert.equal(await click(s, c), "unknown", "still open: still nothing started, on every click");
+  assert.equal(await click(s, c), "unknown");
   assert.equal(started.length, 1);
   living.delete("term-1");
   assert.equal(await click(s, c), "opened", "closed by the human: the click starts it");
@@ -70,8 +71,10 @@ test("a marker that cannot be told starts nothing: the terminal is shown if ther
   const t = setup();
   t.m.breakReading();
   const u = t.store();
-  assert.equal(await click(u, c), "unknown", "an unreadable marker never starts at the first click");
+  assert.equal(await click(u, c), "unknown", "an unreadable marker with no terminal known never starts");
+  assert.equal(await click(u, c), "unknown");
   assert.equal(t.started.length, 0);
+  assert.throws(() => terminalStart("ship", c.argv, "/h"), "a kept gesture is never started without its marker");
 });
 
 test("a console restarted: no address in memory and a beginning without an end starts no second command; the terminal found by the address the engine kept comes back", async () => {
@@ -86,10 +89,12 @@ test("a console restarted: no address in memory and a beginning without an end s
   m.set(slot, { state: "running" }); // no address kept
   assert.equal(await click(store(), c), "unknown", "a beginning without an end and no terminal to find: not started");
   assert.equal(started.length, 1);
-  living.clear();
-  m.set(slot, { state: "running", address: "term-1" });
-  assert.equal(await click(store(), c), "unknown", "its terminal is gone: told, not started");
+  assert.equal(await click(store(), c), "unknown", "again, still nothing started on a guess");
   assert.equal(started.length, 1);
+  m.set(slot, { state: "running", address: "term-1" });
+  living.clear();
+  assert.equal(await click(store(), c), "opened", "the terminal Herdr no longer lists is gone: its command cannot be going on");
+  assert.equal(started.length, 2);
 });
 
 test("a click starts with the marker's path drawn for this launch, and a failed start is said", async () => {

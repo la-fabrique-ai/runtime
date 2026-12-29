@@ -27,7 +27,7 @@ test("the argv that is run is exactly forge, project, --host and the alias: an a
   for (const alias of ["-a", "a b", "a;b", "", "a/b"]) assert.equal(terminalArgv("project", [BIN, "project", "--host", alias], "", alias), null, `alias ${JSON.stringify(alias)}`);
   assert.equal(terminalArgv("ship", GOOD, "T-1", "forge-dev"), null, "each gesture has its own command: the Project one does not open a ship");
   assert.equal(terminalArgv("project", [BIN, "ship", "T-1", "--host", "forge-dev"], "T-1", "forge-dev"), null, "and a ship is not the Project command");
-  const start = terminalStart("project", GOOD, "/h");
+  const start = terminalStart("project", GOOD, "/h", "/m");
   assert.deepEqual(start.slice(-4), GOOD, "the argv goes as arguments after a fixed script, never joined into a line");
 });
 

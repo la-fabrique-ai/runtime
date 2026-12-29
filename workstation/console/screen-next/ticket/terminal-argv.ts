@@ -60,6 +60,7 @@ const SCRIPTS: Record<DeliveryKind, string> = {
 
 /** The `hc` arguments that start the command in a terminal of this machine, from `cwd`. `marker` is the path the console drew for this launch (only the kinds of `REUSED` take it). */
 export function terminalStart(kind: DeliveryKind, argv: readonly string[], cwd: string, marker?: string): string[] {
-  const given = REUSED.includes(kind) ? [marker ?? ""] : [];
+  if (REUSED.includes(kind) && (marker === undefined || marker === "")) throw new Error("a kept gesture needs its marker");
+  const given = REUSED.includes(kind) ? [marker!] : [];
   return ["run", "--json", "--bg", "--no-parent", "--cwd", cwd, "--", "/bin/sh", "-c", SCRIPTS[kind], "sh", ...given, ...argv];
 }

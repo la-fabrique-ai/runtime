@@ -52,7 +52,7 @@ test("the argv that is run is exactly forge, the verb, the ticket and the host: 
   assert.equal(terminalArgv("ship", [BIN, "ship", "T-1;x", "--host", "a"], "T-1;x", "a"), null, "the ticket must be a ticket key");
   assert.equal(terminalArgv("ship", [BIN, "ship", "T-1", "--host", "-a"], "T-1", "-a"), null, "the host must be a plain alias");
   assert.equal(terminalArgv("accept", [BIN, "ship", "T-1", "--host", "a"], "T-1", "a"), null, "each gesture has its own command");
-  const start = terminalStart("ship", [BIN, "ship", "T-1", "--host", "a"], "/h");
+  const start = terminalStart("ship", [BIN, "ship", "T-1", "--host", "a"], "/h", "/m");
   assert.deepEqual(start.slice(-5), [BIN, "ship", "T-1", "--host", "a"], "the argv goes as arguments after a fixed script, never joined into a line");
   assert.ok(!start.slice(0, -5).join(" ").includes("T-1"));
 });
@@ -70,7 +70,6 @@ test("« Livrer… » opens one terminal with the fixed command and nothing else
   assert.equal(await s.open("ship", "a/T-1", "T-1", "a", [BIN, "ship", "T-9", "--host", "a"], "t"), "refused");
   assert.equal(calls.length, 1, "a command that is not this ticket's is never started");
   setAlive(false); setFail(true);
-  assert.equal(await s.open("ship", "a/T-1", "T-1", "a", commands().ship, "t"), "unknown", "its terminal is gone and nothing says the command is over: told first");
   assert.equal(await s.open("ship", "a/T-1", "T-1", "a", commands().ship, "t"), "failed");
   assert.equal(s.failed, "ship");
 });

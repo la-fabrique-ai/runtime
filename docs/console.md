@@ -463,10 +463,10 @@ requests stays (no second list), or, before the pull-request stage, what it will
     a few bytes, nothing but an integer) and the console never reads the text of the terminal. While the command **runs**, the click shows its terminal and
     starts nothing; once it is **over** (the code is written) the click starts it in a **new terminal**: the old one, whose shell is still open, is neither
     closed nor typed in (writing a command into an open shell would join text into a shell line and mix with what the human types), so its output stays
-    readable. When it cannot be told (**unknown**: an unreadable marker, a beginning without an end whose terminal is gone or no longer found, a terminal
-    with no marker), the click starts nothing, shows the terminal if there is one and says to close it and click again; the click that follows, once no
-    terminal of the gesture is alive, starts it. A console restarted finds the terminal again by the address the engine kept with the marker, asked of
-    Herdr's list of terminals (live or not); a terminal it does not find is unknown. A double click starts once. The same holds for the gestures of the Hosts
+    readable. When it cannot be told (**unknown**: an unreadable marker, a beginning without an end, a terminal with no marker), the click starts nothing
+    while a terminal of the launch is alive: it shows it and says to close it and click again; with no terminal known at all it starts nothing either.
+    Once Herdr no longer lists the terminal of the launch as live, its command cannot be going on, and the next click starts it. A console restarted finds the terminal again by the address the engine kept with the marker, asked of
+    Herdr's list of terminals (live or not); a launch whose address is lost stays unknown. A double click starts once. The same holds for the gestures of the Hosts
     and Project pages that keep their terminal (update, install, remove, attach, `forge project`); « Relancer » and « Accepter » always start afresh.
   - **« Demander des correctifs »** is the gesture the host offers today: the Pilot's conversation (the panel opens on the ticket; the free text, its
     confirmation and the text kept when the host refuses are the Pilot panel's). The host has no verb of its own for it. After it, the ticket goes back to
