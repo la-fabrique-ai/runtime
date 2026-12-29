@@ -768,7 +768,7 @@ draws what it received (`screen-next/notebook/` for the model, `store/notebook-s
   (`notebook.consolidate`): active while an observation waits and nothing runs, off (same place, same width) when none waits or one runs, and the request under way keeps the button's place (« Demande… »).
   A refusal of the host is one line under the filters; « déjà demandée » is said too. The menu's count stays the observations that wait.
 - **Four tabs with their count**: « Sujets » (open ones), « En attente » (not yet in a subject), « Observations » (all), « Mises de côté » (with the reason, and the ticket or brief that covers a `covered` one; only a ticket
-  of the expected form opens). A count has a place of its own: it arriving moves nothing. Counts and filters act on **what the page received** (search over the whole notebook, and « Charger la suite », come with T-213).
+  of the expected form opens). A count has a place of its own: it arriving moves nothing. Counts and filters act on **what the page received** (the search over the whole notebook is the engine's, below; the page that shows it, and « Charger la suite », come with T-213.2).
 - **Rows.** A subject: importance (haute, moyenne, basse; « urgent » for an urgent one), title, kind, number of files, « vu n fois », date. An observation: urgency, title, kind, files, ticket, who noted it, date.
   Sort of the subjects: urgent first, then importance, then how many times seen, then the most recent; two others (« vu le plus souvent », « le plus récent »). Filters: kind (an unknown kind is shown as it is) and importance.
   Each of the three controls is a button that goes to the next choice; one that does not apply to the tab is off and keeps its place.
@@ -778,6 +778,12 @@ draws what it received (`screen-next/notebook/` for the model, `store/notebook-s
   requested (it waits for a free executor), or stopped after failures (it no longer starts alone). « Réessayer » is the same gesture as « Consolider maintenant ».
 - **Widths.** 1440 and 960 px: under 1200 px the date leaves the row and the open subject is one column (the files and tickets under the observations). While the notebook is read, tabs and filters are there and grey rows hold the places.
 - **An old host** (no `notebook.read`) is told in one line; one that does not announce `notebook.read-page` shows the first 100 observations, and the page says so.
+- **The search of the notebook** (`notebook.search`, T-213) is **the engine's**, like the tickets' one (`issues.search`): Fuse.js with the same settings and bounds, in `console/engine/notebook-search.ts`, over a closed list of fields (the title,
+  the text and the files of the subjects and of the observations, the ticket an observation comes from). The text typed is data: normalized, control characters turned into spaces, 80 characters at most, never a pattern, a path or a
+  command; empty gives an empty answer, a value that is not a string « Recherche invalide ». The answer gives the lines found of each tab, best first, and **the count of each tab**; `kind` and `importance` filter the lines and
+  never the counts. A ticket number typed (« T-75 ») puts its lines first. **No verb of the host and no capability is added**: at the first non-empty search the engine asks `notebook.read` for the next pages
+  (offset and size of T-212, `notebook.read-page`) until nothing is missing, **at most 2 000 observations and 25 pages**, keeps what it read for a minute (a search typed key by key reads once), and says in `read`
+  how many observations it ran on and how many the host holds that it did not give; a host that does not page is searched on its first page (`canPage: false`). Subjects and set-aside lines are those `notebook.read` gives (200 and 500 at most).
 - **To look at it**: `sh workstation/console/shot.sh console next-notebook` (the sample notebook of the sample engine; a subject opened and the other tabs need a click).
 
 ### The page « Hôtes » in the new console (T-210.3)

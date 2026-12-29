@@ -90,6 +90,12 @@ test("seul workstation/src/ui/clack-prompt.ts importe @clack/prompts", () => {
   assert.deepEqual(importers, ["workstation/src/ui/clack-prompt.ts"]);
 });
 
+// La recherche floue de la console : trois fichiers du moteur importent fuse.js, jamais un écran, ni l'hôte, ni le contrôle (T-213).
+test("seuls les trois fichiers de recherche du moteur de la console importent fuse.js", () => {
+  const importers = [...new Set(imports.filter((i) => i.spec === "fuse.js").map((i) => i.from))].sort();
+  assert.deepEqual(importers, ["workstation/console/engine/briefs-search.ts", "workstation/console/engine/notebook-search.ts", "workstation/console/engine/ticket-search.ts"]);
+});
+
 test("ce que l'hôte copie dans le contrôle n'importe que node:* et ce qui est copié", () => {
   const copied = (f: string) => CONTROL_COPY.some((c) => (c.endsWith("/") ? f.startsWith(c) : f === c));
   const refused = imports

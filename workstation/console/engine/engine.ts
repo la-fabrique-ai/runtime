@@ -15,6 +15,8 @@ import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
 import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, writeCi, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { searchTickets } from "./ticket-search.ts";
+import { searchNotebook, type NotebookData } from "./notebook-search.ts";
+import { readWhole, WHOLE_NOTEBOOK_MS, type Whole } from "./notebook-whole.ts";
 import { readDiff, readLocal } from "./briefs-local.ts";
 import { readDeposited } from "./briefs-deposited.ts";
 import { readBriefPage, readBriefPageFile } from "./briefs-page.ts";
@@ -44,6 +46,8 @@ const WHOLE_LIST_MS = 20_000;
 // cache inside it would never be there.
 const wholeLists = new Map<string, { at: number; lines: IssueSummary[] }>();
 // T-196: what the page « Briefs » last read, per host, for its search.
+// T-213: the whole notebook the search last read, per host, for a short time (module level, forgotten by `forgetEngineState()`, for the same reasons as `wholeLists`).
+const wholeNotebooks = new Map<string, Whole>();
 const briefsRead = new Map<string, { local?: BriefsLocal; deposited?: DepositedBrief[] }>();
 /** The list the page of a ticket takes its effective priority from (T-207.1): older than this, it is not used, and the own priority shows. */
 const SHOWN_LIST_MS = 60_000;
@@ -164,6 +168,7 @@ function boundedVersion(text: string): string {
 /** The tests' door: what this process remembers between two gestures (the three caches above) is forgotten, as a new process would have it. */
 export function forgetEngineState(): void {
   wholeLists.clear();
+  wholeNotebooks.clear();
   shownLists.clear();
   launchSeen.clear();
   announced.clear();
@@ -444,6 +449,17 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "briefs.tickets": async () => ({ data: await briefTickets(forge) }),
       "briefs.entries": async ({ set, files, tickets: cited, unread }) => ({ data: await briefEntriesRead(forge, set, files && cited ? { files, tickets: cited, unread: unread ?? 0 } : undefined) }),
       "notebook.read": async ({ offset, limit }) => ({ data: await readNotebookEntries(forge, { offset, limit }) }),
+      // T-213: the search runs here, on the whole notebook read page by page (bounded, kept a minute); the host is asked nothing but `notebook.read`.
+      "notebook.search": async ({ text, kind, importance }) => {
+        if (typeof text !== "string") throw new CommandError("Recherche invalide.");
+        let whole = wholeNotebooks.get(host);
+        if (text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() !== "" && (whole === undefined || nowMs() - whole.at > WHOLE_NOTEBOOK_MS)) {
+          const read = await readWhole((page) => readNotebookEntries(forge, page));
+          if (read.kept) { whole = { at: nowMs(), data: read.data }; wholeNotebooks.set(host, whole); } else whole = { at: 0, data: read.data };
+        }
+        const data: NotebookData = whole?.data ?? { host, entries: [], truncated: false, canPage: false };
+        return { data: { ...searchNotebook(data, { text, kind: kind ?? null, importance: importance ?? null }), host } };
+      },
       "notebook.consolidate": async () => ({ data: await consolidateNotebook(forge) }),
       // T-178: the search runs on the last list the page read (`all`), or on a read of its own when there is none yet or it is old; nothing is added to the host's protocol.
       "issues.search": async ({ text, filter, brief }) => {

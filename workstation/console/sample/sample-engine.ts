@@ -16,6 +16,7 @@ import { searchTickets } from "../engine/ticket-search.ts";
 import type { FilterId } from "../../../shared/src/console-engine/ticket-category.ts";
 import { sampleFetch, sampleRead } from "./code-diff.ts";
 import { crewMore, HOST, LINES, PROJECT, TEAM, WHOLES } from "./data.ts";
+import { searchNotebook } from "../engine/notebook-search.ts";
 import { searchBriefs } from "../engine/briefs-search.ts";
 import { DEPOSITED, DIFF, LOCAL } from "./briefs.ts";
 import { samplePage, samplePageFile } from "./briefs-page.ts";
@@ -111,7 +112,7 @@ const issues = (all = false) => LINES.filter((line) => all || (line.status !== "
 
 /** One action, as `engine.sh <action> <json>` prints it: the sample's answer, or the fixed refusal. */
 export async function command(action: string, json = "{}"): Promise<Reply<Action>> {
-  let payload: { key?: string; issueKey?: string; all?: boolean; text?: string; filter?: FilterId; brief?: string | null; repository?: string; subtask?: string; files?: string[] } = {};
+  let payload: { key?: string; issueKey?: string; all?: boolean; text?: string; filter?: FilterId; brief?: string | null; repository?: string; subtask?: string; files?: string[]; kind?: string; importance?: string } = {};
   try { payload = JSON.parse(json) ?? {}; } catch { /* a read that needs none */ }
   switch (action) {
     // T-210.3: three hosts, so the page « Hôtes » shows its states (answering, a Lima VM that does not answer, one whose connection is closed). The other reads answer for the sample host only.
@@ -164,6 +165,7 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
       return { data: { host: HOST, executor: one.name, state: one.state, fingerprint: FINGERPRINT, at: "2026-12-26T11:04:08Z", seconds: 41, text, bytes: text.length } };
     }
     case "agents.read": return { data: AGENTS };
+    case "notebook.search": return { data: { host: HOST, ...searchNotebook({ host: HOST, canPage: true, ...notebookOf(NOTEBOOK) }, { text: String(payload.text ?? ""), kind: typeof payload.kind === "string" ? payload.kind : null, importance: typeof payload.importance === "string" ? payload.importance : null }) } };
     case "notebook.read": return { data: { host: HOST, canPage: true, ...notebookOf(NOTEBOOK) } };
     case "pilot.messages": return { data: { host: HOST, session: "idle", accepts: true, truncated: false, messages: [] } };
     default: return { error: { code: "failed", message: REFUSED } };
