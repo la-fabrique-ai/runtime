@@ -265,6 +265,13 @@ export interface HostCard {
   update: { state: "unknown" } | ({ state: "read" } & HostUpdateView);
   /** Only for a Lima host the screen said does not answer: Lima's one answer (`stopped`, `running`), or `unknown` (no Lima, no answer, no such VM). */
   vm?: "stopped" | "running" | "unknown";
+  /** T-210.3: the name Lima gives the VM, only when `vm` is `stopped` (the card says `limactl start <name>`; no forge command starts it). */
+  vmName?: string;
+  /**
+   * T-210.3: the argv of the gestures that open the terminal, written by the engine and nowhere else (exactly `[forge, update|install|remove, "--host", <alias>]`). An attached host has
+   * no `update` and no `install` (this machine cannot do either) and no `remove` (it is detached, not removed).
+   */
+  commands: { update?: string[]; install?: string[]; remove?: string[] };
 }
 export interface StationState {
   /** The folder of this machine's forge (`~/…`); null when it lies outside the home folder. */
@@ -278,7 +285,11 @@ export interface StationState {
   /** The version of the assembled screen; null (« inconnue ») while nothing stamps it, never guessed. */
   screen: string | null;
 }
-export interface HostsState { hosts: HostCard[]; station: StationState }
+export interface HostsState {
+  hosts: HostCard[]; station: StationState;
+  /** T-210.3: the argv of « Ajouter un hôte »: `[forge, "attach"]` and `[forge, "install"]` (no host named). */
+  commands: { attach: string[]; install: string[] };
+}
 
 export interface IssueDetail extends IssueSummary {
   description: string;

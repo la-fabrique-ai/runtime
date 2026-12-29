@@ -1,7 +1,7 @@
 // The gestures that end a review, kept apart from the tab: « Livrer… », « Relancer » and « Accepter malgré le refus » open a terminal on a `forge` command and do nothing else. The terminal
 // is where the human reads, answers (the key signs there) and says no; this store only validates what it is asked to run (terminal-argv.ts), asks the human for a yes before opening the
 // one that accepts a refusal, and never runs a second ship beside one that is alive. No Herdr here: the terminal is reached through `Launcher`.
-import { terminalArgv, terminalStart, type DeliveryKind } from "../ticket/terminal-argv.ts";
+import { REUSED, terminalArgv, terminalStart, type DeliveryKind } from "../ticket/terminal-argv.ts";
 
 export type Launcher = {
   /** Starts the terminal with these `hc` arguments; its address, or null when it did not start. */
@@ -39,8 +39,9 @@ export class DecideStore {
     }
     const slot = `${kind}|${id}`;
     const kept = this.terminals.get(slot);
-    // A ship that is alive comes back; a second one never starts beside it (it may be signing); nor a second `forge project`, which writes the project. The others start afresh.
-    if ((kind === "ship" || kind === "project") && kept !== undefined && this.launcher.alive(kept)) { this.launcher.show(kept, title); return "shown"; }
+    // A ship that is alive comes back; a second one never starts beside it (it may be signing); nor a second `forge project`, which writes the project, nor a second `forge update`, `install`,
+    // `remove` or `attach` (T-210.3: they write the host and this machine). The others start afresh.
+    if (REUSED.includes(kind) && kept !== undefined && this.launcher.alive(kept)) { this.launcher.show(kept, title); return "shown"; }
     if (this.starting.has(slot)) return "busy";
     this.starting.add(slot);
     this.failed = null;

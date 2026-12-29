@@ -2,11 +2,12 @@
 import { div } from "gpui-kit";
 import { COLORS } from "../theme.ts";
 
-export type PillTone = "ok" | "missing" | "quiet";
+export type PillTone = "ok" | "missing" | "quiet" | "alert";
 const LOOK = {
   ok: { fg: COLORS.ok, bg: "#16322A", line: "#1F4A3A" },
   missing: { fg: COLORS.warning, bg: "#352A17", line: "#5A4521" },
   quiet: { fg: COLORS.muted, bg: COLORS.shape, line: COLORS.line },
+  alert: { fg: "#FF8A80", bg: "#3A1B1E", line: "#6B2A30" },
 } as const;
 
 export const pill = (text: string, tone: PillTone) =>

@@ -28,3 +28,6 @@ STATES["next-team-deps"] = { layout: "console-next", "next.page": "team", "next.
 
 // The page « Carnet » (T-212.3): the sample notebook, opened with no click (`next.page`). The subject opened and the other tabs need a click.
 STATES["next-notebook"] = { layout: "console-next", "next.page": "notebook" };
+
+// The page « Hôtes » (T-210.3): the three sample hosts (answering and behind, a Lima VM that does not answer, one whose connection is closed) and this machine. Reached with no click.
+STATES["next-hosts"] = { layout: "console-next", "next.page": "hosts" };

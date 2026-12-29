@@ -215,7 +215,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       // T-210.2: this machine's side of every host and of itself (no host is read: `projects.list` is the reading, and it keeps what it read).
       "hosts.state": async ({ unreachable }: Payloads["hosts.state"]) => {
         if (unreachable !== undefined && !(Array.isArray(unreachable) && unreachable.length <= 50 && unreachable.every(isHostAlias))) throw new CommandError("Demande invalide.");
-        return { data: await readHostsState(home, unreachable ?? []) };
+        return { data: await readHostsState(home, unreachable ?? [], undefined, configuredBin) };
       },
       "projects.list": async (): Promise<Reply<"projects.list">> => {
         try { return { data: await discover(true) }; } catch (error) {

@@ -104,7 +104,7 @@ async function limaState(): Promise<"stopped" | "running" | "unknown"> {
   } catch { return "unknown"; }
 }
 
-async function cardOf(home: string, host: LaptopHost, root: string): Promise<HostCard> {
+async function cardOf(home: string, host: LaptopHost, root: string, bin: string): Promise<HostCard> {
   const lastRead = readLastRead(home, host.name);
   const update = host.attached === true ? null : readLastUpdate(host.name);
   const folder = host.briefs === undefined ? undefined : { folder: homeShort(host.briefs.folder), set: one(host.briefs.set, 80) ?? "" };
@@ -118,6 +118,8 @@ async function cardOf(home: string, host: LaptopHost, root: string): Promise<Hos
     lastRead,
     lag: lastRead?.commit ? await behindCount(root, lastRead.commit) : null,
     update: update === null ? { state: "unknown" } : { state: "read", at: update.at, ...(update.from ? { from: update.from } : {}), ...(update.to ? { to: update.to } : {}), redo: update.redo, left: update.left, output: update.output },
+    // The argv of the terminal gestures: this exact shape, the alias from the inventory (checked by `validHostName`). An attached host is neither updated nor installed nor removed from here.
+    commands: host.attached === true || !validHostName(host.name) ? {} : { update: [bin, "update", "--host", host.name], install: [bin, "install", "--host", host.name], remove: [bin, "remove", "--host", host.name] },
   };
 }
 
@@ -148,14 +150,14 @@ async function station(root: string): Promise<StationState> {
 }
 
 /** `hosts.state`: every host of the inventory, and this machine. `unreachable`: aliases the screen says do not answer (a Lima one is asked of Lima, once). */
-export async function readHostsState(home: string, unreachable: readonly string[] = [], root: string = repoRoot()): Promise<HostsState> {
+export async function readHostsState(home: string, unreachable: readonly string[] = [], root: string = repoRoot(), bin = "forge"): Promise<HostsState> {
   const hosts = loadHosts();
   forgetReads(home, new Set(hosts.map((h) => h.name)));
   const silent = new Set(unreachable.filter((a): a is string => typeof a === "string" && validHostName(a)));
   const cards = await Promise.all(hosts.map(async (h) => {
-    const card = await cardOf(home, h, root);
-    if (h.kind === "lima" && silent.has(h.name)) card.vm = await limaState();
+    const card = await cardOf(home, h, root, bin);
+    if (h.kind === "lima" && silent.has(h.name)) { card.vm = await limaState(); if (card.vm === "stopped") card.vmName = LIMA_NAME; }
     return card;
   }));
-  return { hosts: cards, station: await station(root) };
+  return { hosts: cards, station: await station(root), commands: { attach: [bin, "attach"], install: [bin, "install"] } };
 }

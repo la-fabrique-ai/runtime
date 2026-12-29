@@ -3,7 +3,7 @@ import type { OldPage } from "../switch/old-target.ts";
 import type { ShellStore } from "../store/shell-store.ts";
 import { countOf, type CountView } from "./rail-model.ts";
 
-export type PageKey = "you" | "tickets" | "team" | "ticket" | "briefs" | "pilot" | "project" | "notebook";
+export type PageKey = "you" | "tickets" | "team" | "ticket" | "briefs" | "pilot" | "project" | "notebook" | "hosts";
 export type MenuIcon = "inbox" | "list" | "activity" | "book" | "document" | "compass" | "sliders";
 
 /** `here`: a page of the new console. `old`: the page does not exist here yet; the entry opens that page of the old console and says so with a sign. */

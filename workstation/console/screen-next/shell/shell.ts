@@ -13,6 +13,7 @@ import { pageArea } from "./page-area.ts";
 import type { TicketView } from "./ticket-page.ts";
 import type { PilotPageView } from "./pilot-page.ts";
 import type { ProjectView } from "./project-page.ts";
+import type { HostsView } from "./hosts-page.ts";
 import type { TeamView } from "./team-page.ts";
 import type { TicketsView } from "./tickets-page.ts";
 import type { BriefsView } from "./briefs-page.ts";
@@ -43,6 +44,8 @@ export type ShellView = {
   brief?: BriefPageView | null;
   /** The Project page, when it is the page shown. */
   project: ProjectView | null;
+  /** The Hosts page, when it is the page shown (T-210.3). */
+  hosts?: HostsView | null;
   /** « Ouvrir forge project dans un terminal »: the button at the head of the Project page. */
   onProjectTerminal(): void;
   /** The page « Équipe », when it is the page shown. */
@@ -74,6 +77,7 @@ function headerGestures(view: ShellView) {
     return b === null ? [] : [button("briefs-pilot", WORDS.briefs.pilot, { primary: b.pilot !== null, title: WORDS.briefs.pilotTitle }, b.handlers.onPilot)];
   }
   if (view.page.state === "project") return [button("project-terminal", WORDS.projectPage.openTerminal, { title: WORDS.projectPage.openTerminalTitle, disabled: view.project?.model.command == null }, view.onProjectTerminal)];
+  if (view.page.state === "hosts") return view.hosts == null || view.page.model.none ? [] : [button("hosts-add", WORDS.hostsPage.add, { primary: true, title: WORDS.hostsPage.addTitle }, view.hosts.handlers.onAddToggle)];
   // « Équipe » only reads: it has no gesture.
   if (view.page.state === "notebook") return [consolidateGesture(view.notebook ?? null)];
   if (view.page.state === "team") return [];
@@ -82,12 +86,14 @@ function headerGestures(view: ShellView) {
 
 export function shell(view: ShellView) {
   const { widths } = view;
+  const withoutHost = view.page.state === "hosts" && view.page.model.none;
   return h_flex().id("next-shell").size_full().overflow_hidden().bg(COLORS.page).text_color(COLORS.text)
     .on_size_change((size) => view.onResize(size))
     .child(rail(view.rail, widths.railPx, { onChoose: view.onChoose, onHosts: view.onHosts }))
-    .child(menu(view.menu, widths.menuPx, widths.menuIcons, { onOpen: view.onMenu }))
+    // With no host there is no project: the page with no host has no menu and no header (the first launch).
+    .children(withoutHost ? [] : [menu(view.menu, widths.menuPx, widths.menuIcons, { onOpen: view.onMenu })])
     .child(v_flex().flex_1().min_w_0().h_full()
-      .children(view.page.state === "ticket" || view.page.state === "pilot" || view.page.state === "brief" ? [] : [pageHeader(view.header, headerGestures(view), !widths.sideBeside)])
-      .child(pageArea(view.page, view.you, view.ticket, view.tickets, view.briefs ?? null, view.pilot ?? null, view.brief ?? null, view.project, view.team ?? null, view.notebook ?? null))
+      .children(view.page.state === "ticket" || view.page.state === "pilot" || view.page.state === "brief" || withoutHost ? [] : [pageHeader(view.header, headerGestures(view), !widths.sideBeside)])
+      .child(pageArea(view.page, view.you, view.ticket, view.tickets, view.briefs ?? null, view.pilot ?? null, view.brief ?? null, view.project, view.team ?? null, view.notebook ?? null, view.hosts ?? null))
       .child(messageSlot(view.message)));
 }

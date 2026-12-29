@@ -59,17 +59,19 @@ const SIZE: HostSize = {
 const FINGERPRINT = "b606e3548f84" + "0".repeat(52);
 const PREPARE: PrepareOverview = { host: HOST, supported: true, script: { fingerprint: FINGERPRINT, files: 2 }, executors: { present: 3, played: 2, failed: 1, redo: 0, rebuilding: [] }, local: { state: "read", repository: "web", fingerprint: FINGERPRINT, same: true } };
 // T-210.2: the Hosts page's reads: three hosts (one behind with what its update left, a Lima VM that does not answer, an attached one) and this machine. Nothing is read or run.
+const cmds = (host: string) => ({ update: ["forge", "update", "--host", host], install: ["forge", "install", "--host", host], remove: ["forge", "remove", "--host", host] });
 const HOSTS: HostsState = {
   hosts: [
     { host: HOST, kind: "remote", attached: false, deployed: "9f3c2ab", playbookAt: "2026-12-20T09:30:00.000Z", briefs: { folder: "~/briefs", set: "notes" }, repositories: ["web", "docs"],
-      lastRead: { at: "2026-12-28T08:00:00.000Z", version: "9f3c2ab (2026-12-20)", commit: "9f3c2ab".padEnd(40, "0"), project: { repositories: ["web", "docs"], executors: 3, mode: "supervised" } }, lag: { state: "behind", count: 4 },
+      lastRead: { at: "2026-12-28T08:00:00.000Z", version: "9f3c2ab (2026-12-20)", commit: "9f3c2ab".padEnd(40, "0"), project: { repositories: ["web", "docs"], executors: 3, mode: "supervised" } }, lag: { state: "behind", count: 4 }, commands: cmds(HOST),
       update: { state: "read", at: "2026-12-20T09:41:00.000Z", from: "7a1d0ee", to: "9f3c2ab",
         redo: [{ todo: "Replay the whole playbook", command: "forge install --host " + HOST, why: ["the system role changed"], canWait: true }],
         left: [{ name: "exec-3", reason: "waiting for a restart" }], output: ["updating…", "exec-3: restart pending", "done"] } },
-    { host: "forge-local", kind: "lima", attached: false, repositories: ["web"], lastRead: { at: "2026-12-27T18:10:00.000Z", version: "9f3c2ab (2026-12-20)", commit: "9f3c2ab".padEnd(40, "0") }, lag: { state: "different" }, update: { state: "unknown" }, vm: "stopped" },
-    { host: "forge-attached", kind: "remote", attached: true, repositories: [], lastRead: null, lag: null, update: { state: "unknown" } },
+    { host: "forge-local", kind: "lima", attached: false, repositories: ["web"], lastRead: { at: "2026-12-27T18:10:00.000Z", version: "9f3c2ab (2026-12-20)", commit: "9f3c2ab".padEnd(40, "0") }, lag: { state: "different" }, update: { state: "unknown" }, vm: "stopped", vmName: "forge-local", commands: cmds("forge-local") },
+    { host: "forge-attached", kind: "remote", attached: true, repositories: [], lastRead: null, lag: null, update: { state: "unknown" }, commands: {} },
   ],
   station: { folder: "~/forge", version: "b3c4d5e (2026-12-28)", origin: { state: "behind", count: 2 }, dependencies: "installed", screen: null },
+  commands: { attach: ["forge", "attach"], install: ["forge", "install"] },
 };
 const prepared = (state: "prepared" | "failed") => ({ state, fingerprint: FINGERPRINT, at: "2026-12-26T11:04:08Z", seconds: 41 });
 const EXECUTORS = [{ name: "exec-1", state: "prepared" as const }, { name: "exec-2", state: "prepared" as const }, { name: "exec-3", state: "failed" as const }];
@@ -112,7 +114,12 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
   let payload: { key?: string; issueKey?: string; all?: boolean; text?: string; filter?: FilterId; brief?: string | null; repository?: string; subtask?: string; files?: string[] } = {};
   try { payload = JSON.parse(json) ?? {}; } catch { /* a read that needs none */ }
   switch (action) {
-    case "projects.list": return { data: [{ host: HOST, name: PROJECT, reachable: true, connection: "connected" }] };
+    // T-210.3: three hosts, so the page « Hôtes » shows its states (answering, a Lima VM that does not answer, one whose connection is closed). The other reads answer for the sample host only.
+    case "projects.list": return { data: [
+      { host: HOST, name: PROJECT, reachable: true, connection: "connected", forge: { workstation: "b3c4d5e (2026-12-28)", host: "9f3c2ab (2026-12-20)", hostCommit: "9f3c2ab".padEnd(40, "0") } },
+      { host: "forge-local", name: "forge-local", reachable: false, connection: "unreachable" },
+      { host: "forge-attached", name: "forge-attached", reachable: true, connection: "awaiting-human" },
+    ] };
     case "issues.list": return { data: issues(payload.all === true), problems: [] };
     // The same search as the real engine's, over the sample's whole list.
     case "issues.search": return { data: searchTickets(issues(true), { text: String(payload.text ?? ""), ...(payload.filter === undefined ? {} : { filter: payload.filter }), ...(payload.brief === undefined ? {} : { brief: payload.brief }) }) };
