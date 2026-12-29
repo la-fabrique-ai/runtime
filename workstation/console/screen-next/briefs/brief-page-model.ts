@@ -56,6 +56,8 @@ export type ReadyModel = {
   busy: "prepare" | "option" | "remove" | "request" | "withdraw" | null;
   confirm: { kind: "remove" | "option"; title: string; lines: string[]; yes: string; phase: "asking" | "sending" } | null;
   refusal: string | null;
+  /** The briefs that cite this one (a reference): empty for any other brief. */
+  citedBy: { set: string; name: string; shown: string; title: string }[];
 };
 export type BriefPageModel = { state: "loading" } | { state: "failed"; error: string } | ReadyModel;
 
@@ -71,6 +73,8 @@ export type Input = {
   now: number;
   /** T-214: what the human typed and ticked for the request, and what this screen already did: the word, the boxes, a request sent from here, options written, and whether the folded tickets card opens by itself (960 px). */
   draft?: Draft;
+  /** The briefs of the host that cite this one by file name (a reference), from the list the engine read; empty for any other brief. */
+  citedBy?: readonly { set: string; name: string; kind: "file" | "folder"; title: string }[];
 };
 export type Draft = { note: string; ticked: readonly PageOption[]; sent: boolean; posed: boolean; auto: boolean };
 const NO_DRAFT: Draft = { note: "", ticked: [], sent: false, posed: false, auto: false };
@@ -161,5 +165,7 @@ export function briefPageModel(input: Input): BriefPageModel {
       summary: W.versions.summary(v.current, modified),
     },
     card, busy: input.busy, confirm: confirmOf(input.confirm, page), refusal: input.refusal,
+    // Only a brief with no ticket is a reference; the list says which briefs cite it.
+    citedBy: page.tickets.length > 0 ? [] : (input.citedBy ?? []).map((c) => ({ set: c.set, name: c.name, shown: c.kind === "folder" ? `${c.name}/` : c.name, title: c.title })),
   };
 }

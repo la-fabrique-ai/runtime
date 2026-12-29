@@ -47,6 +47,7 @@ import { briefPageModel } from "./briefs/brief-page-model.ts";
 import type { BriefPageView } from "./shell/brief-page.ts";
 import type { BriefsView } from "./shell/briefs-page.ts";
 import { SORTS, type MenuKind } from "./tickets/list-model.ts";
+import { SORTS as BRIEF_SORTS } from "./briefs/page-model.ts";
 import { ProjectStore } from "./store/project-store.ts";
 import { HostsStore } from "./store/hosts-store.ts";
 import type { HostsView } from "./shell/hosts-page.ts";
@@ -565,6 +566,17 @@ export default class NextConsole extends View {
     this.cx?.notify();
   };
 
+  /** The keys of the sort menu of the page « Briefs »: the cursor, Enter chooses, Escape closes. */
+  private onBriefsKey = (keystroke: string): void => {
+    const b = this.stores?.briefs;
+    if (b === undefined || !b.menu) return;
+    const result = listKey(keystroke, b.menuIndex, BRIEF_SORTS.length);
+    b.menuIndex = result.index;
+    if (result.action === "close") b.closeMenu();
+    if (result.action === "choose") b.setSort(BRIEF_SORTS[b.menuIndex]!);
+    this.cx?.notify();
+  };
+
   /** « Créer le ticket »: the typed title and need go to the store, which bounds them and sends them; the fields are emptied once the ticket is created. */
   private createTicket(): void {
     const n = this.stores?.newTicket;
@@ -615,10 +627,12 @@ export default class NextConsole extends View {
       handlers: {
         onToggle: (name) => b.toggle(name), onChange: (name) => void b.showChange(name), onReread: () => b.reread(), onSend: () => void b.sendSelection(),
         onTab: (id) => b.setTab(id), onSort: (next) => b.setSort(next), onClearSearch: () => { this.briefsSearchField?.set_value(""); b.clearSearch(); },
+        onSortMenu: () => { b.toggleMenu(); this.menuFocus?.focus(); }, onSortClose: () => b.closeMenu(), onSortKey: this.onBriefsKey,
+        onOpenTicket: (key) => { if (host !== null) s.ticket.openTicket(host, key); },
         onPilot: () => { s.ticket.togglePilot(); if (s.ticket.pilot.open) this.readChat(s.chat); },
         onOpenBrief: (row) => { if (host !== null) s.briefPage.openBrief(host, row.set, row.name); },
       },
-      search: { field: this.briefsSearchField, error: b.searchError },
+      search: { field: this.briefsSearchField, error: b.searchError }, menu: { open: b.menu, index: b.menuIndex, focus: this.menuFocus },
       pilot: !pilotOpen ? null : {
         model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending),
         field: this.pilotPanelField,
@@ -652,6 +666,7 @@ export default class NextConsole extends View {
         onOpenPilot: () => { s.ticket.setPilot(true, null); this.readChat(s.chat); },
         onFileMenu: () => { b.toggleFileMenu(files?.index ?? 0); this.menuFocus?.focus(); }, onFileChoose: (path) => b.chooseFile(path), onFileClose: () => { b.closeMenus(); this.cx?.notify(); }, onFileKey: key,
         onYes: () => void b.accept(), onNo: () => b.decline(), onPick: () => {},
+        onOpenCiting: (set, name) => { if (host !== null) b.openBrief(host, set, name); },
         onBack: () => b.close(), onPilot: () => { s.ticket.togglePilot(); if (s.ticket.pilot.open) this.readChat(s.chat); },
         onPlus: () => { b.togglePlus(); this.menuFocus?.focus(); }, onPlusChoose: (id) => { b.closeMenus(); if (id === "remove") b.askRemove(); },
         onPlusClose: () => { b.closeMenus(); this.cx?.notify(); }, onPlusKey: key,
@@ -724,7 +739,8 @@ export default class NextConsole extends View {
     const bp = s.briefPage;
     // The word's field follows the store only when the store emptied it (the request left, another brief opened): typing is never overwritten.
     if (bp.note === "" && (this.briefNoteField?.value() ?? "") !== "") this.briefNoteField?.set_value("");
-    const briefModel = bp.open === null ? null : briefPageModel({ page: bp.loaded, shown: bp.shown, read: bp.shown === null ? undefined : bp.fileRead(bp.shown), card: bp.card, busy: bp.busy, confirm: bp.confirm, said: bp.said, refusal: bp.refusal, now, draft: { note: bp.note, ticked: bp.ticked, sent: bp.sent, posed: bp.posed, auto: bp.autoCard } });
+    const briefModel = bp.open === null ? null : briefPageModel({ page: bp.loaded, shown: bp.shown, read: bp.shown === null ? undefined : bp.fileRead(bp.shown), card: bp.card, busy: bp.busy, confirm: bp.confirm, said: bp.said, refusal: bp.refusal, now, draft: { note: bp.note, ticked: bp.ticked, sent: bp.sent, posed: bp.posed, auto: bp.autoCard },
+      citedBy: bp.open === null ? [] : s.briefs.citingBriefs(bp.open.set, bp.open.entry) });
     bp.shownCard = briefModel !== null && briefModel.state === "ready" ? briefModel.card : null;
     const listed0 = pageModel(store, you, ticket, s.tickets, now, s.briefs, s.pilotPage.active, briefModel, s.project, s.team, s.notebook, s.hosts);
     const listed = listed0.state === "tickets" ? listed0.model : undefined;

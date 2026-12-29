@@ -168,7 +168,7 @@ export const WORDS = {
     pilot: "Pilote", pilotTitle: "Ouvre ou ferme le panneau du Pilote",
     search: "Chercher : un nom de fichier, un titre, un ticket…", clearSearch: "Effacer", clearSearchTitle: "Efface la recherche et rend la liste d’avant",
     searchFailed: "La recherche n’a pas pu être faite : la liste affichée est celle d’avant.",
-    sort: "Tri", sorts: { recent: "les plus récents", name: "par nom", modified: "dernière modification" } as Record<string, string>, relevance: "pertinence", sortTitle: "Change l’ordre des briefs",
+    sort: "Tri", sorts: { recent: "déposés les plus récemment", name: "par nom", modified: "dernière modification" } as Record<string, string>, relevance: "pertinence", sortTitle: "Change l’ordre des briefs",
     tabs: { todo: "À traiter", running: "En cours", done: "Terminés", refs: "Références", all: "Tous" } as Record<string, string>,
     result: (n: number, query: string) => `${n} brief${n > 1 ? "s" : ""} ressemble${n > 1 ? "nt" : ""} à « ${query} »`,
     local: {
@@ -215,10 +215,16 @@ export const WORDS = {
       reference: "référence", citedBy: (n: number) => `cité par ${n} brief${n > 1 ? "s" : ""}`,
       requested: (rank: number | null) => rank === null ? "demande en cours" : `demande en file, ${rank === 1 ? "1ʳᵉ" : `${rank}ᵉ`}`,
       noReferences: { unsupported: "Les références ne sont pas calculées : l’hôte est plus ancien que la console.", "not-computed": "Les références ne sont pas calculées : l’hôte a jugé ces briefs trop nombreux ou trop lourds." } as Record<string, string>, unknown: (n: number) => `${n} d’état inconnu`, noStage: "sans étape",
+      // T-215.3: the title of the block by tab, the line that says what each tab holds, the gestures of a row, and the page of a reference.
+      blockTitle: { todo: "À TRAITER", running: "EN COURS", done: "TERMINÉS", refs: "RÉFÉRENCES", all: "DÉPOSÉS" } as Record<string, string>,
+      hint: { todo: "ce qui attend un geste de vous", refs: "des documents que d’autres briefs citent : aucun geste" } as Record<string, string>,
+      gesture: { create: "Créer les tickets", createTitle: "Ouvre la page du brief : le mot pour le Pilote et les options s’y posent avant l’envoi de la demande", open: (key: string) => `Ouvrir ${key}`, openTitle: "Ouvre la page du ticket qui attend votre geste" },
+      noTicketRef: "aucun ticket",
       rowTitle: "Ouvre la page du brief : son texte, ses tickets, ses options, ses versions",
     },
     setOf: (set: string) => `jeu ${set}`,
     page: {
+      cited: { title: (n: number) => `CITÉ PAR ${n} BRIEF${n > 1 ? "S" : ""}`, note: "Ces briefs nomment ce fichier : c’est une référence, sans geste à faire sur la liste. « Créer les tickets » reste possible ici.", open: "Ouvrir", openTitle: "Ouvre la page de ce brief" },
       back: "Briefs", pilot: "Pilote", pilotTitle: "Ouvre le panneau du Pilote", more: "Plus", remove: "Retirer le brief",
       reading: "Lecture du brief…", failed: "Ce brief n’a pas pu être lu.", gone: "Ce brief n’est plus sur l’hôte : relisez la liste des briefs.", stale: "L’hôte n’a pas pu être relu : la page date de la dernière lecture réussie.",
       line: { files: (n: number) => `${n} fichier${n > 1 ? "s" : ""}`, version: (n: number) => `version ${n}`, on: (date: string) => `déposé le ${date}` },
