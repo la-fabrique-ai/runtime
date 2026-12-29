@@ -618,7 +618,7 @@ export default class NextConsole extends View {
     };
   }
 
-  /** The page « Briefs »: the model's data and the handlers that send a click to its store. Only « Déposer la sélection » sends a brief (`BriefsStore.sendSelection`). */
+  /** The page « Briefs »: the model's data and the handlers that send a click to its store. « Déposer la sélection » and the « Envoyer » of a line send a brief (`BriefsStore.sendSelection`). */
   private briefsView(model: Extract<ReturnType<typeof pageModel>, { state: "briefs" }>["model"], s: Stores): BriefsView {
     const b = s.briefs, host = s.shell.host;
     const pilotOpen = s.ticket.pilot.open;

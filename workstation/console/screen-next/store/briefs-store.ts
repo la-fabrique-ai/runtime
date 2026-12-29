@@ -245,7 +245,7 @@ export class BriefsStore {
   // ---- « Déposer la sélection » --------------------------------------------------------------------------------------------------
 
   /**
-   * The only gesture that sends: the briefs ticked in what is on screen, one at a time, each by its own action. Nothing is sent with nothing ticked. A brief that failed stays ticked;
+   * The gesture that sends (the foot button, or one line's « Envoyer » with `only`): the briefs ticked in what is on screen, one at a time, each by its own action. Nothing is sent with nothing ticked. A brief that failed stays ticked;
    * an outcome that is not known stops the rest (read back first). The result of each brief is kept in `sent`; the folder is read again after.
    */
   async sendSelection(only?: string): Promise<void> {
