@@ -62,8 +62,7 @@ import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Rev
 import type { HeldMission } from "../../../shared/src/container-api/missions.ts";
 import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
 import { humanCall, readControl } from "./control.ts";
-import { keptDiskProblems } from "../services/project/disk-state.ts";
-import { currentMemoryProblems } from "../services/project/memory-state.ts";
+import { hostAlertLines } from "../services/project/host-alerts.ts";
 import { startTrace, type TraceDeps } from "./list-trace.ts";
 
 const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
@@ -230,7 +229,8 @@ export function pauseText(p: PauseState): string {
 export async function readStatus(ctx: Context, p: ProjectConfig): Promise<Result<"status">> {
   const { members } = await memberStatuses(ctx, p, null);
   const pilotRestart = pilotRestartReading();
-  return { members, problems: null, tickets: null, ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}), ...updateLockField(new Date()) };
+  // T-224.2 : les alertes de l'hôte gardées, avec la ligne de non-lecture quand le résultat manque ou est trop vieux.
+  return { members, problems: hostAlertLines().lines, tickets: null, ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}), ...updateLockField(new Date()) };
 }
 
 // `tickets.list` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.
@@ -260,9 +260,9 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   // T-134 : combien de tickets attendent la revue de l'humain (`awaits: "review"`, retenus après deux QA compris) : c'est ce nombre qui
   // règle le débit, le travail en cours n'a pas de limite. Sur les tickets lus : une lecture filtrée par statut ne compte que les siens.
   const awaitingReview = lines.filter((l) => (l as { awaits?: unknown }).awaits === "review").length;
-  // La mémoire se relit à chaque lecture ; le disque se garde 5 s par session (keptDiskProblems). Les deux partent ensemble.
-  const [memory, disk] = await Promise.all([trace.time("memory", () => currentMemoryProblems(ctx, instances)), trace.time("disk", () => keptDiskProblems(ctx, instances))]);
-  const answer = trace.time("assembly", () => ({ tickets: lines as unknown as Result<"tickets.list">["tickets"], awaitingReview, problems: [...memory, ...disk, ...pauseProblems(seen), ...problems] }));
+  // T-224.2 : les alertes de l'hôte (mémoire, disque, pauses) ne se calculent plus ici : la lecture rend le résultat gardé par le service de l'hôte.
+  const alerts = trace.time("alerts", () => hostAlertLines().lines);
+  const answer = trace.time("assembly", () => ({ tickets: lines as unknown as Result<"tickets.list">["tickets"], awaitingReview, problems: [...alerts, ...problems] }));
   const running = new Set(instances.filter((i) => i.status === "Running").map((i) => i.name));
   trace.finish(ctx, { executors: projectMembers(p).filter((m) => m.kind === "executor" && running.has(m.name)).length, repositories: asked.size, tickets: tickets.length });
   return answer;

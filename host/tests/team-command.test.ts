@@ -15,6 +15,7 @@ import { home, inControl, project, PROJECT, RULES, useHome } from "../../tests/l
 import { HANDLERS } from "../src/workstation-api/handlers.ts";
 import { answerLine } from "../src/workstation-api/server.ts";
 import { forgetCloneStates } from "../src/container-api/missions.ts";
+import { writeHostAlerts } from "../src/services/project/host-alerts.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { configPath } from "../src/services/config/paths.ts";
 
@@ -154,6 +155,7 @@ test("remove: an out-of-service executor of the config can be removed to be redo
 });
 
 test("status --json of a project prints its members: kind, presence, the mission held and the session", async () => {
+  writeHostAlerts([], new Date()); // T-224.2 : un résultat récent de la surveillance de l'hôte, sans alerte
   const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
@@ -180,6 +182,7 @@ test("status --json says a VM executor and what waits for its restart; a contain
 });
 
 test("status prints the orchestrator's problems under the table; unreachable, it says unavailable and exits 0", async () => {
+  writeHostAlerts([], new Date()); // T-224.2 : un résultat récent de la surveillance de l'hôte, sans alerte
   const fake = FakeIncus.withRuntime({ proxy: true });
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   const line = "T-2: assign T-2.1 to agent-executor-1: refused";
@@ -915,6 +918,7 @@ test("team briefs-remove <set>/<brief> removes that brief only, raises its versi
 });
 
 test("tickets.list lists the tickets under way, as the channel reads them", async () => {
+  writeHostAlerts([], new Date()); // T-224.2 : un résultat récent de la surveillance de l'hôte, sans alerte
   const { ctx } = project(inControl(), [{ match: "--json --full", stdout: JSON.stringify(TICKETS_FULL) }]);
   assert.equal(await viaRpc(ctx, "tickets.list"), 0);
   // Sans pile (la réponse d'un contrôle d'avant), ni base ni dépôt.

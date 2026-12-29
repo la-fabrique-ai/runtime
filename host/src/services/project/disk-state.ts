@@ -44,18 +44,3 @@ export async function currentDiskProblems(ctx: Context, instances?: Instance[]):
   try { cfg = loadConfig(configPath()); } catch { return []; }
   return diskProblems(ctx, cfg, instances);
 }
-
-// Les lignes de disque gardées pour `tickets.list` (T-208.1) : DISK_STATE_TTL_MS, dans la mémoire du processus, par contexte
-// (une session commune en a un ; une lecture hors session est un processus neuf et recalcule). Seules les lignes rendues se gardent,
-// jamais le texte de `df`. Aucun geste ne l'invalide (ils tournent dans un autre processus) : le délai est la garantie. Cela ne
-// décide d'aucun geste : seule la lecture de la liste le lit.
-export const DISK_STATE_TTL_MS = 5_000;
-const kept = new WeakMap<Context, { at: number; lines: string[] }>();
-
-export async function keptDiskProblems(ctx: Context, instances?: Instance[], now: Date = new Date()): Promise<string[]> {
-  const hit = kept.get(ctx);
-  if (hit !== undefined && now.getTime() - hit.at < DISK_STATE_TTL_MS && now.getTime() >= hit.at) return hit.lines;
-  const lines = await currentDiskProblems(ctx, instances);
-  kept.set(ctx, { at: now.getTime(), lines });
-  return lines;
-}

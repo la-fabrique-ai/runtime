@@ -16,7 +16,9 @@ export const hostAlertsPath = (): string => join(apiDataDir(), "host-alerts.json
 
 export type HostAlertsReading =
   | { read: true; lines: string[]; computedAt: string; ageMs: number }
-  | { read: false; reason: "missing" | "unreadable" | "unknown-version" | "stale"; ageMs: number | null };
+  | { read: false; reason: "missing" | "unreadable" | "unknown-version"; ageMs: null }
+  // Trop vieux : les dernières lignes gardées restent à côté de la ligne de non-lecture (on ne les efface pas parce qu'elles sont vieilles).
+  | { read: false; reason: "stale"; ageMs: number; lines: string[] };
 
 // Écrit d'un coup : fichier temporaire en 0600 dans un dossier 0700, puis renommage.
 export function writeHostAlerts(lines: string[], computedAt: Date, path = hostAlertsPath()): void {
@@ -48,6 +50,22 @@ export function readHostAlerts(now: Date = new Date(), path = hostAlertsPath()):
   if (Number.isNaN(at) || !Array.isArray(lines) || !lines.every((l) => typeof l === "string")) return { read: false, reason: "unreadable", ageMs: null };
   const ageMs = now.getTime() - at;
   // Une horloge qui recule (un instant à venir) n'est pas un résultat frais : il se lit comme trop vieux.
-  if (ageMs < 0 || ageMs > HOST_ALERTS_STALE_MS) return { read: false, reason: "stale", ageMs: Math.max(0, ageMs) };
+  if (ageMs < 0 || ageMs > HOST_ALERTS_STALE_MS) return { read: false, reason: "stale", ageMs: Math.max(0, ageMs), lines: lines as string[] };
   return { read: true, lines: lines as string[], computedAt: new Date(at).toISOString(), ageMs };
+}
+
+// Les alertes de l'hôte que les lectures rendent (T-224.2) : le résultat gardé, jamais un calcul. Un résultat absent, illisible ou trop vieux
+// ajoute une ligne de non-lecture, jamais une liste vide qui dirait « aucun problème » ; les dernières lignes gardées restent à côté.
+const minutes = (ms: number): number => Math.floor(ms / 60_000);
+
+export function hostAlertsNotRead(r: Extract<HostAlertsReading, { read: false }>): string {
+  if (r.reason === "missing") return "host monitoring: not read yet (the host service has not kept a result); the host's alerts are unknown, not absent";
+  if (r.reason === "stale") return `host monitoring: not read for ${minutes(r.ageMs)} minutes (is the host service running?); the alerts below are its last result`;
+  return "host monitoring: its kept result is unreadable; the host's alerts are unknown, not absent";
+}
+
+export function hostAlertLines(now: Date = new Date(), path = hostAlertsPath()): { lines: string[]; ageMs: number | null } {
+  const r = readHostAlerts(now, path);
+  if (r.read) return { lines: r.lines, ageMs: r.ageMs };
+  return { lines: [hostAlertsNotRead(r), ...(r.reason === "stale" ? r.lines : [])], ageMs: r.ageMs };
 }
