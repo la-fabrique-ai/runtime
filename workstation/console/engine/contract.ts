@@ -1,6 +1,7 @@
 import type { BriefSummary } from "../../../shared/src/console-engine/brief-summary.ts";
 import type { NextToPrepare, OptionsCard, PageTicket, VersionsCard } from "../../../shared/src/console-engine/brief-page.ts";
 import type { FilterId } from "../../../shared/src/console-engine/ticket-category.ts";
+import type { NotebookSearchReply } from "./notebook-search.ts";
 import type { SearchReply } from "./ticket-search.ts";
 import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import type { SubtaskKind, SubtaskStatus } from "../../../shared/src/ticket/model.ts";
@@ -923,6 +924,8 @@ export interface Payloads {
   "notebook.read": OnHost & { offset?: number; limit?: number };
   /** "Consolider maintenant" (T-128): the host's consolidation takes the first free executor, ahead of every rank. Refused when no observation waits; an older host (no `notebook.consolidate` capability) answers `host_outdated`. */
   "notebook.consolidate": OnHost;
+  /** T-213: the fuzzy search over the whole notebook, run in the engine on what it read (the next pages of `notebook.read`, bounded, kept for a minute); `kind` and `importance` filter the lines, never the counts. No verb of the host. */
+  "notebook.search": OnHost & { text: string; kind?: string | null; importance?: string | null };
   /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the
    * models take seconds: Codex and OpenCode are asked for theirs). */
   "agents.read": OnHost & { models?: boolean };
@@ -1102,6 +1105,7 @@ export interface Results {
     consolidation?: NotebookConsolidationView;
   };
   /** `pending`: the observations waiting; `running`: a consolidation is under way; `already`: the same request was already waiting for an executor. */
+  "notebook.search": NotebookSearchReply & { host: string };
   "notebook.consolidate": { host: string; pending: number; running: boolean; already: boolean };
   "issues.list": IssueSummary[];
   "issues.search": SearchReply;
