@@ -76,3 +76,16 @@ test("a slow computation does not hold back the waiting-executors timer", async 
   await served;
   assert.ok(ticks.length >= 1, "the waiting timer ran while the watch was blocked");
 });
+
+test("the service as forge api serve builds it (no hostWatchMs) starts the watch; 0 does not", async () => {
+  for (const [hostWatchMs, started] of [[undefined, true], [0, false]] as const) {
+    const stop = new AbortController();
+    const d = deps();
+    const served = serveApi({ ...d, ...(hostWatchMs === undefined ? {} : { hostWatchMs }) }, stop.signal);
+    for (let i = 0; i < 30 && !existsSync(hostAlertsPath()); i++) await tick(10);
+    assert.equal(existsSync(hostAlertsPath()), started, `hostWatchMs ${hostWatchMs}`);
+    stop.abort();
+    await served;
+    rmSync(hostAlertsPath(), { force: true });
+  }
+});

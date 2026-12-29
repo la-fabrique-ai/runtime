@@ -282,7 +282,7 @@ export async function serveApi(d: ServeDeps, signal: AbortSignal): Promise<void>
     void retryWaitingExecutors(d).finally(() => { retrying = false; });
   }, d.waitingRetryMs ?? WAITING_RETRY_MS);
   // T-224 : les alertes de l'hôte se calculent ici, à part du minuteur ci-dessus (un `df` lent ne le retarde pas), et se gardent (host-watch.ts).
-  const stopWatch = startHostWatch(d, signal, d.hostWatchMs);
+  const stopWatch = startHostWatch(d, signal, d.hostWatchMs);  // `hostWatchMs: 0` : pas de surveillance (un test de frontière qui compte les appels à l'hôte) ; le service réel ne le donne jamais.
   // T-181 : les images d'un ticket terminé ou annulé s'effacent après leur délai (captures.ts) ; l'état du ticket vient de l'orchestrateur,
   // et s'il ne répond pas, rien n'est effacé ce tour-ci.
   const sweeping = setInterval(() => {

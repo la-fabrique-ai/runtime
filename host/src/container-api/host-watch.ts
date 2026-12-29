@@ -23,8 +23,9 @@ export async function computeHostAlerts(d: ApiDeps): Promise<void> {
   writeHostAlerts([...memory, ...disk, ...pauseProblems(seen, at)], at);
 }
 
-// Le minuteur : un premier calcul tout de suite, jamais deux en même temps, un échec dit et sans suite. `compute` : les tests le remplacent. Rend l'arrêt.
+// Le minuteur : un premier calcul tout de suite, jamais deux en même temps, un échec dit et sans suite. `compute` : les tests le remplacent. Rend l'arrêt. `everyMs` à 0 : la surveillance ne démarre pas.
 export function startHostWatch(d: ApiDeps, signal: AbortSignal, everyMs: number = HOST_WATCH_MS, compute: (d: ApiDeps) => Promise<void> = computeHostAlerts): () => void {
+  if (everyMs <= 0) return () => {};
   let computing = false;
   const tick = () => {
     if (computing || signal.aborted) return;
