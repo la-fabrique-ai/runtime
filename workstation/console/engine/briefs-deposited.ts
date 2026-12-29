@@ -32,7 +32,7 @@ async function pendingRequests(forge: Forge): Promise<Map<string, NonNullable<De
   return out;
 }
 
-/** What `briefs.citations` says of one set: the keys of the briefs that cite each cited entry, or null when the host did not compute (a bound passed, or it could not answer). `outdated`: the capability is missing. */
+/** What `briefs.citations` says of one set: the keys of the briefs that cite each cited entry; `not-computed` when the host passed a bound or could not answer; `unsupported` when the capability is missing. */
 type Citations = { state: "computed"; cited: Map<string, { count: number; by: string[] }> } | { state: "not-computed" } | { state: "unsupported" };
 
 async function citationsOf(forge: Forge, set: string, names: ReadonlySet<string>): Promise<Citations> {
