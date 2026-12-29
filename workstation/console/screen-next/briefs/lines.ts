@@ -1,5 +1,5 @@
 // The words of a row of the page « Briefs », put together from the model's data (no Herdr): the second line of a local row, its pill, and the line and the pill of a deposited
-// brief. Only numbers, the engine's closed words and the shared summary choose a word or a tone; a title, a file name and a ticket's title are drawn as given.
+// brief. Only numbers, the engine's closed words and the shared summary choose a word or a tone; a title and a file name are drawn as given, a ticket's title is read as plain words by the card.
 import type { Tone } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import type { DepositedRow, LocalRow } from "./page-model.ts";

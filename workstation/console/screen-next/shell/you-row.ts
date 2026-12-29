@@ -9,6 +9,7 @@ import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { icon } from "./icon.ts";
 import { shape } from "./skeleton.ts";
+import { titleText } from "./inline-text.ts";
 
 export const CONTEXT_PX = 36;
 export type RowHandlers = { onGesture(row: YouRow, gesture: Gesture): void; /** A click on the row's text (not on a gesture) opens the ticket's page. */ onOpen(row: YouRow): void; busy: { id: string; kind: string } | null };
@@ -38,7 +39,7 @@ export function youRow(row: YouRow, below: boolean, handlers: RowHandlers) {
       .child(div().flex_none().text_size(12).font_semibold().text_color(tone.fg).child(row.verb))
       .child(div().flex_none().text_size(12).text_color(COLORS.faint).child(row.key))
       .child(div().min_w_0().truncate().text_size(12).text_color(COLORS.faint).child(row.stage === null ? "" : `· ${WORDS.stage[row.stage] ?? row.stage}`)))
-    .child(div().h(20).truncate().text_size(14.5).font_semibold().text_color(COLORS.text).child(row.title))
+    .child(div().h(20).truncate().text_size(14.5).font_semibold().text_color(COLORS.text).child(titleText(row.title)))
     .child(context)
     .child(div().h(16).text_size(11.5).text_color(row.long ? COLORS.alert : COLORS.faint).child(row.since));
   const tile = h_flex().flex_none().w(36).h(36).rounded(10).items_center().justify_center().bg(tone.bg).child(icon(row.icon, 18, tone.fg));

@@ -19,6 +19,7 @@ import { changes } from "./briefs-local.ts";
 import { checkbox } from "./checkbox.ts";
 import { icon } from "./icon.ts";
 import { shape } from "./skeleton.ts";
+import { titleText } from "./inline-text.ts";
 
 const W = WORDS.briefs.page;
 export const CARD_PX = 320;
@@ -51,7 +52,7 @@ function ticketsBody(m: ReadyModel, busy: boolean, h: CardHandlers, field: CardF
   if (asked !== null && t.rows.length === 0) return v_flex().min_h(REQUEST_BODY_PX).gap(8).child(asked).children(t.said.map((x) => line(x)));
   const rows = t.rows.length === 0 ? [line(W.tickets.none)] : t.rows.map((r) => v_flex().id(`brief-ticket-${r.key}`).flex_none().h(TICKET_ROW_PX).py(4).gap(4).justify_center().border_b_1().border_color(COLORS.lineSoft)
     .child(h_flex().gap(8).items_center().child(div().flex_none().text_size(12).font_family("monospace").text_color(COLORS.faint).child(r.key))
-      .child(div().flex_1().min_w_0().truncate().text_size(13).font_semibold().text_color(COLORS.text).child(r.title)))
+      .child(div().flex_1().min_w_0().truncate().text_size(13).font_semibold().text_color(COLORS.text).child(titleText(r.title))))
     .child(h_flex().gap(6).items_center()
       .children(r.stage === null ? [] : [pill(r.stage, COLORS.muted, "#00000000")])
       .children(r.state === null ? [] : [pill(r.state.text, TONES[r.state.tone].fg, TONES[r.state.tone].bg)])

@@ -10,6 +10,7 @@ import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { shape } from "./skeleton.ts";
+import { titleText } from "./inline-text.ts";
 
 const q = WORDS.team.queue;
 const YELLOW = TONES.held;
@@ -30,7 +31,7 @@ function queueRow(row: QueueRow, place: number, compact: boolean, onOpen: (key: 
     .child(div().flex_none().w(18).text_size(12.5).text_color(COLORS.faint).child(row.group === "running" ? "" : String(place)))
     .child(div().flex_none().w(52).text_size(12.5).text_color(COLORS.muted).child(row.key))
     .child(priorityPill(row))
-    .child(div().flex_1().min_w_0().truncate().text_size(13.5).font_semibold().text_color(COLORS.text).child(row.title));
+    .child(div().flex_1().min_w_0().truncate().text_size(13.5).font_semibold().text_color(COLORS.text).child(titleText(row.title)));
   const line = div().flex_1().min_w_0().h(18).truncate().text_size(12.5).text_color(color).child(row.line);
   const base = v_flex().id(`queue-row-${row.key}`).flex_none().h(rowHeight(compact)).px(14).py(8).gap(4).justify_center().rounded(8).border_1()
     .border_color(row.yellow ? `${YELLOW.fg}99` : COLORS.lineSoft).bg(row.yellow ? YELLOW.bg : COLORS.card)

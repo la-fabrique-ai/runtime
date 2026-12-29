@@ -11,6 +11,7 @@ import { button } from "./button.ts";
 import { icon } from "./icon.ts";
 import { mainButton, type MainBinding } from "./main-button.ts";
 import { shape } from "./skeleton.ts";
+import { inlineText } from "./inline-text.ts";
 
 export type TicketHeaderHandlers = {
   onPriority(): void; onPilot(): void; onPlus(): void; onWatch(): void; onFixes(): void; onOldConsole(): void; onBack(): void;
@@ -59,7 +60,7 @@ export function ticketHeader(view: HeaderView | null, key: string, state: Ticket
     .child(h_flex().h(22).gap(6).items_center()
       .child(h_flex().id("ticket-back").flex_none().h(22).gap(4).items_center().cursor_pointer().text_size(12).text_color(COLORS.faint).hover((style) => style.text_color(COLORS.muted)).on_click(() => handlers.onBack()).child(div().child(`‹ ${state.back}`)))
       .children(view === null ? [shape(86, 22), shape(70, 22), shape(110, 22)] : pills(view, state, handlers)))
-    .child(view === null ? shape(320, 22) : div().min_h(26).text_size(20).font_semibold().text_color(COLORS.text).child(view.title))
+    .child(view === null ? shape(320, 22) : v_flex().min_h(26).child(inlineText(view.titleSpans, { size: 20, color: COLORS.text, semibold: true })))
     .child(view === null ? shape(420, 14) : line(view, handlers));
   return h_flex().flex_none().px(24).py(16).gap(16).items_start().justify_between().border_b_1().border_color(COLORS.lineSoft).child(text).child(buttons);
 }
