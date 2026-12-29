@@ -869,11 +869,12 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const bottom = repo === undefined ? undefined : stackOf(subs, repo.name, mergedOf(comments))[0];
           const rebasing = subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
           const wait = fixesWait(t.status, { rebasing, waiting: waiting[i]! });
+          const toClose = prsToClose(t.status, subs, comments);
           return {
             pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, refusedFixes: wait === "closed" ? 0 : refusedReviews(comments).length, held: heldForHuman(t, comments), heldReason: heldReason(t, comments), heldCause: heldCause(t, comments), awaiting: awaitsDossier(t, comments) ? "dossier" as const : null, lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             // T-221 : combien de pull requests sans objet le poste doit fermer ; absent quand il n'y en a aucune.
-            ...(prsToClose(t.status, subs, comments).length > 0 ? { prsToCloseCount: prsToClose(t.status, subs, comments).length } : {}),
+            ...(toClose.length > 0 ? { prsToCloseCount: toClose.length } : {}),
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
             rebasing,
