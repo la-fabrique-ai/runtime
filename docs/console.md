@@ -254,8 +254,8 @@ plan, then the other tabs and the Pilot's panel (below).
 
 #### « Suivi », the first tab (T-171.2)
 
-The tab opens on **a block that says what the ticket waits for**, then « Vos gestes et l'équipe » with « Commenter » (the sub-tasks are no longer
-here: they are in « Développement », T-226). While the list or the detail is read, grey shapes of
+The tab opens on **a block that says what the ticket waits for**, then **the plan in cards** (T-228.1), then « Vos gestes et l'équipe » with « Commenter » (the detailed sub-tasks and
+their reports are in « Développement », T-226). While the list or the detail is read, grey shapes of
 the size of what is coming hold the places.
 
 - **The head block: one per reason the host calculates** (`stateReason`, a closed code). The code alone chooses the title, the colour (the table of the
@@ -287,7 +287,14 @@ the size of what is coming hold the places.
     open* (who asked, on what; **« Retirer le changement »** and **« Décider du brief changé »** only when offered);
   - *a reason the screen does not know* (a newer host): the forge's phrase, quoted, **no gesture of ours**;
   - *nothing waits for the human*: what the forge does (works, waits for tickets, for an executor, replaces the stack, is done or cancelled).
-- **Sub-tasks, one line each**: number and title, repository, executor, **duration** (the sum of the runs the host ended, plus the one still open), state,
+- **The plan in cards** (T-228.1, `ticket/plan-cards.ts`, `shell/follow-plan.ts`): one card per sub-task in the order the host lists them (the order they
+  stack), an arrow between two cards of a line, **three cards to a line at most** (the fourth goes to the next line; `PER_LINE`). A card has the number and
+  the sub-task it stacks on (the one before it in its repository), the state in a pill that keeps its place on the right, the title (an agent's text, shown as
+  text: it wraps and never goes under the pill), the repository, the executor and the duration; its gestures are on a line of their own at the foot.
+  **« Compte rendu »** (only when the forge filed one) opens « Développement » on that sub-task with its report open: the reports stay in that tab, so no
+  tab ever has two lists. At 960 px « Vos gestes et l'équipe » goes under the plan. In the list of « Développement » too, the title and the line of details
+  take the width the pill and the buttons leave: no text goes under a button or a pill, at both widths.
+- **Sub-tasks, one line each** (in « Développement »): number and title, repository, executor, **duration** (the sum of the runs the host ended, plus the one still open), state,
   **« Compte rendu »** (the report the forge filed under the sub-task: a note of the forge whose first line is `[forge report] <sub-task>`; **a text of a
   person or a peer with that line is not one**; a report no sub-task is named by stays in the comments), **« Annuler la sous-tâche »** when the host
   lists it. It opens a panel that **names what the host says is lost** (the sub-tasks stacked on it, its pull request, its partial work) and asks the
