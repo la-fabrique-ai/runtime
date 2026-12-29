@@ -625,7 +625,7 @@ export default class NextConsole extends View {
     return {
       model, widths: widthsFor(this.width ?? viewportWidth()), rereading: b.rereading, change: b.change,
       handlers: {
-        onToggle: (name) => b.toggle(name), onChange: (name) => void b.showChange(name), onReread: () => b.reread(), onSend: () => void b.sendSelection(), onSendOne: (name) => void b.sendSelection(name),
+        onToggle: (name) => b.toggle(name), onToggleAllNew: () => b.toggleAllNew(), onChange: (name) => void b.showChange(name), onReread: () => b.reread(), onSend: () => void b.sendSelection(), onSendOne: (name) => void b.sendSelection(name),
         onTab: (id) => b.setTab(id), onSort: (next) => b.setSort(next), onClearSearch: () => { this.briefsSearchField?.set_value(""); b.clearSearch(); },
         onSortMenu: () => { b.toggleMenu(); this.menuFocus?.focus(); }, onSortClose: () => b.closeMenu(), onSortKey: this.onBriefsKey,
         onOpenTicket: (key) => { if (host !== null) s.ticket.openTicket(host, key); },

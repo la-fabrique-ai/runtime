@@ -26,20 +26,23 @@ test("nothing is sent by opening, ticking or reading: only « Déposer la sélec
   const p = page();
   p.s.open(); await settle();
   p.s.model();
-  p.s.toggle("one.md"); p.s.toggle("two.md"); // both were ticked: now none is
-  p.s.model();
+  const ticked = () => { const m = p.s.model(); return m.local.kind === "ready" ? m.local.rows.filter((r) => r.checked).map((r) => r.name) : []; };
+  assert.deepEqual(ticked(), [], "nothing is ticked at the opening");
+  await p.s.sendSelection();
+  assert.deepEqual(p.write.calls, []);
+  p.s.toggle("one.md"); p.s.toggle("one.md"); // ticked, then cleared
   await p.s.sendSelection();
   assert.deepEqual(p.write.calls, []);
 });
 
 test("the ticked briefs go one by one, each by its own action naming the brief and nothing else; a brief that changes tickets is sent only when ticked", async () => {
   const p = page();
-  p.s.open(); await settle(); p.s.model();
+  p.s.open(); await settle(); p.s.model(); p.s.toggleAllNew();
   await p.s.sendSelection();
   assert.deepEqual(pushed(p), ["one.md", "two.md"]);
   assert.deepEqual(p.write.calls.map((c) => Object.keys(c.payload).sort()), [["brief", "host"], ["brief", "host"]]);
   assert.deepEqual(p.s.sent.map((r) => [r.name, r.ok]), [["one.md", true], ["two.md", true]]);
-  const q = page(); q.s.open(); await settle(); q.s.model();
+  const q = page(); q.s.open(); await settle(); q.s.model(); q.s.toggleAllNew();
   q.s.toggle("mod.md"); q.s.model();
   await q.s.sendSelection();
   assert.deepEqual(pushed(q), ["one.md", "two.md", "mod.md"]);
@@ -47,7 +50,7 @@ test("the ticked briefs go one by one, each by its own action naming the brief a
 
 test("a deposit that partly fails says brief by brief what left and what did not, and the brief that failed stays ticked", async () => {
   const p = page({ "briefs.push": (x) => (x.brief === "one.md" ? refused("brief_stale", "newer on the host") : { host: "a", set: "notes", brief: x.brief }) });
-  p.s.open(); await settle(); p.s.model();
+  p.s.open(); await settle(); p.s.model(); p.s.toggleAllNew();
   await p.s.sendSelection();
   assert.deepEqual(p.s.sent.map((r) => [r.name, r.ok]), [["one.md", false], ["two.md", true]]);
   assert.match(p.s.sent[0]!.text, /newer on the host/);
@@ -58,7 +61,7 @@ test("a deposit that partly fails says brief by brief what left and what did not
 test("a deposit whose outcome is not known stops the others, which stay ticked, and is read back before any new one", async () => {
   let known = false;
   const p = page({ "briefs.push": () => refused("outcome_unknown") }, () => ({ ...LOCAL, entries: known ? LOCAL.entries.slice(1) : LOCAL.entries }));
-  p.s.open(); await settle(); p.s.model();
+  p.s.open(); await settle(); p.s.model(); p.s.toggleAllNew();
   await p.s.sendSelection();
   assert.deepEqual(pushed(p), ["one.md"], "the second is not sent after an unknown outcome");
   assert.deepEqual(p.s.sent.map((r) => r.ok), [false, false]);
@@ -80,7 +83,7 @@ test("the folder of this machine is read when the page opens, after a deposit an
   assert.deepEqual([p.read.count("briefs.local"), p.read.count("briefs.deposited")], [1, 5]);
   p.s.reread(); await settle();
   assert.equal(p.read.count("briefs.local"), 2);
-  p.s.model();
+  p.s.model(); p.s.toggleAllNew();
   await p.s.sendSelection();
   await settle();
   assert.equal(p.read.count("briefs.local"), 3);
@@ -117,7 +120,7 @@ test("an unknown outcome stays with the first brief when the order of the ticked
     return { ...LOCAL, entries: mode === "known" ? entries.slice(1) : entries };
   };
   const p = page({ "briefs.push": () => refused("outcome_unknown") }, local);
-  p.s.open(); await settle(); p.s.model();
+  p.s.open(); await settle(); p.s.model(); p.s.toggleAllNew();
   await p.s.sendSelection(); // b.md: unknown
   assert.deepEqual(p.s.sent.map((r) => r.name), ["b.md", "a.md"]);
   p.s.setSort("name"); // the order shown is now a.md, b.md
@@ -137,9 +140,24 @@ test("an unknown outcome stays with the first brief when the order of the ticked
 test("« Envoyer » on a line sends that one brief only, ticked or not, and leaves the other ticks alone", async () => {
   const p = page();
   p.s.open(); await settle(); p.s.model();
+  p.s.toggle("one.md"); p.s.toggle("two.md");
   await p.s.sendSelection("mod.md"); // not ticked: its own button still sends it
   assert.deepEqual(pushed(p), ["mod.md"]);
   assert.deepEqual(p.s.sent.map((r) => [r.name, r.ok]), [["mod.md", true]]);
   const m = p.s.model();
   assert.deepEqual(m.local.kind === "ready" && m.local.rows.filter((r) => r.checked).map((r) => r.name), ["one.md", "two.md"]);
+});
+
+test("« tout cocher » ticks the new entries only and clears them when all are ticked; a modified entry ticked by hand enters the selection and the count", async () => {
+  const p = page();
+  p.s.open(); await settle();
+  const rows = () => { const m = p.s.model(); return m.local.kind === "ready" ? m.local : (undefined as never); };
+  p.s.toggleAllNew();
+  assert.deepEqual(rows().rows.filter((r) => r.checked).map((r) => r.name), ["one.md", "two.md"], "mod.md is not ticked by « tout cocher »");
+  p.s.toggle("mod.md");
+  assert.equal(rows().selected, 3);
+  p.s.toggleAllNew(); // all new ones were ticked: they are cleared, the modified one stays as the human left it
+  assert.deepEqual(rows().rows.filter((r) => r.checked).map((r) => r.name), ["mod.md"]);
+  await p.s.sendSelection();
+  assert.deepEqual(pushed(p), ["mod.md"]);
 });

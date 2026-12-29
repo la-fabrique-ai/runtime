@@ -14,7 +14,7 @@ import { checkbox } from "./checkbox.ts";
 import { shape } from "./skeleton.ts";
 
 const W = WORDS.briefs;
-export type LocalHandlers = { onToggle(name: string): void; onChange(name: string): void; onReread(): void; onSend(): void; onSendOne(name: string): void };
+export type LocalHandlers = { onToggle(name: string): void; onToggleAllNew(): void; onChange(name: string): void; onReread(): void; onSend(): void; onSendOne(name: string): void };
 export type LocalView = { block: LocalBlock; sent: BriefsModel["sent"]; sending: boolean; rereading: boolean; change: { name: string; read: Loadable<Change> } | null; narrow: boolean; handlers: LocalHandlers };
 
 const PILL_PX = 120;
@@ -28,6 +28,16 @@ function head(view: LocalView, count: number | null, where: string) {
     .child(h_flex().min_w_0().gap(10).items_center()
       .child(div().min_w_0().truncate().text_size(12).text_color(COLORS.faint).child(where))
       .child(button("briefs-reread", view.rereading ? W.local.rereading : W.local.reread, { disabled: view.rereading, title: W.local.rereadTitle }, view.handlers.onReread)));
+}
+
+/** « Tout cocher », at the head of the lines: ticks the new entries only (a bar when some are ticked), clears them when all are. */
+function tickAll(view: LocalView, rows: readonly LocalRow[]) {
+  const news = rows.filter((r) => r.selectable && r.state === "new");
+  if (news.length === 0) return [];
+  const on = news.filter((r) => r.checked).length;
+  return [h_flex().id("briefs-tick-all").flex_none().px(14).gap(12).items_center()
+    .child(checkbox("briefs-box-all", on === news.length, !view.sending, W.local.tickAll, () => view.handlers.onToggleAllNew(), on > 0 && on < news.length))
+    .child(div().min_w_0().truncate().text_size(12.5).text_color(COLORS.muted).child(W.local.tickAll))];
 }
 
 function row(view: LocalView, r: LocalRow) {
@@ -89,7 +99,7 @@ function foot(view: LocalView, selected: number) {
   const off = selected === 0 || view.sending;
   return h_flex().flex_none().gap(12).items_center().justify_between().px(2)
     .child(div().min_w_0().truncate().text_size(12.5).text_color(COLORS.muted).child(W.local.selected(selected)))
-    .child(button("briefs-send", view.sending ? W.local.sending : W.local.send, { primary: true, disabled: off, title: W.local.sendTitle }, view.handlers.onSend));
+    .child(button("briefs-send", view.sending ? W.local.sending : selected > 0 ? W.local.sendCount(selected) : W.local.send, { primary: true, disabled: off, title: W.local.sendTitle }, view.handlers.onSend));
 }
 
 export function localBlock(view: LocalView) {
@@ -107,6 +117,7 @@ export function localBlock(view: LocalView) {
     case "ready": {
       const body = [
         ...(b.stale !== null ? [note(`${W.local.stale} ${b.stale}`)] : []),
+        ...tickAll(view, b.rows),
         ...b.rows.flatMap((r) => [row(view, r), ...(view.change?.name === r.name ? changes(view) : [])]),
         ...(b.rows.length === 0 ? [div().flex_none().px(2).py(6).text_size(13).text_color(COLORS.muted).child(W.local.nothing(b.current))] : []),
       ];
