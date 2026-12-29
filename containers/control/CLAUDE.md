@@ -20,7 +20,7 @@ Ce projet : l'orchestrateur, la base des tickets et les clients que l'hôte lanc
 - **Son état** est un dossier de l'hôte monté sur `/var/lib/forge-orch/state`, ouvert à `forge-orch` par une ACL, jamais à aiuser : il survit à la recréation du conteneur.
 - **Deux canaux.** Les gestes qui changent un statut et les commentaires des pairs passent par le canal réservé (`human.sock`), jamais par celui du Pilote (`channel.sock`, verbes étroits).
 - **Le Pilote** n'a aucun verbe qui approuve, lance, crée la pile ou répond à une demande ; il n'écrit aucun fichier de mission et n'annule aucune sous-tâche.
-- **Le texte de l'humain n'est jamais tapé dans la session du Pilote** : l'hôte y tape une ligne fixe qui ne nomme que le ticket.
+- **Le texte de l'humain n'est jamais tapé dans la session du Pilote** : l'hôte y tape une ligne fixe qui ne nomme que le ticket. Seule exception : la ligne de la demande des tickets d'un brief (geste « Créer les tickets » de la console), qui nomme le brief et peut porter, sous la marque `human note:`, le mot de l'humain, nettoyé et borné par l'hôte ; ce mot est une précision, jamais une approbation ni un ordre (`pilot-prompt.md`).
 - **Un geste vise un état** : refusé `phase` hors de sa phase, `stale` sur une version qui n'est plus la dernière, `already` au rejeu ; renvoyé, il ne crée rien de plus. L'accord du découpage ne crée rien : seul `launch` crée la pile, depuis la version approuvée.
 - **Un ticket n'est rebasé sur sa base que s'il entre en conflit avec elle** (décision 48).
 - **La boucle de QA a une borne** (décision 36) : au troisième ko de suite, aucun correctif n'est créé et le ticket passe en `human-review`.
