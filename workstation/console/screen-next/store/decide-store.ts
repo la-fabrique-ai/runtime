@@ -60,6 +60,8 @@ export class DecideStore {
         const verdict = await this.judge(slot, title);
         if (verdict !== "start") return verdict;
         marker = await this.marker.begin(slot);
+        // The new launch has replaced the marker: the terminal of the previous one is no longer the followed one, so a start that fails leaves nothing to show in place of the command.
+        this.terminals.delete(slot);
         if (marker === null) { this.failed = kind; return "failed"; }
       }
       this.failed = null;

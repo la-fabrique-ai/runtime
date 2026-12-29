@@ -127,3 +127,18 @@ test("the script of a kept gesture is fixed, takes the marker as its first argum
   assert.deepEqual(terminalStart("accept", argv, "/h", "/m/x").slice(-5), argv);
   assert.equal(terminalStart("ship", argv, "/h", "/m/x")[10], terminalStart("update", argv, "/h", "/m/y")[10], "one script for the kept kinds");
 });
+
+test("a start that fails after a finished run leaves the old terminal unfollowed: the next click starts the command", async () => {
+  const c = CASES[0]!, slot = "ship|a/T-1";
+  const { started, living, m, store } = setup();
+  let calls = 0;
+  const l: Launcher = { async start(a) { calls++; if (calls === 2) return null; started.push(a); const t = `term-${started.length}`; living.add(t); return t; }, alive: (t) => living.has(t), show: () => {} };
+  // The real marker begins a launch as « none », without an address.
+  const marker = { ...m.marker, async begin(sl: string) { const p = await m.marker.begin(sl); m.set(sl, { state: "none" }); return p; } };
+  const s = new DecideStore(l, marker, () => "/home/x", () => {});
+  assert.equal(await click(s, c), "opened");
+  m.finish(slot);
+  assert.equal(await click(s, c), "failed");
+  assert.equal(await click(s, c), "opened", "the finished terminal is still open, and is not what the click shows");
+  assert.equal(started.length, 2);
+});
