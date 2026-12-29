@@ -32,6 +32,9 @@ export function localLine(row: LocalRow): string {
 /** The pill of a deposited brief: what it became (the shared summary's category), « n attendent votre geste » in the warm tone. */
 export function categoryPill(row: DepositedRow): Pill {
   const s = row.summary;
+  // A brief with no ticket says what became of it otherwise: a request under way, or the briefs that cite it.
+  if (s.category === "none" && row.request !== null) return { text: W.deposited.requested(row.request.state === "queued" ? row.request.rank : null), tone: "neutral" };
+  if (row.bucket === "refs" && row.citedBy !== null) return { text: W.deposited.citedBy(row.citedBy.count), tone: "neutral" };
   const word = W.deposited.category[s.category]!;
   if (s.category === "awaits") return { text: (word as (n: number) => string)(s.awaiting), tone: "held" };
   return { text: word as string, tone: s.category === "done" ? "review" : "neutral" };

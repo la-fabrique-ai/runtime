@@ -799,6 +799,10 @@ export interface DepositedBrief {
   modified?: number;
   tickets: BriefTicketRef[];
   summary: BriefSummary;
+  /** T-215.2: the request « Créer les tickets » of the brief while it is queued (`rank` 1 is next) or running; absent when none (or when the host does not say). Read from `briefs.requests`, never recomputed. */
+  request?: { state: "queued"; rank: number } | { state: "running" };
+  /** T-215.2: the other briefs of the same set that cite this one by its file name (`briefs.citations`): `by` holds their keys `<set>/<name>` (at most the host's bound), `count` how many. Absent: nobody cites it, or the host did not say (see `citations` of the reading). */
+  citedBy?: { count: number; by: string[] };
 }
 
 /** One file of a deposited brief, as the page lists it. `path` is relative to the set (the entry's name or a path inside it); `shown` is the same, cleaned for the screen. */
@@ -1171,7 +1175,11 @@ export interface Results {
   "briefs.push": BriefSet & { pilotNotified?: false; brief?: string };
   "briefs.local": BriefsLocal;
   /** `unread`: tickets the host could not say the briefs of (a brief's summary may then be short); `failed`: sets that could not be read; `versions`: whether the host gave versions. */
-  "briefs.deposited": { host: string; entries: DepositedBrief[]; sets: string[]; failed: string[]; unread: number; versions: boolean };
+  "briefs.deposited": {
+    host: string; entries: DepositedBrief[]; sets: string[]; failed: string[]; unread: number; versions: boolean;
+    /** T-215.2: `computed`: the host said which briefs are cited (every set); `not-computed`: a set went past a bound of the host or could not be read: its briefs are never references; `unsupported`: the host lacks the capability `briefs.citations`. */
+    citations: "computed" | "not-computed" | "unsupported";
+  };
   "briefs.search": BriefSearchReply;
   "briefs.diff": { host: string; set: string; brief: string; files: BriefFileChange[]; more: number };
   "briefs.page": BriefPage;

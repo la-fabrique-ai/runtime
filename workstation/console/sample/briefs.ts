@@ -15,19 +15,24 @@ const ticket = (key: string) => {
 };
 const refs = (...keys: string[]) => keys.map((k) => { const t = ticket(k); return { key: t.key, title: t.title, status: t.status }; });
 
-const deposited = (name: string, kind: "file" | "folder", files: number, title: string, version: number, modified: number | undefined, keys: string[], set = "notes"): DepositedBrief => ({
-  key: `${set}/${name}`, set, name, kind, files, title, version, ...(modified === undefined ? {} : { modified }), tickets: refs(...keys), summary: summaryOf(keys.map(ticket)),
+const deposited = (name: string, kind: "file" | "folder", files: number, title: string, version: number, modified: number | undefined, keys: string[], more: Pick<DepositedBrief, "request" | "citedBy"> = {}, set = "notes"): DepositedBrief => ({
+  key: `${set}/${name}`, set, name, kind, files, title, version, ...(modified === undefined ? {} : { modified }), tickets: refs(...keys), summary: summaryOf(keys.map(ticket)), ...more,
 });
+const by = (...names: string[]) => ({ citedBy: { count: names.length, by: names.map((n) => `notes/${n}`) } });
 
 export const DEPOSITED: DepositedBrief[] = [
-  deposited("checkout.md", "file", 1, "Checkout in two steps", 4, NOW - 1 * DAY, ["T-5", "T-6"]),
+  // T-215.2: one brief to show each tab of the list. « À traiter »: invoices.md and legacy.md (no ticket, nobody cites them; a request that ended changes nothing), and the briefs a ticket of
+  // which waits. « En cours »: search.md and alerts.md (a request queued, a request running). « Références »: ideas.md and glossary.md (cited by other briefs of the set). A brief that
+  // is cited and carries tickets (checkout.md) follows its tickets.
+  deposited("checkout.md", "file", 1, "Checkout in two steps", 4, NOW - 1 * DAY, ["T-5", "T-6"], by("payments.md")),
   deposited("exports", "folder", 5, "Export a report as a file", 2, NOW - 3 * DAY, ["T-10", "T-41", "T-42"]),
   deposited("catalogue", "folder", 5, "Catalogue sorting and filters", 3, NOW - 9 * DAY, ["T-11"]),
   deposited("payments.md", "file", 1, "Card payments", 1, NOW - 14 * DAY, ["T-7"]),
-  deposited("ideas.md", "file", 1, "Ideas for later", 1, NOW - 20 * DAY, []),
+  deposited("ideas.md", "file", 1, "Ideas for later", 1, NOW - 20 * DAY, [], by("checkout.md", "payments.md", "exports")),
+  deposited("glossary.md", "file", 1, "Words of the shop", 1, NOW - 12 * DAY, [], by("checkout.md", "payments.md")),
   // T-214: one brief per state of the request « Créer les tickets » (the state is in briefs-page.ts): queued, running, done without ticket, tickets made, and a host too old.
-  deposited("search.md", "file", 1, "Search inside an order", 1, NOW - 1 * DAY, []),
-  deposited("alerts.md", "file", 1, "Alerts when a payment fails", 1, NOW - 2 * DAY, []),
+  deposited("search.md", "file", 1, "Search inside an order", 1, NOW - 1 * DAY, [], { request: { state: "queued", rank: 2 } }),
+  deposited("alerts.md", "file", 1, "Alerts when a payment fails", 1, NOW - 2 * DAY, [], { request: { state: "running" } }),
   deposited("invoices.md", "file", 1, "Invoices as a file", 1, NOW - 4 * DAY, []),
   deposited("refunds.md", "file", 1, "Refund a payment", 1, NOW - 5 * DAY, ["T-41", "T-42"]),
   deposited("legacy.md", "file", 1, "Old notes of the first version", 1, NOW - 30 * DAY, []),

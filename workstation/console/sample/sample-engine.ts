@@ -144,7 +144,7 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
     case "code.read": return { data: sampleRead(payload.issueKey ?? "", payload.repository ?? "web", payload.subtask ?? "", payload.files) } as Reply<Action>;
     // T-196: the briefs of the sample folder and host; « Déposer » stays refused (nothing runs).
     case "briefs.local": return { data: LOCAL };
-    case "briefs.deposited": return { data: { host: HOST, entries: DEPOSITED, sets: ["notes"], failed: [], unread: 0, versions: true } };
+    case "briefs.deposited": return { data: { host: HOST, entries: DEPOSITED, sets: ["notes"], failed: [], unread: 0, versions: true, citations: "computed" } };
     case "briefs.search": return { data: searchBriefs(LOCAL, DEPOSITED, { text: String(payload.text ?? "") }) };
     case "briefs.diff": return { data: DIFF };
     // T-197: the page of a deposited brief and its files, from the sample (briefs-page.ts); « Ouvrir la préparation » stays refused (nothing runs).
