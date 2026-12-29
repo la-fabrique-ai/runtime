@@ -1,7 +1,7 @@
 // What the page « Briefs » knows: whether it is the page shown, what the engine read of this machine's folder (`briefs.local`) and of the host (`briefs.deposited`), the view the human
 // chose (tab, sort, search), the boxes ticked, and what the last deposit said brief by brief. Rules it keeps: a read never empties what is shown (the earlier list stays until the new one
 // arrives, marked old when a read fails); the host is read again by itself, one read at a time, but **the folder of this machine only** when the page opens, after a deposit and when the
-// human asks (« Relire le poste »), never at each refresh; **nothing is sent before « Déposer la sélection »**, a brief at a time, and a brief that failed stays ticked. No Herdr in it.
+// human asks (« Relire le poste »), never at each refresh; **nothing is sent before « Déposer la sélection » or the « Envoyer » of a line**, a brief at a time, and a brief that failed stays ticked. No Herdr in it.
 import type { BriefSearchReply, BriefsLocal, Results } from "../../engine/contract.ts";
 import { Writes } from "../engine/writes.ts";
 import { briefsModel, NOTHING_ORDER, SEARCH_MAX, SORTS, START, type BriefsModel, type Deposited, type SendResult, type SortId, type TabId, type View } from "../briefs/page-model.ts";
@@ -245,7 +245,7 @@ export class BriefsStore {
   // ---- « Déposer la sélection » --------------------------------------------------------------------------------------------------
 
   /**
-   * The gesture that sends (the foot button, or one line's « Envoyer » with `only`): the briefs ticked in what is on screen, one at a time, each by its own action. Nothing is sent with nothing ticked. A brief that failed stays ticked;
+   * The gesture that sends (the foot button, or one line's « Envoyer » with `only`): the briefs ticked in what is on screen, one at a time, each by its own action. « Déposer la sélection » sends nothing with nothing ticked; with `only`, that one brief is sent, ticked or not, and the other ticks stay as they are. A brief that failed stays ticked;
    * an outcome that is not known stops the rest (read back first). The result of each brief is kept in `sent`; the folder is read again after.
    */
   async sendSelection(only?: string): Promise<void> {
