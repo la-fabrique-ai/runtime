@@ -21,6 +21,8 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { branchRecord, setBuiltOn } from "./branch-records.ts";
 import { HOST_GIT_CWD } from "./mirror.ts";
+import { mirrorRefreshedAt } from "./mirror-age.ts";
+import type { UnprovenReason } from "../../../../shared/src/container-api/merged-proof.ts";
 import { repoOriginMirror, repoTeamMirror } from "../project/project.ts";
 
 const GIT_MS = 20_000;
@@ -48,7 +50,10 @@ export type ReplayOutcome =
   | { kind: "current"; onto: string }
   | { kind: "replaced"; onto: string; oldTip: string; tip: string; commits: number }
   | { kind: "needs-agent"; reason: ReplayReason; detail: string }
-  | { kind: "no-object"; onto: string; commits: number };
+  | { kind: "no-object"; onto: string; commits: number }
+  // Seulement pour une lecture qui demande l'épreuve (`proof`) : les deux autres valeurs de « fusionnée ? » (`no-object` est la première).
+  | { kind: "not-merged"; onto: string; teamAhead: boolean }
+  | { kind: "unproven"; onto: string; reason: UnprovenReason; detail: string };
 
 const needs = (reason: ReplayReason, detail: string): ReplayOutcome => ({ kind: "needs-agent", reason, detail });
 
@@ -110,128 +115,165 @@ export function parseCommit(text: string): Commit | "encoding" | null {
   return { tree, parents, author, committer, message };
 }
 
-// La voie « chaque commit a son pareil » (T-126) : une pile fusionnée une pull request après l'autre est réécrite
-// par GitHub, les commits de la base ne sont plus ceux du miroir (l'ascendance échoue) et un commit retouché
-// plus haut dans la même pile entre en conflit avec sa propre suite (le rejeu échoue). Chaque commit propre de la
-// branche (`builtOn` à sa pointe) doit avoir, dans ce que la base a reçu depuis que la branche en est partie
-// (du meilleur ancêtre commun à la pointe de la base), un commit au même identifiant de changement
-// (`git patch-id --verbatim` : au caractère près, espaces compris, binaires compris). Un seul commit sans pareil, un
-// commit propre vide ou de fusion, aucun commit propre, un historique ou un temps au-delà des bornes : faux, et la
-// suite (le rejeu) décide. Jamais une erreur : un échec de git est « pas prouvé ».
-// Frontière : en lecture seule dans le miroir (aucune réf, aucun objet écrit), sans arbre de travail, sans
-// attributs des arbres comparés (`GIT_ATTR_SOURCE` = arbre vide : un `-diff` ou un pilote posé par un agent ne
-// change pas le texte du changement), sans filtre ni programme externe (`--no-ext-diff --no-textconv`).
-// Jamais une preuve venue de l'agent : ni message, ni nom de branche, ni compte rendu n'y entrent.
-export const EQUIVALENT_BASE_MAX_COMMITS = 1000;
-const EQUIVALENT_BUDGET_MS = 30_000;
-const PATCHES_MAX_BYTES = 32 * 1024 * 1024;
+// T-220 : « cette branche est-elle fusionnée dans sa base ? », une seule épreuve pour la lecture (`check`) et pour le
+// replacement réel, à trois valeurs. Elle remplace le contenu par fichier (`changesInBase`, T-126) et les trois autres
+// réponses de l'hôte (`bottomInBase`, `bottomRewritten`, `baseMerged`).
+//   - fusionnée : la pointe de la branche est dans la base par ascendance (avec au moins un commit propre, c'est-à-dire
+//     au-delà de `builtOn`, la base de départ), ou fusionner la pointe dans la base ne change pas l'arbre de la base
+//     (une fusion classique, un squash, un rebase, une pile réécrite : les identifiants des commits n'y comptent pas) ;
+//   - non : la base ne contient pas ce changement (la fusion le ferait changer l'arbre de la base) ;
+//   - pas prouvé, avec une raison fermée : rien n'a pu être dit (miroir pas à jour, aucun ancêtre commun, épreuve en
+//     conflit, branche sans commit propre, base de départ inconnue, borne dépassée, erreur de git). « Pas prouvé » n'est
+//     pas « non » : l'appelant ne change rien et réessaie.
+// Gardes de l'arbre : base de départ connue et ancêtre de la pointe, au moins un commit propre, arbre de la pointe
+// différent de celui de la base de départ (une branche vidée par un agent n'a rien à être fusionnée), et seulement pour
+// une base `origin/<b>` (une base `agent/<x>` n'est jamais prouvée par l'arbre : la branche du haut ne l'est pas parce
+// que celle du dessous l'est). La branche est celle de l'équipe (ce que forge porte), la base celle du miroir d'origine
+// (ce que GitHub a) : une équipe qui porte un correctif pas encore livré a un autre arbre, donc « non ».
+// Frontière : lecture seule dans le miroir (`merge-tree --write-tree` n'écrit que des objets, sans réf), sans arbre de
+// travail, attributs de l'arbre vide (`GIT_ATTR_SOURCE`), sans filtre ni programme externe. Jamais une preuve venue de
+// l'agent : ni message, ni nom de branche, ni compte rendu n'y entrent. Jamais une erreur : un échec de git est « pas prouvé ».
+const PROOF_BUDGET_MS = 30_000;
+// Un miroir d'origine lu il y a plus longtemps ne dit pas ce que GitHub a : un « non » (ou un conflit) y est « pas prouvé ».
+export const MIRROR_FRESH_MS = 30 * 60_000;
 
-export async function changesInBase(
+export type MergedProof =
+  | { kind: "merged"; onto: string; via: "ancestry" | "tree"; commits: number }
+  | { kind: "no"; onto: string; teamAhead: boolean }
+  // `tipInBase` : la pointe est dans la base par ascendance, sans commit propre (une sous-tâche qui vient d'être donnée).
+  | { kind: "unproven"; onto: string; reason: UnprovenReason; detail: string; tipInBase?: true };
+
+class Unproven_ extends Error {
+  reason: UnprovenReason;
+  constructor(reason: UnprovenReason, detail: string) { super(detail); this.reason = reason; }
+}
+
+export async function proveInBase(
   ctx: Context, mirror: string,
-  q: { tip: string; onto: string; builtOn: string | null; alternates?: string[] },
-): Promise<{ proved: boolean; commits: number }> {
-  const no = { proved: false, commits: 0 };
-  if (!isSha(q.tip) || !isSha(q.onto) || (q.builtOn !== null && !isSha(q.builtOn))) return no;
+  q: { branch: string; tip: string; onto: string; builtOn: string | null; origin?: { mirror: string; ref: string } | null },
+): Promise<MergedProof> {
+  const unproven = (reason: UnprovenReason, detail: string, tipInBase?: true): MergedProof => ({
+    kind: "unproven", onto: q.onto, reason, detail, ...(tipInBase === undefined ? {} : { tipInBase }),
+  });
+  if (!isSha(q.tip) || !isSha(q.onto) || (q.builtOn !== null && !isSha(q.builtOn))) return unproven("git-error", "git answered with something that is not a commit id");
   const git = gitIn(ctx, mirror);
   const started = Date.now();
-  const left = () => Math.min(GIT_MS, EQUIVALENT_BUDGET_MS - (Date.now() - started));
-  const alt: Record<string, string> = q.alternates === undefined || q.alternates.length === 0 ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: q.alternates.join(":") };
-  const run = async (args: string[], extra: Parameters<typeof git>[2] = {}) => {
-    const timeoutMs = left();
-    if (timeoutMs <= 0) return null;
-    const r = await git(timeoutMs, args, { ...extra, env: { ...alt, ...extra.env } });
-    return r.timedOut || r.code !== 0 || r.tooLarge === true ? null : r;
+  // Chaque appel : null quand git répond non (code 1, pour `--is-ancestor` et `merge-base`), « pas prouvé » quand il échoue ou dépasse la borne.
+  const run = async (what: string, args: string[], extra: Parameters<typeof git>[2] = {}, okCodes: number[] = [0]) => {
+    const timeoutMs = Math.min(GIT_MS, PROOF_BUDGET_MS - (Date.now() - started));
+    if (timeoutMs <= 0) throw new Unproven_("over-limit", `the proof took longer than its budget (${PROOF_BUDGET_MS / 1000} s)`);
+    const r = await git(timeoutMs, args, extra);
+    if (r.timedOut || r.tooLarge === true) throw new Unproven_("over-limit", `${what} took longer than its limit`);
+    if (!okCodes.includes(r.code)) throw new Unproven_("git-error", `${what}: ${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}`);
+    return r;
   };
+  const isAncestor = async (a: string, b: string) => (await run("merge-base --is-ancestor", ["merge-base", "--is-ancestor", a, b], {}, [0, 1])).code === 0;
   try {
-    const empty = await run(["hash-object", "-t", "tree", "--stdin"], { input: "" });
-    const emptyTree = empty?.stdout.trim() ?? "";
-    if (!isSha(emptyTree)) return no;
-    const env = { GIT_ATTR_SOURCE: emptyTree };
-    // Où la branche est partie de la base : le meilleur ancêtre commun (absent : rien ne se prouve).
-    const fork = await run(["merge-base", q.tip, q.onto]);
-    const forkAt = fork?.stdout.trim() ?? "";
-    if (!isSha(forkAt)) return no;
-    // Les commits propres : ceux de `builtOn` à la pointe (sans `builtOn`, tous ceux que la base n'a pas).
-    let own: string[];
-    if (q.builtOn !== null) {
-      if ((await run(["merge-base", "--is-ancestor", q.builtOn, q.tip])) === null) return no;
-      own = ["--not", q.builtOn];
-    } else own = ["--not", q.onto];
-    const ownRange = [q.tip, ...own];
-    const listed = await run(["rev-list", `--max-count=${REPLAY_MAX_COMMITS + 1}`, ...ownRange]);
-    const ownCommits = listed?.stdout.split("\n").filter((l) => l !== "") ?? [];
-    if (ownCommits.length === 0 || ownCommits.length > REPLAY_MAX_COMMITS || !ownCommits.every(isSha)) return no;
-    const merges = await run(["rev-list", "--merges", "--max-count=1", ...ownRange]);
-    if (merges === null || merges.stdout.trim() !== "") return no;
-    const received = await run(["rev-list", `--max-count=${EQUIVALENT_BASE_MAX_COMMITS + 1}`, q.onto, "--not", forkAt]);
-    const receivedCount = received?.stdout.split("\n").filter((l) => l !== "").length ?? 0;
-    if (received === null || receivedCount > EQUIVALENT_BASE_MAX_COMMITS) return no;
-    // Ce que chaque commit fait à chaque chemin : « mode avant, mode après, blob avant, blob après, état, chemin ».
-    // Un `patch-id` ne regarde pas où le changement s'applique : le même bloc ajouté à deux endroits d'un fichier
-    // donne le même. Les blobs avant et après le disent.
-    const touches = async (range: string[]): Promise<Map<string, Set<string>> | null> => {
-      const log = await run(["log", "--raw", "--no-abbrev", "--no-renames", "--no-merges", "--no-color", "--no-ext-diff", "--no-textconv",
-        "--format=commit %H", ...range], { env, maxOutputBytes: PATCHES_MAX_BYTES });
-      if (log === null) return null;
-      const byCommit = new Map<string, Set<string>>();
-      let current: Set<string> | null = null;
-      for (const line of log.stdout.split("\n")) {
-        if (line.startsWith("commit ")) {
-          const sha = line.slice(7);
-          if (!isSha(sha)) return null;
-          current = new Set();
-          byCommit.set(sha, current);
-        } else if (line.startsWith(":") && current !== null) current.add(line);
-      }
-      return byCommit;
+    // Les commits propres : ceux de `builtOn` à la pointe. `null` : un `builtOn` inutilisable (absent ou pas un ancêtre).
+    const ownCount = async (): Promise<number | null> => {
+      if (q.builtOn === null) return null;
+      const counted = await git(GIT_MS, ["rev-list", "--count", q.tip, "--not", q.builtOn]);
+      return counted.code === 0 && !counted.timedOut && /^\d+$/.test(counted.stdout.trim()) ? Number(counted.stdout.trim()) : null;
     };
-    const mine = await touches(ownRange);
-    if (mine === null) return no;
-    const theirs = await touches([q.onto, "--not", forkAt]);
-    if (theirs === null) return no;
-    const there = new Set<string>();
-    for (const lines of theirs.values()) for (const l of lines) there.add(l);
-    // Un commit propre sans chemin touché (vide) n'a pas de pareil : pas prouvé. Chaque chemin touché doit être
-    // touché de même (mêmes blobs avant et après) par un commit que la base a reçu.
-    return ownCommits.every((c) => { const t = mine.get(c); return t !== undefined && t.size > 0 && [...t].every((l) => there.has(l)); })
-      ? { proved: true, commits: ownCommits.length } : no;
-  } catch {
-    return no;
+    // La pointe est dans la base : fusionnée si elle y a mis quelque chose (sans commit propre, c'est une sous-tâche
+    // qui vient d'être donnée : dans le socle sans y avoir été fusionnée). Un `builtOn` inutilisable ne dit pas qu'il
+    // n'y a pas de commit propre : l'ascendance seule fait foi (la fusion se reconnaît quoi que dise la fiche).
+    if (await isAncestor(q.tip, q.onto)) {
+      if (q.builtOn === null) return unproven("no-start-base", "the branch has no record of the base it stands on");
+      const own = await ownCount();
+      if (own === 0) return unproven("no-own-commit", "the branch has no commit of its own", true);
+      return { kind: "merged", onto: q.onto, via: "ancestry", commits: own ?? 0 };
+    }
+    // Hors de la base par ascendance : l'arbre ne se prouve que contre `origin/<b>`.
+    if (q.origin === undefined || q.origin === null) return { kind: "no", onto: q.onto, teamAhead: false };
+    if (q.builtOn === null) return unproven("no-start-base", "the branch has no record of the base it stands on");
+    // Une base de départ absente du miroir (git répond 128) ou qui n'est plus dans la branche : inconnue, jamais une erreur.
+    const built = await run("merge-base --is-ancestor", ["merge-base", "--is-ancestor", q.builtOn, q.tip], {}, [0, 1, 128]);
+    if (built.code !== 0) return unproven("no-start-base", `the branch no longer contains ${q.builtOn.slice(0, 12)}, the base it was built on`);
+    const own = await ownCount();
+    if (own === null) return unproven("git-error", "the commits of the branch could not be counted");
+    if (own === 0) return unproven("no-own-commit", "the branch has no commit of its own");
+    const trees = (await run("rev-parse of the trees", ["rev-parse", `${q.tip}^{tree}`, `${q.builtOn}^{tree}`, `${q.onto}^{tree}`])).stdout.trim().split("\n");
+    const [tipTree, builtTree, ontoTree] = trees;
+    if (trees.length !== 3 || ![tipTree, builtTree, ontoTree].every((t) => t !== undefined && isSha(t))) return unproven("git-error", "git answered with something that is not a tree id");
+    if (tipTree === builtTree) return unproven("no-own-commit", "the commits of the branch change nothing");
+    const emptyTree = (await run("empty tree", ["hash-object", "-t", "tree", "--stdin"], { input: "" })).stdout.trim();
+    if (!isSha(emptyTree)) return unproven("git-error", "git answered with something that is not a tree id");
+    // Aucun ancêtre commun : `merge-base` rend 1 sans rien dire (la fusion refuserait des histoires sans lien).
+    if ((await run("merge-base", ["merge-base", q.tip, q.onto], {}, [0, 1])).code === 1) return stale(unproven("no-common-ancestor", "the branch and its base share no history"));
+    const merged = await run("merge-tree", ["merge-tree", "--write-tree", "--no-messages", q.onto, q.tip], { env: { GIT_ATTR_SOURCE: emptyTree } }, [0, 1]);
+    if (merged.code === 1) return stale(unproven("conflict", "merging the branch into its base conflicts"));
+    if (merged.stdout.split("\n", 1)[0]!.trim() === ontoTree) return { kind: "merged", onto: q.onto, via: "tree", commits: own };
+    return stale({ kind: "no", onto: q.onto, teamAhead: await teamAhead(tipTree!) });
+  } catch (e) {
+    if (e instanceof Unproven_) return unproven(e.reason, e.message);
+    return unproven("git-error", "git failed");
+  }
+
+  // Un miroir d'origine lu il y a longtemps : ce que GitHub a n'est pas ce qu'il dit, aucune réponse négative ne vaut.
+  function stale(answer: MergedProof): MergedProof {
+    if (answer.kind === "merged" || q.origin === undefined || q.origin === null) return answer;
+    const at = mirrorRefreshedAt(q.origin.mirror);
+    if (at === null || Date.now() - Date.parse(at) <= MIRROR_FRESH_MS) return answer;
+    return unproven("mirror-stale", `the origin mirror was last read on ${at}`);
+  }
+  // Le miroir d'origine porte la branche, avec un autre arbre : l'équipe porte des commits que GitHub n'a pas.
+  async function teamAhead(tipTree: string): Promise<boolean> {
+    if (q.origin === undefined || q.origin === null) return false;
+    try {
+      const r = await gitIn(ctx, q.origin.mirror)(GIT_MS, ["rev-parse", "--verify", "--quiet", `refs/heads/${q.branch}^{tree}`]);
+      const theirs = r.stdout.trim();
+      return r.code === 0 && !r.timedOut && isSha(theirs) && theirs !== tipTree;
+    } catch {
+      return false;
+    }
   }
 }
 
-// T-190 : « le contenu de la branche est dans la base », prouvé par l'arbre, quels que soient les identifiants des
-// commits. La fusion de la pointe dans la base ne change rien à l'arbre de la base. Une pile rejouée (copies des
-// commits) puis fusionnée avec les commits d'origine, ou écrasée en un seul, n'a ni les mêmes identifiants ni les
-// mêmes changements commit par commit : seul l'arbre le dit. Gardes : la branche a au moins un commit propre
-// (`builtOn` à la pointe) et son arbre diffère de celui de `builtOn` (une branche vide, ou dont les commits ne
-// changent rien, n'a rien à être fusionnée). Sans `builtOn`, rien ne se prouve. Jamais une erreur : un échec de git,
-// un conflit ou une histoire sans ancêtre commun est « pas prouvé ». Frontière de `changesInBase` : lecture seule
-// (`merge-tree --write-tree` n'écrit que des objets, sans réf), sans arbre de travail, attributs de l'arbre vide.
-export async function treeInBase(
-  ctx: Context, mirror: string, q: { tip: string; onto: string; builtOn: string | null },
-): Promise<boolean> {
-  if (!isSha(q.tip) || !isSha(q.onto) || q.builtOn === null || !isSha(q.builtOn)) return false;
-  const git = gitIn(ctx, mirror);
-  const run = async (args: string[], extra: Parameters<typeof git>[2] = {}) => {
-    const r = await git(GIT_MS, args, extra);
-    return r.timedOut || r.code !== 0 || r.tooLarge === true ? null : r;
-  };
+// La même épreuve pour une branche et une base nommées, sans replacer rien : lit la pointe de la branche (miroir de
+// l'équipe) et celle de la base, fait entrer les objets de la base dans le miroir de l'équipe (fetch local), puis prouve.
+// Pour le replacement d'une pile, qui prouve la branche du bas fusionnée. Jamais une erreur : « pas prouvé ».
+export async function proveBranchMerged(ctx: Context, repository: string, branch: string, base: string): Promise<MergedProof> {
   try {
-    if ((await run(["merge-base", "--is-ancestor", q.builtOn, q.tip])) === null) return false;
-    const counted = await run(["rev-list", "--count", q.tip, "--not", q.builtOn]);
-    if (counted === null || !/^[1-9]\d*$/.test(counted.stdout.trim())) return false;
-    const trees = await run(["rev-parse", `${q.tip}^{tree}`, `${q.builtOn}^{tree}`, `${q.onto}^{tree}`]);
-    const [tipTree, builtTree, ontoTree] = trees?.stdout.trim().split("\n") ?? [];
-    if (![tipTree, builtTree, ontoTree].every((t) => t !== undefined && isSha(t)) || tipTree === builtTree) return false;
-    const empty = await run(["hash-object", "-t", "tree", "--stdin"], { input: "" });
-    const emptyTree = empty?.stdout.trim() ?? "";
-    if (!isSha(emptyTree)) return false;
-    const merged = await run(["merge-tree", "--write-tree", "--no-messages", q.onto, q.tip], { env: { GIT_ATTR_SOURCE: emptyTree } });
-    return merged !== null && merged.stdout.split("\n", 1)[0]!.trim() === ontoTree;
-  } catch {
-    return false;
+    const tips = await readTips(ctx, repository, branch, base);
+    return await proveInBase(ctx, repoTeamMirror(repository), {
+      branch, tip: tips.oldTip, onto: tips.onto, builtOn: branchRecord(repository, branch)?.builtOn ?? null, origin: originOf(repository, base),
+    });
+  } catch (e) {
+    if (e instanceof ForgeError) return { kind: "unproven", onto: "", reason: "git-error", detail: e.message };
+    throw e;
   }
+}
+
+const originOf = (repository: string, base: string) =>
+  base.startsWith("origin/") ? { mirror: repoOriginMirror(repository), ref: `refs/heads/${base.slice("origin/".length)}` } : null;
+
+// La pointe de la branche et celle de sa base, lues dans le miroir où chacune vit ; les objets d'une base `origin/<b>`
+// entrent dans le miroir de l'équipe (les commits rejoués y auraient sinon un parent absent) par un fetch local, qui
+// vérifie chaque objet reçu et ne prend que cette branche. Une base absente ou un git en échec : une ForgeError.
+async function readTips(ctx: Context, repository: string, branch: string, base: string): Promise<{ oldTip: string; onto: string }> {
+  const team = repoTeamMirror(repository);
+  const git = gitIn(ctx, team);
+  const must = async (what: string, p: ReturnType<typeof git>) => {
+    const r = await p;
+    if (r.timedOut) throw new ForgeError(`cannot replace ${branch}: ${what} timed out`);
+    if (r.code !== 0) throw new ForgeError(`cannot replace ${branch}: ${what}: ${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}`);
+    return r.stdout;
+  };
+  const oldTip = (await must("rev-parse", git(GIT_MS, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]))).trim();
+  let onto: string;
+  if (base.startsWith("origin/")) {
+    const origin = repoOriginMirror(repository);
+    const ref = `refs/heads/${base.slice("origin/".length)}`;
+    onto = (await must("rev-parse of the base", gitIn(ctx, origin)(GIT_MS, ["rev-parse", "--verify", `${ref}^{commit}`]))).trim();
+    await must(`fetching the base (at most ${FETCH_MS / 1000} s)`, git(FETCH_MS, ["-c", "fetch.fsckObjects=true", "fetch", "--no-tags", "--no-write-fetch-head",
+      "--no-recurse-submodules", "--no-auto-gc", origin, ref]));
+  } else {
+    onto = (await must("rev-parse of the base", git(GIT_MS, ["rev-parse", "--verify", `refs/heads/${base}^{commit}`]))).trim();
+  }
+  if (!isSha(onto) || !isSha(oldTip)) throw new ForgeError(`cannot replace ${branch}: git answered with something that is not a commit id`);
+  await must("the base is in the team mirror", git(GIT_MS, ["cat-file", "-e", `${onto}^{commit}`]));
+  return { oldTip, onto };
 }
 
 // Replace `branch` (de `repository`) sur la pointe de sa base `base`
@@ -241,7 +283,7 @@ export async function treeInBase(
 // un git qui échoue autrement que par un conflit, est une ForgeError : rien n'a bougé.
 // `dryRun` (T-72) : la même lecture sans rien écrire (ni réf, ni fiche) ; `replaced` y dit « pas dans le socle ».
 export async function replayBranch(
-  ctx: Context, repository: string, branch: string, base: string, opts: { dryRun?: boolean } = {},
+  ctx: Context, repository: string, branch: string, base: string, opts: { dryRun?: boolean; proof?: boolean } = {},
 ): Promise<ReplayOutcome> {
   const team = repoTeamMirror(repository);
   const git = gitIn(ctx, team);
@@ -252,55 +294,30 @@ export async function replayBranch(
     return r.stdout;
   };
 
-  const oldTip = (await must("rev-parse", git(GIT_MS, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]))).trim();
-  // La pointe de la base, lue dans le miroir où elle vit.
-  let onto: string;
-  if (base.startsWith("origin/")) {
-    const origin = repoOriginMirror(repository);
-    const ref = `refs/heads/${base.slice("origin/".length)}`;
-    onto = (await must("rev-parse of the base", gitIn(ctx, origin)(GIT_MS, ["rev-parse", "--verify", `${ref}^{commit}`]))).trim();
-    // Les objets de la base entrent dans le miroir des agents (les commits
-    // rejoués y auraient sinon un parent absent) : par un fetch local, qui
-    // vérifie chaque objet reçu et ne prend que cette branche.
-    await must(`fetching the base (at most ${FETCH_MS / 1000} s)`, git(FETCH_MS, ["-c", "fetch.fsckObjects=true", "fetch", "--no-tags", "--no-write-fetch-head",
-      "--no-recurse-submodules", "--no-auto-gc", origin, ref]));
-  } else {
-    onto = (await must("rev-parse of the base", git(GIT_MS, ["rev-parse", "--verify", `refs/heads/${base}^{commit}`]))).trim();
-  }
-  if (!isSha(onto) || !isSha(oldTip)) throw new ForgeError(`cannot replace ${branch}: git answered with something that is not a commit id`);
-  await must("the base is in the team mirror", git(GIT_MS, ["cat-file", "-e", `${onto}^{commit}`]));
+  const { oldTip, onto } = await readTips(ctx, repository, branch, base);
 
   const record = branchRecord(repository, branch);
+  // L'épreuve unique (T-220) : la même réponse en lecture et en replacement réel. Une lecture qui la demande (`proof`) rend
+  // ses trois valeurs et ne rejoue rien. Sinon, ce qu'elle dit fusionné est tenu pour fusionné (sans objet, sans rejeu ni
+  // mission) ; « non » et « pas prouvé » gardent le rejeu, comme avant.
+  const prove = () => proveInBase(ctx, team, { branch, tip: oldTip, onto, builtOn: record?.builtOn ?? null, origin: originOf(repository, base) });
+  if (opts.proof === true) {
+    const proof = await prove();
+    if (proof.kind === "merged") return { kind: "no-object", onto, commits: proof.commits };
+    if (proof.kind === "no") return { kind: "not-merged", onto, teamAhead: proof.teamAhead };
+    return { kind: "unproven", onto, reason: proof.reason, detail: proof.detail };
+  }
   // Déjà posée sur la base (un rejeu interrompu entre `update-ref` et la fiche,
   // ou une base qui n'a pas bougé) : rien à rejouer, la fiche est mise à jour.
   if ((await git(GIT_MS, ["merge-base", "--is-ancestor", onto, oldTip])).code === 0) {
     if (record !== null && record.builtOn !== onto && opts.dryRun !== true) setBuiltOn(repository, branch, onto);
     return { kind: "current", onto };
   }
-  // Une fusion se reconnaît par l'ascendance : la pointe de la branche est dans sa base, il n'y a rien à
-  // replacer ni à rendre à un agent (une fusion par écrasement, qui n'a pas ce lien, passe par le rejeu
-  // ci-dessous, où chaque commit devenu vide tombe). `commits: 0` : rien n'a été compté.
-  // Une branche sans commit propre (une sous-tâche qui vient d'être donnée : sa pointe est l'ancienne pointe
-  // de la base) est dans le socle sans y avoir été fusionnée : la preuve demande au moins un commit au-delà de
-  // `builtOn`. Sans fiche, ou sans `builtOn`, rien ne le prouve : la suite décide.
-  if (record !== null && record.builtOn !== null && (await git(GIT_MS, ["merge-base", "--is-ancestor", oldTip, onto])).code === 0) {
-    // Un `builtOn` inutilisable (un objet absent du miroir après un gc ou un force-push) ne peut pas dire que la
-    // branche n'a pas de commit propre : jamais une erreur, et l'ascendance seule (la fusion se reconnaît
-    // quoi que dise la fiche) fait foi.
-    const counted = await git(GIT_MS, ["rev-list", "--count", oldTip, "--not", record.builtOn]);
-    const usable = counted.code === 0 && !counted.timedOut;
-    if (!usable || counted.stdout.trim() !== "0") return { kind: "no-object", onto, commits: 0 };
-  }
-  // Une fusion que GitHub a réécrite (T-126) : chaque commit propre a son pareil dans ce que la base a reçu.
-  // Sans objet comme la fusion par écrasement ci-dessous, mais sans rejouer rien : la branche ne bouge pas.
-  // Seulement pour une base `origin/<b>` : sur une base `agent/<x>`, la preuve par pareil pourrait rendre une sous-tâche du haut sans objet à tort.
-  const equivalent = base.startsWith("origin/") ? await changesInBase(ctx, team, { tip: oldTip, onto, builtOn: record?.builtOn ?? null }) : null;
-  if (equivalent?.proved === true) return { kind: "no-object", onto, commits: equivalent.commits };
-  // T-190 : la lecture seule (`check`) reconnaît aussi une branche dont la fusion ne change rien à l'arbre de la base.
-  // Le vrai replacement n'y change rien : il rejoue comme avant (rien ne l'a demandé).
-  if (opts.dryRun === true && base.startsWith("origin/") && await treeInBase(ctx, team, { tip: oldTip, onto, builtOn: record?.builtOn ?? null })) {
-    return { kind: "no-object", onto, commits: 0 };
-  }
+  const proof = await prove();
+  if (proof.kind === "merged") return { kind: "no-object", onto, commits: proof.commits };
+  // Une branche sans commit propre (une sous-tâche qui vient d'être donnée : sa pointe est l'ancienne pointe de la base)
+  // est dans le socle sans y avoir été fusionnée : sans objet comme avant, mais jamais dite fusionnée par l'épreuve.
+  if (proof.kind === "unproven" && proof.tipInBase === true) return { kind: "no-object", onto, commits: 0 };
   // Demandé ici, pas avant : une branche déjà sur son socle ne rejoue rien et n'interroge pas git là-dessus.
   // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
   // des arbres fusionnés. Une autre version de git pourrait le lire ; un

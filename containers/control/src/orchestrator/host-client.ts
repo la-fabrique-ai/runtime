@@ -1,5 +1,6 @@
 import { isRedoState, REBUILD_CAPABILITY } from "../../../../shared/src/container-api/rebuild.ts";
 import { CI_STATE_CAPABILITY, isCiPass } from "../../../../shared/src/container-api/ci-state.ts";
+import { isUnprovenReason, MERGED_PROOF_CAPABILITY } from "../../../../shared/src/container-api/merged-proof.ts";
 import { ASIDE_STATES, type AsideAction, type AsideEffect, type AsideReason, type AsideState } from "../../../../shared/src/container-api/aside.ts";
 import { connect } from "node:net";
 import { parseResearchQuestions, type ResearchQuestion } from "../../../../shared/src/ticket/research-questions.ts";
@@ -138,7 +139,9 @@ export interface HostApi {
   // T-72 : la même lecture, sans rien déplacer : `no-object` dit que la branche est dans le socle (sommet dans
   // `base`, ou rejeu vide : la fusion par écrasement) ; tout autre résultat dit qu'elle n'y est pas. Absent d'un
   // hôte plus ancien : une HostError (« unknown field check »), jamais « fusionnée ».
-  inBase(branch: StackBranch): Promise<ReplaceOutcome>;
+  // T-220 : avec `proof`, et seulement si l'hôte annonce MERGED_PROOF_CAPABILITY (sinon la demande reste celle d'avant), la
+  // réponse a trois valeurs : `no-object` (fusionnée), `not-merged` (non) et `unproven` (pas prouvé, avec sa raison).
+  inBase(branch: StackBranch, opts?: { proof?: boolean }): Promise<ReplaceOutcome>;
   // Décision 51 : l'hôte rafraîchit les miroirs des dépôts qui ont une clé de
   // déploiement, au plus toutes les cinq minutes ; un échec n'échoue pas le verbe.
   refresh(): Promise<Refreshed>;
@@ -475,6 +478,12 @@ function parseReplaced(r: Obj): ReplaceOutcome {
   if (o.kind === "no-object" && exact(o, ["kind", "onto", "commits"]) && isStr(o.onto) && isId(o.commits)) {
     return { kind: "no-object", onto: o.onto, commits: o.commits };
   }
+  if (o.kind === "not-merged" && exact(o, ["kind", "onto", "teamAhead"]) && isStr(o.onto) && typeof o.teamAhead === "boolean") {
+    return { kind: "not-merged", onto: o.onto, teamAhead: o.teamAhead };
+  }
+  if (o.kind === "unproven" && exact(o, ["kind", "onto", "reason", "detail"]) && isStr(o.onto) && isUnprovenReason(o.reason) && isStr(o.detail)) {
+    return { kind: "unproven", onto: o.onto, reason: o.reason, detail: o.detail };
+  }
   if (o.kind === "needs-agent" && exact(o, ["kind", "reason", "detail"], ["oldBase", "oldTip"]) && isStr(o.reason) && isStr(o.detail) &&
     (o.oldBase === undefined || isStr(o.oldBase)) && (o.oldTip === undefined || isStr(o.oldTip))) {
     return { kind: "needs-agent", reason: o.reason, detail: o.detail, ...(o.oldBase === undefined || o.oldTip === undefined ? {} : { oldBase: o.oldBase, oldTip: o.oldTip }) };
@@ -677,7 +686,9 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
       }
     },
     align: (repository, branches) => run({ op: "align", repository, branches }, parseAligned),
-    inBase: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true }, parseReplaced),
+    // `proof` ne part que vers un hôte qui a annoncé sa capacité à une lecture d'état d'avant : un autre refuserait la clé, ou recevrait une forme qu'il ne connaît pas.
+    inBase: (b, opts) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true,
+      ...(opts?.proof === true && announced.includes(MERGED_PROOF_CAPABILITY) ? { proof: true } : {}) }, parseReplaced),
     refresh: () => run({ op: "refresh" }, parseRefreshed),
     base: async (repository, branch, contains) => {
       const ask = async (withContains: boolean, ids = contains) => run({

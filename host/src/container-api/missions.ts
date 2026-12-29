@@ -10,7 +10,7 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
-import { changesInBase, isSha, replayBranch } from "../services/git/replay.ts";
+import { isSha, proveBranchMerged, replayBranch } from "../services/git/replay.ts";
 import { alignBranches } from "../services/git/align.ts";
 import { compareStacks } from "../services/git/stack-comparison.ts";
 import { parseAlignList } from "../../../shared/src/ticket/aligned.ts";
@@ -40,6 +40,7 @@ import { ASIDE_ACTIONS, ASIDE_CAPABILITY, ASIDE_REASONS, isAsideAction, isAsideR
 import { asideOf, dropRedone } from "../services/project/executor-aside.ts";
 import { NOT_READY_CODE, REBUILD_CAPABILITY } from "../../../shared/src/container-api/rebuild.ts";
 import { CI_STATE_CAPABILITY, ciPassOf } from "../../../shared/src/container-api/ci-state.ts";
+import { MERGED_PROOF_CAPABILITY } from "../../../shared/src/container-api/merged-proof.ts";
 import { rebuildOf } from "../services/project/rebuild-state.ts";
 import { requireExit, setAside } from "./executor-aside.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
@@ -207,7 +208,7 @@ export type MissionRequest =
   | { op: "align"; repository: string; branches: { branch: string; pairs: [string, string][] }[] }
   // `check` (T-72) : la même lecture, sans rien déplacer ni refuser sur la base de la fiche ou un exécuteur : la branche
   // est-elle dans le socle (`no-object`) ? Le geste « ce ticket est fusionné » s'appuie dessus.
-  | { op: "replace"; repository: string; branch: string; base: string; check?: true }
+  | { op: "replace"; repository: string; branch: string; base: string; check?: true; proof?: true }
   // T-154 : la séparation des `onTop` derniers commits d'une branche rejouée sur la branche `to` de la sous-tâche de résolution
   // que l'orchestrateur a créée (services/git/split-branch.ts). Un verbe du contrôle seul : un exécuteur ne crée aucune branche.
   | { op: "split"; repository: string; branch: string; to: string; onTop: number }
@@ -267,7 +268,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: ["marks", "ci"], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions", "captures"], capture: ["data", "label", "fresh"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check", "proof"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
   "brief-file": ["set", "path", "expect", "sha256", "size", "offset", "data"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], aside: ["to", "action", "reason"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
 };
@@ -617,7 +618,10 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       if (typeof base !== "string") throw new ForgeError("replace: base must be a string");
       checkBase(base, branch.slice("agent/".length), "replace");
       if (json.check !== undefined && json.check !== true) throw new ForgeError("replace: check must be true when present");
-      return json.check === true ? { op: "replace", repository, branch, base, check: true } : { op: "replace", repository, branch, base };
+      // T-220 : `proof` fait rendre les trois valeurs de « fusionnée ? » ; il ne se demande qu'avec `check` (une lecture).
+      if (json.proof !== undefined && json.proof !== true) throw new ForgeError("replace: proof must be true when present");
+      if (json.proof === true && json.check !== true) throw new ForgeError("replace: proof is a reading: it needs check");
+      return json.check === true ? { op: "replace", repository, branch, base, check: true, ...(json.proof === true ? { proof: true as const } : {}) } : { op: "replace", repository, branch, base };
     }
     case "split": {
       const { repository, branch, to, onTop } = json;
@@ -1307,7 +1311,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         // Un arrêt marqué que ce processus ne suit pas (l'hôte a redémarré) reprend ici, au tour de l'orchestrateur.
         const rows = await status(d.ctx, p, (name, mark) => beginStop(d, name, mark, false), { marks: req.marks === true, ci: req.ci === true, onRedoFree: () => kickRedo(d) });
         // `capabilities` (T-183, T-184) : ce que l'hôte annonce à l'orchestrateur ; absent d'un hôte plus ancien.
-        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY] }), quiet: true };
+        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY] }), quiet: true };
       }
     case "events":
       return events(d, req.after);
@@ -1402,27 +1406,30 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // les vérifie aussi, mais l'hôte ne s'y fie pas (fichier critique).
       // `check` : une lecture, hors du verrou des exécuteurs ; la fusion se lit dans le socle donné, jamais dans une fiche.
       if (req.check === true) {
-        const read = await exclusive(() => replayBranch(d.ctx, req.repository, req.branch, req.base, { dryRun: true }));
+        const read = await exclusive(() => replayBranch(d.ctx, req.repository, req.branch, req.base, { dryRun: true, proof: req.proof === true }));
         return { reply: () => ({ ok: true, ...read }) };
       }
       const r = await exclusive(async () => {
         const instances = await listInstancesOrFail(bounded(d.ctx), { timeoutMs: INCUS_MS });
         const record = branchRecord(req.repository, req.branch);
-        // La base de la fiche est celle de la dernière mission : une fois la branche d'en dessous fusionnée,
-        // la pile pose celle-ci sur la branche par défaut. Première preuve : l'ascendance (le commit sur lequel la
-        // fiche dit que la branche était posée est dans la branche par défaut du dépôt, jamais une autre branche
-        // d'origine). Repli : la comparaison des changements (fusion par écrasement, rebase ; T-65). Jamais sur la
-        // parole de l'appelant.
+        // La base de la fiche est celle de la dernière mission : une fois la branche d'en dessous fusionnée, la pile pose
+        // celle-ci sur la branche par défaut. La preuve est l'épreuve unique de replay.ts (T-220) appliquée à la branche du
+        // dessous, jamais la parole de l'appelant.
         const holders = executors(p).map((m) => ({ name: m.name, held: readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]) }));
         // Les refus propres à l'hôte d'abord (une branche tenue, une clé abîmée), sans aucun appel git : un refus ne touche à rien.
         refuseReplace(req, holders, null);
         const changed = record !== null && record.base !== req.base;
-        // La branche par défaut ne se lit que si la base demandée est `origin/<b>` : sinon l'ascendance n'a rien à prouver.
+        // La branche par défaut ne se lit que si la base demandée est `origin/<b>` : sinon rien n'est à prouver.
         const home = changed && req.base.startsWith("origin/") ? await knownBase(d.ctx, p, req.repository, repoOriginMirror(req.repository)) : null;
-        const moved = changed && (await baseMerged(d.ctx, req.repository, record, req.base, home)
-          || await bottomRewritten(d.ctx, req.repository, record.base, req.base)
-          || await bottomInBase(d.ctx, req.repository, record.base, req.base));
-        refuseReplace(req, holders, record, moved);
+        let why: string | null = null;
+        let moved = false;
+        if (changed && record.base.startsWith("agent/") && home !== null && req.base === `origin/${home}`) {
+          const proof = await proveBranchMerged(d.ctx, req.repository, record.base, req.base);
+          moved = proof.kind === "merged";
+          if (proof.kind === "unproven") why = `${proof.reason}: ${proof.detail}`;
+          else if (proof.kind === "no") why = "the base does not hold its changes";
+        }
+        refuseReplace(req, holders, record, moved, why);
         // La pile d'avant (T-118) : la base de la fiche et la pointe, lues avant que rien ne bouge, pour que `compare` la retrouve.
         const before = { oldBase: record?.builtOn ?? null, oldTip: await mirrorTip(d.ctx, repoTeamMirror(req.repository), `refs/heads/${req.branch}`) };
         const out = await replayBranch(d.ctx, req.repository, req.branch, req.base);
@@ -2746,22 +2753,6 @@ async function executorSession(ctx: Context, p: ProjectConfig, name: string, run
   return clones.every((c) => c.state === "clean") ? state : "unknown";
 }
 
-// La base d'une branche empilée (`agent/<x>`) est fusionnée dans la branche par défaut du dépôt, quand la pile
-// la pose maintenant sur `origin/<b>` : le commit de cette base sur lequel la fiche dit que la branche était
-// posée est un ancêtre de la pointe de `origin/<b>`, dans le miroir d'origine. Rien d'autre ne le prouve ici :
-// une fusion par écrasement n'a pas ce lien, et la fiche garde sa base (le refus de `refuseReplace` demeure).
-export async function baseMerged(
-  ctx: Context, repository: string, record: { base: string; builtOn: string | null }, base: string, defaultBranch: string | null,
-): Promise<boolean> {
-  if (!record.base.startsWith("agent/") || defaultBranch === null || base !== `origin/${defaultBranch}` || record.builtOn === null || !isSha(record.builtOn)) return false;
-  const tip = await mirrorTip(ctx, repoOriginMirror(repository), `refs/heads/${base.slice("origin/".length)}`);
-  if (tip === null) return false;
-  const r = await ctx.exec(["git", `--git-dir=${repoOriginMirror(repository)}`, "merge-base", "--is-ancestor", record.builtOn, tip],
-    { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_MS });
-  if (r.timedOut) throw new ForgeError(`git merge-base in the origin mirror timed out after ${GIT_MS / 1000} s`);
-  return r.code === 0;
-}
-
 // Les deux refus propres à l'hôte du verbe `replace` : une branche qu'un
 // exécuteur tient (un replacement sous lui lui ferait perdre son travail, ou le
 // ferait diverger), et une base qui n'est pas celle que la fiche de la branche
@@ -2773,6 +2764,8 @@ export function refuseReplace(
   holders: { name: string; held: HeldMission | null | "unreadable" }[],
   record: { base: string } | null,
   bottomMerged = false,
+  // La raison que l'épreuve a donnée de la branche du dessous (T-220), dite dans le refus.
+  why: string | null = null,
 ): void {
   for (const { name, held } of holders) {
     if (held === "unreadable") throw new ForgeError(`replace ${req.branch}: ${name} has an unreadable mission key: release it first`);
@@ -2783,55 +2776,12 @@ export function refuseReplace(
   // Une base autre que la note n'est acceptée que si le socle noté (la branche du bas) est prouvé fusionné dans
   // elle : le replacement de la suite sur `origin/<b>` après la fusion du bas (T-65).
   if (record !== null && record.base !== req.base && !bottomMerged) {
-    const message = `replace ${req.branch}: its base is ${record.base}, not ${req.base}`;
+    const message = `replace ${req.branch}: its base is ${record.base}, not ${req.base}${why === null ? "" : ` (${record.base} is not proven merged: ${why})`}`;
     // La branche du dessous n'est pas (encore) prouvée dans `origin/<b>` : un refus que l'orchestrateur attend (il ne
     // part pas chez un agent). Toute autre base demandée reste un refus ordinaire.
     throw record.base.startsWith("agent/") && req.base.startsWith("origin/")
       ? new CodedRefusal(`${message} (its bottom branch is not proven merged yet)`, BASE_NOT_MERGED) : new ForgeError(message);
   }
-}
-
-// La branche du bas (`agent/<x>`, la base notée d'une branche) est-elle fusionnée dans `origin/<b>` ? Vrai
-// seulement si les deux sont dans leurs miroirs et si la fusion de la branche du bas dans la pointe de `origin/<b>`
-// est propre et rend l'arbre de cette pointe : ses changements y sont déjà, que la fusion ait eu lieu par commit de
-// fusion, avance rapide, rebase ou écrasement (les commits d'origine n'y sont alors pas, d'où l'arbre et non
-// l'ascendance). Un conflit, un autre arbre, une réf absente ou un git en échec : faux, donc refusé. Lecture
-// seule : les objets de l'essai vont dans un dossier temporaire, aucune réf ne bouge.
-export async function bottomInBase(ctx: Context, repository: string, noted: string, base: string): Promise<boolean> {
-  if (!noted.startsWith("agent/") || !base.startsWith("origin/")) return false;
-  const origin = repoOriginMirror(repository);
-  const team = repoTeamMirror(repository);
-  const bottom = await mirrorTip(ctx, team, `refs/heads/${noted}`);
-  const onto = await mirrorTip(ctx, origin, `refs/heads/${base.slice("origin/".length)}`);
-  if (bottom === null || onto === null) return false;
-  const objects = mkdtempSync(join(tmpdir(), "forge-merged-"));
-  const env = {
-    GIT_TERMINAL_PROMPT: "0", GIT_OBJECT_DIRECTORY: objects,
-    GIT_ALTERNATE_OBJECT_DIRECTORIES: `${join(team, "objects")}:${join(origin, "objects")}`,
-  };
-  try {
-    const r = await ctx.exec(["git", `--git-dir=${team}`, "merge-tree", "--write-tree", "--no-messages", onto, bottom],
-      { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS, env });
-    if (r.timedOut || r.code !== 0) return false;
-    const t = await ctx.exec(["git", `--git-dir=${team}`, "rev-parse", `${onto}^{tree}`], { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS, env });
-    return !t.timedOut && t.code === 0 && r.stdout.split("\n", 1)[0]!.trim() === t.stdout.trim();
-  } finally {
-    rmSync(objects, { recursive: true, force: true });
-  }
-}
-
-// La branche du bas est-elle dans `origin/<b>` sous des commits que GitHub a réécrits à la fusion ? Chaque commit
-// propre du bas a son pareil dans ce que `origin/<b>` a reçu (changesInBase, replay.ts : lecture seule, les objets
-// d'origine se lisent par le miroir d'origine, sans rien y écrire). Faux au moindre doute.
-export async function bottomRewritten(ctx: Context, repository: string, noted: string, base: string): Promise<boolean> {
-  if (!noted.startsWith("agent/") || !base.startsWith("origin/")) return false;
-  const origin = repoOriginMirror(repository);
-  const team = repoTeamMirror(repository);
-  const bottom = await mirrorTip(ctx, team, `refs/heads/${noted}`);
-  const onto = await mirrorTip(ctx, origin, `refs/heads/${base.slice("origin/".length)}`);
-  if (bottom === null || onto === null) return false;
-  const found = await changesInBase(ctx, team, { tip: bottom, onto, builtOn: branchRecord(repository, noted)?.builtOn ?? null, alternates: [join(origin, "objects")] });
-  return found.proved;
 }
 
 // Les exécuteurs en parallèle : le délai de l'orchestrateur (30 s) borne la
