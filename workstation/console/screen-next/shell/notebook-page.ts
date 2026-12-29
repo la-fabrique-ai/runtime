@@ -3,6 +3,7 @@
 // its place whatever it says. The page never scrolls sideways; the date leaves the rows under 1200 px.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
+import type { InputState } from "gpui-base";
 import type { NotebookModel } from "../notebook/page-model.ts";
 import type { ShellWidths } from "../state/widths.ts";
 import { COLORS } from "../theme.ts";
@@ -13,7 +14,7 @@ import { observationRow, setAsideRow, skeletonRow, subjectRow, type RowHandlers 
 
 const W = WORDS.notebookPage;
 export type NotebookHandlers = ControlHandlers & RowHandlers;
-export type NotebookView = { model: NotebookModel; said: string | null; widths: ShellWidths; handlers: NotebookHandlers };
+export type NotebookView = { model: NotebookModel; said: string | null; widths: ShellWidths; handlers: NotebookHandlers; /** The search field (null before it is made) and whether the next page is being read. */ field?: InputState | null; loadingMore?: boolean };
 const SKELETON_ROWS = 6;
 
 function rows(view: NotebookView) {
@@ -23,16 +24,17 @@ function rows(view: NotebookView) {
   if (model.state === "outdated") return [div().max_w(560).text_size(14).text_color(COLORS.warning).child(W.outdated)];
   if (model.state === "unreadable") return [div().max_w(560).text_size(14).text_color(COLORS.warning).child(W.failed), div().max_w(560).text_size(13).text_color(COLORS.faint).child(model.error)];
   const c = model.content;
+  const none = model.search === null ? W.empty[c.tab]! : model.search.answered ? W.search.none : W.search.searching;
   const list = c.tab === "subjects" ? c.rows.map((r) => subjectRow(r, wide, handlers))
     : c.tab === "setAside" ? c.rows.map((r) => setAsideRow(r, wide, handlers.onTicket))
     : c.rows.map((r) => observationRow(r, wide, handlers.onTicket));
-  return list.length === 0 ? [div().pt(12).text_size(14).text_color(COLORS.muted).child(W.empty[c.tab]!)] : list;
+  return list.length === 0 ? [div().pt(12).text_size(14).text_color(COLORS.muted).child(none)] : list;
 }
 
 export function notebookPage(view: NotebookView) {
   const { model, handlers } = view;
   return v_flex().id("notebook-page").flex_1().min_h_0().overflow_y_scrollbar().px(24).pt(20).pb(24).gap(12)
-    .child(notebookControls(model, view.said, handlers))
+    .child(notebookControls(model, view.said, handlers, view.field ?? null, view.loadingMore === true))
     .child(banner(model.state === "ready" ? model.banner : null, handlers))
     .children(rows(view));
 }

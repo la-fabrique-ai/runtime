@@ -24,8 +24,13 @@ export type NotebookSearchReply = {
   counts: Record<NotebookTab, number>;
   /** What the search ran on: how many observations it had, how many the host holds that it did not give, and whether the host gives the next pages. */
   read: { observations: number; missing: number; canPage: boolean };
+  /** The observations the lines of the tabs « En attente », « Observations » and « Mises de côté » name, the best first, at most `ROWS_MAX`: the page holds only the first page of the notebook, the search read all of it. */
+  entries: NotebookEntryView[];
 };
 export type NotebookSearchRequest = { text: string; kind?: string | null; importance?: string | null };
+
+/** The most observations given back with an answer: the lines the page can draw. */
+export const ROWS_MAX = 200;
 
 type Doc = { id: string; title: string; text: string; files: string; ticket: string; tickets: string[] };
 
@@ -97,5 +102,8 @@ export function searchNotebook(data: NotebookData, request: NotebookSearchReques
     observations: found.observations.filter((h) => kind === null || byId.get(h.id)?.kind === kind),
     setAside: found.setAside,
   };
-  return { text, hits, counts, read };
+  const wanted = [...hits.observations.map((h) => h.id), ...hits.setAside.map((h) => h.id)];
+  const given: NotebookEntryView[] = [];
+  for (const id of new Set(wanted)) { const e = byId.get(id); if (e !== undefined && given.length < ROWS_MAX) given.push(e); }
+  return { text, hits, counts, read, entries: given };
 }
