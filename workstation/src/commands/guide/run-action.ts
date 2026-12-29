@@ -12,6 +12,7 @@ import { readTicketWhole, type TicketWhole } from "../../services/host/reading.t
 import { callHost } from "../../services/host/rpc-client.ts";
 import type { LaptopHost } from "../../services/host/state.ts";
 import { isStarted } from "../../../../shared/src/ticket/plan-summary.ts";
+import { closeAfterCancel } from "../../services/git/pr-close.ts";
 import { handsOver, resumes, waitForChange } from "./wait.ts";
 
 const RESUMES = "The work resumes with the orchestrator: a free executor takes it up.";
@@ -80,7 +81,10 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
   // ticket.decide-brief: the channel takes a gesture only with the decision "change" (T-188).
   if (keys.has("gesture") && (a.verb !== "ticket.decide-brief" || params.decision === "change")) params.gesture = randomUUID();
   // A gesture that hands the ticket over, taken or of unknown outcome: the loop waits for what comes back.
-  if ((await send(ctx, host, a.verb, params, label)) === "refused") return;
+  const sent = await send(ctx, host, a.verb, params, label);
+  if (sent === "refused") return;
+  // T-221: a cancellation that went through leaves pull requests without object: closed from here, with this machine's gh.
+  if (sent === "done" && (a.verb === "ticket.cancel" || a.verb === "ticket.cancel-subtask")) await closeAfterCancel(ctx, host, id, process.cwd(), (l) => ctx.out(l));
   const started = isStarted(whole.ticket.status);
   if (handsOver(a.verb, params, started)) await waitForChange(ctx, host, id, a.verb, params);
   else if (resumes(a.verb, params)) ctx.out(RESUMES);

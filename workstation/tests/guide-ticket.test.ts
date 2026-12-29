@@ -25,7 +25,8 @@ test("a confirmed gesture is sent, then the ticket is read again", async () => {
   const ctx = fakeContext({ rules: [rpcAnswers("ticket.read", whole("dev", [{ verb: "ticket.cancel", params: {} }])),
     rpcAnswers("ticket.cancel", OK())], answers: [2, true, 3] });
   assert.equal(await ticketMenu(ctx, HOST, "T-1"), "back");
-  assert.deepEqual(verbs(ctx), ["ticket.read", "ticket.cancel", "ticket.read"]);
+  // T-221: a cancellation that went through asks hello once (can the host say which pull requests to close?).
+  assert.deepEqual(verbs(ctx), ["ticket.read", "ticket.cancel", "hello", "ticket.read"]);
   assert.deepEqual(requests(ctx)[1]!.params, { id: "T-1" });
 });
 

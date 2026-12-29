@@ -17,6 +17,8 @@ export type AcceptedLine = { event: number; by: string; at: string; defects: { s
 export type TicketLine = {
   id: string; title: string; status: string; priority: number; waiting: number; held: boolean; lastQa: "ok" | "ko" | null;
   prs: string[]; subtasks: { ready: number; inDev: number; done: number; cancelled: number };
+  // T-221 (capability `tickets.pr-closing`): how many pull requests of the ticket forge closes from this machine; absent when none, and from an older host.
+  prsToCloseCount?: number;
   // Conflicts and sync (§5.5): absent from an older host.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
   // What keeps the ticket from moving at the orchestrator's last turn (first install, §6.1).
@@ -142,6 +144,8 @@ export type TicketWhole = {
   refusedFixes?: { review: string; reason: string; fixes: { fixes: string | null; title: string }[] }[];
   // Where its stack stands against its base, as in the list (#240, lot 2); absent from an older host.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
+  // T-221 (capability `tickets.pr-closing`): the pull requests this machine closes, as the host says them (checked again before any is closed, pr-close.ts); absent when none, and from an older host.
+  prsToClose?: unknown[];
   briefs: { path: string; hash: string | null; present: boolean; version?: number }[];
   subtasks: {
     id: string; repository: string; position: number; rank: number; status: string; kind: string; fixes: string | null;
@@ -345,7 +349,7 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&
   str(t.id) && str(t.title) && str(t.status) && int(t.priority) && int(t.waiting) && typeof t.held === "boolean" && qa(t.lastQa) &&
   list(t.prs, str) && isObj(t.subtasks) && ["ready", "inDev", "done", "cancelled"].every((k) => int((t.subtasks as Obj)[k])) &&
-  baseOk(t) && waitsOk(t) &&
+  baseOk(t) && waitsOk(t) && (t.prsToCloseCount === undefined || int(t.prsToCloseCount)) &&
   (t.repositories === undefined || list(t.repositories, str)) &&
   awaitsOk(t.awaits) && dateOk(t.updatedAt) && dateOk(t.waitingSince) && (t.createdBy === undefined || strOrNull(t.createdBy)) &&
   (t.sprint === undefined || t.sprint === null || (isObj(t.sprint) && str(t.sprint.name) && str(t.sprint.state))) &&
@@ -371,6 +375,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
     !(t.createdBy === undefined || strOrNull(t.createdBy)) ||
     !(t.options === undefined || list(t.options, (o): o is { option: string; by: string; at: string } => isObj(o) && str(o.option) && str(o.by) && isIsoDate(o.at)))) throw bad();
   if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason) || !baseOk(v) || !waitsOk(v) || !awaitsOk(v.awaits) || !dateOk(v.waitingSince) || !stageFieldsOk(v)) throw bad();
+  if (v.prsToClose !== undefined && !Array.isArray(v.prsToClose)) throw bad();
   if (!list(v.briefs, (b): b is TicketWhole["briefs"][number] => isObj(b) && str(b.path) && strOrNull(b.hash) && typeof b.present === "boolean")) throw bad();
   if (!list(v.subtasks, (s): s is TicketWhole["subtasks"][number] => isObj(s) && str(s.id) && str(s.repository) && int(s.position) && int(s.rank) &&
     str(s.status) && str(s.kind) && strOrNull(s.fixes) && strOrNull(s.reason) && strOrNull(s.branch) && strOrNull(s.pr) && str(s.text) &&

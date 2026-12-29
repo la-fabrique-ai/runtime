@@ -14,6 +14,7 @@ import { fetchAgents, ticketClone } from "./fetch.ts";
 import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
+import { closePrsOfTicket } from "../../services/git/pr-close.ts";
 import { cleanPrText, withAuthorLine } from "../../services/git/pr-text.ts";
 import { tourInputFor, tourLinks } from "../../services/git/pr-tour.ts";
 import { withoutTourBlock } from "../../../../shared/src/safe-text/pr-tour-block.ts";
@@ -333,6 +334,12 @@ export async function cmdShip(
     return 1;
   }
   ctx.out(`${t.id}: shipped, in pr-review. ${prs.length} pull request${prs.length === 1 ? "" : "s"}.`);
+  // T-221: the pull requests of a cancelled sub-task have no object; closed here too, as a pass of forge sync would. Nothing here fails the delivery.
+  try {
+    await closePrsOfTicket(ctx, host, t.id, { root, ownerRepo, say: (l) => ctx.out(l) });
+  } catch (e) {
+    ctx.err(`${t.id}: pull requests without object not closed: ${printable(e instanceof Error ? e.message : String(e))}`);
+  }
   return 0;
 }
 
