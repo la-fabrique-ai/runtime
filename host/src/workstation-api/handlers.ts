@@ -22,6 +22,7 @@ const launch = () => import("./launch.ts");
 const executors = () => import("./executors.ts");
 const actions = () => import("./actions.ts");
 const briefs = () => import("./briefs.ts");
+const briefRequests = () => import("./brief-requests.ts");
 const captures = () => import("./captures.ts");
 const contributor = () => import("./contributor.ts");
 const expiresAt = async (deadline: number) =>
@@ -46,6 +47,11 @@ export const HANDLERS: Handlers = {
   "briefs.remove": async (ctx, p, params) => (await briefs()).removeBrief(ctx, p, params),
   "briefs.sent": async (_ctx, p, params) => (await briefs()).confirmSentVerb(p, params),
   "briefs.versions": async (_ctx, p, params) => (await briefs()).readVersions(p, params),
+  // T-214 : « Créer les tickets » d'un brief déposé (capacité `briefs.requests`) : la demande, son état, son retrait, les options d'un brief sans ticket.
+  "briefs.request-tickets": async (ctx, p, params) => (await briefRequests()).requestTickets(ctx, p, params),
+  "briefs.requests": async (ctx) => (await briefRequests()).readRequestsVerb(ctx),
+  "briefs.request-withdraw": async (_ctx, _p, params) => (await briefRequests()).withdrawRequest(params),
+  "briefs.options-set": async (ctx, p, params, by) => (await briefRequests()).setBriefOptions(ctx, p, params, by),
   // Le carnet : lu par le canal de l'humain (le contenu d'une entrée ne sort que par là).
   "notebook.read": async (ctx, _p, params) => (await reads()).readNotebook(ctx, params),
   "notebook.consolidate": async (ctx) => (await reads()).consolidateNotebook(ctx),

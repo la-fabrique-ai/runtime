@@ -68,6 +68,19 @@ export const briefsColumnsResult = z.looseObject({
 // finis ou annulés). L'accusé : combien de fichiers ont été reçus. Les versions : le numéro et le hash des fichiers de chaque brief.
 export const briefsRemoveResult = z.looseObject({ set: str, brief: str.optional(), removed: z.literal(true), tickets: z.array(str) });
 export const briefsSentResult = z.looseObject({ set: str, files: z.number().int().nonnegative() });
+// T-214. Les demandes « Créer les tickets » d'un brief : l'état de chacune (`queued` : sa ligne attend dans la file des lignes, `rank` 1 est la
+// prochaine ; `running` : la ligne est tapée, `told` dit quand ; `done` : le Pilote est revenu au repos). `waits` : ce qu'une demande en file
+// attend (`ticket` : la préparation d'un ticket devant elle, nommé ; `notices` : d'autres lignes devant elle ; `pilot` : le Pilote occupé).
+export const briefRequestState = z.enum(["queued", "running", "done"]);
+export const briefsRequestTicketsResult = z.looseObject({ set: str, entry: str, state: z.literal("queued"), rank: z.number().int().min(1) });
+export const briefsRequestsResult = z.looseObject({
+  requests: z.array(z.looseObject({
+    set: str, entry: str, at: str, note: str, state: briefRequestState,
+    rank: z.number().int().min(1).optional(), waits: z.enum(["ticket", "notices", "pilot"]).optional(), ticket: str.optional(), told: str.optional(),
+  })),
+});
+export const briefsRequestWithdrawResult = z.looseObject({ set: str, entry: str, withdrawn: z.literal(true) });
+export const briefsOptionsSetResult = z.looseObject({ set: str, entry: str, options: z.array(str) });
 export const briefsVersionsResult = z.looseObject({
   entries: z.record(str, z.looseObject({ version: z.number().int().nonnegative(), files: z.record(str, str) })),
 });
