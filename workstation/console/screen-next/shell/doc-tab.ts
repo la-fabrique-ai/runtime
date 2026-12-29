@@ -5,11 +5,12 @@ import { h_flex, v_flex } from "gpui-base";
 import type { DocGesture, DocModel } from "../ticket/tab-documents.ts";
 import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
+import { approveSplit, chainLine, type ChainBinding } from "./approve-split.ts";
 import { button } from "./button.ts";
 import { documentShape, documentView } from "./document-view.ts";
 import { quote } from "./follow-head.ts";
 
-export type DocHandlers = { onVersion(n: number | null): void; onGesture(gesture: DocGesture): void };
+export type DocHandlers = { onVersion(n: number | null): void; onGesture(gesture: DocGesture): void; chain: ChainBinding };
 
 const pill = (id: string, text: string, selected: boolean, onPress: () => void) =>
   h_flex().id(id).flex_none().px(10).py(4).rounded(8).border_1().border_color(selected ? COLORS.accent : COLORS.line).bg(selected ? COLORS.accentSoft : "#00000000")
@@ -24,11 +25,14 @@ export function docTab(model: DocModel, busy: string | null, handlers: DocHandle
   if (model.shown !== null && model.versions.length < 2) status.push(d.version(model.shown));
   if (model.approval !== null) status.push(model.approval);
   if (model.at !== null) status.push(d.writtenAt(model.at));
-  const gestures = model.gestures.map((g) => button(`doc-${g.id}${g.file ?? ""}`, g.label, { primary: g.primary, disabled: busy !== null }, () => handlers.onGesture(g)));
+  const gestures = model.gestures.map((g) => g.id === "approve" && g.chain === true && g.file !== undefined && g.revision !== undefined
+    ? approveSplit(`doc-approve${g.file}`, g.file, g.revision, busy, handlers.chain)
+    : button(`doc-${g.id}${g.file ?? ""}`, g.label, { primary: g.primary, disabled: busy !== null }, () => handlers.onGesture(g)));
   return v_flex().id(`doc-${model.tab}`).flex_none().gap(12).w_full()
     .children(versions)
     .children(status.length === 0 ? [] : [div().text_size(12.5).text_color(COLORS.muted).child(status.join(" · "))])
     .children(model.old ? [div().text_size(12.5).text_color(COLORS.warning).child(d.readOnly)] : [])
+    .children(model.tab === "need" || model.old ? [] : chainLine(handlers.chain))
     .children(model.options.map((line) => div().text_size(12.5).text_color(COLORS.muted).child(line)))
     .children(model.note === null ? [] : [v_flex().gap(4).child(div().text_size(11).font_semibold().text_color(COLORS.faint).child(d.note.toUpperCase())).child(quote(model.note))])
     .child(model.blocks === null ? documentShape() : model.empty !== null && model.blocks.length === 0 ? div().text_size(13).text_color(COLORS.faint).child(model.empty) : documentView(model.blocks))

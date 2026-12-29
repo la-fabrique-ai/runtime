@@ -60,6 +60,8 @@ import { listKey } from "./state/list-keys.ts";
 import { ticketPageModel } from "./ticket/page-model.ts";
 import { questionsModel } from "./ticket/tab-questions.ts";
 import { panelHost, pilotPanelModel } from "./ticket/pilot-model.ts";
+import { ChainStore } from "./store/chain-store.ts";
+import type { ChainBinding } from "./shell/approve-split.ts";
 import type { TicketView } from "./shell/ticket-page.ts";
 import type { HeadGesture } from "./ticket/head-block.ts";
 import { YouStore } from "./store/you-store.ts";
@@ -84,7 +86,7 @@ const CODE_OLDER = "code-older";
 const PILOT_NOTICE = "pilot-line";
 const BRIEF_NOTICE = "brief";
 
-type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; tickets: TicketsStore; team: TeamPageStore; notebook: NotebookStore; briefs: BriefsStore; briefPage: BriefPageStore; pilotPage: PilotPageStore; pilotSession: PilotSessionStore; project: ProjectStore; hosts: HostsStore; newTicket: NewTicketStore; follow: FollowStore; docs: DocStore; chat: PilotChat; qa: QaStore; review: ReviewStore; decide: DecideStore };
+type Stores = { shell: ShellStore; you: YouStore; pilot: PilotWriter; brief: BriefDeposit; ticket: TicketStore; tickets: TicketsStore; team: TeamPageStore; notebook: NotebookStore; briefs: BriefsStore; briefPage: BriefPageStore; pilotPage: PilotPageStore; pilotSession: PilotSessionStore; project: ProjectStore; hosts: HostsStore; newTicket: NewTicketStore; follow: FollowStore; chain: ChainStore; docs: DocStore; chat: PilotChat; qa: QaStore; review: ReviewStore; decide: DecideStore };
 const PANEL_SLOT = "panel";
 const TICKET_NOTICE_ID = "ticket-gesture";
 
@@ -176,7 +178,7 @@ export default class NextConsole extends View {
     const follow = new FollowStore(ticket, () => Date.now());
     this.answers = new AnswerDrafts(() => TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 }), (q, text) => follow.answer(q, text));
     const pilotSession = new PilotSessionStore(write, notify, () => { if (this.stores !== null) this.readChat(this.stores.chat); this.pilotWindowTick(); });
-    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, team: teamPage, notebook, briefs, briefPage, pilotPage, pilotSession, project, hosts, newTicket, follow, docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
+    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, team: teamPage, notebook, briefs, briefPage, pilotPage, pilotSession, project, hosts, newTicket, follow, chain: new ChainStore(ticket, follow), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
       review: new ReviewStore(read, shared(TOUR_SEEN), (kept) => { setShared(TOUR_SEEN, kept); }, notify), decide: new DecideStore(launcher, () => home(), notify) };
     this.filterField = InputState.new({ placeholder: WORDS.review.filterPlaceholder });
     this.filterField.on("change", () => { const o = ticket.open; if (o !== null) this.stores?.review.setFilter(`${o.host}/${o.key}`, this.filterField?.value() ?? ""); });
@@ -470,6 +472,19 @@ export default class NextConsole extends View {
     }
   };
 
+  /** The button of approval in two parts, the same on « Suivi », « Spec » and « Plan »: the plan's « Approuver et donner le départ », the spec's menu « sans moi ». */
+  private chainBinding(t: TicketStore, f: FollowStore): ChainBinding {
+    const c = this.stores!.chain;
+    const run = (file: "spec" | "split", revision: number, id: string): void => { if (id === "auto") void c.approveAuto(revision); else if (id === "only") void c.approveOnly(file, revision); };
+    return {
+      open: c.menuOpen && t.busy === null, index: c.menuIndex, focus: this.menuFocus, line: c.line(),
+      onMain: (file, revision) => { if (file === "split") void c.approveAndStart(revision); else void c.approveOnly(file, revision); },
+      onArrow: () => { c.toggleMenu(); this.menuFocus?.focus(); }, onClose: () => c.closeMenu(),
+      onChoose: (file, revision, id) => { c.closeMenu(); run(file, revision, id); },
+      onKey: (file, revision, keystroke) => { const entry = c.key(keystroke, c.entries(file)); if (entry !== null) run(file, revision, entry.id); },
+    };
+  }
+
   /** « En parler au Pilote »: the panel opens on this ticket and the conversation is read. */
   private openPilotOn(t: TicketStore, chat: PilotChat): void {
     t.setPilot(true, t.open?.key ?? null);
@@ -486,6 +501,7 @@ export default class NextConsole extends View {
     const file = page.tab === "spec" ? "spec" : "split";
     const headQuestion = page.follow.head?.question ?? null;
     if (doc?.wants != null) void docs.ensure(file, doc.wants);
+    const chain = this.chainBinding(t, f);
     return {
       pilotField: this.pilotPanelField,
       pilotPanel: {
@@ -496,9 +512,10 @@ export default class NextConsole extends View {
       review: this.reviewHandlers(page, t, chat, review, decide),
       reviewExtras: { filterField: this.filterField, confirming: decide.confirming === `${t.open?.host}/${t.open?.key}`, failed: decide.failed !== null },
       doc: {
-        onVersion: (n) => void docs.select(file, n),
+        onVersion: (n) => void docs.select(file, n), chain,
         onGesture: (g) => {
           if (g.id === "approve" && g.file !== undefined && g.revision !== undefined) void f.approve(g.file, g.revision);
+          else if (g.id === "start") void f.start();
           else if (g.id === "change") t.choose("change", g.file);
           else if (g.id === "talk") this.openPilotOn(t, chat);
         },
@@ -512,21 +529,21 @@ export default class NextConsole extends View {
       back: this.stores?.briefPage.open != null ? WORDS.briefs.page.back : this.stores?.tickets.active ? WORDS.menu.tickets : this.stores?.briefs.active ? WORDS.briefs.page.back : WORDS.ticket.back,
       follow: {
         now: Date.now(), answerField: headQuestion === null ? null : this.answers?.field(headQuestion) ?? null, commentField: this.commentField,
-        head: { onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => { if (headQuestion !== null) this.answers?.choose(headQuestion, text); } }, stack: { onOpenUrl: (url) => this.cx?.open_url(url) },
+        head: { chain, onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => { if (headQuestion !== null) this.answers?.choose(headQuestion, text); } }, stack: { onOpenUrl: (url) => this.cx?.open_url(url) },
         subtasks: { onReport: (id) => f.toggleReport(id), onCancel: (id) => t.askCancelSubtask(id), reportOpen: (id) => f.reportOpen(id) },
         waits: { onStop: (key) => t.askUnwait(key), onAdd: () => t.choose("wait"), onChain: (on) => t.askChain(on) },
         onComment: () => void f.comment(this.commentField?.value() ?? "").then((done) => { if (done) this.commentField?.set_value(""); }),
       },
       header: {
-        onPriority: () => { t.togglePriority(page.header?.priority ?? null); this.menuFocus?.focus(); },
+        onPriority: () => { this.stores?.chain.closeMenu(); t.togglePriority(page.header?.priority ?? null); this.menuFocus?.focus(); },
         onPilot: () => { t.togglePilot(); if (t.pilot.open) this.readChat(chat); }, onPlus: () => { t.togglePlus(); this.menuFocus?.focus(); },
-        onWatch: this.inOld, onFixes: () => { t.askFixes(); this.readChat(chat); }, onOldConsole: this.inOld, onBack: () => t.close(),
+        onWatch: this.inOld, onFixes: () => { t.askFixes(); this.readChat(chat); }, onOldConsole: this.inOld, onBack: () => { this.stores?.chain.closeMenu(); t.close(); },
       },
       panel: {
         onYes: () => void t.yes(field?.value() ?? "").then(() => { field?.set_value(""); }), onNo: () => { t.no(); field?.set_value(""); },
         onPick: (id) => t.pick(id),
       },
-      onTab: (tab) => t.setTab(tab),
+      onTab: (tab) => { this.stores?.chain.closeMenu(); t.setTab(tab); },
       onPlusChoose: (id) => { const entry = t.entries().find((e) => e.kind === id); t.closeMenus(); if (entry !== undefined) t.choose(entry.kind); },
       onPlusClose: () => { t.closeMenus(); this.cx?.notify(); }, onPlusKey: this.onPlusKey,
       onPriorityChoose: (id) => void t.setPriority(Number(id)), onPriorityClose: () => { t.closeMenus(); this.cx?.notify(); }, onPriorityKey: this.onPriorityKey,

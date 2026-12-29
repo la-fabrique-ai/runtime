@@ -9,7 +9,7 @@ import { COLORS, TONES } from "../theme.ts";
 export type ListLine = { id: string; label: string; group?: number; danger?: boolean; selected?: boolean };
 export type ListHandlers = { onChoose(id: string): void; onClose(): void; onKey(keystroke: string): void };
 
-export type ListPlace = { top: number; left?: number; right?: number };
+export type ListPlace = { top: number; left?: number; right?: number; width?: number };
 
 export function listMenu(id: string, lines: ListLine[], index: number, focus: FocusHandle | null, place: ListPlace, handlers: ListHandlers, empty: string) {
   const children = lines.flatMap((line, i) => {
@@ -19,7 +19,7 @@ export function listMenu(id: string, lines: ListLine[], index: number, focus: Fo
       .hover((style) => style.bg(COLORS.card)).on_click(() => handlers.onChoose(line.id)).child(line.label);
     return [...sep, row];
   });
-  const body = v_flex().id(id).absolute().top(place.top).w(240).p(6).rounded(10).bg(COLORS.menu).border_1().border_color(COLORS.line).shadow_lg()
+  const body = v_flex().id(id).absolute().top(place.top).w(place.width ?? 240).p(6).rounded(10).bg(COLORS.menu).border_1().border_color(COLORS.line).shadow_lg()
     .on_mouse_down_out(() => handlers.onClose()).on_key_down((event) => handlers.onKey(event.keystroke))
     .children(children.length > 0 ? children : [div().h(32).px(12).flex().items_center().text_size(12.5).text_color(COLORS.faint).child(empty)]);
   const placed = place.right !== undefined ? body.right(place.right) : body.left(place.left ?? 0);
