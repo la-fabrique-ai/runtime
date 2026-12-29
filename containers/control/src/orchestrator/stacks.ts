@@ -17,6 +17,7 @@ import {
 import {
   mergedOf,
   mergedText,
+  provenOf,
 } from "../../../../shared/src/ticket/merged.ts";
 import {
   alignSettledText,
@@ -150,14 +151,27 @@ export async function noteMergedByHost(tickets: Connector, host: HostApi, q: QaC
   const s = q.subtasks[i]!;
   try {
     const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
+    // La note vaut preuve (`host`) : l'hôte vient de prouver cette branche. Une note déjà écrite sur la seule parole du poste est
+    // doublée d'une note après l'épreuve.
     const known = mergedOf(comments);
-    if (!known.has(s.id)) {
-      await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: s.id, text: mergedText([s.id]) });
+    const proven = provenOf(comments);
+    if (!proven.has(s.id)) {
+      await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: s.id, text: mergedText([s.id], new Map(), "host") });
       known.add(s.id);
+      proven.add(s.id);
     }
     const all = await tickets.listSubtasks({ ticket: q.ticket.id });
     await retireMerged(tickets, host, q.ticket.id, all, [s.id]);
+    // Le ticket ne finit que si chaque branche est prouvée : celles que seule la parole du poste a notées sont reprouvées ici ; une
+    // qui ne l'est pas attend le tour de `closeMergedTickets`, le ticket reste tel quel.
     if (allMerged(all, known)) {
+      for (const x of all.filter((y) => y.kind === "implementation" && y.status !== "cancelled" && !proven.has(y.id))) {
+        if (!(await branchInBase(host, q.ticket, x)).merged) break;
+        await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: x.id, text: mergedText([x.id], new Map(), "host") });
+        proven.add(x.id);
+      }
+    }
+    if (allMerged(all, proven)) {
       await tickets.setTicketStatus({ id: q.ticket.id, status: "done" });
       q.ticket.status = "done";
     }
@@ -353,18 +367,20 @@ export async function closeMergedTickets(
       const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
       const impl = live(subtasks).filter((s) => s.kind === "implementation");
       if (impl.length === 0 || impl.some((s) => s.pr === null)) continue;
-      const known = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
+      const proven = provenOf((await tickets.listComments({ ticket: ticket.id })).comments);
       const fresh: string[] = [];
       let proved = true;
       for (const s of impl) {
-        // Une note de fusion peut venir de la parole du poste (`pr-states` en `pr-review`) : elle ne dispense pas de la preuve.
+        // Une note écrite après l'épreuve (ou sur la parole de l'humain) vaut preuve ; une note de la seule parole du poste
+        // (`pr-states` en `pr-review`, ou d'avant la marque) ne dispense pas de la preuve. « Pas prouvé » comme « non » : rien n'est
+        // écrit, le ticket reste tel quel et le passage suivant réessaie.
+        if (proven.has(s.id)) continue;
         if (!(await branchInBase(host, ticket, s)).merged) { proved = false; break; }
-        if (!known.has(s.id)) fresh.push(s.id);
+        fresh.push(s.id);
       }
       if (!proved) continue;
       if (fresh.length > 0) {
-        await tickets.addComment({ ticket: ticket.id, author: "orchestrator", kind: "note", subtask: fresh.length === 1 ? fresh[0]! : null, text: mergedText(fresh) });
-        for (const x of fresh) known.add(x);
+        await tickets.addComment({ ticket: ticket.id, author: "orchestrator", kind: "note", subtask: fresh.length === 1 ? fresh[0]! : null, text: mergedText(fresh, new Map(), "host") });
       }
       await retireMerged(tickets, host, ticket.id, subtasks, impl.map((s) => s.id));
       if (ticket.status === "qa") await releaseQa(host, ticket.id);

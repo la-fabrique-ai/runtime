@@ -1,16 +1,12 @@
-// forge team merged <ticket> (hôte) : toutes les PR du ticket sont fusionnées, au canal réservé.
+// Les gestes de l'humain sur un ticket, au canal réservé (T-220 : l'ancien `forge team merged`, qui ne prouvait rien, est retiré : `merge-ticket` et `pr-states` prouvent).
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { RELAUNCH_MAX } from "../../../../shared/src/ticket/relaunch.ts";
-import { humanClient, humanGesture, requireTicketId } from "../../workstation-api/control.ts";
+import { humanClient, requireTicketId } from "../../workstation-api/control.ts";
 import { PILOT_DOWN, pausedLine, resumedLine } from "../../workstation-api/ticket-workflow.ts";
 import { queuePilotLine } from "../../services/sessions/pilot-notice.ts";
 import { sessionState } from "../../services/sessions/hc-session.ts";
 import { CONTROL } from "../../services/project/project.ts";
-
-export async function mergedCommand(ctx: Context, a: string | undefined): Promise<number> {
-  return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
-}
 
 // forge team pause-ticket <ticket> | resume-ticket <ticket> (hôte, T-145) : mettre un ticket en pause, ou le reprendre, au canal réservé de
 // l'humain. Pas la pause d'un exécuteur (`forge team pause <exécuteur>`). La réponse est une ligne JSON ; `pilot` dit si la
@@ -71,10 +67,13 @@ export async function passTicketCommand(ctx: Context, a: string | undefined, set
 // Un refus nomme la branche qui n'est pas dans le socle ; le message sort sur stderr, le code est celui du canal.
 const MERGE_TICKET_MS = 100_000;
 
-export async function mergeTicketCommand(ctx: Context, a: string | undefined, word: string | undefined): Promise<number> {
+// T-220 : un branche que l'hôte ne sait pas prouver ne se ferme que sur la parole de l'humain : `confirm word`, après avoir lu la raison.
+export async function mergeTicketCommand(ctx: Context, a: string | undefined, word: string | undefined, onMyWord?: string): Promise<number> {
   const id = requireTicketId(a);
-  if (word !== undefined && word !== "confirm") throw new ForgeError(`forge team merge-ticket takes a ticket and, to do it, confirm: forge team merge-ticket ${id} confirm`);
-  const r = await humanClient(ctx, { op: "merge-ticket", id, ...(word === "confirm" ? { confirm: true } : {}) }, MERGE_TICKET_MS);
+  if ((word !== undefined && word !== "confirm") || (onMyWord !== undefined && (word !== "confirm" || onMyWord !== "word"))) {
+    throw new ForgeError(`forge team merge-ticket takes a ticket and, to do it, confirm: forge team merge-ticket ${id} confirm`);
+  }
+  const r = await humanClient(ctx, { op: "merge-ticket", id, ...(word === "confirm" ? { confirm: true } : {}), ...(onMyWord === "word" ? { word: true } : {}) }, MERGE_TICKET_MS);
   if (r.code === 0) ctx.out(r.reply);
   return r.code;
 }

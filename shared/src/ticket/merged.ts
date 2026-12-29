@@ -40,8 +40,32 @@ export function commitsOf(comments: Comment[]): Map<string, string[]> {
   return out;
 }
 
-export function mergedText(ids: string[], commits: Map<string, string[]> = new Map()): string {
+// La façon dont la note a été écrite (T-220), une ligne `proof <qui>` après la première : `host` (écrite après l'épreuve de l'hôte,
+// elle vaut preuve partout), `human` (l'humain a fermé le ticket sur sa parole, sans preuve : son message le dit), `poster` (sur
+// la seule parole du poste : l'hôte la reprouve avant qu'un ticket passe à « terminé »). Une note sans marque (celles d'avant) se
+// lit comme `poster`. Un lecteur plus ancien ignore la ligne.
+export const PROOF_LINE = /^proof (host|human|poster)$/;
+export type MergedProof = "host" | "human" | "poster";
+
+// Les sous-tâches dont une note de fusion vaut preuve : écrite après l'épreuve de l'hôte, ou sur la parole de l'humain.
+export function provenOf(comments: Comment[]): Set<string> {
+  const out = new Set<string>();
+  for (const c of comments) {
+    if (c.author !== "orchestrator" || c.kind !== "note") continue;
+    const lines = c.text.split("\n");
+    const m = MERGED_LINE.exec(lines[0] ?? "");
+    if (!m) continue;
+    const mark = lines.slice(1).map((l) => PROOF_LINE.exec(l)?.[1]).find((x) => x !== undefined);
+    if (mark === "host" || mark === "human") for (const id of m[1]!.split(" ")) out.add(id);
+  }
+  return out;
+}
+
+// `extra` : des lignes lisibles après la marque (ce que l'humain a fermé sans preuve) ; aucune ne ressemble à une autre ligne reconnue.
+export function mergedText(ids: string[], commits: Map<string, string[]> = new Map(), proof?: MergedProof, extra: string[] = []): string {
   const lines = [`[forge pr] merged: ${ids.join(" ")}`];
+  if (proof !== undefined) lines.push(`proof ${proof}`);
+  lines.push(...extra);
   for (const [id, oids] of commits) for (const oid of oids) lines.push(`commit ${id} ${oid}`);
   return `${lines.join("\n")}\n`;
 }

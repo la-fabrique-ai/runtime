@@ -667,6 +667,8 @@ test("two merges a second apart, a turn between the two reads: the ticket ends d
   await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", subtask: "T-2.1", text: "[forge pr] merged: T-2.1\n" });
   host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: true });
   host.inBaseReplies.set("agent/T-2.2", empty);
+  // La note du bas est de la parole du poste : l'hôte la reprouve avant que le ticket passe à « terminé ».
+  host.inBaseReplies.set("agent/T-2.1", empty);
   // Le délai après la dernière fusion notée (T-126) est passé : la pile est relue, et le haut se trouve fusionné.
   await turn({ tickets, host, cursor, now: () => Date.now() + 10 * 60_000 });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "done");
@@ -674,7 +676,7 @@ test("two merges a second apart, a turn between the two reads: the ticket ends d
   assert.equal((await rebaseNotes(tickets)).length, 0);
   // The poste's later read of the same merge changes nothing.
   await turn({ tickets, host, cursor });
-  assert.deepEqual(await mergedNotes(tickets), ["[forge pr] merged: T-2.1", "[forge pr] merged: T-2.2"]);
+  assert.deepEqual(await mergedNotes(tickets), ["[forge pr] merged: T-2.1", "[forge pr] merged: T-2.2", "[forge pr] merged: T-2.1"]);
 });
 
 // Le garde-fou : un rejeu vide sur une branche sans pull request reste sans objet (annulée), jamais fusionnée sur parole.

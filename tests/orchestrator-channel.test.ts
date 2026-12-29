@@ -390,13 +390,12 @@ test("shipped with alignments: the lists are kept in the ticket once; one that n
   assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge align] list:")).length, 1);
 });
 
-test("merged: a ticket in pr-review is done; one in human-review is refused", async () => {
+// T-220 : l'ancien geste `merged`, qui fermait un ticket sans preuve, n'existe plus sur aucun canal.
+test("merged: the gesture that closed a ticket with no proof is no verb of either channel", async () => {
   const { d, tickets } = await reviewed();
-  refusal(await human(d, { op: "merged", id: "T-1" }), "refused", /only a ticket in pr-review/);
   await human(d, { op: "shipped", id: "T-1", prs: PRS });
-  assert.deepEqual(await human(d, { op: "merged", id: "T-1" }), { ok: true });
-  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
-  assert.deepEqual(await human(d, { op: "merged", id: "T-1" }), { ok: true });
+  assert.deepEqual(await human(d, { op: "merged", id: "T-1" }), { ok: false, error: "merged is not a verb of the channel", code: "refused" });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
 });
 
 test("the two channels keep their verbs apart: shipped on the Pilot's, create-fixes on the reserved one", async () => {
@@ -448,14 +447,14 @@ test("human-client: accepted is 0, refused is 1 with the message on stderr, no s
     const ok = await runClient(path, JSON.stringify({ op: "shipped", id: "T-1", prs: PRS }));
     assert.deepEqual([ok.code, ok.stdout.trim()], [0, '{"ok":true}']);
     assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
-    const no = await runClient(path, JSON.stringify({ op: "merged", id: "T-9" }));
+    const no = await runClient(path, JSON.stringify({ op: "merge-ticket", id: "T-9" }));
     assert.equal(no.code, 1);
     assert.match(no.stderr, /T-9/);
   } finally {
     ac.abort();
     await served;
   }
-  const gone = await runClient(join(dir, "absent.sock"), JSON.stringify({ op: "merged", id: "T-1" }));
+  const gone = await runClient(join(dir, "absent.sock"), JSON.stringify({ op: "merge-ticket", id: "T-1" }));
   assert.equal(gone.code, 2);
 });
 
@@ -877,7 +876,7 @@ test("answer refuses the name forge answers under, nothing written", async () =>
 // Conflits et rafraîchissement, tâche 3 : les PR fusionnées d'un ticket, par le canal réservé.
 test("pr-states records a merged sub-task once, refuses an id not of the ticket, and sets the ticket done when the last one is merged", async () => {
   const { d, tickets, logs } = await setup();
-  d.host = { status: async () => [], release: async () => {} } as unknown as HostApi;
+  d.host = { status: async () => [], release: async () => {}, inBase: async () => ({ kind: "no-object", onto: "a", commits: 1 }) } as unknown as HostApi;
   const s2 = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", title: "A sub-task", text: "s2" });
   for (const [id, n] of [["T-1.1", 1], [s2.id, 2]] as const) {
     await tickets.setSubtaskStatus({ id, status: "done" });
@@ -902,7 +901,7 @@ test("pr-states records a merged sub-task once, refuses an id not of the ticket,
 // T-28 : les commits de fusion que forge sync transmet sont gardés avec la fusion, sans doublon, et vérifiés.
 test("pr-states keeps the merge commits it is given, once, for a merged sub-task only", async () => {
   const { d, tickets } = await setup();
-  d.host = { status: async () => [], release: async () => {} } as unknown as HostApi;
+  d.host = { status: async () => [], release: async () => {}, inBase: async () => ({ kind: "no-object", onto: "a", commits: 1 }) } as unknown as HostApi;
   await tickets.setSubtaskStatus({ id: "T-1.1", status: "done" });
   await tickets.setSubtaskLinks({ id: "T-1.1", branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1" });
   await tickets.setTicketStatus({ id: "T-1", status: "pr-review" });
@@ -1486,7 +1485,7 @@ test("pr-states from dev: a merge the host does not find in its base changes not
   const released: string[] = [];
   const executors = [{ name: "a", session: "working", mission: { kind: "dev", ticket: "T-1", subtask: "T-1.1" } }];
   d.host = { status: async () => executors, release: async (to: string) => { released.push(to); }, inBase: async () => ({ kind: "replaced", onto: "a", oldTip: "b", tip: "c", commits: 1 }) } as unknown as HostApi;
-  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: false, unproven: ["T-1.1"] });
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: false, unproven: ["T-1.1"], why: { "T-1.1": "agent/T-1.1 is not in origin/main: the base does not contain this change" } });
   assert.deepEqual(released, []);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
   assert.notEqual((await tickets.getTicket({ id: "T-1" })).status, "done");

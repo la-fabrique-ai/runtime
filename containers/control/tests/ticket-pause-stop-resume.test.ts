@@ -115,9 +115,13 @@ test("a QA verdict returned during the delay counts, and no QA nor anything else
 
 test("what forge learns from outside is noted while the ticket is paused: a merge", async () => {
   const { tickets } = await finished("pr-review");
-  const d = channelOn(tickets);
+  const host = new FakeHost(["a"]);
+  const gone = { kind: "no-object", onto: "a".repeat(40), commits: 1 } as const;
+  host.inBaseReplies.set("agent/T-2.1", gone);
+  host.inBaseReplies.set("agent/T-2.2", gone);
+  const d = channelOn(tickets, host);
   await human(d, { op: "pause-ticket", id: "T-2" });
-  assert.equal((await human(d, { op: "merged", id: "T-2" })).ok, true);
+  assert.equal((await human(d, { op: "merge-ticket", id: "T-2", confirm: true })).ok, true);
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "done");
 });
 

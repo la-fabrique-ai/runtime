@@ -40,7 +40,7 @@ export type SyncOptions = { host?: string; json?: boolean; watch?: boolean; stop
 // leaves to the human's own `forge sync` (`by` "manual"). `tickets` : null when the pull
 // requests could not be read, `ticketsError` saying why.
 type RepoLine = { name: string; refreshed: boolean | null; by: "agent" | "deploy-key" | "machine" | "manual"; error: string | null };
-// `unproven` (optional): the sub-tasks GitHub says merged and the host did not find in its base; absent from a host from before.
+// `unproven` (optional): the sub-tasks GitHub says merged and the host did not prove in its base; absent from a host from before.
 type TicketPass = { id: string; merged: number; total: number; done: boolean; unproven?: string[] };
 type Pass = { version: 1; at: string; repositories: RepoLine[]; tickets: TicketPass[] | null; ticketsError: string | null };
 
@@ -262,12 +262,13 @@ async function run(
       if (fresh !== null) {
         const sent = await sendMerged(ctx, host, t.id, [fresh.id], fresh.commits);
         done = sent.done;
-        // The host did not find the branch in its base (a mirror not yet refreshed, or a branch GitHub rewrote that
-        // it cannot match): said branch by branch, with what follows, never as a plain "merged".
+        // The host did not prove the branch in its base (a mirror not yet refreshed, a conflict, or a branch GitHub rewrote):
+        // said branch by branch with the host's reason, and what follows, never as a plain "merged". The ticket is left as it is.
         for (const id of sent.unproven) {
           const b = live.find((x) => x.id === id)?.branch ?? `agent/${id}`;
           unproven.push(id);
-          say(`${t.id}: ${id}: GitHub says ${p(b)} is merged, but the host does not find it in origin/${base}: forge sync again once the mirror is refreshed, then forge ticket ${t.id} merged; if it still refuses, the branch is not in ${base}`);
+          const reason = sent.why[id] ?? `${b} is not proven in origin/${base}`;
+          say(`${t.id}: ${id}: GitHub says ${p(b)} is merged, but the host does not prove it: ${p(reason)}. forge sync again once the mirror is refreshed; if it is still not proven, forge ticket ${t.id} merged closes the ticket on your word, after showing why`);
           todo.push({ todo: `check ${b}, which GitHub says merged and the host does not find in ${base}`, command: `forge ticket ${t.id} merged --host ${host.name}`, why: [`${t.id}: ${id} is not proven in the host's ${base}`], canWait: true });
         }
       }
@@ -344,8 +345,8 @@ async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): P
 // The merged sub-tasks, through the reserved channel; whether the ticket is done.
 // `commits`: their merge commits, which the host keeps for the orchestrator (T-28). A host from before
 // reads only the array of ids: it refuses the object, and the ids go alone.
-// `unproven`: the ids the host did not prove (an optional field of the answer; none from a host from before).
-async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[], commits: Record<string, string[]>): Promise<{ done: boolean; unproven: string[] }> {
+// `unproven`: the ids the host did not prove, and `why` its sentence for each (optional fields of the answer; none from a host from before).
+async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[], commits: Record<string, string[]>): Promise<{ done: boolean; unproven: string[]; why: Record<string, string> }> {
   const withCommits = Object.keys(commits).length > 0;
   let r = await remoteExec(ctx, host, ["forge-host", "team", "pr-states", id], JSON.stringify(withCommits ? { merged, commits } : merged));
   if (withCommits && r.code === 1 && /JSON array of sub-task ids/.test(r.stderr)) {
@@ -354,9 +355,12 @@ async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: st
   if (r.code === 1) throw new ForgeError(`${id}: ${said(r.stderr, r.code)}`);
   if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code));
   try {
-    const a = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { done?: unknown; unproven?: unknown };
-    const unproven = Array.isArray(a.unproven) ? a.unproven.filter((x): x is string => typeof x === "string") : [];
-    if (typeof a.done === "boolean") return { done: a.done, unproven: unproven.filter((x) => merged.includes(x)) };
+    const a = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { done?: unknown; unproven?: unknown; why?: unknown };
+    const unproven = (Array.isArray(a.unproven) ? a.unproven.filter((x): x is string => typeof x === "string") : []).filter((x) => merged.includes(x));
+    // `why` (optional, T-220): the host's sentence for each: which branch, against which base, what is missing.
+    const why: Record<string, string> = typeof a.why === "object" && a.why !== null && !Array.isArray(a.why)
+      ? Object.fromEntries(Object.entries(a.why).filter(([k, v]) => unproven.includes(k) && typeof v === "string")) : {};
+    if (typeof a.done === "boolean") return { done: a.done, unproven, why };
   } catch {}
   throw new ForgeError(`${host.name} answered something unreadable to pr-states`);
 }

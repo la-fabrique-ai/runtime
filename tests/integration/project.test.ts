@@ -119,7 +119,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   // Le canal réservé (plan 3d) : forge-orch l'atteint (le refus d'un ticket
   // inconnu vient du canal lui-même), aiuser non (le client sort en 2).
   const CLIENT = "/opt/forge/containers/control/src/human-client.ts";
-  const MERGED = JSON.stringify({ op: "merged", id: "T-404" });
+  const MERGED = JSON.stringify({ op: "merge-ticket", id: "T-404" });
   assert.match(must("the reserved socket's mode", inOrch(["stat", "-c", "%a %U", "/run/forge-orch/human.sock"])).stdout, /^600 forge-orch$/m);
   const byOrch = await asOrch(["node", CLIENT], MERGED);
   assert.equal(byOrch.status, 1, raw("human-client as forge-orch", byOrch));

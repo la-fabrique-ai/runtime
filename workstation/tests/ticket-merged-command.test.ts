@@ -57,3 +57,17 @@ test("a branch that is not in the base: the host's refusal is the error, nothing
   await assert.rejects(() => cmdTicketMerged(ctx, "T-5", { host: "forge-local" }), /agent\/T-5\.2/);
   assert.deepEqual(sent(ctx), [false]);
 });
+
+// T-220 : « pas prouvé » se montre avec sa raison et ne ferme que sur la parole de l'humain ; un non ne change rien.
+const UNPROVEN = { ...READ, unproven: [{ subtask: "T-5.2", branch: "agent/T-5.2", base: "origin/main", reason: "conflict", detail: "the trial merge conflicts" }] };
+const unprovenReading: ExecRule = { match: "'merge-ticket' 'T-5'", stdout: `${JSON.stringify(UNPROVEN)}\n` };
+
+test("a branch the host could not prove is shown with its reason; a yes closes it on the human's word, a no changes nothing", async () => {
+  const yes = fakeContext({ rules: [hello(["ticket.merged"]), unprovenReading], answers: [1] });
+  assert.equal(await cmdTicketMerged(yes, "T-5", { host: "forge-local" }), 0);
+  assert.deepEqual(sent(yes), [false, true]);
+  assert.match(yes.out_lines.join("\n"), /agent\/T-5\.2 in origin\/main \(conflict\): the trial merge conflicts/);
+  const nope = fakeContext({ rules: [hello(["ticket.merged"]), unprovenReading], answers: [2] });
+  assert.notEqual(await cmdTicketMerged(nope, "T-5", { host: "forge-local" }), 0);
+  assert.deepEqual(sent(nope), [false]);
+});

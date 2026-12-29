@@ -33,16 +33,21 @@ export async function prStatesCommand(ctx: Context, raw: string | undefined, std
   if (r.code !== 0) return r.code;
   let done: unknown;
   let unproven: string[] = [];
+  let why: Record<string, string> = {};
   try {
-    const a = JSON.parse(r.reply) as { done?: unknown; unproven?: unknown };
+    const a = JSON.parse(r.reply) as { done?: unknown; unproven?: unknown; why?: unknown };
     done = a.done;
     // Optional: the sub-tasks the orchestrator did not find proven in the host's base (a control from before sends none).
     if (Array.isArray(a.unproven)) unproven = a.unproven.filter((x): x is string => typeof x === "string");
+    // T-220, optional: for each of them, the sentence of the refusal (which branch, against which base, what is missing).
+    if (typeof a.why === "object" && a.why !== null && !Array.isArray(a.why)) {
+      why = Object.fromEntries(Object.entries(a.why).filter(([k, v]) => unproven.includes(k) && typeof v === "string"));
+    }
   } catch {}
   if (typeof done !== "boolean") {
     ctx.err("the reserved channel answered something unreadable");
     return 2;
   }
-  ctx.out(JSON.stringify(unproven.length > 0 ? { done, unproven } : { done }));
+  ctx.out(JSON.stringify(unproven.length > 0 ? { done, unproven, ...(Object.keys(why).length > 0 ? { why } : {}) } : { done }));
   return 0;
 }

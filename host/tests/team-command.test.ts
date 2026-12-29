@@ -579,7 +579,7 @@ test("team shipped runs the reserved channel's client as the orchestrator's user
     { match: "id -g forge-orch", stdout: "1002\n" },
     { match: client, code: 1, stdout: '{"ok":false,"error":"T-1 is dev: only a reviewed ticket is shipped"}\n', stderr: "T-1 is dev: only a reviewed ticket is shipped\n" },
   ]).ctx;
-  assert.equal(await cmdTeam(refused, ["merged", "T-1"]), 1);
+  assert.equal(await cmdTeam(refused, ["merge-ticket", "T-1"]), 1);
   assert.ok(refused.err_lines.some((l) => l.includes("T-1 is dev: only a reviewed ticket is shipped")), refused.err_lines.join("\n"));
 });
 
