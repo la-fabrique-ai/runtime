@@ -345,7 +345,7 @@ export default class NextConsole extends View {
     const s = this.stores;
     if (s === null) return;
     s.pilotPage.close(); s.pilotSession.leave(); this.pilotWindow.leave();
-    s.briefPage.close(); s.tickets.close(); s.briefs.close(); s.team.close(); s.project.close(); s.ticket.close(); s.hosts.open();
+    s.briefPage.close(); s.tickets.close(); s.briefs.close(); s.team.close(); s.project.close(); s.ticket.close(); s.notebook.close(); s.hosts.open();
   };
 
   private hostsView(model: Extract<ReturnType<typeof pageModel>, { state: "hosts" }>["model"], s: Stores): HostsView {
