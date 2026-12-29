@@ -445,7 +445,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "notebook.search": async ({ text, kind, importance }) => {
         if (typeof text !== "string") throw new CommandError("Recherche invalide.");
         let whole = wholeNotebooks.get(host);
-        if (text.trim() !== "" && (whole === undefined || nowMs() - whole.at > WHOLE_NOTEBOOK_MS)) {
+        if (text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() !== "" && (whole === undefined || nowMs() - whole.at > WHOLE_NOTEBOOK_MS)) {
           const read = await readWhole((page) => readNotebookEntries(forge, page));
           if (read.kept) { whole = { at: nowMs(), data: read.data }; wholeNotebooks.set(host, whole); } else whole = { at: 0, data: read.data };
         }
