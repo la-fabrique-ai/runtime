@@ -613,7 +613,7 @@ A line of « Déposés » opens the page of the brief (the page `brief`, one mor
 - **Seeing the states.** `sh workstation/console/shot.sh console next-brief-<ideas|search|alerts|invoices|refunds|legacy>` (the button, queued, running, ended with no ticket, made, host too old).
 - **Widths.** From 1200 px the three cards are a column at the right of the text. Under it they are **three folded menus above the text** (« 4 tickets · 3 à préparer », « Options · 1 sur 3 cochée », « Version 1 · une modifiée sur ce poste »): one opens at a time, in the page's flow under the band, so no button passes under another (one component, `foldCard`). The Pilot's panel is over the page under 1360 px, as on the other pages.
 - **Loading.** The title, the line, the cards and the text hold their place as grey shapes, and an arriving datum moves nothing. A refresh (every 8 s) keeps the file chosen, the files already read (read again only when their weight changed) and the folded card open.
-- **The test console** shows it with no click: `sh workstation/console/shot.sh console next-brief` (the sample's `exports` folder). 1440 px and 960 px are not reachable by that script.
+- **The test console** shows it with no click: `sh workstation/console/shot.sh console next-brief` (the sample's `exports` folder). `--width 1440` and `--width 960` take it at each width (at 1440 the window is 1280 px wide).
 - **Tests.** `tests/console-next-brief-page-model.test.ts` (the file shown, « suivant », the options card, the versions card, the removal offered) and `tests/console-next-brief-page-store.test.ts` (the file kept by a refresh, « suivant », an option asked then applied, a « Non », a refusal in the middle, the removal, the page key).
 
 ### The engine reads the briefs folder of this machine (T-196)
@@ -1622,8 +1622,9 @@ install or a check failed. It is not part of `pnpm test`.
 
 `sh workstation/console/shot.sh console <state>... [--width 1440|960] [--out <folder>]` shows the screen of the
 clone on sample data and takes a capture of it with `herdr-app shot`, without a
-physical screen. It prints the path of the PNG on its last line. It runs a test
-console of its own, never the person's:
+physical screen, for each state and each width. It prints one line per state and
+width: `prise <path of the PNG>` or `non prise : <state> <width> : <why>`. It runs
+a test console of its own, never the person's:
 
 - a throwaway `HERDR_APP_HOME` marked with `.mission-control`, with the screen
   and the bar of the clone installed by `install.ts` (its optional third
@@ -1645,15 +1646,35 @@ console of its own, never the person's:
   when `xvfb-run` is absent.
 
 The states are the ones `shared.json` fixes before the app starts, so no click
-is needed (`sample/states.ts`): `issues` (the Issues page, the three sample
-tickets), `next` (the new console on « À vous »), `next-tickets` and `next-tickets-pilot` (its page « Tickets », the second with the Pilot's panel open), `next-briefs` (its page « Briefs »: the sample folder against the sample host, and the briefs the host holds) and `start` (the page the real console opens on, waiting for a Pilot
-terminal the test console does not have). A state that needs a gesture (a ticket
-open, another page of the side menu, a dialog) cannot be reached: `herdr-app do`
-has no command that clicks inside a mod. Without `herdr-app` or without a display
-the command says `non prise : …` and exits 2: no image, no path. The capture is
-a picture of sample data, software-rendered (Mesa lavapipe), 1280×820; it proves
-what the screen draws for that state in this rendering, not the look on another
-machine or theme.
+is needed (`sample/states.ts`, one line per state): `issues`, `next` (the new
+console on « À vous »), `start` (the page the real console opens on, waiting for
+a Pilot terminal the test console does not have), one state per page of the new
+console (`next.page`: `next-tickets`, `next-tickets-pilot`, `next-briefs`,
+`next-team`, `next-notebook`, `next-hosts`, `next-project`, `next-brief-*`…) and
+one state per tab of a ticket's page (`next.openAt`, `{ ticket, tab }`, read once
+at the start: `next-ticket-development`, `next-ticket-qa`…). Every page and every
+tab has at least one, and `workstation/tests/console-sample-states.test.ts` fails
+when one is added without it. The sample data stresses the screen (`sample/stress-ticket.ts`:
+a long title, counts of three digits, an agent's text of several lines with a
+command, an empty list). Only what needs a gesture (a click, a dialog, a hover)
+cannot be reached: `herdr-app do` has no command that clicks inside a mod.
+
+- `all` takes every state. `--width` is `1440` or `960` (another value is refused);
+  without it both are taken, on a virtual screen of that width each. `--out` is the
+  folder of the PNGs (created; default: a new temporary one).
+- The app reads its state at its start only, so it is started once per state and
+  width (about 20 s each in a VM): take the states of your screen, not all.
+- The app opens a window of `min(1280, width of the screen)` × 820 and has no
+  option to size it: the « 1440 » capture is 1280 px wide (the maintainer accepted
+  it, T-231), the « 960 » one is exact.
+- Exit code: 0 every image taken; 2 one not taken because a program is absent
+  (`herdr-app`, a virtual display), said `non prise : …` with no image; 1 one failed
+  or a wrong argument (an unknown state, a width other than the two). A state that
+  fails does not stop the others.
+
+The capture is a picture of sample data, software-rendered (Mesa lavapipe); it
+proves what the screen draws for that state in this rendering, not the look on
+another machine or theme.
 
 ## Pilot conversation
 
