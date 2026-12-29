@@ -558,6 +558,8 @@ export const WORDS = {
     },
   },
   // The button of approval in two parts (T-216): the main gesture, and a small menu at its right for the other way.
+  // The main button of the header and the banner of the document (T-226.3).
+  main: { spec: "Approuver la spec", plan: "Approuver le plan", answer: "Répondre", review: "Relire", approve: "Approuver", launch: "Approuver et lancer", more: "Autres façons d’approuver" },
   chain: {
     plan: "Approuver et donner le départ", spec: "Approuver la spec", start: "Donner le départ",
     only: "Approuver seulement", auto: "Approuver, plan et départ sans moi", more: "Autres façons d’approuver",

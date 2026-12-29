@@ -17,11 +17,15 @@ const OPTIONS: { option: TicketOption; done: string }[] = [
 ];
 /** What is left for the human after a chain stopped on its second gesture. */
 type Left = { key: string; what: "start" | "approve" | "options" };
-export type MenuEntry = { id: "only" | "auto"; label: string };
+export type MenuEntry = { id: string; label: string };
+/** The version the main button or the banner approves, as the host offered it when the page was drawn. */
+export type ApproveRef = { file: "spec" | "split"; revision: number };
 
 export class ChainStore {
   menuOpen = false;
   menuIndex = 0;
+  /** Which button's menu is open: "" for the buttons of « Suivi » and of the document, "header" for the main button. */
+  menuAt = "";
   private left: Left | null = null;
   private t: TicketStore;
   private follow: FollowStore;
@@ -33,7 +37,7 @@ export class ChainStore {
     return file === "split" ? [{ id: "only", label: WORDS.chain.only }] : [{ id: "auto", label: WORDS.chain.auto }];
   }
 
-  toggleMenu(): void { if (this.t.busy !== null) return; const open = !this.menuOpen; this.t.closeMenus(); this.menuOpen = open; this.menuIndex = 0; this.t.changed(); }
+  toggleMenu(at = ""): void { if (this.t.busy !== null) return; const open = !(this.menuOpen && this.menuAt === at); this.t.closeMenus(); this.menuOpen = open; this.menuAt = at; this.menuIndex = 0; this.t.changed(); }
   closeMenu(): void { if (!this.menuOpen) return; this.menuOpen = false; this.t.changed(); }
 
   /** A key of the open menu; returns the entry it chose, if any. */
@@ -54,6 +58,18 @@ export class ChainStore {
     if (l.what === "start") return g?.launch === true ? WORDS.chain.startLeft : null;
     if (g?.approve?.spec === undefined) return null;
     return l.what === "approve" ? WORDS.chain.approveLeft : WORDS.chain.optionsLeft;
+  }
+
+  /**
+   * The main button and the banner (T-226.3): `main` approves the version offered, alone and at once; `launch` goes on (the plan: approve then start;
+   * the spec: the options, then the approval); `change` opens « Demander un changement ». Each send is the ticket store's gesture, with the version the
+   * page drew, the ticket read again first: a second click while one is under way sends nothing.
+   */
+  run(ref: ApproveRef, what: "main" | "launch" | "change"): Promise<void> {
+    this.menuOpen = false;
+    if (what === "change") { this.t.choose("change", ref.file); return Promise.resolve(); }
+    if (what === "main") return this.approveOnly(ref.file, ref.revision).then(() => undefined);
+    return ref.file === "split" ? this.approveAndStart(ref.revision) : this.approveAuto(ref.revision);
   }
 
   /** « Approuver seulement »: the approval alone, one send. */

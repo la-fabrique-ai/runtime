@@ -22,6 +22,8 @@ export type SplitView = {
 export type SplitHandlers = { onMain(): void; onArrow(): void; onChoose(id: string): void; onClose(): void; onKey(keystroke: string): void };
 
 const CHAR = 7.6, PAD = 28, ARROW = 30;
+/** The width of the arrow's part, for a place that holds the same room without an arrow. */
+export const ARROW_WIDTH = ARROW;
 
 /** The main part's width: the longest label of the place, the text being drawn without measure. */
 export function mainWidth(labels: string[]): number { return Math.ceil(Math.max(0, ...labels.map((l) => l.length)) * CHAR) + PAD; }

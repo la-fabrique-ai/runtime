@@ -64,6 +64,7 @@ import { questionsModel } from "./ticket/tab-questions.ts";
 import { panelHost, pilotPanelModel } from "./ticket/pilot-model.ts";
 import { ChainStore } from "./store/chain-store.ts";
 import type { ChainBinding } from "./shell/approve-split.ts";
+import type { MainBinding } from "./shell/main-button.ts";
 import type { TicketView } from "./shell/ticket-page.ts";
 import type { HeadGesture } from "./ticket/head-block.ts";
 import { YouStore } from "./store/you-store.ts";
@@ -484,11 +485,23 @@ export default class NextConsole extends View {
     const c = this.stores!.chain;
     const run = (file: "spec" | "split", revision: number, id: string): void => { if (id === "auto") void c.approveAuto(revision); else if (id === "only") void c.approveOnly(file, revision); };
     return {
-      open: c.menuOpen && t.busy === null, index: c.menuIndex, focus: this.menuFocus, line: c.line(),
+      open: c.menuOpen && c.menuAt === "" && t.busy === null, index: c.menuIndex, focus: this.menuFocus, line: c.line(),
       onMain: (file, revision) => { if (file === "split") void c.approveAndStart(revision); else void c.approveOnly(file, revision); },
       onArrow: () => { c.toggleMenu(); this.menuFocus?.focus(); }, onClose: () => c.closeMenu(),
       onChoose: (file, revision, id) => { c.closeMenu(); run(file, revision, id); },
       onKey: (file, revision, keystroke) => { const entry = c.key(keystroke, c.entries(file)); if (entry !== null) run(file, revision, entry.id); },
+    };
+  }
+
+  /** The main button of the header (T-226.3): « Répondre » and « Relire » open their tab, the approvals go through the chain store with the version drawn. */
+  private mainBinding(t: TicketStore): MainBinding {
+    const c = this.stores!.chain;
+    return {
+      menuOpen: c.menuOpen && c.menuAt === "header" && t.busy === null, index: c.menuIndex, focus: this.menuFocus,
+      onMain: (g) => { c.closeMenu(); if (g.id === "approve") void c.run(g, "main"); else t.setTab(g.tab); },
+      onArrow: () => { c.toggleMenu("header"); this.menuFocus?.focus(); }, onClose: () => c.closeMenu(),
+      onChoose: (offer, id) => { c.closeMenu(); void c.run(offer, id); },
+      onKey: (offer, keystroke) => { const entry = c.key(keystroke, offer.entries); if (entry !== null) void c.run(offer, entry.id as "launch" | "change"); },
     };
   }
 
@@ -519,7 +532,7 @@ export default class NextConsole extends View {
       review: this.reviewHandlers(page, t, chat, review, decide),
       reviewExtras: { filterField: this.filterField, confirming: decide.confirming === `${t.open?.host}/${t.open?.key}`, failed: decide.failed !== null },
       doc: {
-        onVersion: (n) => void docs.select(file, n), chain,
+        onVersion: (n) => void docs.select(file, n), chain, onBanner: (offer, id) => { this.stores?.chain.closeMenu(); void this.stores?.chain.run(offer, id); },
         onGesture: (g) => {
           if (g.id === "approve" && g.file !== undefined && g.revision !== undefined) void f.approve(g.file, g.revision);
           else if (g.id === "start") void f.start();
@@ -543,6 +556,7 @@ export default class NextConsole extends View {
         onComment: () => void f.comment(this.commentField?.value() ?? "").then((done) => { if (done) this.commentField?.set_value(""); }),
       },
       header: {
+        main: this.mainBinding(t),
         onPriority: () => { this.stores?.chain.closeMenu(); t.togglePriority(page.header?.priority ?? null); this.menuFocus?.focus(); },
         onPilot: () => { t.togglePilot(); if (t.pilot.open) this.readChat(chat); }, onPlus: () => { t.togglePlus(); this.menuFocus?.focus(); },
         onWatch: this.inOld, onFixes: () => { t.askFixes(); this.readChat(chat); }, onOldConsole: this.inOld, onBack: () => { this.stores?.chain.closeMenu(); t.close(); },

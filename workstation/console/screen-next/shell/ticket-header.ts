@@ -9,10 +9,13 @@ import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { icon } from "./icon.ts";
+import { mainButton, type MainBinding } from "./main-button.ts";
 import { shape } from "./skeleton.ts";
 
 export type TicketHeaderHandlers = {
   onPriority(): void; onPilot(): void; onPlus(): void; onWatch(): void; onFixes(): void; onOldConsole(): void; onBack(): void;
+  /** The main button: its menu and its gestures. */
+  main: MainBinding;
 };
 export type TicketHeaderState = { pilotOpen: boolean; plusOpen: boolean; priorityOpen: boolean; busy: string | null; plusReading: boolean; back: string };
 
@@ -46,6 +49,7 @@ function line(view: HeaderView, handlers: TicketHeaderHandlers) {
 
 export function ticketHeader(view: HeaderView | null, key: string, state: TicketHeaderState, widths: ShellWidths, handlers: TicketHeaderHandlers) {
   const buttons = h_flex().flex_none().gap(8).items_start()
+    .children(view === null || view.main === null ? [] : [mainButton(view.main, state.busy !== null, handlers.main)])
     .children(view === null ? [] : view.buttons.map((b) => b === "watch"
       ? button("ticket-watch", WORDS.ticket.watch, { title: WORDS.ticket.watchTitle }, handlers.onWatch)
       : button("ticket-fixes", WORDS.ticket.fixes, { title: WORDS.ticket.fixesTitle }, handlers.onFixes)))
