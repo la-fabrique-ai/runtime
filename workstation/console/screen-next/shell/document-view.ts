@@ -9,7 +9,7 @@ import { shape } from "./skeleton.ts";
 const HEADING = { 1: 20, 2: 16, 3: 14 } as const;
 export const DOC_WIDTH = 760;
 
-function block(b: Block, i: number) {
+export function block(b: Block, i: number) {
   switch (b.kind) {
     case "heading": return div().id(`doc-${i}`).pt(b.level === 1 ? 6 : 4).text_size(HEADING[b.level]).font_semibold().text_color(COLORS.text).child(b.text);
     case "paragraph": return div().id(`doc-${i}`).text_size(13.5).text_color(COLORS.text).child(b.text);

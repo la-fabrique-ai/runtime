@@ -13,6 +13,9 @@ export class AnswerDrafts<F extends DraftField> {
   private fields = new Map<string, F>();
   private shown: string[] = [];
   private forTicket: string | null = null;
+  /** The option picked on the tab, by question: a proposal's index or "other". Plain data, set by a click, never by a drawing. */
+  private picks = new Map<string, number | "other">();
+  private foldOpen = false;
   private make: () => F;
   private answer: (question: HeadQuestion, text: string) => Promise<boolean>;
 
@@ -35,6 +38,21 @@ export class AnswerDrafts<F extends DraftField> {
   /** A proposal: the text goes into the field, nothing is sent. */
   choose(q: Asked, text: string): void { this.field(q)?.set_value(text); }
 
+  /** What the tab shows as picked: the recommended answer (the first proposal) until the human picks, « Autre réponse » when the question has no proposal. */
+  picked(q: Pick<HeadQuestion, "kind" | "id" | "choices">): number | "other" {
+    const p = this.picks.get(keyOf(q));
+    return p !== undefined && (p === "other" || p < q.choices.length) ? p : q.choices.length > 0 ? 0 : "other";
+  }
+  pick(q: Asked, which: number | "other"): void { this.picks.set(keyOf(q), which); }
+  /** « Répondre » on the tab: the picked proposal goes as it is; « Autre réponse » goes as the field says. The same gesture and guards as `send`; the field is kept when a proposal went. */
+  sendPicked(q: HeadQuestion): Promise<boolean> {
+    const p = this.picked(q);
+    return p === "other" ? this.send(q) : this.answer(q, q.choices[p]!);
+  }
+  /** The answered questions, folded until asked. */
+  answeredOpen(): boolean { return this.foldOpen; }
+  toggleAnswered(): void { this.foldOpen = !this.foldOpen; }
+
   /** « Envoyer »: the store's own gesture, with its guards; the field is emptied only when the answer went. */
   send(q: HeadQuestion): Promise<boolean> {
     const f = this.field(q);
@@ -50,5 +68,5 @@ export class AnswerDrafts<F extends DraftField> {
   }
 
   /** Another ticket opened (or none): nothing typed for one is kept for another. */
-  clear(): void { for (const f of this.fields.values()) f.set_value(""); this.fields.clear(); this.shown = []; }
+  clear(): void { for (const f of this.fields.values()) f.set_value(""); this.fields.clear(); this.shown = []; this.picks.clear(); this.foldOpen = false; }
 }

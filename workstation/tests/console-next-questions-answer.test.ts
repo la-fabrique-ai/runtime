@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { AnswerDrafts, type DraftField } from "../console/screen-next/shell/answer-drafts.ts";
 import { FollowStore } from "../console/screen-next/store/follow-store.ts";
 import { TicketStore } from "../console/screen-next/store/ticket-store.ts";
-import { headBlockOf } from "../console/screen-next/ticket/head-block.ts";
+import { parseDocument } from "../console/screen-next/ticket/document.ts";
 import { questionsModel } from "../console/screen-next/ticket/tab-questions.ts";
 import { tabsOf } from "../console/screen-next/ticket/tabs.ts";
 import { WORDS } from "../console/screen-next/words.ts";
@@ -40,21 +40,56 @@ test("the tab carries what the gesture needs: kind, id, revision (the Pilot's on
   assert.deepEqual(questionsModel(mission({ ...m, gestures: {} })).open.map((q) => q.canAnswer), [false, false, false], "the host does not offer the answer: no zone");
 });
 
-test("a question, its context and its proposals are bounded as the head's are: 600 characters, 6 proposals of 200, in the host's order (the recommended one first)", () => {
-  const long = "x".repeat(900);
-  const hostile = "<script>alert(1)</script>\u001b]0;pwn\u0007 [lien](https://evil.example)";
-  const model = questionsModel(mission({ gestures: { answer: true }, questions: [pilotQ("q1", { text: long, context: long + hostile, proposals: [long, ...Array.from({ length: 9 }, (_, i) => `p${i}`)] })] }));
-  const q = model.open[0]!;
-  assert.equal(q.text.length, 601);
-  assert.equal(q.context.length, 601);
+test("the tab reads a question whole (the head of « Suivi » keeps its own bound); the type and the step are none, the host gives neither", () => {
+  const long = "x ".repeat(900);
+  const q = questionsModel(mission({ gestures: { answer: true }, questions: [pilotQ("q1", { text: long, context: long, proposals: [long, ...Array.from({ length: 9 }, (_, i) => `p${i}`)] })] })).open[0]!;
+  assert.equal(q.text, long);
+  assert.equal(q.context, long);
   assert.equal(q.choices.length, 6);
-  assert.equal(q.choices[0]!.length, 201);
-  assert.deepEqual(q.choices.slice(1), ["p0", "p1", "p2", "p3", "p4"]);
-  // The tab is the head's bound: the same question gives the same texts in both.
-  const same = mission({ gestures: { answer: true }, questions: [pilotQ("q1", { text: long, context: long, proposals: [long, "p0"] })] });
-  const head = headBlockOf(issue("T-41", "question", 1, { ticketStage: "development" }) as any, same, 0)!.question!;
-  const tab = questionsModel(same).open[0]!;
-  assert.deepEqual([tab.text, tab.context, tab.choices], [head.text, head.context, head.choices]);
+  assert.equal(q.choices[0], long);
+  assert.deepEqual([q.type, q.step], [undefined, undefined]);
+});
+
+test("a command in a fence is a block of code of its own; the rest of the text is paragraphs, and a link or an image of it is only its words", () => {
+  const blocks = parseDocument("Prends les chiffres :\n\n```\ntouch ~/x.force\nmeasure.sh --rounds 5\n```\n\nVoir [ici](https://evil.example) ![i](https://evil.example/a.png)");
+  assert.deepEqual(blocks.map((b) => b.kind), ["paragraph", "code", "paragraph"]);
+  assert.equal((blocks[1] as { text: string }).text, "touch ~/x.force\nmeasure.sh --rounds 5");
+  assert.equal((blocks[2] as { text: string }).text, "Voir ici i");
+});
+
+test("the recommended answer is the one picked until the human picks; « Autre réponse » is picked with no proposal; the pick makes no field", () => {
+  const d = new AnswerDrafts(() => new Field(), async () => true);
+  const withChoices = { kind: "question" as const, id: "a", choices: ["Oui", "Non"] };
+  const none = { kind: "question" as const, id: "b", choices: [] as string[] };
+  assert.equal(d.picked(withChoices), 0);
+  assert.equal(d.picked(none), "other");
+  d.pick(withChoices, "other");
+  assert.equal(d.picked(withChoices), "other");
+  assert.equal(d.field(withChoices), undefined, "picking never creates a field: only `ensure`, from a handler, does");
+  d.clear();
+  assert.equal(d.picked(withChoices), 0);
+});
+
+test("« Répondre » sends the picked proposal as it is; with « Autre réponse » it sends the field; an empty field sends nothing", async () => {
+  const s = setup(() => mission({ gestures: { answer: true }, questions: [pilotQ("q1"), pilotQ("q2")] }), { "questions.reply": () => null });
+  await open(s);
+  const [q1, q2] = questionsModel(read(s)).open;
+  s.drafts.ensure([q1!, q2!]);
+  assert.equal(await s.drafts.sendPicked(q1!), true);
+  s.drafts.pick(q2!, "other");
+  assert.equal(await s.drafts.sendPicked(q2!), false);
+  fieldOf(s, q2!).set_value("ma réponse");
+  assert.equal(await s.drafts.sendPicked(q2!), true);
+  assert.deepEqual(s.calls.filter((c) => c.action === "questions.reply").map((c) => (c.payload as any).text), ["Oui", "ma réponse"]);
+});
+
+test("the answered questions are folded until the human opens them", () => {
+  const d = new AnswerDrafts(() => new Field(), async () => true);
+  assert.equal(d.answeredOpen(), false);
+  d.toggleAnswered();
+  assert.equal(d.answeredOpen(), true);
+  d.clear();
+  assert.equal(d.answeredOpen(), false);
 });
 
 test("sending sends the question drawn, with its revision for the Pilot's and none for an executor's request; only that draft is emptied", async () => {
