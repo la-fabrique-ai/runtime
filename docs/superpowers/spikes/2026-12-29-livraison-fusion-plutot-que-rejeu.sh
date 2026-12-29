@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Findings T-219 (points 1 to 3): "merge rather than replay", tried on throwaway repositories.
+# Findings T-219 (points 1 to 6; point 7 is written in the document): "merge rather than replay", tried on throwaway repositories.
 # Replayable: it builds everything from nothing in a `mktemp -d` folder, prints each command
 # with its output, and removes the folder at the end (KEEP=1 keeps it).
 # It never touches the project's clone, its branches or its git configuration: the git
 # configuration of the user and of the system are switched off for the whole run.
-# Usage: bash <this file> > findings-run.txt
+# Signing keys (gpg and SSH) are created for the run inside the same folder, never in the project, and removed with it.
+# Usage: bash <this file> > findings-run.txt          (ONLY_NEW=1 skips sections 0 to 3, to work on 4 to 6)
 set -euo pipefail
 
 # --- isolation ---------------------------------------------------------------------------
 W="$(mktemp -d "${TMPDIR:-/tmp}/livraison-spike.XXXXXX")"
-trap '[ "${KEEP:-0}" = 1 ] || rm -rf "$W"' EXIT
+trap 'GNUPGHOME="$W/keys/gnupg" gpgconf --kill gpg-agent 2>/dev/null || true; [ "${KEEP:-0}" = 1 ] || rm -rf "$W"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=main \
   GIT_CONFIG_KEY_1=advice.detachedHead GIT_CONFIG_VALUE_1=false
@@ -103,6 +104,7 @@ cascade() {
 }
 heads() { for b in main b1 b2 b3; do printf '%s=%s ' "$b" "$(git rev-parse --short "$b")"; done; echo; }
 
+if [ "${ONLY_NEW:-0}" != 1 ]; then
 #############################################################################################
 title "0. VERSIONS"
 #############################################################################################
@@ -393,6 +395,329 @@ if [ -n "$PROJ" ] && git -C "$PROJ" rev-list --merges -1 HEAD >/dev/null 2>&1; t
   run "time (git merge-tree --write-tree --name-only --no-messages $M^1 $M^2 | wc -l)"
 else
   echo "    (not run inside a clone of the project: skipped)"
+fi
+
+fi   # ONLY_NEW
+
+#############################################################################################
+title "4. RECREATING A SIGNED MERGE COMMIT (gpg and SSH keys made for this run)"
+#############################################################################################
+KEYS="$W/keys"; mkdir -p -m 700 "$KEYS"
+HAVE_GPG=0
+if command -v gpg >/dev/null 2>&1; then
+  export GNUPGHOME="$KEYS/gnupg"; mkdir -m 700 "$GNUPGHOME"
+  if gpg --batch --quiet --pinentry-mode loopback --passphrase '' \
+       --quick-gen-key "spike <spike@example.invalid>" ed25519 sign never 2>"$KEYS/gpg.err"; then
+    GPGKEY="$(gpg --list-secret-keys --with-colons 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')"
+    echo "$GPGKEY:6:" | gpg --batch --quiet --import-ownertrust >/dev/null 2>&1   # so that %G? says G, not U
+    gpg --batch --quiet --check-trustdb >/dev/null 2>&1
+    HAVE_GPG=1
+  else
+    echo "    gpg could not make a key here: $(head -2 "$KEYS/gpg.err")"
+  fi
+else
+  echo "    gpg is not installed: the trial is done with the SSH key alone"
+fi
+ssh-keygen -q -t ed25519 -N '' -C spike -f "$KEYS/ssh"
+echo "spike@example.invalid $(cat "$KEYS/ssh.pub")" >"$KEYS/allowed"
+say "the keys (public parts only are printed)"
+run "gpg --version | head -1; ssh -V 2>&1"
+[ "$HAVE_GPG" = 0 ] || run "gpg --list-keys --with-colons 2>/dev/null | awk -F: '/^fpr/{print \"gpg fingerprint \" \$10}'"
+run "ssh-keygen -l -f $KEYS/ssh.pub | cut -d' ' -f1-2"
+
+# use_sig <gpg|ssh>: the signing configuration of the repository we are in (local config only).
+use_sig() {
+  git config user.name spike; git config user.email spike@example.invalid
+  case "$1" in
+    gpg) git config gpg.format openpgp; git config user.signingkey "$GPGKEY" ;;
+    ssh) git config gpg.format ssh; git config user.signingkey "$KEYS/ssh"
+         git config gpg.ssh.allowedSignersFile "$KEYS/allowed" ;;
+  esac
+}
+declare -A MAP=()
+mapped() { echo "${MAP[$1]:-$1}"; }
+# resign_commit <commit>: the commit again, signed: same tree, same author, date and message,
+# its parents replaced by what they became (MAP) when they were recreated before it.
+resign_commit() {
+  local c="$1" p new pargs=()
+  for p in $(git rev-list --parents -n1 "$c" | cut -d' ' -f2-); do pargs+=(-p "$(mapped "$p")"); done
+  new="$(GIT_AUTHOR_NAME="$(git log -1 --format=%an "$c")" GIT_AUTHOR_EMAIL="$(git log -1 --format=%ae "$c")" \
+         GIT_AUTHOR_DATE="$(git log -1 --format=%aI "$c")" \
+         git commit-tree -S "${pargs[@]}" -m "$(git log -1 --format=%B "$c")" "$c^{tree}")"
+  MAP[$c]="$new"
+}
+# resign_all <rev-list args>: every commit of the range, parents first (that is what makes the
+# parents of a merge be the signed ones), through the same function for a merge or not.
+resign_all() {
+  MAP=(); local c
+  for c in $(git rev-list --topo-order --reverse "$@"); do resign_commit "$c"; done
+  printf '    %s commit(s) recreated and signed (git commit-tree -S), parents first\n' "${#MAP[@]}"
+}
+check_resigned() {
+  local c same=0
+  for c in "${!MAP[@]}"; do
+    [ "$(git rev-parse "$c^{tree}")" = "$(git rev-parse "${MAP[$c]}^{tree}")" ] && same=$((same + 1))
+  done
+  printf '    same tree as the original: %s of %s\n' "$same" "${#MAP[@]}"
+  printf '    signature status of the new commits (git log %%G?): '
+  for c in "${MAP[@]}"; do git log -1 --format=%G? "$c"; done | sort | uniq -c | tr '\n' ' '; echo
+}
+# delivered <dir> <mode>: a stack of three signed and "on GitHub" (the origin/* refs), and the
+# team's branches moved onto the signed tips (what the host does after a delivery, 6.5 step 4).
+delivered() {
+  cd "$W" && stack "$1" && cd "$1" && use_sig "$2"
+  resign_all b3 ^main >/dev/null
+  git update-ref refs/remotes/origin/main main
+  local b
+  for b in b1 b2 b3; do
+    git update-ref "refs/remotes/origin/$b" "$(mapped "$(git rev-parse "$b")")"
+    git branch -q -f "$b" "origin/$b"
+  done
+}
+# update_main <n>: main advances on GitHub (n-th change of m.txt) and the team cascades by merges.
+update_main() {
+  advance m.txt "$1" "m line $1 by main" "main: change $1"
+  git update-ref refs/remotes/origin/main main
+  cascade
+}
+
+for MODE in gpg ssh; do
+  if [ "$MODE" = gpg ] && [ "$HAVE_GPG" = 0 ]; then continue; fi
+
+  say "4.$MODE.0 the first delivery of a stack of three, six commits: how many signatures"
+  cd "$W" && stack "$W/d1$MODE" && cd "$W/d1$MODE" && use_sig "$MODE"
+  git checkout -q -b first-delivery main
+  run "git cherry-pick --allow-empty -S \$(git rev-list --reverse main..b3) >/dev/null && git log --format=%G? main..HEAD | sort | uniq -c | sed 's/^ *//'"
+  git checkout -q main
+  delivered "$W/d2$MODE" "$MODE"
+  run "git log --format='%h %G? %s' main..origin/b3"
+  echo "    (so a first delivery asks for six signatures: one per commit)"
+
+  say "4.$MODE.1 relivery after main moved: the team cascades with plain merges (not signed)"
+  update_main 3
+  printf '    after: ' ; heads
+  run "git log --format='%h %G? %p | %s' origin/b3..b3 --not origin/main"
+  M1="$(git rev-parse b1)"; M2="$(git rev-parse b2)"; M3="$(git rev-parse b3)"
+
+  say "4.$MODE.2 git cherry-pick -S -m 1 of a merge commit (onto the first parent's signed tip)"
+  git checkout -q --detach origin/b1
+  run "git cherry-pick -S -m 1 $M1; echo \"exit: \$?\""
+  run "git cat-file -p HEAD | grep -c '^parent' | sed 's/^/parents of the result: /'; git log -1 --format='%G? signature, subject: %s'"
+  run "[ \"\$(git rev-parse 'HEAD^{tree}')\" = \"\$(git rev-parse '$M1^{tree}')\" ] && echo 'same tree as the merge commit' || echo 'a different tree'"
+  run "git merge-base --is-ancestor main HEAD && echo 'main is an ancestor of the result' || echo 'main is NOT an ancestor of the result: main'\\''s new commit is not in its history'"
+  git checkout -q --detach origin/b1
+  say "4.$MODE.2b the same without -m (what the command line of signStack does when a merge is in its list)"
+  run "git cherry-pick --allow-empty -S $M1; echo \"exit: \$?\""
+  git cherry-pick --abort 2>/dev/null || true
+  git checkout -q --detach origin/b1
+  run "git cherry-pick --allow-empty -S \$(git rev-list --reverse origin/b3..b3 --not origin/main) 2>&1 | head -3; echo \"exit: \${PIPESTATUS[0]}\""
+  git cherry-pick --abort 2>/dev/null || true
+  git checkout -q b3
+
+  say "4.$MODE.3 git commit-tree -S -p <first parent, signed> -p <second parent> <tree of the merge>, for M1"
+  N1="$(GIT_AUTHOR_DATE="$(git log -1 --format=%aI "$M1")" git commit-tree -S -p "$M1^1" -p "$M1^2" -m "$(git log -1 --format=%B "$M1")" "$M1^{tree}")"
+  run "git log -1 --format='parents: %p%nsignature: %G? (%GS)%nsubject: %s' $N1"
+  run "[ \"\$(git rev-parse '$N1^{tree}')\" = \"\$(git rev-parse '$M1^{tree}')\" ] && echo 'same tree as the unsigned merge' || echo 'different tree'"
+  printf '    ids: unsigned merge %s, recreated %s (they differ: the signature is part of the commit)\n' "$(git rev-parse --short "$M1")" "$(git rev-parse --short "$N1")"
+  run "[ \"\$(git rev-parse '$N1^1')\" = \"\$(git rev-parse '$M1^1')\" ] && [ \"\$(git rev-parse '$N1^2')\" = \"\$(git rev-parse '$M1^2')\" ] && echo 'same two parents, same order'"
+  run "git cat-file -p $N1 | sed -n '/^gpgsig/,/^ *-----END/p;/^gpgsig/q' | head -2 | cut -c1-60"
+  run "git show --remerge-diff --format= $N1 | wc -l | sed 's/^/lines of the resolution of the recreated merge: /'"
+
+  say "4.$MODE.4 the whole cascade recreated, bottom up, M1 then M2 then M3, on parents already signed"
+  resign_all b3 ^origin/b1 ^origin/b2 ^origin/b3 ^origin/main
+  for pair in "M1 b1" "M2 b2" "M3 b3"; do set -- $pair
+    old="${!1}"; new="$(mapped "$old")"
+    printf '    %s: %s -> %s, parents %s\n' "$2" "$(git rev-parse --short "$old")" "$(git rev-parse --short "$new")" \
+      "$(git log -1 --format='%p' "$new")"
+  done
+  check_resigned
+  N1="$(mapped "$M1")"; N2="$(mapped "$M2")"; N3="$(mapped "$M3")"
+  run "[ \"\$(git rev-parse '$N2^2')\" = '$N1' ] && echo 'M2 recreated: its second parent is the RECREATED M1' ; [ \"\$(git rev-parse '$N3^2')\" = '$N2' ] && echo 'M3 recreated: its second parent is the RECREATED M2'"
+  run "[ \"\$(git rev-parse '$N2^1')\" = \"\$(git rev-parse origin/b2)\" ] && echo 'first parent of M2 is the signed tip GitHub already has'"
+  run "git rev-list --count $N3 --not origin/b3 origin/main | sed 's/^/commits to push for b3: /'"
+  run "git log --format=%G? $N3 --not origin/b3 origin/main | sort | uniq -c | sed 's/^ *//'"
+  run "git push --dry-run . $N3:refs/heads/b3-new 2>&1 | tail -1; git merge-base --is-ancestor origin/b3 $N3 && echo 'a fast-forward of what GitHub has'"
+  say "4.$MODE.4b the wrong way: M2 recreated but still pointing at the UNSIGNED M1 as second parent"
+  W2="$(GIT_AUTHOR_DATE="$(git log -1 --format=%aI "$M2")" git commit-tree -S -p "$M2^1" -p "$M2^2" -m wrong "$M2^{tree}")"
+  run "git log --format='%h %G? %s' $W2 --not origin/b2 origin/main"
+  echo "    (an unsigned M1 would be pushed with it: parents must be recreated first)"
+
+  say "4.$MODE.5 verifying the signature of a recreated merge with git"
+  run "git verify-commit $N3 2>&1 | head -3"
+
+  say "4.$MODE.6 how many signatures a relivery asks, three cases (stack of three, all delivered before)"
+  git checkout -q main
+  for case in "main moved once:0:1" "a fix on branch 1, then main moved:1:1" "main moved twice, no delivery between:0:2"; do
+    IFS=: read -r label fix rounds <<<"$case"
+    delivered "$W/r$MODE$fix$rounds" "$MODE"
+    if [ "$fix" = 1 ]; then git checkout -q b1; setline f1.txt 6 "f1 line 6, a fix"; commit "b1: a fix"; fi
+    for ((i = 1; i <= rounds; i++)); do update_main $((2 * i + 1)) >/dev/null; done
+    resign_all b3 ^origin/b1 ^origin/b2 ^origin/b3 ^origin/main | sed "s/^    /    [$label] /"
+    printf '    [%s] the merge commits among them: %s\n' "$label" "$(git rev-list --merges --count b3 ^origin/b3 ^origin/main)"
+  done
+done
+
+#############################################################################################
+title "5. ADOPTING A BRANCH THAT GITHUB REWROTE (the 'Rebase' button simulated in another clone)"
+#############################################################################################
+# gh5 <name> <variant>: GitHub's repository (a bare one), the team's clone, and a third clone that
+# plays the GitHub button. variant: plain (team has nothing new), team (one more commit on b1),
+# edit (the rebase changed one more line).
+gh5() {
+  local n="$1" v="$2"
+  cd "$W" && stack "$W/$n-src" && git clone -q --bare "$W/$n-src" "$W/$n-gh.git"
+  git clone -q "$W/$n-gh.git" "$W/$n-team" && git clone -q "$W/$n-gh.git" "$W/$n-ui"
+  cd "$W/$n-team"
+  for b in b1 b2 b3; do git branch -q "$b" "origin/$b"; done
+  # GitHub's main moves: another pull request, changing f1.txt line 8 (a line b1 did not touch)
+  cd "$W/$n-ui" && git checkout -q main && setline f1.txt 8 "f1 line 8 by main" && commit "main: another pull request" && git push -q origin main
+  # the 'Rebase' button on b1: the commits replayed on the new main, pushed over the old branch
+  git checkout -q b1 && git -c advice.skippedCherryPicks=false rebase -q origin/main
+  if [ "$v" = edit ]; then setline f1.txt 9 "f1 line 9, changed during the rebase"; git commit -q -a --amend --no-edit; fi
+  git push -q --force origin b1
+  cd "$W/$n-team"
+  if [ "$v" = team ]; then git checkout -q b1; setline f1.txt 6 "f1 line 6 by the team"; commit "b1: a commit only the team has"; git checkout -q main; fi
+  OLDB1="$(git rev-parse b1)"
+  git fetch -q origin
+  git branch -q -f main origin/main 2>/dev/null || true
+}
+
+say "5.1 THE TEAM HAS NOTHING NEW ON b1; GitHub rebased b1 onto the new main"
+gh5 p1 plain; cd "$W/p1-team"
+run "echo 'old b1 (team):'; git log --format='  %h %s' -2 b1"
+run "echo 'new b1 (GitHub):'; git log --format='  %h %s' origin/main..origin/b1"
+run "git rev-list --left-right --count b1...origin/b1 | sed 's/^/team-only github-only: /'; git merge-base --is-ancestor b1 origin/b1 && echo 'GitHub descends from the team branch' || echo 'the two have diverged (not a fast-forward)'"
+say "5.1.a the test of 'what is new' (6.4): the tree of the rewritten branch against the merge of the new main into the old branch"
+run "T=\$(git merge-tree --write-tree --no-messages b1 origin/main | head -1); echo \"merge-tree tree: \$T\"; echo \"rewritten tree:  \$(git rev-parse 'origin/b1^{tree}')\"; [ \"\$T\" = \"\$(git rev-parse 'origin/b1^{tree}')\" ] && echo 'equal: nothing is new'"
+say "5.1.b adopt as it is: the team's b1 becomes GitHub's b1; b2 still holds the old b1 commits"
+git branch -q -f b1 origin/b1
+run "git log --format='%h %s' b1..b2 | head -8"
+run "git rev-list --left-right --count b1...b2"
+say "5.1.c merge the new b1 into b2"
+git checkout -q b2
+run "git merge --no-edit b1 2>&1 | tail -3; echo \"exit: \${PIPESTATUS[0]}\"; git status --short | head -3"
+run "git log --graph --format='%h %s' origin/main..b2"
+run "git log --format=%s origin/main..b2 | sort | uniq -c | sort -rn | head -4 | sed 's/^ *//'"
+run "git merge-base --is-ancestor b1 b2 && echo 'b2 descends from the new b1'; git merge-base --is-ancestor origin/main b2 && echo 'b2 descends from the new main'"
+say "5.1.d what b2 shows against main and against its base b1"
+run "git diff --stat origin/main...b2"
+run "git diff --stat b1...b2"
+run "T=\$(git merge-tree --write-tree --no-messages HEAD^1 HEAD^2 | head -1); [ \"\$T\" = \"\$(git rev-parse 'HEAD^{tree}')\" ] && echo 'the merge of b1 into b2: resolution empty (tree equal to merge-tree)'"
+say "5.1.e and the cascade goes on: b3 gets b2"
+git checkout -q b3
+run "git merge --no-edit b2 2>&1 | tail -2; echo \"exit: \${PIPESTATUS[0]}\"; git diff --stat b2...b3 | tail -1"
+
+say "5.2 THE TEAM HAS ONE COMMIT MORE ON b1 (not on GitHub); GitHub rebased b1 meanwhile"
+gh5 p2 team; cd "$W/p2-team"
+run "git rev-list --left-right --count b1...origin/b1 | sed 's/^/team-only github-only: /'"
+say "5.2.a the test of 'what is new' on the team's branch (which holds its own extra commit)"
+run "T=\$(git merge-tree --write-tree --no-messages b1 origin/main | head -1); [ \"\$T\" = \"\$(git rev-parse 'origin/b1^{tree}')\" ] && echo 'equal' || echo 'different:'; git diff --stat \$T origin/b1"
+run "git diff \$(git merge-tree --write-tree --no-messages b1 origin/main | head -1) origin/b1 | grep '^[-+][^-+]'"
+say "5.2.b the same against the last tip the team knew GitHub to have (the remote-tracking ref before the fetch)"
+run "git rev-parse --short origin/b1@{1}; T=\$(git merge-tree --write-tree --no-messages origin/b1@{1} origin/main | head -1); [ \"\$T\" = \"\$(git rev-parse 'origin/b1^{tree}')\" ] && echo 'equal: nothing new from GitHub'"
+say "5.2.c merge GitHub's rewritten b1 into the team's b1"
+git checkout -q b1
+run "git merge --no-edit origin/b1 2>&1 | tail -3; echo \"exit: \${PIPESTATUS[0]}\"; git status --short | head -3"
+run "git merge-base --is-ancestor origin/b1 b1 && echo 'the result descends from the rewritten branch (a fast-forward for GitHub)'"
+run "git log --graph --format='%h %s' origin/main..b1"
+run "git diff --stat origin/b1 b1"
+say "5.2.d the cascade goes on: b2 gets b1, b3 gets b2"
+git checkout -q b2
+run "git merge --no-edit b1 2>&1 | tail -2; echo \"exit: \${PIPESTATUS[0]}\""
+git checkout -q b3
+run "git merge --no-edit b2 2>&1 | tail -2; echo \"exit: \${PIPESTATUS[0]}\""
+run "git diff --stat origin/main...b3 | tail -1"
+
+say "5.3 THE REBASE CHANGED ONE LINE MORE (line 9 of f1.txt, changed while rebasing)"
+gh5 p3 edit; cd "$W/p3-team"
+run "T=\$(git merge-tree --write-tree --no-messages b1 origin/main | head -1); [ \"\$T\" = \"\$(git rev-parse 'origin/b1^{tree}')\" ] && echo 'equal' || echo 'different: that difference is what is new'; git diff \$T origin/b1 | grep '^[-+][^-+]'"
+git branch -q -f b1 origin/b1; git checkout -q b2
+run "git merge --no-edit b1 2>&1 | tail -2; echo \"exit: \${PIPESTATUS[0]}\"; git diff --stat b1...b2 | tail -1"
+say "5.3.b the same line also changed by the team in b2 (the extra line collides with team work)"
+cd "$W" && gh5 p4 edit && cd "$W/p4-team"
+git checkout -q b2; setline f1.txt 9 "f1 line 9, changed by the team in b2"; commit "b2: touches f1 line 9"
+git branch -q -f b1 origin/b1
+run "git merge --no-edit b1 2>&1 | tail -3; echo \"exit: \${PIPESTATUS[0]}\"; git diff --name-only --diff-filter=U"
+git merge --abort 2>/dev/null || true
+
+#############################################################################################
+title "6. AN ADMITTED MERGE: THE SECOND PARENT BELONGS TO THE DECLARED BASE"
+#############################################################################################
+# A stack delivered (the origin/* refs), then new team work: candidates for a merge into b2,
+# whose declared base is b1 (6.5). `admit` prints each command it runs with its result.
+admit() { # admit <merge> <base ref>... : accepted when the merge has two parents and the second one is in a base
+  local m="$1"; shift
+  local n p2 rc ref
+  n=$(( $(git rev-list --parents -n1 "$m" | wc -w) - 1 ))
+  printf '    git rev-list --parents -n1 %s | wc -w  -> %s parent(s)\n' "$(git rev-parse --short "$m")" "$n"
+  if [ "$n" -lt 2 ]; then echo "    => NOT A MERGE ($n parent): the rule does not apply to it"; return 0; fi
+  if [ "$n" != 2 ]; then echo "    => REFUSED: $n parents, a merge has exactly two"; return 0; fi
+  p2="$(git rev-parse "$m^2")"
+  for ref in "$@"; do
+    rc=0; git merge-base --is-ancestor "$p2" "$ref" 2>/dev/null || rc=$?
+    printf '    git merge-base --is-ancestor %s %s -> exit %s\n' "$(git rev-parse --short "$p2")" "$ref" "$rc"
+    if [ "$rc" = 0 ]; then echo "    => ADMITTED: second parent is in $ref"; return 0; fi
+  done
+  echo "    => REFUSED: second parent is in none of: $*"
+}
+cd "$W" && delivered "$W/a6" ssh >/dev/null && cd "$W/a6"
+git checkout -q main
+git branch -q other main; git checkout -q other; echo "other" >o.txt; commit "other: its own work"; git checkout -q main
+# team work after the delivery: main moves, b1 takes main (M1)
+advance m.txt 3 "m line 3 by main" "main: change m.txt"; git update-ref refs/remotes/origin/main main
+git checkout -q b1; git merge -q --no-edit main                  # M1: base of b1 is main
+advance m.txt 5 "m line 5 by main" "main: a later change"; git update-ref refs/remotes/origin/main main
+printf 'origin/b1 (GitHub) = %s, b1 (team) = %s, the declared base of b2 is b1\n' "$(git rev-parse --short origin/b1)" "$(git rev-parse --short b1)" | sed 's/^/    /'
+cand() { # cand <name> <git merge args...>: a merge into a copy of b2
+  local n="$1"; shift
+  git checkout -q -b "$n" b2 && git merge -q --no-ff --no-edit "$@" >/dev/null 2>&1; git checkout -q main
+}
+say "6.1 the case the design wants: M2 = b1 (team) merged into b2, with the base as the team has it, and as GitHub has it"
+cand c_m2 b1
+admit c_m2 b1
+admit c_m2 origin/b1
+say "6.2 not the tip of the base but a commit inside its history (the main commit b1 took, b1^2): admitted"
+cand c_old b1^2
+admit c_old b1
+say "6.3 another branch ('other') merged into b2: refused"
+cand c_other other
+admit c_other b1 origin/b2
+say "6.4 main's NEWEST commit merged into b2 (b1 has not taken it): refused, though it is on the very main b1 follows"
+cand c_main main
+admit c_main b1 origin/b2
+say "6.5 an octopus merge (b1 and other, three parents): refused whatever the parents are"
+git checkout -q -b c_oct b2; git merge -q --no-edit b1 other >/dev/null 2>&1 || true; git checkout -q main
+admit c_oct b1 origin/b2
+say "6.6 a second parent that is in no branch at all (a commit made on the side, no ref): refused"
+D="$(git commit-tree "$(git rev-parse 'b2^{tree}')" -p b2 -m "dangling")"
+X="$(git commit-tree "$(git rev-parse 'b2^{tree}')" -p b2 -p "$D" -m "Merge of nothing")"
+admit "$X" b1 origin/b2
+say "6.7 GitHub's own copy of the same branch: origin/b2 is ahead of the team's b2 by one commit, the team merges it (second clause of 6.5)"
+git checkout -q -b gh_b2 b2; setline f2.txt 6 "f2 line 6 pushed by a colleague"; commit "colleague: on b2"; git update-ref refs/remotes/origin/b2 gh_b2; git checkout -q main
+cand c_gh origin/b2
+admit c_gh b1
+admit c_gh b1 origin/b2
+say "6.8 a second parent that git does not know (a typo, a commit not fetched): the exit code is not 1"
+run "git merge-base --is-ancestor 0123456789abcdef0123456789abcdef01234567 b1; echo \"exit: \$?\""
+say "6.9 an ordinary commit (one parent): the rule is about merge commits, it never looks at it"
+admit b2 b1
+
+say "6.10 cost on a repository of the size of the project (bare clone, no commit-graph, then with one)"
+PROJ="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -n "$PROJ" ]; then
+  [ -d "$W/proj.git" ] || git clone -q --no-hardlinks --bare "$PROJ" "$W/proj.git" 2>/dev/null
+  cd "$W/proj.git"
+  run "git rev-list --count HEAD; git rev-list --merges --count HEAD"
+  OLDM="$(git rev-list --merges --reverse HEAD | sed -n 1p)"; NEWM="$(git rev-list --merges HEAD | sed -n 1p)"
+  run "time (git merge-base --is-ancestor $NEWM^2 HEAD; echo \"exit: \$?\")   # the newest merge's second parent"
+  run "time (git merge-base --is-ancestor $OLDM^2 HEAD; echo \"exit: \$?\")   # the oldest merge's second parent"
+  run "time (git rev-list --merges HEAD | head -200 | while read -r m; do git merge-base --is-ancestor \"\$m^2\" HEAD || true; done; echo done)   # the 200 newest merges, one process each"
+  run "time (git rev-list --merges --parents HEAD | head -200 | wc -l)   # the 200 newest merges and their parents, one command"
+  run "git commit-graph write --reachable 2>&1 | tail -1; ls objects/info/commit-graph* | head -2"
+  run "time (git merge-base --is-ancestor $OLDM^2 HEAD; echo \"exit: \$?\")   # the oldest, with a commit-graph"
+  run "time (git rev-list --merges HEAD | head -200 | while read -r m; do git merge-base --is-ancestor \"\$m^2\" HEAD || true; done; echo done)   # 200 merges, with a commit-graph"
+else
+  echo "    (not inside a clone of the project: skipped)"
 fi
 
 title "END (script duration: $((SECONDS - START)) s)"
