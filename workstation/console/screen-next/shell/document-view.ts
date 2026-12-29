@@ -41,10 +41,10 @@ export const documentView = (blocks: Block[], beside = false) => (beside ? v_fle
 /** Grey shapes of a text's size while it is read. */
 export const documentShape = () => v_flex().id("document-shape").flex_none().gap(10).child(shape(280, 20)).child(shape(640, 13)).child(shape(600, 13)).child(shape(560, 13)).child(shape(300, 16)).child(shape(620, 13));
 
-/** The outline: the document's headings, one per line, on its right. Not a link (nothing scrolls to it): the reader sees the document's shape. Absent under two entries. */
+/** The outline: the document's headings, one per line, on its right. Not a link (nothing scrolls to it): the reader sees the document's shape. Absent when the document has no heading. */
 export function documentOutline(blocks: Block[]) {
   const heads = outline(blocks);
-  if (heads.length < 2) return null;
+  if (heads.length === 0) return null;
   return v_flex().id("document-outline").flex_none().w(OUTLINE_WIDTH).gap(10).pl(14).border_l_2().border_color(COLORS.lineSoft)
     .child(div().text_size(11).font_semibold().text_color(COLORS.faint).child(WORDS.docs.outline))
     .children(heads.map((h, k) => div().id(`document-outline-${k}`).pl(h.level === 3 ? 10 : 0).text_size(12.5).text_color(k === 0 ? COLORS.text : COLORS.muted).child(h.text)));
