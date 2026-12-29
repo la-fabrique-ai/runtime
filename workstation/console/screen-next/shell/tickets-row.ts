@@ -10,6 +10,7 @@ import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { icon } from "./icon.ts";
 import { shape } from "./skeleton.ts";
+import { titleText } from "./inline-text.ts";
 
 /** A row's height, the same for every row of a width: two lines of text, or three when the second may fold (under 1200 px). */
 export const rowHeight = (folds: boolean): number => (folds ? 80 : 62);
@@ -25,7 +26,7 @@ const pills = (row: TicketRow) => [
 ];
 
 const MARK = COLORS.warning;
-const spans = (parts: Part[], color: `#${string}`) => parts.map((part, i) => div().flex_none().whitespace_nowrap().text_color(part.mark ? MARK : color).child(part.text));
+const spans = (parts: Part[], color: `#${string}`) => parts.map((part, i) => div().flex_none().whitespace_nowrap().text_color(part.mark ? MARK : color).child(part.text.replaceAll("`", "")));
 
 export function ticketRow(row: TicketRow, folds: boolean, onOpen: (row: TicketRow) => void, budget: number) {
   const second = secondLine(row);
@@ -33,7 +34,7 @@ export function ticketRow(row: TicketRow, folds: boolean, onOpen: (row: TicketRo
   // A title with passages found is drawn in parts (the passages in the colour of a mark), cut by « … » at the start or the end; without any, as a plain truncated text.
   const title = found !== undefined && hasMarks(found.title)
     ? h_flex().min_w_0().overflow_hidden().text_size(13.5).font_semibold().children(spans(partsOf(row.title, found.title, budget), COLORS.text))
-    : div().min_w_0().truncate().text_size(13.5).font_semibold().text_color(COLORS.text).child(row.title);
+    : div().min_w_0().truncate().text_size(13.5).font_semibold().text_color(COLORS.text).child(titleText(row.title));
   const key = found !== undefined && hasMarks(found.number)
     ? h_flex().flex_none().text_size(13.5).children(spans(partsOf(row.key, found.number, null), COLORS.muted))
     : div().flex_none().text_size(13.5).text_color(COLORS.muted).child(row.key);

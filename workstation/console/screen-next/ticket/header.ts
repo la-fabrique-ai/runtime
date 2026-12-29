@@ -7,6 +7,7 @@ import type { Tone } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { mainGesture, type MainGesture } from "./main-gesture.ts";
 import { stageOf } from "./stages.ts";
+import { spansOf, type Span } from "./document.ts";
 
 export type Pill = { text: string; tone: Tone };
 export type StepButton = "watch" | "fixes";
@@ -17,6 +18,8 @@ export type HeaderView = {
   priority: number | null;
   priorityWord: string | null;
   title: string;
+  /** The title cut by its marks (code in a box, never a backtick). */
+  titleSpans: Span[];
   key: string;
   brief: string | null;
   /** « Décider du brief changé »: only when the host offers the gesture. */
@@ -63,7 +66,7 @@ export function headerOf(summary: IssueSummary, detail: IssueDetail | undefined,
     state: stateText === undefined || state === undefined ? null : { text: stateText, tone: TONE_OF_STATE[state] ?? "neutral" },
     priority: typeof summary.priority === "number" ? summary.priority : null,
     priorityWord: typeof summary.priority === "number" ? WORDS.ticket.priority[summary.priority] ?? null : null,
-    title: summary.title, key: summary.key,
+    title: summary.title, titleSpans: spansOf(summary.title), key: summary.key,
     brief: briefName(summary.briefs ?? detail?.briefs), changeBrief: gestures?.decideBrief === true,
     sensitivity: summary.sensitivity ?? detail?.sensitivity ?? null,
     waiters: waitersOf(list, summary.key), buttons, main: mainGesture(summary, detail),

@@ -685,7 +685,7 @@ export const WORDS = {
   docs: {
     noNeed: "Ce ticket n’a pas de texte de besoin lisible ici.", noSpec: "Aucune spec n’est lisible sur ce ticket.", noPlan: "Aucun plan n’est lisible sur ce ticket.", 
     versionUnreadable: "Cette version n’est pas lisible : l’hôte ne la rend pas.", version: (n: number) => `v${n}`, current: "version actuelle", readOnly: "Ancienne version, en lecture seule : aucun geste n’y agit.",
-    versions: "Versions", back: "Revenir à la version actuelle", note: "Note du Pilote", reading: "Lecture du texte…", writtenAt: (at: string) => `Déposée le ${at}`,
+    outline: "SOMMAIRE", versions: "Versions", back: "Revenir à la version actuelle", note: "Note du Pilote", reading: "Lecture du texte…", writtenAt: (at: string) => `Déposée le ${at}`,
     optionSet: (what: string, by: string) => `Approuver seul ${what} : posé par ${by}, pour la prochaine version seulement.`,
     plan: { change: "Ce que ça change :", how: "Comment :", covers: "Ce que ça couvre :", after: "Après :" },
     cut: (lines: number) => `Le document est dessiné jusqu’ici : ${lines} ligne${lines === 1 ? "" : "s"} de plus ne sont pas montrées. Le texte entier se lit par « forge ticket <id> --spec » (ou « --split » pour le plan), ou dans l’ancienne console.`,

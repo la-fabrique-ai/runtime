@@ -7,6 +7,7 @@ import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { quote } from "./follow-head.ts";
+import { titleText } from "./inline-text.ts";
 
 export type StackHandlers = { onOpenUrl(url: string): void };
 const label = (text: string) => div().text_size(11).font_semibold().text_color(COLORS.faint).child(text.toUpperCase());
@@ -18,7 +19,7 @@ function pullRow(row: StackRow, i: number, h: StackHandlers) {
   const where = [row.number === null ? null : s.number(row.number), row.into === null ? null : s.into(row.into)].filter((x): x is string => x !== null).join(" · ");
   return h_flex().id(`stack-pr-${i}`).flex_none().gap(10).items_center().py(6)
     .child(v_flex().flex_1().min_w_0().gap(2)
-      .child(div().text_size(13.5).font_semibold().text_color(COLORS.text).child(`${row.id}${row.title === "" ? "" : ` · ${row.title}`}`))
+      .child(div().text_size(13.5).font_semibold().text_color(COLORS.text).child(`${row.id}${row.title === "" ? "" : ` · ${titleText(row.title)}`}`))
       .children(where === "" ? [] : [div().text_size(12).text_color(COLORS.faint).child(where)]))
     .child(pill(s.state[row.state] ?? row.state, fg))
     .children(row.diffUrl === null ? [] : [button(`stack-diff-${i}`, s.diff, {}, () => h.onOpenUrl(row.diffUrl!))])
@@ -30,7 +31,7 @@ function replRow(row: StackRow, waits: boolean, i: number) {
   const text = row.state === "done" ? [s.done, row.by === "program" ? s.byProgram : row.by === "agent" ? s.byAgent : null] : row.state === "current" ? [waits ? s.currentWaits : s.current, row.executor === null ? null : s.on(row.executor)] : [s.next, null];
   const fg = row.state === "done" ? TONES.review.fg : row.state === "current" ? TONES.validate.fg : TONES.neutral.fg;
   return v_flex().id(`stack-repl-${i}`).flex_none().gap(2).py(6)
-    .child(h_flex().gap(10).items_center().child(div().flex_1().min_w_0().text_size(13.5).font_semibold().text_color(COLORS.text).child(`${row.id}${row.title === "" ? "" : ` · ${row.title}`}`)).child(pill(text.filter((x) => x !== null).join(" · "), fg)))
+    .child(h_flex().gap(10).items_center().child(div().flex_1().min_w_0().text_size(13.5).font_semibold().text_color(COLORS.text).child(`${row.id}${row.title === "" ? "" : ` · ${titleText(row.title)}`}`)).child(pill(text.filter((x) => x !== null).join(" · "), fg)))
     .children(row.line === null ? [] : [quote(row.line)]);
 }
 

@@ -31,3 +31,6 @@ export function widthsFor(width: number): ShellWidths {
 
 /** What redraws the shell: two widths with the same key draw the same. */
 export const widthsKey = (width: number): string => JSON.stringify(widthsFor(width));
+
+/** A document's outline sits on its right in the full width and goes away at 960 px (the half-screen mock-up): the window's width alone decides. */
+export const outlineBeside = (width: number): boolean => width > HALF;

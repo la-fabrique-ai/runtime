@@ -5,6 +5,7 @@ import { h_flex, v_flex, Input, type InputState } from "gpui-base";
 import type { FileRow, FilesModel } from "../ticket/review-model.ts";
 import { COLORS, MONO, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
+import { titleText } from "./inline-text.ts";
 
 const r = WORDS.review;
 export type FilesHandlers = { onPickFile(subtask: string, path: string): void };
@@ -23,7 +24,7 @@ export function filesList(m: FilesModel, field: InputState | null, h: FilesHandl
     .child(div().text_size(12).font_semibold().text_color(COLORS.muted).child(r.repo(g.repository)))
     .children(g.subtasks.map((s) => v_flex().id(`files-sub-${s.id}`).w_full().rounded(10).border_1().border_color(COLORS.line).bg("#0F1218").overflow_hidden()
       .child(h_flex().w_full().px(12).py(7).gap(8).border_b_1().border_color(COLORS.lineSoft)
-        .child(div().flex_1().min_w_0().text_size(12.5).font_semibold().text_color(COLORS.text).child(`${s.id} · ${s.title}`))
+        .child(div().flex_1().min_w_0().text_size(12.5).font_semibold().text_color(COLORS.text).child(`${s.id} · ${titleText(s.title)}`))
         .children(s.state === "ready" ? [] : [div().flex_none().text_size(11.5).text_color(COLORS.faint).child(s.state === "loading" ? r.subtaskLoading : r.subtaskBlocked)]))
       .children(s.rows.map((f) => row(f, h)))
       .children(s.more > 0 ? [div().px(12).py(6).text_size(12).text_color(COLORS.warning).child(r.rowsMore(s.more))] : []))));

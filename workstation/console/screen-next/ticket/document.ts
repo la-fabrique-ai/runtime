@@ -3,13 +3,17 @@
 // removed (`**`, `` ` ``, links become their words, images their alt text), so what the human reads is plain text. No Herdr in it.
 import { WORDS } from "../words.ts";
 
+/** A run of a line: plain words, a code span, strong or emphasised words. Always text: a span has no address, no image, no behaviour. */
+export type Span = { text: string; mark: "plain" | "code" | "strong" | "em" };
+
+/** Each block keeps `text` (the plain words, marks removed) and `spans` (the same words cut by their marks, for the drawing). */
 export type Block =
-  | { kind: "heading"; level: 1 | 2 | 3; text: string }
-  | { kind: "paragraph"; text: string }
-  | { kind: "list"; items: { text: string; depth: number; mark: string }[] }
-  | { kind: "table"; head: string[]; rows: string[][] }
+  | { kind: "heading"; level: 1 | 2 | 3; text: string; spans: Span[] }
+  | { kind: "paragraph"; text: string; spans: Span[] }
+  | { kind: "list"; items: { text: string; spans: Span[]; depth: number; mark: string }[] }
+  | { kind: "table"; head: string[]; rows: string[][]; headSpans: Span[][]; rowsSpans: Span[][][] }
   | { kind: "code"; text: string }
-  | { kind: "quote"; text: string }
+  | { kind: "quote"; text: string; spans: Span[] }
   | { kind: "rule" }
   /** The last block of a document the screen did not draw to the end: what is missing and where to read it (never a cut left unsaid). */
   | { kind: "cut"; text: string };
@@ -45,25 +49,103 @@ function pieces(text: string): string[] {
   return out;
 }
 
-function inline(text: string): string {
-  return text
+const push = (out: Span[], span: Span) => {
+  if (span.text === "") return;
+  const last = out.at(-1);
+  if (last !== undefined && last.mark === span.mark && span.mark !== "code") last.text += span.text;
+  else out.push({ ...span });
+};
+
+/** Words outside a code span: links become their words (the address is dropped), images their alt text, then strong and emphasis marks cut the words into spans. */
+function rich(text: string): Span[] {
+  const words = text
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/<(https?:\/\/[^>\s]*)>/g, "$1")
-    .replace(/(\*\*|__)(.+?)\1/g, "$2")
-    .replace(/(^|[\s(])[*_]([^*_\s][^*_]*)[*_](?=$|[\s).,;:!?])/g, "$1$2")
-    .replace(/~~(.+?)~~/g, "$1")
-    .replace(/`([^`]*)`/g, "$1");
+    .replace(/~~(.+?)~~/g, "$1");
+  const out: Span[] = [];
+  const emphasis = (part: string, mark: "plain" | "strong") => {
+    let at = 0;
+    for (const m of part.matchAll(/(^|[\s(])[*_]([^*_\s][^*_]*)[*_](?=$|[\s).,;:!?])/g)) {
+      push(out, { text: part.slice(at, m.index) + m[1]!, mark });
+      push(out, { text: m[2]!, mark: mark === "strong" ? "strong" : "em" });
+      at = m.index + m[0].length;
+    }
+    push(out, { text: part.slice(at), mark });
+  };
+  let at = 0;
+  for (const m of words.matchAll(/(\*\*|__)(.+?)\1/g)) {
+    emphasis(words.slice(at, m.index), "plain");
+    emphasis(m[2]!, "strong");
+    at = m.index + m[0].length;
+  }
+  emphasis(words.slice(at), "plain");
+  return out;
 }
 
-/** Plain words of a line: no emphasis marks, a link is its words (the address is dropped), an image its alt text, a code span its text. All of the text is kept. */
+/**
+ * One piece of a line as spans. A backtick run closed by a run of the same length makes a code span; one that is not closed is dropped (the words around it stay):
+ * a backtick of the Markdown is never shown as it is.
+ */
+function spansOfPiece(s: string): Span[] {
+  const out: Span[] = [];
+  let from = 0;
+  let i = 0;
+  const flush = (to: number) => { for (const span of rich(s.slice(from, to))) push(out, span); };
+  while (i < s.length) {
+    if (s[i] !== "`") { i++; continue; }
+    let j = i;
+    while (s[j] === "`") j++;
+    const run = j - i;
+    let close = -1;
+    for (let k = j; k < s.length;) {
+      const n = s.indexOf("`", k);
+      if (n < 0) break;
+      let m = n;
+      while (s[m] === "`") m++;
+      if (m - n === run) { close = n; break; }
+      k = m;
+    }
+    flush(i);
+    if (close < 0) { from = j; i = j; continue; }
+    let body = s.slice(j, close);
+    if (body.length > 1 && body.startsWith(" ") && body.endsWith(" ") && body.trim() !== "") body = body.slice(1, -1);
+    push(out, { text: body, mark: "code" });
+    i = close + run;
+    from = i;
+  }
+  flush(s.length);
+  return out;
+}
+
+/** The spans of a line, trimmed at both ends. All of the text is kept (a link keeps its words, a mark is dropped). */
+export function spansOf(text: string): Span[] {
+  const out: Span[] = [];
+  for (const piece of pieces(text)) for (const span of spansOfPiece(piece)) push(out, span);
+  const first = out[0];
+  if (first !== undefined && first.mark !== "code") first.text = first.text.trimStart();
+  const last = out.at(-1);
+  if (last !== undefined && last.mark !== "code") last.text = last.text.trimEnd();
+  return out.filter((s) => s.text !== "");
+}
+
+/** Plain words of a line: no marks, a link is its words (the address is dropped), an image its alt text, a code span its text, and never a backtick of the Markdown. */
 export function plain(text: string): string {
-  return pieces(text).map(inline).join("").trim();
+  return spansOf(text).map((s) => s.text).join("");
+}
+
+const inline = (text: string): { text: string; spans: Span[] } => { const spans = spansOf(text); return { text: spans.map((s) => s.text).join(""), spans }; };
+
+/** The headings a reader jumps between: the second and third levels, else the first. */
+export function outline(blocks: Block[]): { index: number; level: 1 | 2 | 3; text: string }[] {
+  const heads = blocks.flatMap((b, index) => (b.kind === "heading" ? [{ index, level: b.level, text: b.text }] : []));
+  const deep = heads.filter((h) => h.level > 1);
+  return deep.length > 0 ? deep : heads;
 }
 
 const cells = (line: string): string[] => {
   const inner = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  return inner.split(/(?<!\\)\|/).map((c) => plain(c.replace(/\\\|/g, "|")));
+  return inner.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|"));
 };
 // The line patterns below are written so that no run of spaces or of a mark makes them quadratic (a manual cut, a test on the cells, not a nested repeat).
 const isSeparator = (line: string) => {
@@ -87,7 +169,7 @@ export function parseDocument(source: string): Block[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const out: Block[] = [];
   let paragraph: string[] = [];
-  const flush = () => { if (paragraph.length > 0) { out.push({ kind: "paragraph", text: plain(paragraph.join(" ")) }); paragraph = []; } };
+  const flush = () => { if (paragraph.length > 0) { out.push({ kind: "paragraph", ...inline(paragraph.join(" ")) }); paragraph = []; } };
   let left = 0;
   for (let i = 0; i < lines.length; i++) {
     if (out.length >= MAX_BLOCKS) { left = lines.length - i; break; }
@@ -102,15 +184,15 @@ export function parseDocument(source: string): Block[] {
     }
     if (line.trim() === "") { flush(); continue; }
     const heading = headingOf(line);
-    if (heading !== null) { flush(); out.push({ kind: "heading", level: Math.min(3, heading.level) as 1 | 2 | 3, text: plain(heading.text) }); continue; }
+    if (heading !== null) { flush(); out.push({ kind: "heading", level: Math.min(3, heading.level) as 1 | 2 | 3, ...inline(heading.text) }); continue; }
     if (isRule(line)) { flush(); out.push({ kind: "rule" }); continue; }
     if (isRow(line) && i + 1 < lines.length && isSeparator(lines[i + 1]!)) {
       flush();
-      const head = cells(line);
-      const rows: string[][] = [];
-      for (i += 2; i < lines.length && lines[i]!.trim() !== "" && isRow(lines[i]!); i++) rows.push(cells(lines[i]!));
+      const head = cells(line).map(inline);
+      const rows: { text: string; spans: Span[] }[][] = [];
+      for (i += 2; i < lines.length && lines[i]!.trim() !== "" && isRow(lines[i]!); i++) rows.push(cells(lines[i]!).map(inline));
       i--;
-      out.push({ kind: "table", head, rows });
+      out.push({ kind: "table", head: head.map((c) => c.text), rows: rows.map((r) => r.map((c) => c.text)), headSpans: head.map((c) => c.spans), rowsSpans: rows.map((r) => r.map((c) => c.spans)) });
       continue;
     }
     if (/^\s*>/.test(line)) {
@@ -118,22 +200,22 @@ export function parseDocument(source: string): Block[] {
       const body: string[] = [];
       for (; i < lines.length && /^\s*>/.test(lines[i]!); i++) body.push(lines[i]!.replace(/^\s*>\s?/, ""));
       i--;
-      out.push({ kind: "quote", text: plain(body.join(" ")) });
+      out.push({ kind: "quote", ...inline(body.join(" ")) });
       continue;
     }
     const item = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
     if (item !== null) {
       flush();
-      const items: { text: string; depth: number; mark: string }[] = [];
+      const items: { text: string; spans: Span[]; depth: number; mark: string }[] = [];
       for (; i < lines.length; i++) {
         const m = lines[i]!.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
         if (m === null) {
           // A line continuing the item above (indented, not blank): its words join it.
-          if (lines[i]!.trim() !== "" && /^\s{2,}\S/.test(lines[i]!) && items.length > 0) { items.at(-1)!.text += ` ${plain(lines[i]!)}`; continue; }
+          if (lines[i]!.trim() !== "" && /^\s{2,}\S/.test(lines[i]!) && items.length > 0) { const last = items.at(-1)!; const more = inline(lines[i]!); last.text += ` ${more.text}`; last.spans.push({ text: " ", mark: "plain" }, ...more.spans); continue; }
           break;
         }
         const ordered = /\d/.test(m[2]!);
-        items.push({ text: plain(m[3]!), depth: Math.min(3, Math.floor(m[1]!.replace(/\t/g, "  ").length / 2)), mark: ordered ? m[2]! : "•" });
+        items.push({ ...inline(m[3]!), depth: Math.min(3, Math.floor(m[1]!.replace(/\t/g, "  ").length / 2)), mark: ordered ? m[2]! : "•" });
       }
       i--;
       out.push({ kind: "list", items });

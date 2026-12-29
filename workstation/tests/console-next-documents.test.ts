@@ -17,7 +17,8 @@ test("a text becomes headings, lists, a table, code and quotes; marks are gone, 
   assert.deepEqual(blocks.map((b) => b.kind), ["heading", "paragraph", "list", "table", "code", "quote", "rule"]);
   const paragraph = blocks[1]!;
   assert.equal(paragraph.kind === "paragraph" && paragraph.text, "Some bold and code with a link and pic.");
-  assert.deepEqual(blocks[3], { kind: "table", head: ["a", "b"], rows: [["1", "2"]] });
+  const table = blocks[3]!;
+  assert.deepEqual(table.kind === "table" && [table.head, table.rows], [["a", "b"], [["1", "2"]]]);
   assert.doesNotMatch(JSON.stringify(blocks), /evil\.example|http/);
   assert.equal(plain("<https://evil.example>").includes("evil"), true, "a bare address stays as plain text: it is shown, never opened");
 });
