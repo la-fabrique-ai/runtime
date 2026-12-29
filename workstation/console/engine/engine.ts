@@ -20,6 +20,7 @@ import { readWhole, WHOLE_NOTEBOOK_MS, type Whole } from "./notebook-whole.ts";
 import { readDiff, readLocal } from "./briefs-local.ts";
 import { readDeposited } from "./briefs-deposited.ts";
 import { readBriefPage, readBriefPageFile } from "./briefs-page.ts";
+import { requestTickets, setOptions, withdrawRequest } from "./briefs-request.ts";
 import { pushOneBrief } from "./briefs-push.ts";
 import { searchBriefs } from "./briefs-search.ts";
 import { cleanLine } from "./brief-text.ts";
@@ -603,6 +604,10 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         // The tickets a link led there are the host's words: cleaned before they go on.
         return { ...removed, data: { ...removed.data, tickets: (removed.data.tickets ?? []).map((t: unknown) => cleanLine(t, 40)) } };
       },
+      // T-214 (capability `briefs.requests`): « Créer les tickets » d'un brief sans ticket, son retrait et ses options. Rien ne part sans le geste de l'humain ; briefs-request.ts dit les règles.
+      "briefs.requestTickets": async (p) => ({ data: await requestTickets(forge, p) }),
+      "briefs.requestWithdraw": async (p) => ({ data: await withdrawRequest(forge, p) }),
+      "briefs.optionsSet": async (p) => ({ data: await setOptions(forge, p) }),
       "briefs.sent": async ({ set, files }) => {
         const name = briefSet(set);
         if (!Array.isArray(files) || files.length > BRIEF_BOUNDS.files

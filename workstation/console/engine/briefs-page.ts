@@ -19,6 +19,7 @@ import { compare } from "./briefs-local.ts";
 import { under } from "./captures-view.ts";
 import { briefFile, briefSets, briefTicketsOf, listBriefs, plainVerb, ticket, tickets, type Forge } from "./forge.ts";
 import { call } from "./rpc.ts";
+import { readRequest } from "./briefs-request.ts";
 
 /** At most this many tickets of a brief are read one by one (their offers and the version of their links); the others are listed, with what the list gives. */
 const TICKET_READS = 40;
@@ -131,6 +132,8 @@ export async function readBriefPage(forge: Forge, params: { set: unknown; entry:
     summary: summaryOf(mine), tickets: pageTickets, unread: cited.unread, unreadTickets,
     options: optionsCard(pageTickets), next: nextToPrepare(pageTickets), waiting: waitingForSpec(pageTickets), versions: versionsCard(version, pageTickets),
     ...(local === undefined ? {} : { local }), removable: await removable(forge, set, support.protocol), support,
+    // T-214: where the request « Créer les tickets » stands (a read of the host; nothing is sent).
+    request: await readRequest(forge, set, entry, said.capabilities, said.verbs),
   };
 }
 

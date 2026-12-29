@@ -611,11 +611,14 @@ export async function consolidateNotebook(forge: Forge): Promise<Results["notebo
  * and the answer says to update it (`host_outdated`), instead of a silent failure. It never runs the `forge` command for them, and it never
  * wakes the Pilot: a verb here goes through `call`, not `gesture` (whose replay starts a stopped Pilot).
  */
-export type PlainVerb = "executor.prepare-output" | "project.ci-write" | "ticket.chain" | "ticket.pass" | "ticket.merged" | "briefs.remove" | "briefs.sent" | "briefs.versions";
+export type PlainVerb = "executor.prepare-output" | "project.ci-write" | "ticket.chain" | "ticket.pass" | "ticket.merged" | "briefs.remove" | "briefs.sent" | "briefs.versions"
+  | "briefs.requests" | "briefs.request-tickets" | "briefs.request-withdraw" | "briefs.options-set";
 export const CAPABILITY_OF: Record<PlainVerb, string> = {
   "executor.prepare-output": "project.prepare", "project.ci-write": "project.ci-write",
   "ticket.chain": "ticket.chain", "ticket.pass": "ticket.pass", "ticket.merged": "ticket.merged",
   "briefs.remove": "briefs.protocol", "briefs.sent": "briefs.protocol", "briefs.versions": "briefs.protocol",
+  // T-214: « Créer les tickets » d'un brief déposé, une seule famille.
+  "briefs.requests": "briefs.requests", "briefs.request-tickets": "briefs.requests", "briefs.request-withdraw": "briefs.requests", "briefs.options-set": "briefs.requests",
 };
 export async function plainVerb<V extends PlainVerb>(forge: Forge, verb: V, params: Params<V>): Promise<Called<V>> {
   const { data: hello } = await call(forge.host, "hello", {});

@@ -6,6 +6,7 @@ import { PAGE_OPTIONS, type OptionState, type PageOption } from "../../../../sha
 import { stageOf } from "../../../../shared/src/console-engine/ticket-state.ts";
 import type { Loadable } from "../state/loadable.ts";
 import type { Confirm, Said, CardId } from "../store/brief-page-store.ts";
+import { requestCardView, type RequestCardView } from "./request-card.ts";
 import { parseDocument, type Block } from "../ticket/document.ts";
 import { categoryOf } from "../tickets/category.ts";
 import { dateWords, statePill, type Pill } from "../tickets/row.ts";
@@ -25,7 +26,9 @@ export type OptionBox = { option: PageOption; name: string; note: string; check:
 export type OptionsCardView =
   | { kind: "unknown"; text: string }
   | { kind: "empty"; text: string }
-  | { kind: "ready"; version: number | null; boxes: OptionBox[]; scope: string; apart: string | null };
+  | { kind: "ready"; version: number | null; boxes: OptionBox[]; scope: string; apart: string | null }
+  /** T-214: a brief without ticket on a host that takes the request: the boxes are ticked before the creation (`enabled`: false once the request has left or while a gesture is under way). */
+  | { kind: "before"; boxes: { option: PageOption; name: string; note: string; checked: boolean }[]; hint: string; enabled: boolean };
 export type VersionsView = { current: number | null; date: string | null; older: { text: string; changing: string | null }[]; unknown: string | null; modified: boolean };
 export type FileView =
   | { kind: "loading" }
@@ -45,12 +48,12 @@ export type ReadyModel = {
   /** The file list: the entry is a folder. */
   files: { list: { path: string; shown: string; bytes: string }[]; index: number; count: string; label: string } | null;
   file: FileView;
-  tickets: { rows: TicketLine[]; next: NextButton; unread: number; summary: string; said: string[] };
+  tickets: { title: string; rows: TicketLine[]; next: NextButton; unread: number; summary: string; said: string[]; request: RequestCardView };
   options: { view: OptionsCardView; summary: string; said: { text: string; ok: boolean }[] };
   versions: { view: VersionsView; summary: string };
   /** The one card folded open (960 px), else null. */
   card: CardId | null;
-  busy: "prepare" | "option" | "remove" | null;
+  busy: "prepare" | "option" | "remove" | "request" | "withdraw" | null;
   confirm: { kind: "remove" | "option"; title: string; lines: string[]; yes: string; phase: "asking" | "sending" } | null;
   refusal: string | null;
 };
@@ -61,12 +64,16 @@ export type Input = {
   shown: string | null;
   read: Loadable<BriefPageFileRead> | undefined;
   card: CardId | null;
-  busy: "prepare" | "option" | "remove" | null;
+  busy: "prepare" | "option" | "remove" | "request" | "withdraw" | null;
   confirm: Confirm | null;
   said: Said;
   refusal: string | null;
   now: number;
+  /** T-214: what the human typed and ticked for the request, and what this screen already did: the word, the boxes, a request sent from here, options written, and whether the folded tickets card opens by itself (960 px). */
+  draft?: Draft;
 };
+export type Draft = { note: string; ticked: readonly PageOption[]; sent: boolean; posed: boolean; auto: boolean };
+const NO_DRAFT: Draft = { note: "", ticked: [], sent: false, posed: false, auto: false };
 
 export const sizeWords = (bytes: number): string => (bytes < 1024 ? `${bytes} o` : bytes < 1024 * 1024 ? `${Math.round(bytes / 102.4) / 10} Kio`.replace(".", ",") : `${Math.round(bytes / 104857.6) / 10} Mio`.replace(".", ","));
 /** A path of a folder's file without the folder's name (the entry is already named in the line above). */
@@ -103,6 +110,12 @@ function optionsView(page: BriefPage): OptionsCardView {
   return { kind: "ready", version: versions.length === 1 ? versions[0]! : null, boxes, scope: W.options.scope(card.tickets, versions), apart: card.apart.length === 0 ? null : W.options.apart(card.apart) };
 }
 
+/** The options card of a brief without ticket whose host takes the request: boxes ticked now, written with the request. */
+function beforeView(draft: Draft, enabled: boolean): OptionsCardView {
+  const boxes = PAGE_OPTIONS.map((option) => ({ option, name: W.options.names[option]!, note: W.options.notes[option]!, checked: draft.ticked.includes(option) }));
+  return { kind: "before", boxes, hint: enabled ? WORDS.briefs.page.optionsBefore.hint : WORDS.briefs.page.optionsBefore.locked, enabled };
+}
+
 function confirmOf(c: Confirm | null, page: BriefPage): ReadyModel["confirm"] {
   if (c === null) return null;
   if (c.kind === "remove") return { kind: "remove", title: W.confirmRemove.title, lines: W.confirmRemove.lines(page.entry), yes: W.confirmRemove.yes, phase: c.phase };
@@ -125,13 +138,20 @@ export function briefPageModel(input: Input): BriefPageModel {
   const v = page.versions;
   const modified = page.local === "modified";
   const said = input.said;
+  const draft = input.draft ?? NO_DRAFT;
+  const request = requestCardView(page, draft, input.busy, input.now);
+  // A brief without ticket whose host takes the request: its options are ticked here, before the creation.
+  const before = request.kind === "idle" || request.kind === "queued" || request.kind === "running";
+  const optionsCardView = before ? beforeView(draft, request.kind === "idle" && input.busy === null) : optionsView(page);
+  // The folded tickets card opens by itself while the brief has none and the human has not chosen a card.
+  const card = input.card ?? (draft.auto && page.tickets.length === 0 && request.kind !== "none" ? "tickets" : null);
   return {
     state: "ready", title: page.title, line, removable: page.removable === true, stale: read.stale ? read.error ?? "" : null,
     files: page.kind === "folder" && page.files.length > 0
       ? { list: page.files.map((f) => ({ path: f.path, shown: within(f.shown, page.entry), bytes: sizeWords(f.bytes) })), index, count: W.file.count(index + 1, page.files.length), label: within(page.files[index]?.shown ?? "", page.entry) } : null,
     file: fileView(info, input.read),
-    tickets: { rows: page.tickets.map(ticketLine), next, unread: page.unreadTickets, summary: W.tickets.summary(page.tickets.length, toPrepare), said: said?.card === "tickets" ? said.lines.map((l) => l.text) : [] },
-    options: { view: optionsView(page), summary: W.options.summary(onBoxes), said: said?.card === "options" ? said.lines : [] },
+    tickets: { title: page.tickets.length === 0 ? W.request.titleNone : W.tickets.title(page.tickets.length), rows: page.tickets.map(ticketLine), next, unread: page.unreadTickets, summary: request.summary ?? W.tickets.summary(page.tickets.length, toPrepare), said: said?.card === "tickets" ? said.lines.map((l) => l.text) : [], request: request.view },
+    options: { view: optionsCardView, summary: before ? WORDS.briefs.page.optionsBefore.summary(draft.ticked.length) : W.options.summary(onBoxes), said: said?.card === "options" ? said.lines : [] },
     versions: {
       view: {
         current: v.current, date, modified,
@@ -140,6 +160,6 @@ export function briefPageModel(input: Input): BriefPageModel {
       },
       summary: W.versions.summary(v.current, modified),
     },
-    card: input.card, busy: input.busy, confirm: confirmOf(input.confirm, page), refusal: input.refusal,
+    card, busy: input.busy, confirm: confirmOf(input.confirm, page), refusal: input.refusal,
   };
 }

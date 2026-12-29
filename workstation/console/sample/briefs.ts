@@ -25,6 +25,12 @@ export const DEPOSITED: DepositedBrief[] = [
   deposited("catalogue", "folder", 5, "Catalogue sorting and filters", 3, NOW - 9 * DAY, ["T-11"]),
   deposited("payments.md", "file", 1, "Card payments", 1, NOW - 14 * DAY, ["T-7"]),
   deposited("ideas.md", "file", 1, "Ideas for later", 1, NOW - 20 * DAY, []),
+  // T-214: one brief per state of the request « Créer les tickets » (the state is in briefs-page.ts): queued, running, done without ticket, tickets made, and a host too old.
+  deposited("search.md", "file", 1, "Search inside an order", 1, NOW - 1 * DAY, []),
+  deposited("alerts.md", "file", 1, "Alerts when a payment fails", 1, NOW - 2 * DAY, []),
+  deposited("invoices.md", "file", 1, "Invoices as a file", 1, NOW - 4 * DAY, []),
+  deposited("refunds.md", "file", 1, "Refund a payment", 1, NOW - 5 * DAY, ["T-41", "T-42"]),
+  deposited("legacy.md", "file", 1, "Old notes of the first version", 1, NOW - 30 * DAY, []),
 ];
 
 export const LOCAL: BriefsLocal = {

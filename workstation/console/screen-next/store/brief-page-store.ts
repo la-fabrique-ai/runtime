@@ -5,7 +5,7 @@
 // the host still offers it** (the engine reads the ticket first); **an option is applied ticket by ticket, one at a time, after a « Oui »**, and a ticket the host refuses says its
 // own sentence without undoing the others; **a « Non » sends nothing**; the host's sentence of a refusal is shown as it came.
 import type { BriefPage, BriefPageFileRead, DepositedBrief, PrepareResult } from "../../engine/contract.ts";
-import type { PageOption } from "../../../../shared/src/console-engine/brief-page.ts";
+import { PAGE_OPTIONS, type PageOption } from "../../../../shared/src/console-engine/brief-page.ts";
 import { Writes } from "../engine/writes.ts";
 import { arrived, missed, valueOf, type Loadable } from "../state/loadable.ts";
 import { WORDS } from "../words.ts";
@@ -47,7 +47,19 @@ export class BriefPageStore {
   menuIndex = 0;
   confirm: Confirm | null = null;
   /** The gesture under way: the buttons wait for its issue. */
-  busy: "prepare" | "option" | "remove" | null = null;
+  busy: "prepare" | "option" | "remove" | "request" | "withdraw" | null = null;
+  /** T-214: the human's word for the Pilot (what the field holds; one line, cleaned and bounded by the engine and the host). */
+  note = "";
+  /** T-214: the options ticked for the tickets to create; they are written with the request, and only if the human touched a box (the console cannot read what a `forge briefs push` left). */
+  ticked: PageOption[] = [];
+  private touched = false;
+  /** T-214: a request was sent from this screen for this brief; the options written with it. */
+  sent = false;
+  posed = false;
+  /** T-214: the folded tickets card (960 px) opens by itself until the human picks a card or a menu. */
+  autoCard = true;
+  /** The card the page shows folded open (the model's `card`, set by the screen at each draw): what the chip of an automatically opened card closes. */
+  shownCard: CardId | null = null;
   said: Said = null;
   /** The host's sentence when it refused the removal. */
   refusal: string | null = null;
@@ -93,8 +105,10 @@ export class BriefPageStore {
   openBrief(host: string, set: string, entry: string): void {
     const same = this.open !== null && this.open.host === host && this.open.set === set && this.open.entry === entry;
     this.open = { host, set, entry };
-    if (!same) { this.page = { phase: "loading" }; this.chosen = null; this.files.clear(); this.fileReading.clear(); this.said = null; this.refusal = null; this.confirm = null; this.busy = null; }
+    if (!same) { this.note = ""; this.ticked = []; this.touched = false; this.sent = false; this.posed = false; this.autoCard = true; this.page = { phase: "loading" }; this.chosen = null; this.files.clear(); this.fileReading.clear(); this.said = null; this.refusal = null; this.confirm = null; this.busy = null; }
     this.closeMenus();
+    // `closeMenus` ends the automatic opening; a brief just opened starts with it.
+    if (!same) this.autoCard = true;
     this.keep(pageKeyOf(set, entry));
     this.changed();
     void this.refresh(true);
@@ -117,9 +131,9 @@ export class BriefPageStore {
   }
   private pending: { set: string; entry: string } | null = null;
 
-  closeMenus(): void { this.card = null; this.fileMenu = false; this.plusMenu = false; }
+  closeMenus(): void { this.card = null; this.fileMenu = false; this.plusMenu = false; this.autoCard = false; }
 
-  toggleCard(id: CardId): void { const open = this.card === id; this.closeMenus(); this.card = open ? null : id; this.changed(); }
+  toggleCard(id: CardId): void { const open = (this.card ?? (this.autoCard ? this.shownCard : null)) === id; this.closeMenus(); this.card = open ? null : id; this.changed(); }
   toggleFileMenu(current: number): void { const open = this.fileMenu; this.closeMenus(); this.fileMenu = !open; this.menuIndex = current; this.changed(); }
   togglePlus(): void { const open = this.plusMenu; this.closeMenus(); this.plusMenu = !open; this.menuIndex = 0; this.changed(); }
 
@@ -185,6 +199,88 @@ export class BriefPageStore {
       this.fileReading.delete(path);
     }
     this.changed();
+  }
+
+  // ---- « Créer les tickets » (T-214) --------------------------------------------------------------------------------------------
+
+  /** Whether the card offers the request now: a brief without ticket (and none the host could not read) on a host that takes the request, with none queued or running. */
+  get canRequest(): boolean {
+    const page = valueOf(this.page);
+    if (page === undefined || page.request === undefined || !page.request.supported || page.tickets.length > 0 || page.unread > 0) return false;
+    return page.request.view.state === "none" || page.request.view.state === "done";
+  }
+
+  /** The field of the word: what is typed is kept as it is (the engine cleans and refuses above 300). Nothing is sent. */
+  setNote(text: string): void { this.note = text; this.changed(); }
+
+  /** A box ticked or cleared before the creation: kept here, written with the request. Nothing is sent. */
+  tickOption(option: PageOption): void {
+    if (!this.canRequest || this.busy !== null || !(PAGE_OPTIONS as readonly string[]).includes(option)) return;
+    this.ticked = PAGE_OPTIONS.filter((o) => (o === option ? !this.ticked.includes(o) : this.ticked.includes(o)));
+    this.touched = true;
+    this.changed();
+  }
+
+  /**
+   * « Créer les tickets »: one request, from the click. A second click while one is under way, or while a request is queued or running, sends nothing. The ticked options are written
+   * first by the engine and a failed write stops the gesture; a request whose outcome is unknown is read back before any other goes.
+   */
+  async requestTickets(): Promise<void> {
+    const o = this.open;
+    if (o === null || this.busy !== null || !this.canRequest) return;
+    this.busy = "request";
+    this.said = null;
+    this.changed();
+    // A request that ended earlier (`done`) still reads « done » after a click that never arrived: the date of the one read before tells them apart.
+    const before = valueOf(this.page)?.request?.view;
+    const earlier = before?.state === "done" ? before.at : undefined;
+    try {
+      const note = this.note.trim();
+      const outcome = await this.writes.send({
+        send: () => this.write("briefs.requestTickets", { host: o.host, set: o.set, entry: o.entry, ...(note === "" ? {} : { note }), ...(this.touched ? { options: [...this.ticked] } : {}) }),
+        // Read back from the host: a request now queued, running or done is what the click did.
+        settle: async () => {
+          const again = await this.readPage(o);
+          if (again?.request === undefined || again.request.view.state === "unread") return null;
+          const view = again.request.view;
+          return view.state === "none" ? false : view.state === "done" && earlier !== undefined ? view.at !== earlier : true;
+        },
+      });
+      const w = WORDS.briefs.page.request;
+      if (outcome.kind === "done") {
+        this.sent = true; this.posed = this.touched && this.ticked.length > 0; this.note = "";
+        this.say("tickets", [{ text: w.sentOk, ok: true }]);
+      } else this.sayOutcome("tickets", outcome);
+      await this.refresh(true);
+    } finally {
+      this.busy = null;
+      this.changed();
+    }
+  }
+
+  /** « Retirer la demande »: only a request still queued; the host says `already begun` otherwise, in its own sentence. */
+  async withdraw(): Promise<void> {
+    const o = this.open, page = valueOf(this.page);
+    if (o === null || page === undefined || this.busy !== null || page.request?.view.state !== "queued") return;
+    this.busy = "withdraw";
+    this.said = null;
+    this.changed();
+    try {
+      const outcome = await this.writes.send({
+        send: () => this.write("briefs.requestWithdraw", { host: o.host, set: o.set, entry: o.entry }),
+        settle: async () => {
+          const again = await this.readPage(o);
+          if (again?.request === undefined || again.request.view.state === "unread") return null;
+          return again.request.view.state !== "queued";
+        },
+      });
+      if (outcome.kind === "done") this.say("tickets", [{ text: WORDS.briefs.page.request.withdrawn, ok: true }]);
+      else this.sayOutcome("tickets", outcome);
+      await this.refresh(true);
+    } finally {
+      this.busy = null;
+      this.changed();
+    }
   }
 
   // ---- « Ouvrir la préparation du suivant » -------------------------------------------------------------------------------------
