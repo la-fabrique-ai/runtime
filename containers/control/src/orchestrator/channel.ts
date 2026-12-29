@@ -498,8 +498,8 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
     if (it.on.length > 0) await writeDependsOn(d, t.id, it.on, "create-tickets");
     fresh.push({ id: t.id, links: it.links });
     all.push(t);
-    created += 1;
     ids.push(t.id);
+    created += 1;
   }
   // Les options des briefs passent aux tickets de cet appel, ensemble, puis sont retirées (T-139).
   await applyBriefOptions(d, fresh);

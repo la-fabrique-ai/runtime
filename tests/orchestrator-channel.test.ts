@@ -559,7 +559,7 @@ const TWO = [
   { title: "Pay", text: "Payment, stories/s2.md.", repository: "api", base: "release", briefs: ["shop/stories/s2.md"] },
 ];
 
-test("create-tickets: todo tickets from brief files, their links hashed; the same request again creates nothing", async () => {
+test("create-tickets: tickets from brief files, opened at once, their links hashed; the same request again creates nothing", async () => {
   const { d, tickets, logs } = await setup();
   const store = briefStore();
   useStore(d, store);
@@ -568,7 +568,7 @@ test("create-tickets: todo tickets from brief files, their links hashed; the sam
   const ids = (r as unknown as { tickets: string[] }).tickets;
   assert.equal(ids.length, 2);
   const [cart, pay] = await Promise.all(ids.map((id) => tickets.getTicket({ id })));
-  assert.deepEqual([cart.status, cart.title, cart.description, cart.repositories], ["todo", "Cart", "The cart, stories/s1.md.", [{ name: "web", base: "main" }]]);
+  assert.deepEqual([cart.status, cart.title, cart.description, cart.repositories], ["spec", "Cart", "The cart, stories/s1.md.", [{ name: "web", base: "main" }]]);
   assert.deepEqual(pay.repositories, [{ name: "api", base: "release" }]);
   assert.deepEqual(readLinks(store, ids[0]!).map((l) => l.path), ["shop/stories/s1.md", "shop/mock.pdf"]);
   assert.equal(readLinks(store, ids[0]!)[0]!.hash, hashBrief(store, "shop/stories/s1.md"));
@@ -577,9 +577,12 @@ test("create-tickets: todo tickets from brief files, their links hashed; the sam
   assert.deepEqual(again, { ok: true, tickets: ids });
   assert.ok(logs.includes("create-tickets: 0 created, 2 already there"));
   // A ticket created but whose links were not written (an interruption): given its links, not created twice.
+  // The cut comes before the opening, so the ticket is still todo.
   rmSync(linksPath(store, ids[1]!));
+  await tickets.setTicketStatus({ id: ids[1]!, status: "todo" });
   assert.deepEqual(await ask(d, { op: "create-tickets", tickets: TWO }), { ok: true, tickets: ids });
   assert.deepEqual(readLinks(store, ids[1]!).map((l) => l.path), ["shop/stories/s2.md"]);
+  assert.equal((await tickets.getTicket({ id: ids[1]! })).status, "spec");
 });
 
 test("create-tickets takes an optional priority per ticket (0 when absent); one out of range refuses the whole list", async () => {
