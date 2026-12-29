@@ -254,7 +254,7 @@ export const WORDS = {
       versions: {
         title: "VERSIONS", current: (n: number) => `Version ${n}`, date: (date: string) => `déposée le ${date}`,
         from: (keys: string[], version: number, current: number | null) => `${keys.join(" et ")} ${keys.length > 1 ? "viennent" : "vient"} de la version ${version}${current === null ? "" : `, le brief est à la version ${current}`}`,
-        changing: "changement de brief ouvert : à décider sur la page du ticket", unknownKeys: (keys: string[]) => `${keys.join(", ")} : version non donnée par l’hôte`, same: "Les tickets viennent de la version en cours.",
+        changing: "changement de brief ouvert : à décider sur la page du ticket", same: "Les tickets viennent de la version en cours.",
         modified: "Ce poste a une version modifiée, non envoyée.", seeChange: "Voir ce qui change", hideChange: "Masquer", summary: (n: number | null, modified: boolean) => `${n === null ? "Version" : `Version ${n}`}${modified ? " · une modifiée sur ce poste" : ""}`,
       },
       // T-214: « Créer les tickets » (the card of a brief without ticket), where the request stands, and the options ticked before the tickets exist. The host's sentence of a refusal is shown as it came.
@@ -717,7 +717,6 @@ export const WORDS = {
     noCapture: { "no-interface": "Aucune capture : le changement ne touche pas d’interface.", "no-tool": "Aucune capture : l’exécuteur de la QA n’a pas de quoi en prendre.", failed: "Aucune capture : la prise a échoué.", "not-given": "Aucune capture : la QA n’en a pas jointe." } as Record<string, string>,
     noCaptureNote: (text: string) => `Note de la QA : ${text}`, capturesOldHost: "L’hôte ne sait pas encore donner les captures de la QA.", capturesUnreadable: "Les captures de la QA n’ont pas pu être lues sur l’hôte.",
     capturePending: "pas encore reçue", noCaption: "(sans légende)", refused: (label: string, reason: string) => `Image refusée : ${label} · ${reason}`, transverse: "transversale",
-    noFolder: "Ce ticket n’a pas de dossier de QA : l’hôte n’en donne pas.",
   },
   review: {
     visit: "Visite", files: "Fichiers", visitOff: "Ce ticket n’a pas de visite guidée.", split: "Côte à côte", unified: "Unifié",

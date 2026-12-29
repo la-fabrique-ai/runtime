@@ -46,8 +46,6 @@ export type QaModel = {
   proposals: QaProposal[];
   /** The captures as the engine read them; null: the engine says nothing (no QA yet, or the ticket is finished). */
   captures: CapturesView | null;
-  /** The folder the host gave, or none (an older ticket): the dossier's blocks are then absent. */
-  hasFolder: boolean;
 };
 
 const MAX_TEXT = 4_000;
@@ -111,6 +109,5 @@ export function qaModel(summary: IssueSummary | undefined, detail: IssueDetail |
     frameGap: folder?.frameGap ?? null,
     proposals: (mission?.prProposals ?? []).map((p) => ({ id: `${ticket}/${p.subtask}`, subtask: p.subtask, title: p.title, body: p.body, open: reads.prOpen(`${ticket}/${p.subtask}`) })),
     captures: mission?.captures ?? null,
-    hasFolder: folder !== undefined,
   };
 }
