@@ -919,6 +919,11 @@ Capability `executors.pause-state` of `hello`. A host without it says none of wh
 - **What it is not**: a pause only asked for (`user.forge.drain`, the executor waits for its rest) and the stop of a mission carry no `pause`, though
   their `session` already reads `paused`. The field says the pause done, and nothing more: it gives the orchestrator no verb, the pause stays the
   gesture of the human or of a preview, written by the host alone.
+- **What the control does with it**: from that one `status` read (the one that already says who holds which mission) it files, per ticket, each paused
+  executor that still holds a mission of it (`{executor, subtask, by, since}`, the shape of `paused` on a line), and computes the ticket's state with
+  them: `waiting` for `executor-paused`, by the shared display rule. The control's `tickets` list puts `paused` on a line that has some, and its `ticket`
+  op returns the same `paused` (one `status` read for that ticket), so the Pilot reads it in `forge-team ticket --json`; its text output does not change.
+  A host that does not answer, or has no capability: no pause, as before. The control has no pause verb.
 
 ### An executor that loses its missions (T-183)
 

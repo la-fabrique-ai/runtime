@@ -64,7 +64,7 @@ The reason is a code of a closed list, with at most one identifier (a ticket or 
 | `waiting` | `ticket` + `id` | it waits for that ticket |
 | `waiting` | `mirror` | its repository mirror lacks the merged work; the host refreshes it |
 | `waiting` | `executor-free` | a sub-task is ready, no executor is free |
-| `waiting` | `executor-paused` + `id` | the executor `id` is paused |
+| `waiting` | `executor-paused` + `id` | the executor `id` is paused and holds a mission of the ticket (the control learns it from the executor status of the host, T-223) |
 
 For `you`, the first eight reasons and `held` are the values of `awaits` (with `held` first); `paused` and `change` are not (see `parked` and `changing` in [reading](reading.md#forge-tickets---json-ticketslist)).
 

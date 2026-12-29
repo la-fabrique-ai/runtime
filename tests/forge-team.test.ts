@@ -196,8 +196,12 @@ test("control: ticket --json prints the reply's ticket, sub-tasks, requests and 
   };
   answer = JSON.stringify({ ok: true, ...reply });
   const r = await control(["ticket", "T-1", "--json"]);
-  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, { ...reply, preparation: null, questions: [], revisions: [], dependsOn: [], retained: false, startsFrom: null, queueRank: null, lastRound: null }]);
+  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, { ...reply, preparation: null, questions: [], revisions: [], dependsOn: [], retained: false, startsFrom: null, queueRank: null, lastRound: null, paused: [] }]);
   assert.equal(received.at(-1), JSON.stringify({ op: "ticket", id: "T-1" }));
+  // La pause d'un exécuteur (T-223) que le canal rend passe telle quelle.
+  const paused = [{ executor: "agent-executor-1", subtask: "T-1.1", by: "human", since: "2026-12-22T08:00:00.000Z" }];
+  answer = JSON.stringify({ ok: true, ...reply, paused });
+  assert.deepEqual(JSON.parse((await control(["ticket", "T-1", "--json"])).stdout).paused, paused);
   answer = JSON.stringify({ ok: true, mission: { spec: "s", answers: null, split: null } });
   const m = await control(["mission", "T-1", "--json"]);
   assert.deepEqual([m.code, JSON.parse(m.stdout)], [0, { spec: "s", answers: null, split: null }]);
