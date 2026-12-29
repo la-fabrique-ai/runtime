@@ -158,6 +158,10 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
     case "host.size": return { data: SIZE };
     case "prepare.state": return { data: PREPARE };
     case "hosts.state": return { data: HOSTS };
+    // T-211.1: the picker of a host's briefs folder shows two sample folders; choosing and detaching write nothing and run nothing (the sample machine has no inventory).
+    case "briefs-folder.list": return { data: { host: HOST, path: "/home/sample", shown: "~", parent: null, entries: [{ name: "briefs", briefs: 4, markdown: 1 }, { name: "notes", briefs: 0, markdown: 0 }], truncated: false } };
+    case "briefs-folder.choose": return { error: { code: "failed", message: REFUSED } };
+    case "hosts.detach": return { error: { code: "failed", message: REFUSED } };
     case "prepare.output": {
       const one = EXECUTORS.find((e) => e.name === (payload as { executor?: string }).executor);
       if (one === undefined) return { error: { code: "failed", message: "Exécuteur inconnu." } };

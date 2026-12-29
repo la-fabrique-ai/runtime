@@ -39,6 +39,9 @@ export interface Project {
 export type FolderState = "clone" | "worktree" | "other" | "not-git";
 export interface FolderEntry { name: string; state: FolderState; /** Only a `clone` can be chosen. */ choosable: boolean }
 
+/** T-211.1: one sub-folder of the picker of a host's briefs folder: its name and what it holds (the entries that are a brief: a folder or a Markdown file; the Markdown files at its root). */
+export interface BriefsFolderEntry { name: string; briefs: number; markdown: number }
+
 interface OnHost {
   /** Installed forge host. May be omitted when exactly one host is installed. */
   host?: string;
@@ -1102,6 +1105,12 @@ export interface Payloads {
   "hosts.state": OnHost & { unreachable?: string[] };
   /** T-206.2: one folder of this machine for the clone picker, from the home folder (`path`, absolute, omitted: the home folder): its sub-folders' names and what each is to `repository`. Reads names and origins only. */
   "folders.list": OnHost & { repository: string; path?: string };
+  /** T-211.1: one folder of this machine for the picker of the briefs folder of the host `host` (required, known to the inventory): from the home folder, names and counts only. */
+  "briefs-folder.list": { host: string; path?: string };
+  /** T-211.1: record the folder as the briefs folder of `host` in the inventory (`briefs.folder` only; the set stays). Checked again: a real folder under the home folder, never the home folder. */
+  "briefs-folder.choose": { host: string; path: string };
+  /** T-211.1: the Hosts page's « Détacher » (the page asked first): forgets an ATTACHED host on this machine, what `forge detach` does. Refuses a host that is not attached and a Lima VM. */
+  "hosts.detach": { host: string };
   /** T-206.2: record the folder as this machine's clone of `repository` (`hosts.json`). The engine checks it again: only a clone of the project's repository (its main working tree) under the home folder is taken. */
   "clone.choose": OnHost & { repository: string; path: string };
   /**
@@ -1256,6 +1265,9 @@ export interface Results {
   "host.size": HostSize;
   "prepare.state": PrepareOverview;
   "hosts.state": HostsState;
+  "briefs-folder.list": { host: string; path: string; shown: string; parent: string | null; entries: BriefsFolderEntry[]; truncated: boolean };
+  "briefs-folder.choose": { host: string; path: string; shown: string; set: string };
+  "hosts.detach": { host: string; hosts: HostsState };
   "folders.list": { host: string; repository: string; repo: string; path: string; shown: string; parent: string | null; entries: FolderEntry[]; truncated: boolean };
   "clone.choose": { host: string; repository: string; path: string; shown: string };
   "ci.write": { host: string; repository: string; ci: { command: string; timeoutSeconds: number } | null };
