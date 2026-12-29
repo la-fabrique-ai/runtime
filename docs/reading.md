@@ -933,8 +933,7 @@ Capability `executors.pause-state` of `hello`. A host without it says none of wh
   A host that does not answer, or has no capability: no pause, as before. The control has no pause verb.
 - **What the host does with it** (T-223.3): `tickets.list` and `forge team status` give the state and `paused` of each line as the control computed them, and
   `ticket.read` computes its state from the control's `paused` (the `ticket` op of the control returns it, and the host's read of the control passes it on).
-  The host reads no pause mark of the executors for any of these; the list keeps its read of the instances only for the `problems` of a pause that
-  lasts. The contract seen from a station does not change: `paused`, `stage`, `state` and `stateReason` have the same shape.
+  The host reads no pause mark of the executors for any of these; the alert of a pause that lasts is a host alert, read in `status` (T-225), not in the list. The contract seen from a station does not change: `paused`, `stage`, `state` and `stateReason` have the same shape.
 
 ### An executor that loses its missions (T-183)
 
