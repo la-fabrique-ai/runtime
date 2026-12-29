@@ -62,7 +62,7 @@ export function lineOf(entry: Pick<QueueEntry, "group" | "holds">, issue: IssueS
       case "human": {
         const age = ageMs(issue === undefined ? undefined : stateOf(issue).since, now);
         const said = entry.holds.some((h) => h.kind === "ticket") ? q.askedYou(hold.verb) : q.byYou(hold.verb);
-        return [stageWord(issue), age === null ? said : `${said} · ${WORDS.since(ageWords(age))}`].filter((x) => x !== null).join(" · ");
+        return age === null ? said : `${said} · ${WORDS.since(ageWords(age))}`;
       }
       case "executor":
         if (reason?.code === "mirror") return q.mirror;
@@ -70,7 +70,8 @@ export function lineOf(entry: Pick<QueueEntry, "group" | "holds">, issue: IssueS
         return q.free;
     }
   };
-  return entry.holds.map(part).join(" · ");
+  // A ticket that waits for the human says its stage once, first.
+  return [entry.holds.some((h) => h.kind === "human") ? stageWord(issue) : null, ...entry.holds.map(part)].filter((x) => x !== null).join(" · ");
 }
 
 export function queueListModel(store: ShellStore, team: TeamPageStore, now: number): QueueListModel {
