@@ -9,8 +9,9 @@ import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { shape } from "./skeleton.ts";
+import { subtaskMenu, type SubtaskMenu } from "./subtask-menu.ts";
 
-export type PlanHandlers = { onReport(id: string): void };
+export type PlanHandlers = { onReport(id: string): void; menu: SubtaskMenu };
 
 const label = (text: string) => div().flex_none().text_size(11).font_semibold().text_color(COLORS.faint).child(text);
 
@@ -21,7 +22,8 @@ function card(c: PlanCard, handlers: PlanHandlers) {
   const head = h_flex().gap(10).items_start()
     .child(div().flex_1().min_w_0().text_size(12).font_semibold().text_color(COLORS.faint).child(c.on === null ? row.id : `${row.id} · ${WORDS.follow.plan.on(c.on)}`))
     .child(h_flex().flex_none().h(22).px(8).rounded(6).items_center().text_size(12).font_semibold().text_color(tone.fg).bg(tone.bg).child(row.state));
-  const feet = row.report === null ? [] : [h_flex().gap(8).justify_end().child(button(`plan-report-${row.id}`, WORDS.follow.subtasks.report, {}, () => handlers.onReport(row.id)))];
+  const gestures = [...(row.report === null ? [] : [button(`plan-report-${row.id}`, WORDS.follow.subtasks.report, {}, () => handlers.onReport(row.id))]), ...subtaskMenu(row, handlers.menu)];
+  const feet = gestures.length === 0 ? [] : [h_flex().gap(8).justify_end().children(gestures)];
   return v_flex().id(`plan-card-${row.id}`).flex_1().min_w_0().p(16).gap(8).rounded(12).border_1().border_color(row.tone === "question" ? tone.fg : COLORS.line).bg(COLORS.card)
     .child(head)
     .child(div().w_full().min_w_0().text_size(14).font_semibold().text_color(COLORS.text).child(row.title))

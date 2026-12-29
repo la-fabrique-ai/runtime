@@ -294,6 +294,11 @@ the size of what is coming hold the places.
   **« Compte rendu »** (only when the forge filed one) opens « Développement » on that sub-task with its report open: the reports stay in that tab, so no
   tab ever has two lists. At 960 px « Vos gestes et l'équipe » goes under the plan. In the list of « Développement » too, the title and the line of details
   take the width the pill and the buttons leave: no text goes under a button or a pill, at both widths.
+- **The menu of a sub-task** (T-228.2, `shell/subtask-menu.ts`): on a card of « Suivi » and on a line of « Développement », a **« ⋯ »** button opens a menu
+  under it (placed absolutely, it moves nothing; Up/Down, Enter, Escape, and a press outside closes it). Its line today is **« Annuler la sous-tâche »**, which
+  left the line of the sub-task: it is shown only when the host lists it in `actions`, and a sub-task without it has no « ⋯ ». Choosing it sends nothing: it opens
+  the same panel as before (what is lost, the reason), « Non » sends nothing, and « Oui » sends once (a second press during the send does nothing). No new
+  gesture towards the host. A sub-task's title is a text: it never makes a line or a button.
 - **Sub-tasks, one line each** (in « Développement »): number and title, repository, executor, **duration** (the sum of the runs the host ended, plus the one still open), state,
   **« Compte rendu »** (the report the forge filed under the sub-task: a note of the forge whose first line is `[forge report] <sub-task>`; **a text of a
   person or a peer with that line is not one**; a report no sub-task is named by stays in the comments), **« Annuler la sous-tâche »** when the host

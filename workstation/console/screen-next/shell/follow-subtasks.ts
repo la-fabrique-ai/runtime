@@ -1,5 +1,5 @@
 // The sub-tasks, one line each: number and title, repository, executor, duration, state; « Compte rendu » when the forge filed one (it opens under the
-// line, as a quote); « Annuler la sous-tâche » when the host offers it. At 960 px the gestures go under the text. No count of commits.
+// line, as a quote); the « ⋯ » menu (« Annuler la sous-tâche », when the host offers it). At 960 px the gestures go under the text. No count of commits.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import type { SubtaskRow } from "../ticket/subtasks.ts";
@@ -9,8 +9,9 @@ import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { quote } from "./follow-head.ts";
 import { shape } from "./skeleton.ts";
+import { subtaskMenu, type SubtaskMenu } from "./subtask-menu.ts";
 
-export type SubtaskHandlers = { onReport(id: string): void; onCancel(id: string): void; reportOpen(id: string): boolean };
+export type SubtaskHandlers = { onReport(id: string): void; menu: SubtaskMenu; reportOpen(id: string): boolean };
 
 const SKELETON = 2;
 
@@ -19,7 +20,7 @@ function line(row: SubtaskRow, widths: ShellWidths, busy: string | null, handler
   const meta = [row.repository, row.executor, row.duration, row.kind, row.resolves, row.pr].filter((x): x is string => x !== null && x !== "").join(" · ");
   const gestures = h_flex().gap(8).items_center()
     .children(row.report === null ? [] : [button(`subtask-report-${row.id}`, handlers.reportOpen(row.id) ? WORDS.follow.subtasks.reportHide : WORDS.follow.subtasks.report, {}, () => handlers.onReport(row.id))])
-    .children(row.cancel === null ? [] : [button(`subtask-cancel-${row.id}`, WORDS.follow.subtasks.cancel, { disabled: busy !== null }, () => handlers.onCancel(row.id))]);
+    .children(subtaskMenu(row, handlers.menu));
   const text = v_flex().flex_1().min_w_0().gap(3)
     .child(h_flex().gap(8).items_start().child(div().flex_none().text_size(12).font_semibold().text_color(COLORS.faint).child(row.id)).child(div().flex_1().min_w_0().text_size(14).text_color(COLORS.text).child(row.title)))
     .child(div().w_full().min_w_0().text_size(12).text_color(COLORS.faint).child(meta));

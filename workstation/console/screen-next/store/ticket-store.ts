@@ -57,6 +57,8 @@ export class TicketStore {
   plusIndex = 0;
   priorityOpen = false;
   priorityIndex = 0;
+  /** The « ⋯ » menu of a sub-task (T-228.2): the sub-task it is open on, and the line under the cursor. */
+  subtaskMenu: { id: string; index: number } | null = null;
   panel: Panel | null = null;
   pilot: { open: boolean; host: string | null; ticket: string | null };
   /** The gesture under way (a priority too): the buttons wait for its issue. */
@@ -147,7 +149,7 @@ export class TicketStore {
   /** What closes the approval menu (the chain's, `store/chain-store.ts`): the page keeps one menu open. */
   onCloseChainMenu: (() => void) | null = null;
 
-  closeMenus(): void { this.plusOpen = false; this.priorityOpen = false; this.onCloseChainMenu?.(); }
+  closeMenus(): void { this.plusOpen = false; this.priorityOpen = false; this.subtaskMenu = null; this.onCloseChainMenu?.(); }
 
   // ---- what is read -------------------------------------------------------------------------------------------------------------
 
@@ -235,6 +237,7 @@ export class TicketStore {
 
   // ---- the menus ----------------------------------------------------------------------------------------------------------------
 
+  toggleSubtaskMenu(id: string): void { const was = this.subtaskMenu?.id === id; this.closeMenus(); this.subtaskMenu = was ? null : { id, index: 0 }; this.changed(); }
   togglePlus(): void { this.priorityOpen = false; this.onCloseChainMenu?.(); this.plusOpen = !this.plusOpen; this.plusIndex = 0; this.changed(); }
   togglePriority(current: number | null): void { this.plusOpen = false; this.onCloseChainMenu?.(); this.priorityOpen = !this.priorityOpen; this.priorityIndex = current ?? 0; this.changed(); }
 
@@ -432,7 +435,7 @@ export class TicketStore {
   askCancelSubtask(subtask: string): void {
     const g = this.detail().phase === "ready" ? (this.detail() as { value: IssueDetail }).value.mission?.gestures : undefined;
     const offered = (g?.cancelSubtasks ?? []).find((c) => c.subtask === subtask);
-    if (offered === undefined) return;
+    if (offered === undefined || this.busy !== null) return;
     const f = WORDS.follow.subtasks;
     const lines = [f.cancelLine, ...(offered.stacked && offered.stacked.length > 0 ? [f.cancelStacked(offered.stacked)] : []), ...(offered.pr !== undefined ? [f.cancelPr(offered.pr)] : []),
       ...(offered.partial && offered.partial.length > 0 ? [f.cancelPartial(offered.partial)] : []), ...(offered.confirm === true ? [f.cancelConfirm] : []), f.cancelReason];

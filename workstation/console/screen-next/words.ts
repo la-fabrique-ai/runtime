@@ -650,7 +650,7 @@ export const WORDS = {
     plan: { title: "Le plan", count: (n: number) => `Le plan · ${n} sous-tâche${n > 1 ? "s" : ""}, l’une sur l’autre`, on: (id: string) => `sur ${id}` },
     // The sub-tasks, one line each.
     subtasks: {
-      title: "Sous-tâches", none: "Aucune sous-tâche pour le moment.", report: "Compte rendu", reportHide: "Masquer le compte rendu", cancel: "Annuler la sous-tâche",
+      title: "Sous-tâches", none: "Aucune sous-tâche pour le moment.", report: "Compte rendu", reportHide: "Masquer le compte rendu", cancel: "Annuler la sous-tâche", more: "⋯", moreTitle: "Autres gestes de la sous-tâche",
       state: { ready: "prête", "in-dev": "en cours", done: "terminée", cancelled: "annulée" } as Record<string, string>,
       kind: { fix: "correctif" } as Record<string, string>,
       // T-221.3: the pull request of a cancelled sub-task (or of a cancelled ticket) that forge closes at a synchronisation.
