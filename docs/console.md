@@ -301,8 +301,8 @@ the size of what is coming hold the places.
   gesture towards the host. A sub-task's title is a text: it never makes a line or a button.
 - **Sub-tasks, one line each** (in « Développement »): number and title, repository, executor, **duration** (the sum of the runs the host ended, plus the one still open), state,
   **« Compte rendu »** (the report the forge filed under the sub-task: a note of the forge whose first line is `[forge report] <sub-task>`; **a text of a
-  person or a peer with that line is not one**; a report no sub-task is named by stays in the comments), **« Annuler la sous-tâche »** when the host
-  lists it. It opens a panel that **names what the host says is lost** (the sub-tasks stacked on it, its pull request, its partial work) and asks the
+  person or a peer with that line is not one**; a report no sub-task is named by stays in the comments), **« ⋯ »** (its menu holds « Annuler la sous-tâche », when the host
+  lists it). It opens a panel that **names what the host says is lost** (the sub-tasks stacked on it, its pull request, its partial work) and asks the
   reason; **« Non » sends nothing**. A fix or a resolution of a replacement is a sub-task like the others, with what the host says of it (`resolves`).
   **No count of commits**: the host does not give it.
 - **« Vos gestes et l'équipe »** is built **only from what the engine can date**: the versions (written, approved — **« approuvée par l'option du ticket,

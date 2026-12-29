@@ -238,8 +238,8 @@ export class TicketStore {
   // ---- the menus ----------------------------------------------------------------------------------------------------------------
 
   toggleSubtaskMenu(id: string): void { const was = this.subtaskMenu?.id === id; this.closeMenus(); this.subtaskMenu = was ? null : { id, index: 0 }; this.changed(); }
-  togglePlus(): void { this.priorityOpen = false; this.onCloseChainMenu?.(); this.plusOpen = !this.plusOpen; this.plusIndex = 0; this.changed(); }
-  togglePriority(current: number | null): void { this.plusOpen = false; this.onCloseChainMenu?.(); this.priorityOpen = !this.priorityOpen; this.priorityIndex = current ?? 0; this.changed(); }
+  togglePlus(): void { this.priorityOpen = false; this.subtaskMenu = null; this.onCloseChainMenu?.(); this.plusOpen = !this.plusOpen; this.plusIndex = 0; this.changed(); }
+  togglePriority(current: number | null): void { this.plusOpen = false; this.subtaskMenu = null; this.onCloseChainMenu?.(); this.priorityOpen = !this.priorityOpen; this.priorityIndex = current ?? 0; this.changed(); }
 
   // ---- the Pilot's panel (its content comes with a later piece: here it opens, closes and keeps its state) ---------------------------
 
