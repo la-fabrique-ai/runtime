@@ -91,7 +91,7 @@ it starts them again.
 
 A problem that names no ticket (a refresh that failed, an executor whose
 state is unknown) is under `PROBLEMS` in `forge team status`, and at the end
-of `forge tickets`.
+of `forge tickets`, which also shows the host's alerts (read in `status`).
 
 The host's own alerts (memory over its limits, a full disk or inodes, a pause too long) are computed by the host service
 `forge api serve` every minute and kept in `<data>/api/host-alerts.json` (usually `~/.local/share/agent-forge/api/host-alerts.json`:
@@ -375,7 +375,7 @@ terminal program or the other sessions, and nothing opens a direct way out.
   the memory: free some, it retries). By the human, it is yours:
   `forge team resume agent-executor-<n>`. The ticket line of a mission that
   waits behind it says so in `forge tickets`. A pause by a preview that still
-  runs for more than two hours is listed in the problems, with the mission that
+  runs for more than two hours is listed in the host's alerts, with the mission that
   waits: stop the preview. If a resume says `stays paused` or `was not resumed`,
   it names the cause (memory, a mark that could not be cleared) and the executor
   stays stopped and marked: run `forge team resume agent-executor-<n>` again.

@@ -11,7 +11,7 @@ export const TRACE_MIN_GAP_MS = 1_000; // au plus une ligne par seconde ; le res
 export const TRACE_FORCE_ENV = "FORGE_TRACE_TICKETS_LIST"; // `1` : écrit même sous le seuil (une mesure)
 const TRACE_FILE_MAX_BYTES = 64 * 1024; // le fichier ne grandit pas sans fin : plein, il repart de zéro
 
-export const STAGES = ["control", "mirrors", "members", "alerts", "assembly"] as const;
+export const STAGES = ["control", "mirrors", "members", "assembly"] as const;
 export type TraceStage = (typeof STAGES)[number];
 export type TraceCounts = { executors: number; repositories: number; tickets: number };
 export type TraceDeps = {

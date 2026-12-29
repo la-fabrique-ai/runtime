@@ -21,11 +21,11 @@ const setup = () => {
 };
 const ranHostCommands = (calls: string[][]) => calls.filter((c) => { const s = c.join(" "); return /\bdf\b/.test(s) || (s.includes("systemctl") && !s.includes("is-active")); }); // is-active : la sonde de l'orchestrateur, sans lien avec les alertes
 
-test("the three readings return a fresh kept result as it is, and run no df or systemctl", async () => {
+test("the status readings return a fresh kept result as it is, and the list carries none of it; none runs df or systemctl", async () => {
   const s = setup();
   writeHostAlerts([ALERT], new Date(Date.now() - 20_000));
   const list = await readTickets(s.ctx, s.p, {});
-  assert.deepEqual(list.problems, [ALERT, "orchestrator line"]);
+  assert.deepEqual(list.problems, ["orchestrator line"]); // T-225.4 : seulement ce qui vient du contrôle
   assert.deepEqual((await readStatus(s.ctx, s.p)).hostAlerts?.lines, [ALERT]);
   assert.equal(await status(s.ctx, s.p, false, false), 0);
   assert.ok(s.ctx.out_lines.includes(ALERT));
@@ -35,16 +35,13 @@ test("the three readings return a fresh kept result as it is, and run no df or s
 
 test("an absent, unreadable or too old result is a line of non-reading, never an empty list", async () => {
   const s = setup();
-  const read = async () => [
-    (await readTickets(s.ctx, s.p, {})).problems[0]!,
-    (await readStatus(s.ctx, s.p)).hostAlerts!.lines[0]!,
-  ];
-  for (const line of await read()) assert.match(line, NOT_READ);
+  const read = async () => (await readStatus(s.ctx, s.p)).hostAlerts!.lines[0]!;
+  assert.match(await read(), NOT_READ);
   writeHostAlerts([], new Date());
   writeFileSync(hostAlertsPath(), "{broken");
-  for (const line of await read()) assert.match(line, NOT_READ);
+  assert.match(await read(), NOT_READ);
   writeHostAlerts([ALERT], new Date(Date.now() - 7 * 60_000));
-  const old = (await readTickets(s.ctx, s.p, {})).problems;
+  const old = (await readStatus(s.ctx, s.p)).hostAlerts!.lines;
   assert.match(old[0]!, /not read for 7 minutes/);
   assert.equal(old[1], ALERT);
   await status(s.ctx, s.p, true, false);
@@ -59,4 +56,17 @@ test("--quick reads nothing of the monitoring", async () => {
   writeHostAlerts([ALERT], new Date());
   await status(s.ctx, s.p, false, true);
   assert.ok(!s.ctx.out_lines.some((l) => l.includes(ALERT) || NOT_READ.test(l) || l.startsWith("host alerts")));
+});
+
+// T-225.4 : la liste d'un hôte neuf ne porte aucune alerte de l'hôte et ne lit pas son résultat ; les problèmes du contrôle restent.
+test("the list carries no host alert and does not read the kept result; the control's problems stay", async () => {
+  const s = setup();
+  for (const kept of ["absent", "alert", "broken"]) {
+    if (kept === "alert") writeHostAlerts([ALERT, "memory: over", "agent-executor-1 is paused by a preview since …"], new Date());
+    if (kept === "broken") writeFileSync(hostAlertsPath(), "{broken");
+    const list = await readTickets(s.ctx, s.p, {});
+    assert.deepEqual(list.problems, ["orchestrator line"], kept);
+  }
+  // Ni `df`, ni `systemctl`, ni une lecture d'instance pour une alerte : la liste lit ses instances une fois, comme avant.
+  assert.deepEqual(ranHostCommands(s.ctx.calls), []);
 });

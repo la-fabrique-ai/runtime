@@ -2,7 +2,7 @@
 
 Two words say where a ticket is and who has to act. The host calculates them in one place, for the list and for the ticket read whole: `forge tickets`, `forge ticket` and the console show what it says, so they no longer each cross a status with half a dozen fields and give different answers.
 
-Nothing is recorded, and the pause of an executor is calculated by the control, from the host's executor status (T-223): the host reads what the ticket already carries (its status, its preparation, its requests, its problems, its waits) each time you ask. The list of statuses does not change, and the old fields (`awaits`, `held`, `waiting`, `retained`, `mirrorWait`…) stay in the answers: [the fields](reading.md#forge-tickets---json-ticketslist) are in the reading reference.
+Nothing is recorded, and the pause of an executor is calculated by the control, from the host's executor status (T-223): the host reads what the ticket already carries (its status, its preparation, its requests, its problems (the control's, not the host's alerts), its waits) each time you ask. The list of statuses does not change, and the old fields (`awaits`, `held`, `waiting`, `retained`, `mirrorWait`…) stay in the answers: [the fields](reading.md#forge-tickets---json-ticketslist) are in the reading reference.
 
 ## The stages
 

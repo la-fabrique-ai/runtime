@@ -276,7 +276,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `parked` | `{by, at}` or `null` | the **pause of the ticket** (T-145): who paused it and when (ISO 8601); `null` without a pause, and from a ticket base whose adapter does not keep the mark; absent from an older host. It is a gesture of the human on the whole ticket, and not the pause of an executor, which is the field `paused` below. A ticket in that state reads `state: "you"`, `stateReason: {"code": "paused"}`, `stateSince` the time of the pause, and `waitingSince: null` (a ticket held back does not count in the time a ticket waits for you). In the `dependsOn` lines of a ticket that waits for it, the line of the paused ticket carries `parked: true` (absent otherwise) |
 | `paused` | list of `{executor, subtask, by, since}` | the missions of the ticket that wait behind an executor's pause (T-30): who holds it, the sub-task, who paused it (`human` or `preview`) and since when (ISO 8601); absent when no executor of the ticket is paused, and from an older host. Since T-223 it is the control's, given as it is by `tickets.list` and `forge team status`; the host reads no pause mark for it |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
-| `problems` | strings | one line each: the tickets the base could not read, a line per VM that holds a mission and stays stopped because it does not fit (named, with the figures; the host starts it once it fits), and the host's `memory:` line when the limits in place of the running instances plus the host's reserve pass the host's RAM and at least one VM runs in that sum (the figures, one limit per running instance as Incus gives it (the instance's own key, else its profile's), and what to do; a host of containers only never gets it) |
+| `problems` | strings | one line each, and only what comes from the control (T-225.4): the tickets the base could not read, and the control's other problem lines. **The host's alerts are no longer here**: the memory over its limits, a disk or inodes at 90 %, a pause that lasts, a VM that holds a mission and stays stopped because it does not fit, and the line `host monitoring: not read …` are read in `status` (`hostAlerts`, capability `status.host-alerts`, see [the host alerts](#the-host-alerts-t-224)). A station that finds the capability reads them there; one that does not (a host older than T-225.1) keeps reading them in this list, where that host still puts them. An **older station** in front of a new host sees no host alert any more: it reads `problems` only, which no longer carries them (update the station). The read does not read the host's kept result at all |
 
 **A ticket accepted despite the refusal (T-237).** One host calculation says "held": the QA held the ticket for the human **and** that verdict is not accepted. Once accepted, `held` is `false`, `heldReason` is `null`, and the state is `you` with the reason `review` (a code every workstation knows: no new value, no capability); `offered` keeps `relaunch` and loses `accept`; `accepted` (who, when, the defects) stays. A newer refusal holds the ticket again and offers `accept` again. An older workstation in front of a newer host shows an ordinary review (it can ship it; it does not show the mark). A newer workstation in front of an older host shows "held" as before: the workstation never recomputes it, the host decides what it says.
 
@@ -865,7 +865,7 @@ carries `pause`:
   its service, when the next preview starts, and every minute (a preview counts as gone when no live process holds its lock; a pid reused by another process after a host reboot has another boot identity, so it is not the preview and the pause is lifted). A session that is gone (exited, lost or absent) is at rest:
   its pause is done at once, with no conversation to resume, and the orchestrator starts its mission again as for a lost session.
 - A pause too long: a `paused` executor whose `by` is `preview` for more than two hours is a line of the `problems`
-  of `status` and `tickets.list`, naming the mission that waits. Nothing resumes it by force. So is a `pausing` mark
+  of `status` (`hostAlerts`), naming the mission that waits. Nothing resumes it by force. So is a `pausing` mark
   (asked, executor not yet stopped: a Ctrl-C or a long wait left it) older than one hour, with its age.
 - A pause of the human asked while the executor is marked or paused by a preview takes the mark over (`by` becomes
   `human`): the end of the preview no longer lifts it, and the command and the API journal say so.
@@ -1676,8 +1676,8 @@ count of the first run (0 with the console open, 272 closed) was drowned by the 
 the console's; the second run skipped it (`--rest 0`).
 
 **What the host keeps for `tickets.list`, and what it does not (T-208, T-224).** A `tickets.list` read lists the Incus instances
-once and shares that list with the members' state. It computes no host alert any more (see
-[the host alerts](#the-host-alerts-t-224)): the 5-second memory of the disk lines is gone. The members' state (a pause set between
+once and shares that list with the members' state. It computes and reads no host alert any more (see
+[the host alerts](#the-host-alerts-t-224); they are in `status`): the 5-second memory of the disk lines is gone. The members' state (a pause set between
 two reads shows on the next one), the control's answer and the mirrors are read on every read, and no gesture reads this state to
 decide. The verbs, fields and capabilities do not change. The aim for `tickets.list` is under 0.7 s in median, measured by the
 maintainer against a real host with `measure.sh` (the split's `tickets.list`); the figures above are from before.
@@ -1689,13 +1689,13 @@ the service's start, never two at once; a failed run is logged and the service g
 data folder (`<data>/api/host-alerts.json`, mode 0600 in a 0700 folder, written whole then renamed), the alert lines as they are
 rendered and the instant of the run, nothing else (no `df` output, no configuration). Texts and thresholds are those of before.
 
-`tickets.list` (`problems`), `status` (`hostAlerts`, T-225.1, capability `status.host-alerts`) and `forge team status` read that file and run no `df`, no `systemctl` and no
+`status` (`hostAlerts`, T-225.1, capability `status.host-alerts`) and `forge team status` read that file and run no `df`, no `systemctl` and no
 instance read for the alerts. `forge team status --quick` reads nothing of it. No mission is assigned on this result: it only informs
 the display. When the file is **absent, unreadable, of an unknown version or older than 3 minutes**, the reading puts one line first:
 `host monitoring: not read yet …`, `host monitoring: not read for N minutes …` or `host monitoring: its kept result is unreadable …`.
 It never answers an empty list for a result it did not read, and the last kept lines of a too old result stay after that line.
-The instant of the run is `hostAlerts.computedAt` in `status` and `host alerts computed N s ago` in `forge team status`. `tickets.list` still carries the
-alert lines in `problems` in this version; moving them out of the list is the next step of T-225.
+The instant of the run is `hostAlerts.computedAt` in `status` and `host alerts computed N s ago` in `forge team status`. `tickets.list` carries none of them (T-225.4): its `problems` holds what comes from the control only,
+and the list does not read the kept result.
 
 **The trace of a `tickets.list` read (T-208.2).** Outside the protocol (no verb, field or capability), the host times its own
 stages on every `tickets.list` and writes **one line** when the read lasts **1000 ms or more** (`TRACE_THRESHOLD_MS`). The line
@@ -1703,12 +1703,11 @@ holds only stage names, durations in milliseconds and whole numbers, never a tic
 a piece of configuration:
 
 ```
-tickets.list trace: total=2312ms control=1500ms mirrors=40ms members=300ms alerts=2ms assembly=3ms executors=3 repositories=2 tickets=190 skipped=0
+tickets.list trace: total=2312ms control=1500ms mirrors=40ms members=300ms assembly=3ms executors=3 repositories=2 tickets=190 skipped=0
 ```
 
 - `control`: the whole read of the control container, one figure (what happens in it, its call to `host.status` included, cannot be
-  told apart from the host); `mirrors`: the git mirrors' tips; `members`: the instance list and the members' state; `alerts`:
-  the read of the kept host alerts (one small file; it replaces the former `memory` and `disk` stages); `assembly`: building the
+  told apart from the host); `mirrors`: the git mirrors' tips; `members`: the instance list and the members' state; `assembly`: building the
   answer. The stages that run one after the other add up to `total` within a few ms.
 - `executors` (running), `repositories` (mirrors read) and `tickets` (lines read) are counts; `skipped` is how many slow reads
   wrote no line since the last one, because **at most one line a second** is written.
