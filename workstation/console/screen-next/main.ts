@@ -58,6 +58,7 @@ import type { Gesture as ProjectGesture } from "./project/types.ts";
 import { projectHandlers } from "./store/project-handlers.ts";
 import type { TicketsView } from "./shell/tickets-page.ts";
 import { listKey } from "./state/list-keys.ts";
+import type { SubtaskMenu } from "./shell/subtask-menu.ts";
 import { ticketPageModel } from "./ticket/page-model.ts";
 import { TabsScroll } from "./ticket/tabs-scroll.ts";
 import { questionsModel } from "./ticket/tab-questions.ts";
@@ -415,6 +416,24 @@ export default class NextConsole extends View {
     this.cx?.notify();
   };
 
+  /** The « ⋯ » menu of a sub-task, the same on its card and on its line: « Annuler la sous-tâche » opens the panel that asks first and sends nothing. */
+  private subtaskMenu(t: TicketStore): SubtaskMenu {
+    return {
+      openId: t.subtaskMenu?.id ?? null, index: t.subtaskMenu?.index ?? 0, focus: this.menuFocus, busy: t.busy !== null,
+      onToggle: (id) => { t.toggleSubtaskMenu(id); this.menuFocus?.focus(); }, onClose: () => { t.closeMenus(); this.cx?.notify(); },
+      onChoose: (id) => t.askCancelSubtask(id),
+      onKey: (keystroke) => {
+        const open = t.subtaskMenu;
+        if (open === null) return;
+        const result = listKey(keystroke, open.index, 1);
+        open.index = result.index;
+        if (result.action === "close") t.closeMenus();
+        if (result.action === "choose") t.askCancelSubtask(open.id);
+        this.cx?.notify();
+      },
+    };
+  }
+
   private onPriorityKey = (keystroke: string): void => {
     const t = this.stores?.ticket;
     if (t === undefined) return;
@@ -551,8 +570,8 @@ export default class NextConsole extends View {
       follow: {
         now: Date.now(), answerField: headQuestion === null ? null : this.answers?.field(headQuestion) ?? null, commentField: this.commentField,
         head: { chain, onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => { if (headQuestion !== null) this.answers?.choose(headQuestion, text); } }, stack: { onOpenUrl: (url) => this.cx?.open_url(url) },
-        subtasks: { onReport: (id) => f.toggleReport(id), onCancel: (id) => t.askCancelSubtask(id), reportOpen: (id) => f.reportOpen(id) },
-        plan: { onReport: (id) => { f.openReport(id); t.setTab("development"); } },
+        subtasks: { onReport: (id) => f.toggleReport(id), menu: this.subtaskMenu(t), reportOpen: (id) => f.reportOpen(id) },
+        plan: { onReport: (id) => { f.openReport(id); t.setTab("development"); }, menu: this.subtaskMenu(t) },
         waits: { onStop: (key) => t.askUnwait(key), onAdd: () => t.choose("wait"), onChain: (on) => t.askChain(on) },
         onComment: () => void f.comment(this.commentField?.value() ?? "").then((done) => { if (done) this.commentField?.set_value(""); }),
       },
