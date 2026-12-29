@@ -21,7 +21,7 @@ const ENTRIES: { key: string; icon: MenuIcon; opens: { kind: "here"; page: PageK
   { key: "project", icon: "sliders", opens: { kind: "here", page: "project" } },
 ];
 
-/** The pages of the menu, in order: each has a sample state that shows it (tests/console-next-sample-states.test.ts). */
+/** The pages of the menu, in order: each has a sample state that shows it (workstation/tests/console-sample-states.test.ts). */
 export const MENU_PAGE_KEYS: readonly string[] = ENTRIES.map((e) => e.key);
 
 export type MenuModel = { project: string | null; entries: MenuEntry[] };

@@ -13,7 +13,8 @@
 # The app reads its state at its start only: it is started once per state and width.
 # Exit code: 0 every image taken; 2 one not taken because a program is absent; 1 one failed or a wrong argument. A state that fails does not stop the others.
 set -eu
-here="$(cd "${0%/*}" && pwd)"
+set -f # no globbing of the state names that are split below
+case "$0" in */*) here="$(cd "${0%/*}" && pwd)" ;; *) here="$(pwd)" ;; esac
 bin="${HERDR_APP_BIN:-herdr-app}"
 WIDTHS="1440 960"
 usage() { echo "usage: sh workstation/console/shot.sh console <state>... | all [--width 1440 | 960] [--out <folder>]   (states: sample/states.ts)" >&2; exit 1; }
@@ -36,7 +37,7 @@ fi
 known="$(node "$here/sample/install-sample.ts" --list)" || { echo "échec : la liste des états est illisible" >&2; exit 1; }
 if [ "$states" = " all" ]; then states=" $(echo "$known" | tr '\n' ' ')"; fi
 for st in $states; do
-  echo "$known" | grep -qx -- "$st" || { echo "état inconnu : $st (permis : sample/states.ts, ou all)" >&2; exit 1; }
+  echo "$known" | grep -Fqx -- "$st" || { echo "état inconnu : $st (permis : sample/states.ts, ou all)" >&2; exit 1; }
 done
 widths="${width:-$WIDTHS}"
 # Each result line is said for every state and width; a program that is absent says it for all of them, and exits 2.
