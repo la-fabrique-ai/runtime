@@ -28,7 +28,7 @@ import { stageAndState, stageFields } from "../../../../shared/src/ticket/stage-
 import { readTicketSensitivity, type ReadSensitivity } from "../../../../shared/src/container-api/qa-tour.ts";
 import { tourOf, tourStateOf } from "../../../../shared/src/ticket/tour.ts";
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
-import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isQuestionType, isRepoName, isSeq, isSubtaskId, isTicketId, live, OPTION_NAMES, QUESTION_TYPES, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, ConnectorNotFound, isBranchBase, isExecutorName, isGesture, isLabel, isQuestionType, isRepoName, isSeq, isSubtaskId, isTicketId, live, OPTION_NAMES, QUESTION_TYPES, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
 import type {
   Comment, OptionName, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketOptions, TicketStatus,
 } from "../../../../shared/src/ticket/model.ts";
@@ -905,8 +905,12 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // exécuteur, puis chaque sous-tâche in-dev qu'aucun ne tient (executor
       // null). Un hôte qui ne répond pas : les sous-tâches in-dev seules.
       let held: { executor: string; ticket: string; subtask: string; kind: string }[] = [];
+      // T-223 : la même lecture dit les pauses faites, rangées par ticket ; un hôte qui ne répond pas ou sans la capacité : aucune pause.
+      let pauses = new Map<string, PauseLine[]>();
       try {
-        held = d.host ? (await d.host.status()).flatMap((e) => e.mission ? [{ executor: e.name, ...e.mission }] : []) : [];
+        const rows = d.host ? await d.host.status() : [];
+        held = rows.flatMap((e) => e.mission ? [{ executor: e.name, ...e.mission }] : []);
+        pauses = pauseLinesOf(rows);
       } catch {
         held = [];
       }
@@ -962,14 +966,16 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           // Un ticket posé sur la pile de celui qu'il attend (T-23) n'est plus retenu : `startsFrom` dit d'où il part.
           const retained = !placedOf.get(t.id) && (isRetained(t, dependsOn, beganOf(t, i)) || mirrorWaitOf(t, i) !== null);
           const subs = subsOf.get(t.id) ?? [];
-          // L'étape et l'état (T-131) : le calcul de `shared/`, que le ticket entier de l'hôte appelle aussi ; la pause d'un exécuteur, que le contrôle ne voit pas, s'y ajoute côté hôte.
+          // L'étape et l'état (T-131) : le calcul de `shared/`, que le ticket entier de l'hôte appelle aussi ; la pause d'un exécuteur (T-223) vient de la réponse d'état de l'hôte, lue ci-dessus.
+          const paused = pauses.get(t.id) ?? [];
           const stageState = stageAndState({
             status: t.status, prep: p?.prep ?? null, held: more[i]!.held, parked: t.parked ?? null, changing: t.changing ?? null, pilotGaveUp: gaveUpOf(p?.prep ?? null, comments), requests: p === null ? open[i]! : askedByLive(subs, p.requests), revisions: p?.revisions ?? [],
-            comments, refusedFixes: more[i]!.refusedFixes, problems: own(t.id), dependsOn, retained, subtasks: subs, paused: [],
+            comments, refusedFixes: more[i]!.refusedFixes, problems: own(t.id), dependsOn, retained, subtasks: subs, paused,
             ready: more[i]!.subtasks.ready, working: working[i]!.length,
           });
           return {
             id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i], ...stageFields(stageState),
+            ...(paused.length > 0 ? { paused } : {}),
             // T-156 : la sensibilité du ticket, la plus haute de ses étapes de visite ; absente sans visite (un ticket d'avant).
             ...sensitivityOf(comments),
             repositories: t.repositories.map((x) => x.name), problems: own(t.id),
@@ -1029,7 +1035,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const retained = (await stackedOn(tickets, ticket, begun)) === null && (isRetained(ticket, waits, begun) || mirrorWait !== null);
       // T-173 : ce que reproche le dernier tour d'un ticket retenu (texte d'agent nettoyé et borné), ou null ; lignes prêtes pour forge-team.
       const round = lastRound(ticket, comments.comments, subtasks);
-      return { ok: true, lastRound: round, lastRoundLines: round === null ? [] : lastRoundLines(round), ticket, subtasks, requests: askedByLive(subtasks, requests).filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
+      // T-223 : les pauses faites des exécuteurs qui tiennent une mission de ce ticket, d'une seule lecture d'état de l'hôte ; sans réponse : aucune.
+      const paused = await pausesOfTicket(d, id);
+      return { ok: true, lastRound: round, ...(paused.length > 0 ? { paused } : {}), lastRoundLines: round === null ? [] : lastRoundLines(round), ticket, subtasks, requests: askedByLive(subtasks, requests).filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
         questions: questionsOf(requests), revisions, dependsOn: waits, retained, mirrorWait,
         resumes: await resumeLine(tickets, ticket), resumedBy: (await tickets.listTickets({})).tickets.filter((x) => x.resumes === id).map((x) => x.id),
         // Sa place dans la file du Pilote (T-161.1), ou null quand il n'attend pas de dépôt de lui.
@@ -1664,6 +1672,29 @@ async function passTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     d.log(`pass-ticket ${id}: stopped ${mission.mission} of ${mission.ticket} on ${executor}`);
   }
   return { ...said, confirmed: true };
+}
+
+// La forme `PauseLine` de shared/src/workstation-api/results.ts (le contrôle n'importe pas ce dossier).
+type PauseLine = { executor: string; subtask: string; by: "human" | "preview"; since: string };
+
+// T-223 : les pauses faites que l'hôte dit, rangées par ticket : un exécuteur en pause qui tient encore une mission (la condition de `pauseLines` de
+// l'hôte). Le fait est de forme fermée ; un nom d'exécuteur invalide n'est pas en pause pour le contrôle. Le contrôle n'a aucun verbe de pause.
+function pauseLinesOf(rows: readonly ExecutorStatus[]): Map<string, PauseLine[]> {
+  const by = new Map<string, PauseLine[]>();
+  for (const e of rows) {
+    if (e.pause === undefined || e.mission === null || !isExecutorName(e.name)) continue;
+    by.set(e.mission.ticket, [...(by.get(e.mission.ticket) ?? []), { executor: e.name, subtask: e.mission.subtask, by: e.pause.by, since: e.pause.since }]);
+  }
+  return by;
+}
+
+async function pausesOfTicket(d: ChannelDeps, id: string): Promise<PauseLine[]> {
+  if (!d.host) return [];
+  try {
+    return pauseLinesOf(await d.host.status()).get(id) ?? [];
+  } catch {
+    return [];
+  }
 }
 
 // `pause-ticket` et `resume-ticket` (T-145), les gestes de l'humain : poser sur un ticket qui n'est ni terminé ni annulé la
