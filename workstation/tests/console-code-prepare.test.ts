@@ -102,7 +102,7 @@ test("the closed list of reasons: no clone, a folder that is no clone, a team th
   const failed = await codeFetch(HOST, ticket(), "runtime", gone);
   assert.equal(failed.state === "fetched" && failed.fetchError, "failed");
   assert.ok(!JSON.stringify(failed).includes("no-such-secret-place"));
-  const slow = { ...f.deps, fetchOptions: { ...f.deps.fetchOptions!, uploadPack: "sleep 20 #", timeoutMs: 300 } };
+  const slow = { ...f.deps, fetchOptions: { ...f.deps.fetchOptions!, uploadPack: "sleep 1 #", timeoutMs: 200 } };
   const long = await codeFetch(HOST, ticket(), "runtime", slow);
   assert.equal(long.state === "fetched" && long.fetchError, "timeout");
 });

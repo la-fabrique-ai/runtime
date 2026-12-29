@@ -155,13 +155,16 @@ async function hostAnnounces(forge: Forge, home: string, capability: string): Pr
 }
 
 // T-238.1: the connection is asked of ssh's own check (no signature, nothing opened); the team of a repository is what the host's project says (`project.read`, the answer of `forge team for-repo`), read only over an open connection.
+const hostConnected = async (host: string): Promise<boolean> => {
+  const known = loadHosts().find((h) => h.name === host);
+  return known !== undefined && (await connectionOpen(createContext(), known).catch(() => false));
+};
 const codeDeps: CodeDeps = {
   clonePath: (host, repository) => loadHosts().find((h) => h.name === host)?.clones?.[repository],
-  connected: async (host) => {
-    const known = loadHosts().find((h) => h.name === host);
-    return known !== undefined && (await connectionOpen(createContext(), known).catch(() => false));
-  },
+  connected: hostConnected,
   teamOf: async (host, ownerRepo) => {
+    // Asked again just before the read: a connection that closed in between must not be reopened by it (no signature without the human's gesture).
+    if (!(await hostConnected(host))) return { none: "unsaid" };
     try { return teamInProject((await call(host, "project.read", {})).data.project, ownerRepo); } catch { return { none: "unsaid" }; }
   },
 };
