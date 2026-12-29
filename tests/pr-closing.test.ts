@@ -72,7 +72,7 @@ async function setup(status: "done" | "cancelled" | "dev"): Promise<{ d: Channel
   }
   await tickets.setTicketStatus({ id: t.id, status: status === "dev" ? "dev" : status });
   const logs: string[] = [];
-  return { d: { tickets, problems: () => [], log: (l) => void logs.push(l), host: null } as unknown as ChannelDeps, tickets, logs };
+  return { d: { tickets, problems: () => [], log: (l: string) => void logs.push(l), host: null } as unknown as ChannelDeps, tickets, logs };
 }
 const human = (d: ChannelDeps, req: unknown) => handleChannel(d, JSON.stringify(req), "human") as Promise<Record<string, unknown>>;
 const result = (subtask: string, state: string, reason = "subtask-cancelled") => ({ subtask, state, reason });
@@ -98,7 +98,7 @@ test("pr-closed refuses a sub-task the host does not list: a live one, a merged 
 
 test("pr-closed on a cancelled ticket accepts each pull request not merged; the list says how many are to close, and none once noted", async () => {
   const { d, tickets } = await setup("cancelled");
-  const line = async () => (((await handleChannel(d, JSON.stringify({ op: "tickets", status: ["cancelled"] }))) as { tickets: unknown }).tickets as { prsToCloseCount?: number }[])[0]!.prsToCloseCount;
+  const line = async () => (((await handleChannel(d, JSON.stringify({ op: "tickets", status: ["cancelled"] }))) as unknown as { tickets: unknown }).tickets as { prsToCloseCount?: number }[])[0]!.prsToCloseCount;
   assert.equal(await line(), 2);
   assert.equal((await human(d, { op: "pr-closed", id: "T-1", closed: [result("T-1.1", "already-closed", "ticket-cancelled"), result("T-1.2", "merged", "ticket-cancelled")] })).noted, 2);
   assert.equal(await line(), undefined);

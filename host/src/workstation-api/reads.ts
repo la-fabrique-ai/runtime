@@ -366,6 +366,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const questions = reply.questions ?? [];
   const revisions = reply.revisions ?? [];
   const comments = ticketComments(id, t);
+  const toClose = prsToClose(reply.ticket.status, reply.subtasks, comments);
   const origins = originsOf(comments);
   const store = briefsDir(p);
   const tk = reply.ticket;
@@ -461,8 +462,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
       id: c.id, author: c.author, kind: c.kind, subtask: c.subtask ?? null, at: c.at, text: c.text, gesture: c.gesture ?? null, by: c.by ?? null,
     })),
     // T-221 : les pull requests sans objet que le poste ferme (sous-tâche annulée, ou ticket annulé), calculées ici de ses sous-tâches et de ses notes ;
-    // vide sans objet. Rien n'est écrit en annulant : tous les chemins d'annulation sont couverts. Capacité `ticket.prs-to-close`.
-    prsToClose: prsToClose(tk.status, reply.subtasks, comments),
+    // absent sans objet. Rien n'est écrit en annulant : tous les chemins d'annulation sont couverts. Capacité `ticket.prs-to-close`.
+    ...(toClose.length === 0 ? {} : { prsToClose: toClose }),
     mission: { spec: mission.spec ?? null, answers: mission.answers ?? null, split: mission.split ?? null },
     // Ce qui bloque le ticket au dernier tour de l'orchestrateur (première installation, §6.1).
     problems: reply.problems ?? [],
