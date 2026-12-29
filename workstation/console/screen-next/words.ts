@@ -618,7 +618,9 @@ export const WORDS = {
     subtasks: {
       title: "Sous-tâches", none: "Aucune sous-tâche pour le moment.", report: "Compte rendu", reportHide: "Masquer le compte rendu", cancel: "Annuler la sous-tâche",
       state: { ready: "prête", "in-dev": "en cours", done: "terminée", cancelled: "annulée" } as Record<string, string>,
-      kind: { fix: "correctif" } as Record<string, string>, resolves: (id: string) => `replacement de ${id}`,
+      kind: { fix: "correctif" } as Record<string, string>,
+      // T-221.3: the pull request of a cancelled sub-task (or of a cancelled ticket) that forge closes at a synchronisation.
+      pr: { "to-close": "pull request à fermer, à la prochaine synchronisation", closed: "pull request fermée" } as Record<string, string>, resolves: (id: string) => `replacement de ${id}`,
       since: (age: string) => `en cours depuis ${age}`, took: (age: string) => `${age}`, noReport: "Pas de compte rendu rangé sous cette sous-tâche : s’il existe, il est dans le fil des commentaires.",
       commits: "Le nombre de commits n’est pas donné par l’hôte : il n’est pas montré.",
       cancelTitle: (id: string) => `Annuler la sous-tâche ${id} ?`, cancelLine: "Son exécuteur est libéré et le ticket continue ; la raison est écrite dans le ticket.",

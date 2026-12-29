@@ -59,6 +59,9 @@ export const LINES: TicketLine[] = [
     repository: "web", repositories: ["web"], awaits: "review", updatedAt: "2026-01-02T01:00:00Z" },
 ] as unknown as TicketLine[];
 
+// An address of a pull request, as the host notes it (an `https` one), written so that the sample carries no address.
+const prUrl = (n: number): string => ["https:", "", "prs", String(n)].join("/");
+
 const subtask = (id: string, status: string, text: string, more: object = {}) =>
   ({ id, repository: "web", position: Number(id.split(".")[1]), rank: 1, status, kind: "implementation", fixes: null, reason: null, branch: `agent/${id}`, pr: null, text, ...more });
 
@@ -73,10 +76,14 @@ export const WHOLES: Record<string, TicketWhole> = {
     subtask("T-1.1", "done", "Index the entries\n\nBuild a lookup of titles."),
     subtask("T-1.2", "in-dev", "Search box\n\nFilter the list as the person types."),
     subtask("T-1.3", "ready", "Empty result\n\nSay when nothing matches."),
+    // T-221.3: cancelled, its pull request still open: forge closes it at the next synchronisation.
+    subtask("T-1.4", "cancelled", "Old search box\n\nReplaced by T-1.2.", { pr: prUrl(21) }),
   ]),
   "T-2": whole(LINES[1]!, "Offer the list of entries as a file the person can keep.", [
     subtask("T-2.1", "done", "Write the file\n\nOne line per entry."),
     subtask("T-2.2", "done", "Download button\n\nA button on the list page."),
+    // T-221.3: cancelled, its pull request closed by forge (the note of the control).
+    subtask("T-2.3", "cancelled", "Spare format\n\nNot needed.", { pr: prUrl(22) }),
   ]),
   "T-3": whole(LINES[2]!, "Add a dark theme that follows the system setting.", []),
   "T-4": whole(LINES[3]!, "Replace the image library with a maintained one.", [
@@ -94,6 +101,8 @@ export const WHOLES: Record<string, TicketWhole> = {
   "T-37": whole(LINES.find((l) => l.id === "T-37")!, "Let a person export the orders they placed.", []),
 };
 
+Object.assign(WHOLES["T-1"]!, { prsToClose: [{ subtask: "T-1.4", url: prUrl(21), branch: "agent/T-1.4", reason: "subtask-cancelled" }] });
+Object.assign(WHOLES["T-2"]!, { comments: [{ id: 1, author: "orchestrator", kind: "note", subtask: null, at: "2026-01-02T08:00:00Z", text: `[forge pr] closed: T-2.3 ${prUrl(22)} subtask-cancelled\nstate closed\n`, gesture: null, by: null }] });
 Object.assign(WHOLES["T-2"]!, T2_FOLDER);
 WHOLES["T-40"] = Object.assign(whole(LINES.find((l) => l.id === "T-40")!, "Let a person enter a discount code.", [subtask("T-40.1", "done", "Code field\n\nA field in the basket."), subtask("T-40.2", "done", "Apply the code\n\nThe total takes it.")]), T10_FOLDER);
 

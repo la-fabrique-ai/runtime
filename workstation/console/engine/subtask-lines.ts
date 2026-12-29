@@ -4,6 +4,8 @@
 // (the screen cleans nothing).
 import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import { closedOf } from "../../../shared/src/ticket/pr-closing.ts";
+import type { Comment } from "../../../shared/src/ticket/model.ts";
 import type { SubtaskLine, TicketMarks } from "./contract.ts";
 import type { TicketWhole } from "./forge.ts";
 
@@ -31,10 +33,29 @@ function reportsOf(comments: TicketWhole["comments"]): Map<string, { at: string;
   return reports;
 }
 
-/** One line per sub-task that is not cancelled, in the order of the stack. The duration is the sum of the runs the host ended, and `since` the start of the one still open. */
-export function subtaskLinesOf(whole: Pick<TicketWhole, "subtasks" | "comments">): SubtaskLine[] {
+/**
+ * T-221.3: where the pull request of each sub-task stands when it has no object. `to-close`: the host says it (`prsToClose` of ticket.read, only with the capability);
+ * `closed`: the control noted its closure (a `[forge pr] closed:` note of the orchestrator, read by the shared parser; a merged one is not closed). Nothing else.
+ */
+function prStates(whole: Pick<TicketWhole, "subtasks" | "comments" | "prsToClose">): Map<string, "to-close" | "closed"> {
+  const out = new Map<string, "to-close" | "closed">();
+  const noted = closedOf(whole.comments.map((c) => ({ id: c.id, ticket: "", author: c.author, kind: c.kind, subtask: c.subtask ?? null, at: c.at, text: c.text, gesture: null, by: null }) as Comment));
+  for (const s of whole.subtasks) {
+    const state = s.pr === null ? undefined : noted.get(`${s.id} ${s.pr}`);
+    if (state === "closed" || state === "already-closed") out.set(s.id, "closed");
+  }
+  for (const p of whole.prsToClose ?? []) {
+    const id = typeof p === "object" && p !== null ? (p as { subtask?: unknown }).subtask : undefined;
+    if (typeof id === "string" && !out.has(id)) out.set(id, "to-close");
+  }
+  return out;
+}
+
+/** One line per sub-task that is not cancelled, and per cancelled one whose pull request is to close or closed, in the order of the stack. The duration is the sum of the runs the host ended, and `since` the start of the one still open. */
+export function subtaskLinesOf(whole: Pick<TicketWhole, "subtasks" | "comments"> & Partial<Pick<TicketWhole, "prsToClose">>): SubtaskLine[] {
   const reports = reportsOf(whole.comments);
-  return whole.subtasks.filter((s) => s.status !== "cancelled").sort((a, b) => a.position - b.position || a.rank - b.rank).slice(0, LINES_MAX).map((s) => {
+  const prs = prStates(whole);
+  return whole.subtasks.filter((s) => s.status !== "cancelled" || prs.has(s.id)).sort((a, b) => a.position - b.position || a.rank - b.rank).slice(0, LINES_MAX).map((s) => {
     const runs = s.runs ?? [];
     const ended = runs.flatMap((r) => (r.endedAt === null ? [] : seconds(r.startedAt, r.endedAt) ?? []));
     const open = runs.find((r) => r.endedAt === null);
@@ -47,6 +68,7 @@ export function subtaskLinesOf(whole: Pick<TicketWhole, "subtasks" | "comments">
       ...(runs.length > 0 ? { seconds: ended.reduce((a, b) => a + b, 0) } : {}),
       ...(open !== undefined ? { since: line(open.startedAt, 40) } : {}),
       ...(report !== undefined ? { report } : {}),
+      ...(prs.has(s.id) ? { pr: prs.get(s.id) } : {}),
       ...(typeof s.resolves === "string" && s.resolves !== "" ? { resolves: line(s.resolves, 40) } : {}),
     };
   });
