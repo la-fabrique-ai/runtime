@@ -548,7 +548,7 @@ export default class NextConsole extends View {
       pilotField: this.pilotPanelField,
       pilotPanel: {
         onClose: () => t.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT),
-        onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTerminal: () => { if (this.stores !== null) this.openPilotPage(this.stores); },
+        onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTicket: (key) => { const o = t.open; if (o !== null) t.openTicket(o.host, key); }, onTerminal: () => { if (this.stores !== null) this.openPilotPage(this.stores); },
       },
       qa: { onTest: (ticket, dossier, index) => qa.toggle(ticket, dossier, index), onProposal: (id) => qa.togglePr(id), onTour: () => t.setTab("review") },
       review: this.reviewHandlers(page, t, chat, review, decide),
@@ -658,7 +658,7 @@ export default class NextConsole extends View {
       pilot: !pilotOpen ? null : {
         model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending, this.knownTickets(s, host)),
         field: this.pilotPanelField,
-        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.openPilotPage(s) },
+        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTicket: (key) => { if (host !== null) s.ticket.openTicket(host, key); }, onTerminal: () => this.openPilotPage(s) },
       },
     };
   }
@@ -681,7 +681,7 @@ export default class NextConsole extends View {
       pilot: !pilotOpen ? null : {
         model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending, this.knownTickets(s, host)),
         field: this.pilotPanelField,
-        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.toOldPage("pilot") },
+        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTicket: (key) => { if (host !== null) s.ticket.openTicket(host, key); }, onTerminal: () => this.toOldPage("pilot") },
       },
     };
   }
@@ -719,7 +719,7 @@ export default class NextConsole extends View {
       pilot: !pilotOpen ? null : {
         model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending, this.knownTickets(s, host)),
         field: this.pilotPanelField,
-        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.toOldPage("pilot") },
+        handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTicket: (key) => { if (host !== null) s.ticket.openTicket(host, key); }, onTerminal: () => this.toOldPage("pilot") },
       },
     };
   }
