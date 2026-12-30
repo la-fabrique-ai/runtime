@@ -21,6 +21,10 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { closePrsOfTicket, hostClosesPrs } from "../../services/git/pr-close.ts";
 import { baseCommits, mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts";
+import { parsePrLink, PR_READ_CAPABILITY, readPrsByNumber, sentOf, type PrRead, type PrSent } from "../../services/git/pr-read.ts";
+import { provenOf } from "../../../../shared/src/ticket/merged.ts";
+import type { Comment } from "../../../../shared/src/ticket/model.ts";
+import { hostHas, readCapabilities } from "../../services/host/capability.ts";
 import { retryDelayMs } from "../../services/host/backoff.ts";
 import { awaitingHuman, waitingSentence } from "../../services/host/human-wait.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
@@ -209,6 +213,8 @@ async function run(
   const { reply } = await readTickets(ctx, host, READ_STATES);
   // T-221: asked once a pass, and only when a ticket has something to close (a host without the capability closes nothing).
   const closing = { capable: undefined as boolean | undefined };
+  // T-239: whether the host takes what is read on each pull request by its number (its capability, read once a pass).
+  let readsPrs: boolean | undefined;
   // The state of each sub-task's pull request, kept for the console.
   const notes: Record<string, PrLine[]> = {};
   for (const t of reply.tickets) {
@@ -228,6 +234,21 @@ async function run(
     // The merge commit of each merged pull request: what proves the host's mirror holds it, whether it
     // was merged, squashed or rebased (T-28).
     const lines: PrLine[] = (notes[t.id] = []);
+    // T-239: with a host that takes it, each recorded pull request is read BY ITS NUMBER, one call for the ticket; a sub-task the
+    // ticket already says merged (read on the pull request, or on the human's word) is not read again, whatever `main` became.
+    const repository = t.repository;
+    readsPrs ??= await hostReadsPrs(ctx, host);
+    const already = provenOf(whole.comments as unknown as Comment[]);
+    let byNumber: Map<number, PrRead> | null = null;
+    if (readsPrs) {
+      try {
+        const wanted = live.filter((s) => !already.has(s.id)).map((s) => parsePrLink(s.pr)).filter((l) => l !== null && l.repository.toLowerCase() === repository.toLowerCase());
+        byNumber = await readPrsByNumber(ctx, homedir(), repository, wanted.map((l) => l!.number));
+      } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+        say(`${t.id}: ${p(e.message)}`);
+      }
+    }
     for (const s of live) {
       const branch = s.branch ?? `agent/${s.id}`;
       const note = (state: PrLine["state"], url: string | null, mergedInto: string[] = [], openInto?: string) =>
@@ -236,8 +257,34 @@ async function run(
         note("none", null);
         continue;
       }
-      let fresh: { id: string; commits: Record<string, string[]> } | null = null;
-      try {
+      let fresh: { id: string; commits: Record<string, string[]>; read?: PrSent } | null = null;
+      if (readsPrs) {
+        if (already.has(s.id)) { merged.push(s.id); note("merged", s.pr); continue; }
+        const link = parsePrLink(s.pr);
+        const r = link === null ? undefined : byNumber?.get(link.number);
+        if (link === null || link.repository.toLowerCase() !== t.repository.toLowerCase()) {
+          say(`${t.id}: ${s.id}: its recorded pull request is not one of ${p(t.repository)}: not read`);
+          note("none", null);
+          continue;
+        }
+        if (r === undefined) continue; // GitHub was not read for this ticket: said above, tried again at the next pass
+        if (r.state === "OPEN") note("open", s.pr, [], r.base);
+        else if (r.state === "CLOSED") note("closed", s.pr);
+        else if (r.fork) {
+          say(`${t.id}: ${s.id}: its pull request comes from a fork: it does not count`);
+          note("closed", s.pr);
+        } else {
+          const sent = sentOf(t.repository, r);
+          if (sent === null) {
+            say(`${t.id}: ${s.id}: GitHub gives no usable merge commit for ${p(s.pr)}: not sent`);
+            continue;
+          }
+          merged.push(s.id);
+          // What the host proves is its own answer (the base, the mirror): this line says only what GitHub says.
+          note(r.base === base ? "merged" : "elsewhere", s.pr, r.base === base ? [] : [r.base]);
+          fresh = { id: s.id, commits: /^[0-9a-f]{40}$/.test(sent.merge) ? { [s.id]: [sent.merge] } : {}, read: sent };
+        }
+      } else try {
         // forge ship's rule: merged, and no newer pull request open on the branch;
         // merged into the repository's base, not into the branch below it.
         const pr = await prState(ctx, homedir(), t.repository, branch);
@@ -260,8 +307,13 @@ async function run(
       }
       // `done` is the host's answer to the last send: merged ids accumulate there, so the last one says whether the ticket is done.
       if (fresh !== null) {
-        const sent = await sendMerged(ctx, host, t.id, [fresh.id], fresh.commits);
+        const sent = await sendMerged(ctx, host, t.id, [fresh.id], fresh.commits, fresh.read === undefined ? undefined : { [fresh.id]: fresh.read });
         done = sent.done;
+        // T-239: merged, with work of the team that the pull request did not carry: said with the commits, the ticket is not closed.
+        for (const [id, l] of Object.entries(sent.leftover)) {
+          if (id !== fresh.id) continue;
+          say(`${t.id}: ${id}: merged, but ${l.count} commit${l.count === 1 ? "" : "s"} of the team (${l.ids.join(" ")}${l.count > l.ids.length ? " …" : ""}) ${l.count === 1 ? "is" : "are"} not in the pull request: the ticket stays open. Review that work (forge ticket ${t.id}), or forge ticket ${t.id} merged if it is to be left`);
+        }
         // The host did not prove the branch in its base (a mirror not yet refreshed, a conflict, or a branch GitHub rewrote):
         // said branch by branch with the host's reason, and what follows, never as a plain "merged". The ticket is left as it is.
         for (const id of sent.unproven) {
@@ -346,21 +398,43 @@ async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): P
 // `commits`: their merge commits, which the host keeps for the orchestrator (T-28). A host from before
 // reads only the array of ids: it refuses the object, and the ids go alone.
 // `unproven`: the ids the host did not prove, and `why` its sentence for each (optional fields of the answer; none from a host from before).
-async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[], commits: Record<string, string[]>): Promise<{ done: boolean; unproven: string[]; why: Record<string, string> }> {
+// `prs` (T-239): what was read on the recorded pull request, sent only to a host that announced the capability: never to another,
+// and with no fallback on the text of an error for this field.
+async function sendMerged(
+  ctx: Context, host: LaptopHost, id: string, merged: string[], commits: Record<string, string[]>, prs?: Record<string, PrSent>,
+): Promise<{ done: boolean; unproven: string[]; why: Record<string, string>; leftover: Record<string, { count: number; ids: string[] }> }> {
   const withCommits = Object.keys(commits).length > 0;
-  let r = await remoteExec(ctx, host, ["forge-host", "team", "pr-states", id], JSON.stringify(withCommits ? { merged, commits } : merged));
-  if (withCommits && r.code === 1 && /JSON array of sub-task ids/.test(r.stderr)) {
+  const body = prs !== undefined ? { merged, ...(withCommits ? { commits } : {}), prs } : withCommits ? { merged, commits } : merged;
+  let r = await remoteExec(ctx, host, ["forge-host", "team", "pr-states", id], JSON.stringify(body));
+  if (prs === undefined && withCommits && r.code === 1 && /JSON array of sub-task ids/.test(r.stderr)) {
     r = await remoteExec(ctx, host, ["forge-host", "team", "pr-states", id], JSON.stringify(merged));
   }
   if (r.code === 1) throw new ForgeError(`${id}: ${said(r.stderr, r.code)}`);
   if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code));
   try {
-    const a = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { done?: unknown; unproven?: unknown; why?: unknown };
+    const a = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { done?: unknown; unproven?: unknown; why?: unknown; leftover?: unknown };
     const unproven = (Array.isArray(a.unproven) ? a.unproven.filter((x): x is string => typeof x === "string") : []).filter((x) => merged.includes(x));
     // `why` (optional, T-220): the host's sentence for each: which branch, against which base, what is missing.
     const why: Record<string, string> = typeof a.why === "object" && a.why !== null && !Array.isArray(a.why)
       ? Object.fromEntries(Object.entries(a.why).filter(([k, v]) => unproven.includes(k) && typeof v === "string")) : {};
-    if (typeof a.done === "boolean") return { done: a.done, unproven, why };
+    // `leftover` (optional, T-239): by sub-task, how many commits of the team the merged pull request did not carry, and their short ids.
+    const leftover: Record<string, { count: number; ids: string[] }> = {};
+    if (typeof a.leftover === "object" && a.leftover !== null && !Array.isArray(a.leftover)) {
+      for (const [k, v] of Object.entries(a.leftover)) {
+        const l = v as { count?: unknown; ids?: unknown };
+        if (typeof l?.count === "number" && l.count > 0 && Array.isArray(l.ids)) leftover[k] = { count: l.count, ids: l.ids.filter((x): x is string => typeof x === "string" && /^[0-9a-f]{12}$/.test(x)).slice(0, 10) };
+      }
+    }
+    if (typeof a.done === "boolean") return { done: a.done, unproven, why, leftover };
   } catch {}
   throw new ForgeError(`${host.name} answered something unreadable to pr-states`);
+}
+
+// T-239: whether the host takes what is read on each pull request (`hello` says so); a host that does not answer is one that does not.
+async function hostReadsPrs(ctx: Context, host: LaptopHost): Promise<boolean> {
+  try {
+    return hostHas(await readCapabilities(ctx, host), PR_READ_CAPABILITY);
+  } catch {
+    return false;
+  }
 }

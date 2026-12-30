@@ -15,18 +15,20 @@ export async function prStatesCommand(ctx: Context, raw: string | undefined, std
   }
   // Un tableau d'ids (forge sync d'avant), ou { merged, commits } (T-28) : les commits de fusion, que le
   // contrôle garde pour savoir que le miroir a la fusion.
+  // T-239 : `prs`, ce que le poste a lu sur la pull request enregistrée ; le contrôle le refuse en entier s'il n'est pas celui du lien.
   let commits: unknown;
+  let prs: unknown;
   if (typeof merged === "object" && merged !== null && !Array.isArray(merged)) {
-    ({ commits } = merged as { commits?: unknown });
+    ({ commits, prs } = merged as { commits?: unknown; prs?: unknown });
     merged = (merged as { merged?: unknown }).merged;
   }
   if (!Array.isArray(merged)) throw new ForgeError("forge team pr-states reads a JSON array of sub-task ids on stdin");
   // Un contrôle d'avant T-28 refuse le champ `commits` (« unknown field ») : l'hôte réessaie alors sans lui, les
   // ids seuls (contrat, règle 2). Le message du premier refus n'est rendu que s'il n'a pas donné lieu à ce réessai.
   const held: string[] = [];
-  let r = await humanClient(commits === undefined ? ctx : { ...ctx, err: (l: string) => void held.push(l) }, { op: "pr-states", id, merged, ...(commits === undefined ? {} : { commits }) });
+  let r = await humanClient(commits === undefined ? ctx : { ...ctx, err: (l: string) => void held.push(l) }, { op: "pr-states", id, merged, ...(commits === undefined ? {} : { commits }), ...(prs === undefined ? {} : { prs }) });
   if (commits !== undefined && r.code === 1 && /unknown field commits/.test(r.reply)) {
-    r = await humanClient(ctx, { op: "pr-states", id, merged });
+    r = await humanClient(ctx, { op: "pr-states", id, merged, ...(prs === undefined ? {} : { prs }) });
   } else {
     for (const l of held) ctx.err(l);
   }
@@ -34,8 +36,10 @@ export async function prStatesCommand(ctx: Context, raw: string | undefined, std
   let done: unknown;
   let unproven: string[] = [];
   let why: Record<string, string> = {};
+  let leftover: unknown;
   try {
-    const a = JSON.parse(r.reply) as { done?: unknown; unproven?: unknown; why?: unknown };
+    const a = JSON.parse(r.reply) as { done?: unknown; unproven?: unknown; why?: unknown; leftover?: unknown };
+    leftover = a.leftover;
     done = a.done;
     // Optional: the sub-tasks the orchestrator did not find proven in the host's base (a control from before sends none).
     if (Array.isArray(a.unproven)) unproven = a.unproven.filter((x): x is string => typeof x === "string");
@@ -48,6 +52,8 @@ export async function prStatesCommand(ctx: Context, raw: string | undefined, std
     ctx.err("the reserved channel answered something unreadable");
     return 2;
   }
-  ctx.out(JSON.stringify(unproven.length > 0 ? { done, unproven, ...(Object.keys(why).length > 0 ? { why } : {}) } : { done }));
+  // T-239, optional: the work of the team a merged pull request did not carry, by sub-task (the control's own object, passed on).
+  const left = typeof leftover === "object" && leftover !== null && !Array.isArray(leftover) && Object.keys(leftover).length > 0 ? { leftover } : {};
+  ctx.out(JSON.stringify({ done, ...(unproven.length > 0 ? { unproven, ...(Object.keys(why).length > 0 ? { why } : {}) } : {}), ...left }));
   return 0;
 }
