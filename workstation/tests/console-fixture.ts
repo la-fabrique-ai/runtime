@@ -36,7 +36,8 @@ await runFakeSsh({ home: ${JSON.stringify(home)}, hosts: ${JSON.stringify(hosts)
 
 const HOST = (name: string) => ({ name, kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
 
-export function runtime(t: TestContext, host: string | string[] | null = "forge-dev") {
+/** `more`: environment variables of the engine's gestures (the same in the engine as a process), for a test that needs one (T-241.3: `FORGE_REPO_DIR`, the clone the console works in). */
+export function runtime(t: TestContext, host: string | string[] | null = "forge-dev", more: Record<string, string> = {}) {
   const home = mkdtempSync(join(realpathSync(tmpdir()), "mc-forge-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const path = (...p: string[]) => join(home, ...p);
@@ -71,7 +72,7 @@ console.log("Briefs sent.");
   // tests of a file run one after the other (node:test, no concurrency) so that none reads another's. The ambient variables the
   // engine reads are cleared, as the child of the old helper had none.
   const env = { FORGE_CONSOLE_HOME: home, XDG_CONFIG_HOME: path("config"), FORGE_HOME: home, PATH: path("bin") + ":/usr/bin:/bin",
-    MISSION_CONTROL_HOME: undefined, HERDR_APP_HOME: undefined, FORGE_REPO_DIR: undefined, FORGE_INVOKED_AS: undefined };
+    MISSION_CONTROL_HOME: undefined, HERDR_APP_HOME: undefined, FORGE_REPO_DIR: undefined, FORGE_INVOKED_AS: undefined, ...more };
   const action = (name: string, payload: object = { issueKey: "T-3" }) => callEngine(env, { home, hosts }, name, payload);
   // The same engine, without forgetting what the last gesture left in its memory: the daemon's case, one process for several gestures.
   const actionKeeping = (name: string, payload: object = { issueKey: "T-3" }) => callEngine(env, { home, hosts }, name, payload, true);
@@ -80,7 +81,7 @@ console.log("Briefs sent.");
   // The engine as a process of its own, as the console starts it (engine.sh): for a test whose proof is the process.
   const processAction = (name: string, payload: object = { issueKey: "T-3" }) => new Promise<any>((resolve, reject) => {
     const child = execFile(process.execPath, [join(import.meta.dirname, "../console/engine/cli.ts"), name],
-      { cwd: home, env: { FORGE_CONSOLE_HOME: home, XDG_CONFIG_HOME: path("config"), FORGE_HOME: home, PATH: path("bin") + ":/usr/bin:/bin" } }, (error, stdout) => {
+      { cwd: home, env: { FORGE_CONSOLE_HOME: home, XDG_CONFIG_HOME: path("config"), FORGE_HOME: home, PATH: path("bin") + ":/usr/bin:/bin", ...more } }, (error, stdout) => {
         try { resolve(JSON.parse(stdout)); } catch (cause) { reject(error ?? cause); }
       });
     child.stdin!.end(JSON.stringify(payload)); // the engine reads its payload on stdin, never a command line

@@ -1,6 +1,7 @@
 import type { BriefSummary } from "../../../shared/src/console-engine/brief-summary.ts";
 import type { NextToPrepare, OptionsCard, PageTicket, VersionsCard } from "../../../shared/src/console-engine/brief-page.ts";
 import type { FilterId } from "../../../shared/src/console-engine/ticket-category.ts";
+import type { RunBlockCode, RunGesture, RunKind, RunState } from "../../../shared/src/console-engine/host-run.ts";
 import type { NotebookSearchReply } from "./notebook-search.ts";
 import type { SearchReply } from "./ticket-search.ts";
 import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
@@ -293,6 +294,47 @@ export interface HostsState {
   hosts: HostCard[]; station: StationState;
   /** T-210.3: the argv of « Ajouter un hôte »: `[forge, "attach"]` and `[forge, "install"]` (no host named). */
   commands: { attach: string[]; install: string[] };
+}
+
+/**
+ * T-241.3: a long command the engine runs for a host and follows without the page (`hosts.run` starts `forge update`, `hosts.run-state` reads it). The state is kept on this machine, so any
+ * engine, window or reopened console reads the same. Every text is cleaned and bounded by the engine; nothing here is a path or a secret.
+ */
+export interface HostRunStep {
+  /** A step of the closed list of the kind (`shared/src/steps/steps-file.ts`). */
+  id: string;
+  status: "pending" | "running" | "done" | "failed";
+}
+export interface HostRun {
+  kind: RunKind;
+  state: RunState;
+  /** ISO 8601. `endedAt` is absent while it runs and when the end was not seen (`interrupted`). */
+  startedAt: string; endedAt?: string;
+  /** The commits (short) the host ran before and after, when they are known. */
+  from?: string; to?: string;
+  /** The command's exit code, when this machine saw the command end; absent otherwise (it ended while no engine of this machine was watching). */
+  exit?: number;
+  steps: HostRunStep[];
+  /** The step that runs; null when none does. */
+  current: string | null;
+  /** The step a `failed` run was in, when it is known. */
+  failedStep?: string;
+  /** False when the steps file could not be read or held a line that is no step of the list: the steps shown are only what could be read, and the page says « étape inconnue » for the rest. */
+  stepsKnown: boolean;
+  /** The end of the command's output, cleaned and bounded; `cut`: more came before. */
+  output: string[]; cut: boolean;
+}
+export interface HostRunView {
+  host: string;
+  /** The last run of this host, or null when none was started from this machine. */
+  run: HostRun | null;
+  /** What stops a launch now, each with the gesture that settles it. Empty: a launch is possible. */
+  blocks: { code: RunBlockCode; gesture: RunGesture }[];
+  /** The host's lock, as this machine sees it: `free`, `held` (`heldBy` says by whom), `not-seen` (the host does not offer a lock: only a run from this machine is seen), `unread` (not asked: the connection is closed, or the host did not answer). */
+  lock: "free" | "held" | "not-seen" | "unread";
+  heldBy?: { station: string; kind: RunKind; since: string };
+  /** This machine's clone against `origin/main`, said apart: it never stops a launch and the console never pulls. */
+  origin: StationState["origin"];
 }
 
 export interface IssueDetail extends IssueSummary {
@@ -1115,6 +1157,10 @@ export interface Payloads {
   "briefs-folder.choose": { host: string; path: string };
   /** T-211.1: the Hosts page's « Détacher » (the page asked first): forgets an ATTACHED host on this machine, what `forge detach` does. Refuses a host that is not attached and a Lima VM. */
   "hosts.detach": { host: string };
+  /** T-241.3: the last run of `host` (a command the engine started and follows), what stops a new one, and the host's lock. Reads; asks the host only when the connection is open (never opens it). */
+  "hosts.run-state": { host: string };
+  /** T-241.3: start `forge update` for `host`, detached, after the screen's yes. `answers`: the closed answers (`deploy-without-version`, `go-back-or-diverge`) the screen covered, each an agreement to one question; never `--force`. Refuses with the code of what stops it. */
+  "hosts.run": { host: string; answers?: string[] };
   /** T-206.2: record the folder as this machine's clone of `repository` (`hosts.json`). The engine checks it again: only a clone of the project's repository (its main working tree) under the home folder is taken. */
   "clone.choose": OnHost & { repository: string; path: string };
   /**
@@ -1276,6 +1322,8 @@ export interface Results {
   "briefs-folder.list": { host: string; path: string; shown: string; parent: string | null; entries: BriefsFolderEntry[]; truncated: boolean };
   "briefs-folder.choose": { host: string; path: string; shown: string; set: string };
   "hosts.detach": { host: string; hosts: HostsState };
+  "hosts.run-state": HostRunView;
+  "hosts.run": HostRunView;
   "folders.list": { host: string; repository: string; repo: string; path: string; shown: string; parent: string | null; entries: FolderEntry[]; truncated: boolean };
   "clone.choose": { host: string; repository: string; path: string; shown: string };
   "ci.write": { host: string; repository: string; ci: { command: string; timeoutSeconds: number } | null };
@@ -1310,7 +1358,7 @@ export interface Results {
 export type Action = keyof Payloads;
 /** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
 /** dependencies: the checkout that runs the engine lacks node_modules (pnpm install). */
-export type ErrorCode = "issue_not_allowed" | "failed" | "stale" | "host_outdated" | "awaiting_human" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "brief_stale" | "pilot_messages_unavailable" | "pilot_session_unverified" | "ticket_not_found" | PilotSendRefusal;
+export type ErrorCode = "issue_not_allowed" | "failed" | "stale" | "host_outdated" | "awaiting_human" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "brief_stale" | "pilot_messages_unavailable" | "pilot_session_unverified" | "ticket_not_found" | RunBlockCode | PilotSendRefusal;
 /** On issues.list and missions.list, each global diagnostic starts with its host alias. */
 export type Reply<A extends Action> = {
   data: Results[A];

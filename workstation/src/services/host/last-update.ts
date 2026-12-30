@@ -50,6 +50,9 @@ function clean(text: unknown, max: number): string {
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 }
 
+/** T-241.3 : le même nettoyage d'une ligne, pour la sortie d'une exécution que le moteur de la console suit. */
+export const cleanLine = clean;
+
 const commit = (v: unknown): string | undefined => (typeof v === "string" && COMMIT.test(v) ? v : undefined);
 
 function cleanRedo(list: unknown): Redo[] {

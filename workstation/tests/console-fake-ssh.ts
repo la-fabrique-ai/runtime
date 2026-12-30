@@ -28,6 +28,11 @@ class Call {
   }
   /** The shared connection is always there (the door asks, src/services/host/gate.ts). */
   get check(): boolean { return this.args.includes("-O"); }
+  /** T-241.3: a host whose folder holds a file `closed` has its shared connection closed: `ssh -O check <host>` fails (255), as ssh does. */
+  get closed(): boolean {
+    const host = this.args[this.args.length - 1]!;
+    return existsSync((this.fake.hosts.length === 1 ? this.fake.home : this.fake.home + "/" + host) + "/closed");
+  }
   private file = (name: string) => this.dir + "/" + name + ".json";
   private read = (name: string) => JSON.parse(readFileSync(this.file(name), "utf8"));
   private ok = (data: unknown) => ({ v: 1, ok: true, data });
@@ -70,7 +75,7 @@ class Call {
 export async function runFakeSsh(fake: FakeHost, args: string[]): Promise<void> {
   const call = new Call(fake, args);
   const end = (o: Outcome) => { if (o?.stderr) console.error(o.stderr); process.exit(o?.code ?? 0); };
-  if (call.check) process.exit(0);
+  if (call.check) process.exit(call.closed ? 255 : 0);
   if (call.session) {
     const refused = call.gate();
     if (refused) end(refused);
@@ -107,7 +112,7 @@ export function fakeSshChild(fake: FakeHost, args: string[]): any {
     setImmediate(() => child.emit("close", o?.code ?? 0, null));
   };
   const run = (work: () => void) => { try { work(); } catch (e) { child.emit("error", e); finish({ code: 1 }); } };
-  if (call.check) { child.stdin.resume(); setImmediate(() => finish({ code: 0 })); return child; }
+  if (call.check) { child.stdin.resume(); setImmediate(() => finish({ code: call.closed ? 255 : 0 })); return child; }
   if (call.session) {
     const refused = call.gate();
     if (refused) { child.stdin.resume(); setImmediate(() => finish(refused)); return child; }
