@@ -15,7 +15,7 @@ import { whileModel } from "./model/while-model.ts";
 import { AnswerDrafts } from "./shell/answer-drafts.ts";
 import { shell, type ShellView } from "./shell/shell.ts";
 import { viewportSize, viewportWidth } from "./shell/viewport.ts";
-import { HOST, OPEN_OLD, PAGE, PILOT_INTENT, PILOT_PANEL, PILOT_PART, OPEN_AT, QA_CHECKS, TABS, TEAM_VIEW, TICKET, TOUR_SEEN } from "./shared-keys.ts";
+import { HOST, OPEN_AT, OPEN_OLD, PAGE, PILOT_INTENT, PILOT_PANEL, PILOT_PART, QA_CHECKS, START_AT, TABS, TEAM_VIEW, TICKET, TOUR_SEEN } from "./shared-keys.ts";
 import { widthsFor, widthsKey } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
 import { NewTicketStore } from "./store/new-ticket-store.ts";
@@ -193,6 +193,15 @@ export default class NextConsole extends View {
     const pilotSession = new PilotSessionStore(write, notify, () => { if (this.stores !== null) this.readChat(this.stores.chat); this.pilotWindowTick(); });
     this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, team: teamPage, notebook, briefs, briefPage, pilotPage, pilotSession, project, hosts, newTicket, follow, chain: new ChainStore(ticket, follow), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
       review: new ReviewStore(read, shared(TOUR_SEEN), (kept) => { setShared(TOUR_SEEN, kept); }, notify), decide: new DecideStore(launcher, engineMarker(read, write), () => home(), notify) };
+    // A ticket page asked for at the start (T-249, the sample states): opened once, its tab named, the approval's menu open when asked.
+    const startAt = shared(START_AT) as { host?: unknown; ticket?: unknown; tab?: unknown; menu?: unknown } | null | undefined;
+    if (startAt !== null && startAt !== undefined) {
+      setShared(START_AT, null);
+      if (typeof startAt.host === "string" && typeof startAt.ticket === "string" && isTab(startAt.tab)) {
+        ticket.openTicket(startAt.host, startAt.ticket, startAt.tab);
+        if (startAt.menu === "approve") this.stores.chain.toggleMenu();
+      }
+    }
     this.filterField = InputState.new({ placeholder: WORDS.review.filterPlaceholder });
     this.filterField.on("change", () => { const o = ticket.open; if (o !== null) this.stores?.review.setFilter(`${o.host}/${o.key}`, this.filterField?.value() ?? ""); });
     this.pilotField = InputState.new({ placeholder: WORDS.pilotBox.placeholder });

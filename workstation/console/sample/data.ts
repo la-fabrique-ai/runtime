@@ -30,6 +30,9 @@ export const LINES: TicketLine[] = [
     repository: "web", repositories: ["web"], awaits: "merge", updatedAt: "2026-01-02T04:00:00Z" },
   { id: "T-8", title: "Basket totals", status: "dev", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 1, 2), stage: "development", state: "replacement", stateReason: { code: "by-agent" }, stateSince: "2026-01-02T03:00:00Z",
     working: [{ subtask: "T-8.2", executor: "executor-2", kind: "rebase" }], repository: "web", repositories: ["web"], updatedAt: "2026-01-02T03:00:00Z" },
+  // T-249: a spec to approve, long enough that the button « Approuver la spec » comes at the foot of the tab (the menu of its arrow is drawn there).
+  { id: "T-60", title: "Print the order list", status: "spec", priority: 2, waiting: 1, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "spec", state: "you", stateReason: { code: "spec-approval" }, stateSince: "2026-01-02T11:00:00Z",
+    repository: "web", repositories: ["web"], awaits: "spec-approval", updatedAt: "2026-01-02T11:00:00Z" },
   // Waits for T-5 (a plan the human has to approve): the page « Équipe » shows its banner and a held line.
   { id: "T-37", title: "Order history export", status: "spec", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "development", state: "waiting", stateSince: "2026-01-02T01:00:00Z",
     dependsOn: [{ id: "T-5", status: "plan", satisfied: false }], retained: true, repository: "web", repositories: ["web"], updatedAt: "2026-01-02T01:00:00Z" },
@@ -79,6 +82,14 @@ const prUrl = (n: number): string => ["https:", "", "prs", String(n)].join("/");
 const subtask = (id: string, status: string, text: string, more: object = {}) =>
   ({ id, repository: "web", position: Number(id.split(".")[1]), rank: 1, status, kind: "implementation", fixes: null, reason: null, branch: `agent/${id}`, pr: null, text, ...more });
 
+// The preparation of T-60: its spec under review, a text long enough to fill the tab (the sample holds no real spec).
+const SPEC_TEXT = ["# Goal", "A person prints the list of the orders they placed, on one page, from the list itself.",
+  ...["Content", "Layout", "Paper"].flatMap((title, i) => [`## ${title}`, ...[1, 2].map((n) => `Line ${i + 1}.${n}: the print keeps what the list shows, in the same order, with the same words, and nothing the person did not ask for.`)])].join("\n\n");
+const SPEC_REVIEW = {
+  phase: "spec-review", since: "2026-01-02T11:00:00.000Z", openedBy: "screen", interviewEnded: true, pilot: { state: "waiting", on: null, since: "2026-01-02T11:00:00.000Z" }, questions: [],
+  spec: { revisions: [{ revision: 1, writtenAt: "2026-01-02T11:00:00.000Z", note: "", approvedAt: null, approvedBy: null }], text: SPEC_TEXT }, split: { revisions: [], items: null },
+};
+
 const whole = (line: TicketLine, description: string, subtasks: object[]) => ({
   ticket: { id: line.id, title: line.title, description, status: line.status, priority: line.priority, repositories: [{ name: "web", base: "main" }] },
   held: false, lastQa: line.lastQa, briefs: [], subtasks, requests: [], comments: [], problems: [], mission: { spec: null, answers: null, split: null }, actions: [],
@@ -112,6 +123,7 @@ export const WHOLES: Record<string, TicketWhole> = {
     subtask("T-8.1", "done", "Count the steps\n\nOne total per step."), subtask("T-8.2", "in-dev", "Show the basket\n\nThe steps on the page.", { reason: "rebase" }), subtask("T-8.3", "done", "Totals\n\nThe grand total."),
   ]),
   "T-9": whole(LINES.find((l) => l.id === "T-9")!, "A ticket whose reading is slow.", [subtask("T-9.1", "ready", "Slow thing\n\nWaits.")]),
+  "T-60": Object.assign(whole(LINES.find((l) => l.id === "T-60")!, "Let a person print the orders they placed.", []), { preparation: SPEC_REVIEW, actions: [{ verb: "ticket.approve", params: { file: "spec", revision: 1 } }, { verb: "ticket.request-change", params: { file: "spec", revision: 1 } }] }),
   "T-37": whole(LINES.find((l) => l.id === "T-37")!, "Let a person export the orders they placed.", []),
 };
 

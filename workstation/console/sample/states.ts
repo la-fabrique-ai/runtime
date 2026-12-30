@@ -56,3 +56,5 @@ STATES["next-ticket-qa-held"] = ticketAt("T-40", "qa");
 STATES["next-ticket-qa-passed"] = ticketAt("T-2", "qa");
 STATES["next-ticket-review-walkthrough"] = ticketAt("T-2", "review");
 STATES["next-ticket-pull-request-open"] = ticketAt("T-7", "pull-request");
+// A ticket's page on its « Spec » tab, with the button « Approuver la spec » at the foot of the text and the menu of its arrow open (T-249): reached with no click (`next.startAt`, read once).
+STATES["next-ticket-spec-menu"] = { layout: "console-next", "next.startAt": { host: "sample", ticket: "T-60", tab: "follow", menu: "approve" } };
