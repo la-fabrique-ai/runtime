@@ -1714,6 +1714,36 @@ To look at a step apart: `time ssh <host> true` (the connection already shared: 
 modules; run it twice to see the compile cache), the same with `status` (plus the control container), then the same
 `hello` as two lines through `forge-host rpc --session` over one `ssh`.
 
+## Measuring a write
+
+A write gesture of the human (approve, answer, pause or resume, comment, priority, and the two-step « approve and start ») is
+measured **on the gestures the human makes**, step by step; the measure tool never sends one. The engine times each step of the
+gesture it runs, the screen times its own and gives it to the engine (the engine action `gesture.released`: the gesture's action
+name and a number of milliseconds, nothing sent to a host). What is kept is one small file of this machine, `gesture-times.json`
+in the console's folder (mode 0600, written in one go): **gesture names and numbers, nothing else** (no ticket text, no answer,
+no comment, no host name), the **last 20 runs per gesture** (`KEEP_RUNS`), a duration being a whole number of milliseconds from
+0 to 600 000; a value that is not such a number is ignored, when written and when read.
+
+```
+workstation/console/measure.sh --writes [--json]
+```
+
+It reads the file and prints, per gesture, the median and the largest of each step, with no host and no gesture sent. The steps
+of a run, in the order they happen:
+
+- **before**: the read before the write (the ticket and the team) that gives the revision to send, taken by the engine when the
+  gesture needs one (an answer);
+- **write**: the host's own answer to the write. The host wakes the Pilot before answering (until the host stops waiting for
+  it), so this step holds that wake;
+- **wake**: only when the host answered that it did not tell the Pilot: the engine's own `pilot.start` and the second send;
+- **after**: the read after the write (the ticket and the team) that gives the page its new state, taken by the engine;
+- **release**: the screen's, from the click to the moment the button un-greys (the reads the screen makes itself around the
+  write are in it).
+
+Reading it: when `write` dominates, the host (and the wake of the Pilot) is the cost; when `before` and `after` dominate, the
+reads around the write are; `release` minus the engine's steps is what the screen adds (its own reads, and the lists it waits
+for after a priority).
+
 ## The only writes
 
 The gestures above (through the orchestrator's reserved channel; `ticket.new`

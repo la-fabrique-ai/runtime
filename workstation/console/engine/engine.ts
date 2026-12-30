@@ -14,6 +14,8 @@ import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
 import { answer as answerTicket, closeAfterCancelling, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, writeCi, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
+import { GestureRun, recordRelease } from "./gesture-times.ts";
+import { performance } from "node:perf_hooks";
 import { searchTickets } from "./ticket-search.ts";
 import { searchNotebook, type NotebookData } from "./notebook-search.ts";
 import { readWhole, WHOLE_NOTEBOOK_MS, type Whole } from "./notebook-whole.ts";
@@ -333,13 +335,20 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       const [read, team] = await Promise.all([ticket(forge, id(key), fresh), members(forge, fresh).catch(() => undefined)]);
       return missionOf_(key, read, team);
     };
+    // T-247.1: the steps of a write, timed for the measure tool (engine/gesture-times.ts: names and numbers only).
+    const timing = (gestureName: string) => new GestureRun(home, gestureName, () => performance.now());
     // Un geste de l'humain sur un ticket ouvert, puis le ticket tel que l'hôte l'a. `done` dit, d'après la lecture, que le geste a eu lieu.
     const ticketGesture = async (issueKey: unknown, verb: "ticket.pause" | "ticket.resume" | "ticket.comment", more: { text?: string; gesture?: string },
       done: (raw: Awaited<ReturnType<typeof ticket>>) => boolean): Promise<{ data: MissionDetail; warnings?: Warning[] }> => {
       const ticketKey = id(issueKey);
+      const run = timing(verb.replace("ticket.", "tickets."));
+      try { return await ticketGestureRun(run, ticketKey, verb, more, done); } finally { run.finish(); }
+    };
+    const ticketGestureRun = async (run: GestureRun, ticketKey: string, verb: "ticket.pause" | "ticket.resume" | "ticket.comment", more: { text?: string; gesture?: string },
+      done: (raw: Awaited<ReturnType<typeof ticket>>) => boolean): Promise<{ data: MissionDetail; warnings?: Warning[] }> => {
       let warnings: Warning[] = [];
       try {
-        warnings = (verb === "ticket.comment" ? await gesture(forge, verb, { id: ticketKey, text: more.text!, gesture: more.gesture! }) : await gesture(forge, verb, { id: ticketKey })).warnings;
+        warnings = (verb === "ticket.comment" ? await gesture(forge, verb, { id: ticketKey, text: more.text!, gesture: more.gesture! }, run) : await gesture(forge, verb, { id: ticketKey }, run)).warnings;
       } catch (error) {
         const code = protocolCode(error), said = hostMessage(error);
         if ((code === "refused" || code === "usage") && said) throw new CommandError(said);
@@ -347,17 +356,21 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const raw = await ticket(forge, ticketKey, true).catch(() => undefined);
         if (raw === undefined || !done(raw)) throw new CommandError(UNKNOWN, "outcome_unknown");
       }
-      const after = await show(ticketKey, true).catch(() => undefined);
+      const after = await run.time("after", () => show(ticketKey, true)).catch(() => undefined);
       if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
       return { data: after, ...(warnings.length > 0 ? { warnings } : {}) };
     };
     // Only what the protocol says decides: a refusal throws at once (a question no longer at the screen's revision:
     // `stale`); an unknown outcome reads the ticket back once.
     const answer = async (key: string, n: string, mode: "request" | "reply" | "validate", supplied?: string, revision?: number) => {
+      const run = timing(mode === "request" ? "requests.answer" : mode === "validate" ? "questions.validate" : "questions.reply");
+      try { return await answerRun(run, key, n, mode, supplied, revision); } finally { run.finish(); }
+    };
+    const answerRun = async (run: GestureRun, key: string, n: string, mode: "request" | "reply" | "validate", supplied?: string, revision?: number) => {
       if (typeof n !== "string" || !/^[1-9][0-9]{0,8}$/.test(n)) throw new CommandError("Demande introuvable.");
       // A Pilot's question goes with the revision the screen saw; the host alone says whether it is still current.
       if (mode !== "request" && !(Number.isSafeInteger(revision) && revision! >= 0)) throw new CommandError("Demande introuvable.");
-      const before = await show(key, true);
+      const before = await run.time("before", () => show(key, true));
       const findTarget = (mission: MissionDetail) => mode === "request"
         ? mission.development?.requests.find(r => r.id === n)
         : mission.questions.find(q => q.id === n);
@@ -369,8 +382,8 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       const how = mode === "request" ? { text }
         : mode === "validate" ? { accept: true as const, revision: revision! }
         : { text, revision: revision! };
-      const { receipt, warnings } = await answerTicket(forge, key, n, how);
-      const after = await show(key, true).catch(() => undefined);
+      const { receipt, warnings } = await answerTicket(forge, key, n, how, run);
+      const after = await run.time("after", () => show(key, true)).catch(() => undefined);
       const extra = warnings.length > 0 ? { warnings } : {};
       if (receipt === "accepted") {
         if (after) return { data: after, ...extra };
@@ -388,14 +401,18 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
     // (`stale`: a newer version); an unknown outcome reads the ticket back once: the version approved, or the change
     // recorded under its gesture, is a success. A change's gesture is its content: sent again, the host answers `already`.
     const prepared = async (key: string, file: PreparedFile, revision: unknown, supplied?: unknown) => {
+      const run = timing(supplied !== undefined ? (file === "spec" ? "spec.change" : "plan.change") : file === "spec" ? "spec.validate" : "plan.launch");
+      try { return await preparedRun(run, key, file, revision, supplied); } finally { run.finish(); }
+    };
+    const preparedRun = async (run: GestureRun, key: string, file: PreparedFile, revision: unknown, supplied?: unknown) => {
       if (!Number.isSafeInteger(revision) || (revision as number) < 1) throw new CommandError("Version introuvable.");
       const change = supplied !== undefined;
       if (change && (typeof supplied !== "string" || !supplied.trim())) throw new CommandError("Décrivez le changement.");
       const ticketKey = id(key);
       const tag = change ? createHash("sha256").update(JSON.stringify([ticketKey, file, revision, supplied])).digest("hex") : "";
       try {
-        if (change) await gesture(forge, "ticket.request-change", { id: ticketKey, file, revision: revision as number, text: supplied as string, gesture: tag });
-        else await gesture(forge, "ticket.approve", { id: ticketKey, file, revision: revision as number });
+        if (change) await gesture(forge, "ticket.request-change", { id: ticketKey, file, revision: revision as number, text: supplied as string, gesture: tag }, run);
+        else await gesture(forge, "ticket.approve", { id: ticketKey, file, revision: revision as number }, run);
       } catch (error) {
         if (protocolCode(error) === "stale") throw new CommandError(NEWER, "stale");
         if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
@@ -406,7 +423,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       }
       // The reply is the mission alone (the screen reads a success of another form as an unknown outcome). Done but not
       // read back: the screen reads the ticket again, as after an outcome it does not know.
-      const after = await show(ticketKey, true).catch(() => undefined);
+      const after = await run.time("after", () => show(ticketKey, true)).catch(() => undefined);
       if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
       return { data: after };
     };
@@ -678,9 +695,12 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       // Le geste de l'humain : la priorité compte à la prochaine distribution ; un adaptateur qui ne la change pas la refuse, avec où la changer.
+      // T-247.1: the screen's own step of a write, the time the button stayed grey (a gesture name and a number, nothing else).
+      "gesture.released": async ({ gesture: name, ms }) => { recordRelease(home, name, ms); return { data: null }; },
       "tickets.priority": async ({ issueKey, priority }) => {
         if (!Number.isInteger(priority) || priority < 0 || priority > 4) throw new CommandError("La priorité va de 0 (aucune) à 4.");
-        const { warnings } = await gesture(forge, "ticket.priority", { id: id(issueKey), priority });
+        const run = timing("tickets.priority");
+        const { warnings } = await gesture(forge, "ticket.priority", { id: id(issueKey), priority }, run).finally(() => run.finish());
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       "missions.list": async () => {
