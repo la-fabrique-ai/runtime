@@ -87,3 +87,15 @@ export async function refreshKeyed(
   }
   return { refreshed, failed };
 }
+
+// Un rafraîchissement du miroir d'origine d'un seul dépôt, tout de suite, hors de la période de `refreshKeyed` : pour l'épreuve d'une
+// pull request fusionnée (T-239), dont le commit de fusion n'est pas encore dans le miroir. Seulement un dépôt à clé de déploiement (les
+// autres sont rafraîchis depuis la machine de l'humain), seulement depuis son adresse déclarée, comme `refreshKeyed`. Un échec n'est pas
+// une erreur : l'appelant relit, et dit « pas prouvé ».
+export async function refreshOrigin(ctx: Context, p: ProjectConfig, repository: string): Promise<void> {
+  const r = Object.hasOwn(p.repositories, repository) ? p.repositories[repository] : undefined;
+  const mirror = repoOriginMirror(repository);
+  if (r === undefined || r.deployKey === null || !existsSync(mirror)) return;
+  tried.set(mirror, Date.now());
+  await refreshMirror(ctx, mirror, r.repo, undefined, hostPath(r.deployKey), FETCH_MS);
+}

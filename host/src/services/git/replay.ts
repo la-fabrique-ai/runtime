@@ -280,7 +280,7 @@ async function readTips(ctx: Context, repository: string, branch: string, base: 
 // un git qui échoue autrement que par un conflit, est une ForgeError : rien n'a bougé.
 // `dryRun` (T-72) : la même lecture sans rien écrire (ni réf, ni fiche) ; `replaced` y dit « pas dans le socle ».
 export async function replayBranch(
-  ctx: Context, repository: string, branch: string, base: string, opts: { dryRun?: boolean; proof?: boolean } = {},
+  ctx: Context, repository: string, branch: string, base: string, opts: { dryRun?: boolean; proof?: boolean; linked?: boolean } = {},
 ): Promise<ReplayOutcome> {
   const team = repoTeamMirror(repository);
   const git = gitIn(ctx, team);
@@ -301,6 +301,10 @@ export async function replayBranch(
   if (opts.proof === true) {
     const proof = await prove();
     if (proof.kind === "merged") return { kind: "no-object", onto, commits: proof.commits };
+    // T-239 : un lien de pull request existe et n'est pas encore lu : l'arbre peut dire « fusionnée », jamais « non » ni « conflit » contre lui.
+    if (opts.linked === true && (proof.kind === "no" || (proof.kind === "unproven" && proof.reason === "conflict"))) {
+      return { kind: "unproven", onto, reason: "pr-not-read", detail: "the pull request is not read yet by forge sync" };
+    }
     if (proof.kind === "no") return { kind: "not-merged", onto, teamAhead: proof.teamAhead };
     return { kind: "unproven", onto, reason: proof.reason, detail: proof.detail };
   }

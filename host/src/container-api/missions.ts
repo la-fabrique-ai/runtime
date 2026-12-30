@@ -10,14 +10,15 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
-import { isSha, proveBranchMerged, replayBranch } from "../services/git/replay.ts";
+import { isSha, proveBranchMerged, replayBranch, type ReplayOutcome } from "../services/git/replay.ts";
 import { alignBranches } from "../services/git/align.ts";
 import { compareStacks } from "../services/git/stack-comparison.ts";
 import { parseAlignList } from "../../../shared/src/ticket/aligned.ts";
 import { knownBase } from "../services/git/repo-base.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
 import { PROBABLY_A_READ, prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
-import { lastFetched, refreshKeyed, refreshWithinMs } from "./refresh.ts";
+import { lastFetched, refreshKeyed, refreshOrigin, refreshWithinMs } from "./refresh.ts";
+import { provePullRequest, type PrProof } from "../services/git/pr-merged.ts";
 import { pushedNote } from "../services/project/pushed.ts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -40,7 +41,7 @@ import { ASIDE_ACTIONS, ASIDE_CAPABILITY, ASIDE_REASONS, isAsideAction, isAsideR
 import { asideOf, dropRedone } from "../services/project/executor-aside.ts";
 import { NOT_READY_CODE, REBUILD_CAPABILITY } from "../../../shared/src/container-api/rebuild.ts";
 import { CI_STATE_CAPABILITY, ciPassOf } from "../../../shared/src/container-api/ci-state.ts";
-import { MERGED_PROOF_CAPABILITY } from "../../../shared/src/container-api/merged-proof.ts";
+import { MERGED_PROOF_CAPABILITY, PR_MERGED_CAPABILITY } from "../../../shared/src/container-api/merged-proof.ts";
 import { PAUSE_STATE_CAPABILITY } from "../../../shared/src/container-api/pause-state.ts";
 import { rebuildOf } from "../services/project/rebuild-state.ts";
 import { requireExit, setAside } from "./executor-aside.ts";
@@ -210,7 +211,7 @@ export type MissionRequest =
   | { op: "align"; repository: string; branches: { branch: string; pairs: [string, string][] }[] }
   // `check` (T-72) : la même lecture, sans rien déplacer ni refuser sur la base de la fiche ou un exécuteur : la branche
   // est-elle dans le socle (`no-object`) ? Le geste « ce ticket est fusionné » s'appuie dessus.
-  | { op: "replace"; repository: string; branch: string; base: string; check?: true; proof?: true }
+  | { op: "replace"; repository: string; branch: string; base: string; check?: true; proof?: true; linked?: true; pr?: { base: string; merge: string; tip: string } }
   // T-154 : la séparation des `onTop` derniers commits d'une branche rejouée sur la branche `to` de la sous-tâche de résolution
   // que l'orchestrateur a créée (services/git/split-branch.ts). Un verbe du contrôle seul : un exécuteur ne crée aucune branche.
   | { op: "split"; repository: string; branch: string; to: string; onTop: number }
@@ -270,7 +271,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: ["marks", "ci", "pause"], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions", "captures"], capture: ["data", "label", "fresh"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check", "proof"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check", "proof", "linked", "pr"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
   "brief-file": ["set", "path", "expect", "sha256", "size", "offset", "data"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], aside: ["to", "action", "reason"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
 };
@@ -623,7 +624,25 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       // T-220 : `proof` fait rendre les trois valeurs de « fusionnée ? » ; il ne se demande qu'avec `check` (une lecture).
       if (json.proof !== undefined && json.proof !== true) throw new ForgeError("replace: proof must be true when present");
       if (json.proof === true && json.check !== true) throw new ForgeError("replace: proof is a reading: it needs check");
-      return json.check === true ? { op: "replace", repository, branch, base, check: true, ...(json.proof === true ? { proof: true as const } : {}) } : { op: "replace", repository, branch, base };
+      // T-239 : `linked` (l'épreuve par l'arbre sans « non » contre un lien) et `pr` (ce que le poste a lu de la pull request) sont deux lectures,
+      // l'une ou l'autre ; `pr` ne se demande que contre `origin/<branche>`, et ses identifiants sont vérifiés ici, avant tout appel à git.
+      if (json.linked !== undefined && json.linked !== true) throw new ForgeError("replace: linked must be true when present");
+      if (json.linked === true && json.proof !== true) throw new ForgeError("replace: linked qualifies a proof: it needs proof");
+      let pr: { base: string; merge: string; tip: string } | undefined;
+      if (json.pr !== undefined) {
+        if (json.check !== true) throw new ForgeError("replace: pr is a reading: it needs check");
+        if (json.linked === true || json.proof === true) throw new ForgeError("replace: pr does not go with proof or linked");
+        if (!base.startsWith("origin/")) throw new ForgeError("replace: pr needs a base origin/<branch>");
+        if (!isObj(json.pr)) throw new ForgeError("replace: pr must be an object");
+        unknownFields("replace: pr", json.pr, ["base", "merge", "tip"]);
+        const { base: prBase, merge, tip } = json.pr;
+        if (typeof prBase !== "string" || !isGitRef(prBase)) throw new ForgeError("replace: pr.base must be a branch name");
+        if (typeof merge !== "string" || !isSha(merge) || typeof tip !== "string" || !isSha(tip)) throw new ForgeError("replace: pr.merge and pr.tip must be commit ids");
+        pr = { base: prBase, merge, tip };
+      }
+      return json.check === true
+        ? { op: "replace", repository, branch, base, check: true, ...(json.proof === true ? { proof: true as const } : {}), ...(json.linked === true ? { linked: true as const } : {}), ...(pr === undefined ? {} : { pr }) }
+        : { op: "replace", repository, branch, base };
     }
     case "split": {
       const { repository, branch, to, onTop } = json;
@@ -1315,7 +1334,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         // Un arrêt marqué que ce processus ne suit pas (l'hôte a redémarré) reprend ici, au tour de l'orchestrateur.
         const rows = await status(d.ctx, p, (name, mark) => beginStop(d, name, mark, false), { marks: req.marks === true, ci: req.ci === true, pause: req.pause === true, onRedoFree: () => kickRedo(d) });
         // `capabilities` (T-183, T-184) : ce que l'hôte annonce à l'orchestrateur ; absent d'un hôte plus ancien.
-        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, PAUSE_STATE_CAPABILITY] }), quiet: true };
+        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, PR_MERGED_CAPABILITY, PAUSE_STATE_CAPABILITY] }), quiet: true };
       }
     case "events":
       return events(d, req.after);
@@ -1410,7 +1429,12 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // les vérifie aussi, mais l'hôte ne s'y fie pas (fichier critique).
       // `check` : une lecture, hors du verrou des exécuteurs ; la fusion se lit dans le socle donné, jamais dans une fiche.
       if (req.check === true) {
-        const read = await exclusive(() => replayBranch(d.ctx, req.repository, req.branch, req.base, { dryRun: true, proof: req.proof === true }));
+        const pr = req.pr;
+        const read = await exclusive((): Promise<ReplayOutcome | PrProof> => pr === undefined
+          ? replayBranch(d.ctx, req.repository, req.branch, req.base, { dryRun: true, proof: req.proof === true, linked: req.linked === true })
+          : provePullRequest(d.ctx, { team: repoTeamMirror(req.repository), origin: repoOriginMirror(req.repository) },
+            { branch: req.branch, base: req.base.slice("origin/".length), prBase: pr.base, merge: pr.merge, tip: pr.tip },
+            { refresh: () => refreshOrigin(d.ctx, p, req.repository) }));
         return { reply: () => ({ ok: true, ...read }) };
       }
       const r = await exclusive(async () => {
