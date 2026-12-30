@@ -156,7 +156,8 @@ export function markDraft(store: string, id: string, state: "asking" | "ready", 
 export function deleteDraft(store: string, id: string): boolean {
   if (!isDraftId(id)) throw refuse("the identifier is not a draft identifier");
   return withBriefsLock(store, () => {
-    const gone = load(store, id) !== null;
+    // Sans lire le fichier : un brouillon abîmé se supprime aussi.
+    const gone = lstatSync(draftDir(store, id), { throwIfNoEntry: false }) !== undefined;
     rmSync(draftDir(store, id), { recursive: true, force: true });
     return gone;
   });
