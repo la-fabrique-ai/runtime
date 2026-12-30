@@ -32,6 +32,9 @@ import { readPrepareOverview } from "./prepare-state.ts";
 import { chooseBriefsFolder, listBriefsFolders } from "./briefs-folder-picker.ts";
 import { detachHost } from "./host-detach.ts";
 import { readHostsState, recordRead } from "./hosts-state.ts";
+import { readHostRun } from "./host-run-read.ts";
+import { runHost } from "./host-run.ts";
+import { repoRoot } from "../../src/services/install/paths.ts";
 import { chooseClone, listFolder } from "./folder-picker.ts";
 import { prepareSend } from "./prepare-send.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
@@ -227,6 +230,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       },
       // T-211.1: the Hosts page's gestures on this machine: detach an attached host (the page asked), and the picker of a host's briefs folder (list, then choose; the engine checks the path again).
       "hosts.detach": async ({ host }: Payloads["hosts.detach"]) => ({ data: await detachHost(home, host, configuredBin) }),
+      // T-241.3: the last run of a host's command, and what stops a new one (reads; the connection is only looked at, never opened); and `forge update` started detached, after the screen's yes.
+      "hosts.run-state": async ({ host }: Payloads["hosts.run-state"]) => ({ data: await readHostRun(host, repoRoot(), forgePath(configuredBin)) }),
+      "hosts.run": async ({ host, answers }: Payloads["hosts.run"]) => ({ data: await runHost(host, answers, repoRoot(), forgePath(configuredBin)) }),
       "briefs-folder.list": async ({ host, path }: Payloads["briefs-folder.list"]) => ({ data: listBriefsFolders(host, path) }),
       "briefs-folder.choose": async ({ host, path }: Payloads["briefs-folder.choose"]) => ({ data: chooseBriefsFolder(host, path) }),
       "projects.list": async (): Promise<Reply<"projects.list">> => {

@@ -134,14 +134,19 @@ function dependencies(root: string): StationState["dependencies"] {
   } catch { return "unknown"; }
 }
 
-async function station(root: string): Promise<StationState> {
-  const tip = await tipStamp(root);
+/** How far this machine's clone is from `origin/main` as the last fetch left it (no network, never a pull). */
+export async function originState(root: string): Promise<StationState["origin"]> {
   const distance = await originDistance(root);
-  const origin: StationState["origin"] = distance === null ? { state: "unknown" }
+  return distance === null ? { state: "unknown" }
     : distance.behind === 0 && distance.ahead === 0 ? { state: "current" }
     : distance.ahead === 0 ? { state: "behind", count: distance.behind }
     : distance.behind === 0 ? { state: "ahead", count: distance.ahead }
     : { state: "diverged", behind: distance.behind, ahead: distance.ahead };
+}
+
+async function station(root: string): Promise<StationState> {
+  const tip = await tipStamp(root);
+  const origin = await originState(root);
   return {
     folder: homeShort(root), version: tip === null ? "unknown" : stampText({ commit: tip.commit, date: tip.date }), origin, dependencies: dependencies(root),
     // Nothing stamps the assembled screen with a version (install.ts writes a hash of its files, which is no version): « unknown », never guessed.
