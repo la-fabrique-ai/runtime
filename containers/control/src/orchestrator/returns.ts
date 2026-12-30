@@ -91,6 +91,7 @@ import {
   noCommitsOf,
   noCommitText,
 } from "../../../../shared/src/ticket/no-commit.ts";
+import { prHeadText, prHeadToWrite } from "../../../../shared/src/ticket/pr-head.ts";
 import {
   assembleReview,
   interimText,
@@ -152,6 +153,13 @@ async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], 
   for (const w of qaTextsToWrite(pile, comments, texts)) {
     await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", subtask: w.subtask, text: w.text });
   }
+}
+
+// T-244 : l'objectif et le sujet court du ticket, qu'une QA a déposés avec les textes ; la dernière QA qui les dépose l'emporte, une
+// valeur déjà gardée n'est pas réécrite (un évènement rejoué).
+async function writePrHead(tickets: Connector, ticket: string, qa: QaReport, comments: Comment[]): Promise<void> {
+  const next = prHeadToWrite(comments, { goal: qa.goal, topic: qa.topic });
+  if (next !== null) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: prHeadText(next) });
 }
 
 // Le dossier de la QA (T-147), une note `[forge dossier]` de l'orchestrateur ; déjà écrit pour cet évènement (rejoué), rien de plus.
@@ -573,6 +581,7 @@ export async function onQaDone(
   // T-155 : un refus retenu pour l'humain (le dernier essai) garde les pièces qu'il a produites, comme un ok ; l'hôte ne les accepte que là.
   const pieces = qa.verdict === "ok" || outcome === "held for the human";
   if (pieces) await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
+  if (pieces) await writePrHead(tickets, ev.ticket, qa, (await tickets.listComments({ ticket: ev.ticket })).comments);
   // T-147 : le dossier d'un ok, gardé après le verdict (un ko postérieur l'écarte) ; un ok sans pièce (un rapport d'avant) n'en écrit pas.
   if (pieces) await writeDossier(tickets, ev.ticket, ev.id, qa, qa.review?.commit, delta !== null && delta.kind !== "full");
   // T-156 : la visite guidée, gardée de même ; après une QA du delta (T-148) elle est refaite en entier, la dernière vaut.
@@ -622,6 +631,7 @@ async function onDossierDone(tickets: Connector, host: HostApi, ev: DoneEvent, q
   const subs = await tickets.listSubtasks({ ticket: ev.ticket });
   const pile = toShip(subs, mergedOf(comments));
   await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], comments);
+  await writePrHead(tickets, ev.ticket, qa, comments);
   await writeAcceptedPrTexts(tickets, ev.ticket, defectsOfVerdict(comments, last.event) ?? acceptance.defects);
   await writeDossier(tickets, ev.ticket, ev.id, qa, undefined, false);
   if (!dossierDoneFor((await tickets.listComments({ ticket: ev.ticket })).comments, last.event)) {

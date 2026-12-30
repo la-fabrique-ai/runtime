@@ -123,6 +123,9 @@ export const OBSERVATION_FILE_MAX = 500;
 // T-147 : sur un ok, le dossier (qa-dossier.ts), quatre pièces optionnelles pour qui les lit.
 export type QaReport = {
   verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[]; prs?: PrText[];
+  // T-244 : l'objectif du ticket (quelques lignes) et son sujet court (une demi-ligne), déposés une fois avec les textes de pull request,
+  // contrôlés par l'hôte (safe-text/pr-head.ts) ; absents d'un rapport d'avant et d'une QA qui n'en a pas écrit.
+  goal?: string; topic?: string;
   // T-155 : le rapport d'une mission courte (`dossierOnly`) : l'hôte le pose, d'après la mission qu'il tient, jamais d'après le JSON de
   // l'agent. Son `verdict` n'en est pas un (aucun défaut, rien n'est décidé) : l'orchestrateur ne le lit pas comme tel.
   dossierOnly?: true;

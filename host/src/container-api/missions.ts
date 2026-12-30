@@ -66,6 +66,7 @@ import { queueLiveLine } from "../services/sessions/pilot-notice.ts";
 import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { checkPrText } from "../../../shared/src/safe-text/pr-check.ts";
+import { checkPrHead } from "../../../shared/src/safe-text/pr-head.ts";
 import { cleanPrText, eatenWordSign, prLength, PR_BODY_MAX, PR_TITLE_MAX } from "../../../shared/src/safe-text/pr-text.ts";
 import { parseResearchQuestions, researchTexts, type ResearchQuestion } from "../../../shared/src/ticket/research-questions.ts";
 import { NO_COMMIT_TITLE, noCommitReasonOf } from "../../../shared/src/ticket/no-commit.ts";
@@ -832,7 +833,7 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
   // `followUp` a quitté le rapport (T-113) : un refus qui dit où va ce qui ne retient pas le ticket, plutôt qu'un « champ inconnu ».
   if ("followUp" in v) throw new ForgeError("done: qa.followUp is gone: what does not hold the ticket is deposited in qa.observations (the qa skill)");
-  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "observations", "tour", "verified", ...DOSSIER_FIELDS]);
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "goal", "topic", "review", "required", "attention", "observations", "tour", "verified", ...DOSSIER_FIELDS]);
   // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
   // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
   if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
@@ -873,7 +874,7 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   }
   // `prs` vide est omis : un orchestrateur plus ancien, qui ne connaît pas ce champ, lit un ko (ou une pile vide) sans refuser le done.
   const prs = parsePrTexts(v.prs, v.verdict, ticket, secrets, lastTry);
-  const out: QaReport = { verdict: v.verdict, defects, ran, ...(prs.length > 0 ? { prs } : {}) };
+  const out: QaReport = { verdict: v.verdict, defects, ran, ...(prs.length > 0 ? { prs } : {}), ...parsePrHead(v, v.verdict, secrets, lastTry) };
   parseStackReview(v, out, ticket, secrets);
   // T-148 : ce que la QA a vérifié, optionnel (le skill ne le demande pas encore) ; vide, il est omis comme `prs`.
   if (v.verified !== undefined) {
@@ -901,7 +902,7 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
 const DOSSIER_ONLY_REFUSED = ["verdict", "defects", "review", "required", "observations"] as const;
 export function parseDossierReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
-  unknownFields("done: qa", v, ["ticket", "ran", "prs", "attention", ...DOSSIER_ONLY_REFUSED, ...DOSSIER_FIELDS]);
+  unknownFields("done: qa", v, ["ticket", "ran", "prs", "goal", "topic", "attention", ...DOSSIER_ONLY_REFUSED, ...DOSSIER_FIELDS]);
   const given = DOSSIER_ONLY_REFUSED.find((k) => v[k] !== undefined);
   if (given !== undefined) throw new ForgeError(`done: qa.${given}: this QA is the short mission of a ticket the human accepted: it renders no verdict, no defect and no review, only the dossier (the qa skill)`);
   if (v.ticket !== ticket) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
@@ -913,7 +914,7 @@ export function parseDossierReport(v: unknown, ticket: string, secrets: readonly
     return line;
   });
   const prs = parsePrTexts(v.prs, "ok", ticket, secrets);
-  const out: QaReport = { verdict: "ok", defects: [], ran, ...(prs.length > 0 ? { prs } : {}), dossierOnly: true };
+  const out: QaReport = { verdict: "ok", defects: [], ran, ...(prs.length > 0 ? { prs } : {}), ...parsePrHead(v, "ok", secrets), dossierOnly: true };
   if (v.attention !== undefined) out.attention = oneLines(v.attention, "qa.attention", secrets);
   Object.assign(out, parseDossier(v, "ko", secrets, true));
   return out;
@@ -1106,6 +1107,18 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
     if (!checked.ok) throw new ForgeError(`done: ${where}: ${checked.problems.join("; ")}: rewrite the file and give it again`);
     return { subtask, title: checked.text.title, body: checked.text.body };
   });
+}
+
+// T-244 : l'objectif et le sujet court du ticket, deux champs facultatifs du rapport (à côté de `prs`, que `--pr-texts-file` y met : un
+// tableau d'avant reste valide tel quel). Mêmes contrôles que les textes de pull request, par la fonction que le poste rejoue à la
+// livraison ; refusés avec la raison, jamais gardés. Comme `prs`, un ko n'en porte pas (sauf au dernier essai) ; vides ou absents, ils
+// sont omis : un orchestrateur plus ancien lit le rapport comme avant.
+function parsePrHead(v: Record<string, unknown>, verdict: "ok" | "ko", secrets: readonly string[], lastTry = false): { goal?: string; topic?: string } {
+  if (v.goal === undefined && v.topic === undefined) return {};
+  if (verdict === "ko" && !lastTry) throw new ForgeError("done: qa.goal and qa.topic: a ko report writes no pull request text");
+  const checked = checkPrHead({ goal: v.goal, topic: v.topic }, { hostValues: secrets });
+  if (!checked.ok) throw new ForgeError(`done: qa: ${checked.problems.join("; ")}: rewrite the report and give it again`);
+  return checked.head;
 }
 
 // ---------------------------------------------------------------- l'état tenu
