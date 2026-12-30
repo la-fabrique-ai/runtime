@@ -298,13 +298,14 @@ the size of what is coming hold the places.
     **« Approuver la spec »** and the menu offers **« Approuver, plan et départ sans moi »**: it ticks the two options of the ticket (approve the plan, launch)
     for the next version, checks they are ticked, then approves the spec; forge approves and starts the plan the Pilot files next, as with the options ticked by
     hand. The screen ticks an option only by this click. One busy state covers both sends (the buttons are inactive); the main part has the width of the
-    longest label of any step, so nothing moves from one step to the next and the open menu moves nothing. **The menu is always seen whole** (T-249): the common
-    menu of the screen (`shell/list-menu.ts`: « Plus », the priority, the sorts of « Tickets » and « Briefs », the brief's menus, the « ⋯ » of a sub-task, this
-    arrow) is a Herdr `Popup`, painted in a layer above the window and kept inside its edges: no page clips it, and near the foot of the window it is pushed up to the
-    room there is, at any width. The sample state `next-ticket-spec-menu` (ticket T-60, tab « Suivi », menu open) shows it with no click. If the second gesture fails, the page says what
+    longest label of any step, so nothing moves from one step to the next and the open menu moves nothing. If the second gesture fails, the page says what
     is done and what is left (« Plan approuvé, le départ reste à donner. » and the button becomes « Donner le départ »; at the spec, the options are ticked and
     the approval refused), and nothing is undone. A ticket held by a dependency has no label of its own: the reason of its wait stays in the waits block, and a
     start refused for it is the case above. No new gesture of the host;
+  - **The menu is always seen whole** (T-249): the common
+    menu of the screen (`shell/list-menu.ts`: « Plus », the priority, the sorts of « Tickets » and « Briefs », the brief's menus, the « ⋯ » of a sub-task, this
+    arrow) is a Herdr `Popup`, painted in a layer above the window and kept inside its edges: no page clips it, and near the foot of the window it is pushed up to the
+    room there is, at any width. The sample state `next-ticket-spec-menu` (ticket T-60, tab « Suivi », menu open) shows it with no click.
   - *the pause*: since when, who, what is kept, **« Reprendre »**; *the review*: « Lire le compte rendu » when there is one; *the merge*; *a refused review*
     and *a held ticket* (the defects of the last QA round, quoted); *a problem* (the host's sentences, quoted, **« Réessayer »** when offered); *a change
     open* (who asked, on what; **« Retirer le changement »** and **« Décider du brief changé »** only when offered);
