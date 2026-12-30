@@ -1,4 +1,4 @@
-// The view « Dépendances » of the page « Équipe »: four bands from top to bottom (running, leaving next, waiting for a ticket, further), the most urgent on the left, cards that wrap
+// The view « Dépendances » of the page « Équipe »: five bands from top to bottom (« À vous », running, leaving next, waiting for a ticket, further), the most urgent on the left, cards that wrap
 // inside their band, a page that scrolls down only. No line is drawn between cards (see `docs/console.md`): a held card has a coloured edge on its left and says which ticket it
 // waits for, and passing over a card lights its neighbours. A card has the same size whatever it says (text is not measured: the title is cut), so nothing moves when data arrive.
 import { titleText } from "./inline-text.ts";
@@ -9,7 +9,6 @@ import type { DepsBand, DepsCard, DepsViewModel, Segment } from "../team/deps-vi
 import { ROW_GAP, HEADER_HEIGHT } from "../team/queue-layout.ts";
 import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
-import { bannerSlot } from "./queue-list.ts";
 import { shape } from "./skeleton.ts";
 
 const d = WORDS.team.deps;
@@ -48,7 +47,7 @@ function depsCard(card: DepsCard, index: number, widths: ShellWidths, h: DepsHan
     .child(head)
     .child(div().flex_none().h(18).truncate().text_size(13).font_semibold().text_color(COLORS.text).child(titleText(card.title)))
     .child(bars(card))
-    .child(div().flex_none().h(16).truncate().text_size(11.5).text_color(warm ? YELLOW.fg : COLORS.muted).child(card.loop ? d.loop : card.line));
+    .child(div().flex_none().h(16).truncate().text_size(11.5).text_color(warm ? YELLOW.fg : COLORS.muted).child(card.loop ? d.loop : card.ask !== null ? card.ask.text : card.line));
   const base = h_flex().id(`deps-card-${card.openKey ?? `n${index}`}`).flex_none().w(cardWidth(widths)).h(CARD_HEIGHT).rounded(8).overflow_hidden()
     .border_1().border_color(border).bg(fill)
     .on_hover((hovered) => h.onHover(card.key, hovered))
@@ -66,18 +65,18 @@ function bandSection(band: DepsBand, widths: ShellWidths, h: DepsHandlers) {
       .child(div().flex_1().min_w_0().truncate().text_size(12.5).text_color(COLORS.muted).child(band.foldLine))
       .child(div().flex_none().text_size(12.5).font_semibold().text_color(COLORS.accentText).child(d.unfold)));
   }
-  // A band with no card keeps the height of its title and a line: the four bands are always there, so none appears or leaves.
+  // A band with no card keeps the height of its title and a line: the five bands are always there, so none appears or leaves.
   const body = band.cards.length === 0 ? div().flex_none().h(8) : h_flex().flex_none().flex_wrap().gap(CARD_GAP).children(band.cards.map((c, i) => depsCard(c, i, widths, h)));
   return v_flex().flex_none().child(title).child(body);
 }
 
-/** Under the title of the queue section: the banner's slot, the four bands and the note. */
+/** Under the title of the queue section: the five bands and the note. */
 export function depsBody(view: DepsView) {
   const { model } = view;
   switch (model.phase) {
     case "reading": return [...[0, 1, 2].map((i) => v_flex().id(`deps-skeleton-${i}`).flex_none().w(cardWidth(view.widths)).h(CARD_HEIGHT).px(10).gap(8).justify_center().rounded(8).border_1().border_color(COLORS.lineSoft).bg(COLORS.card).child(shape(120 + i * 30, 10)).child(shape(160, 10)))];
     case "failed": return [div().text_size(14).text_color(COLORS.warning).child(WORDS.team.queue.failed), div().text_size(13).text_color(COLORS.faint).child(model.error)];
-    case "ready": return [...bannerSlot(model.banner, view.handlers.onOpen), ...model.bands.map((b) => bandSection(b, view.widths, view.handlers)),
+    case "ready": return [...model.bands.map((b) => bandSection(b, view.widths, view.handlers)),
       div().flex_none().pt(8).gap(ROW_GAP).text_size(12.5).text_color(COLORS.muted).child(d.note)];
   }
 }

@@ -1,4 +1,4 @@
-// The view « Dépendances » of the page « Équipe » as data, with no Herdr: the bands of `bands-model.ts` (their order kept from one read to the next), a card per ticket with what it says
+// The view « Dépendances » of the page « Équipe » as data, with no Herdr (no banner: the band « À vous » says the gesture and the count on each card): the bands of `bands-model.ts` (their order kept from one read to the next), a card per ticket with what it says
 // and what it lights. There is no line drawn between cards: a held card carries the key of the ticket it waits for, and the neighbours of the hovered card are lit, so a line never
 // seems to join two tickets it does not join. A title is data, only cut; a key the host gave that is not a plain key (`ticketKey`) is never said and never opens anything.
 import type { ShellStore } from "../store/shell-store.ts";
@@ -9,8 +9,6 @@ import { WORDS } from "../words.ts";
 import { bandsOf, neighboursOf, type BandedEntry } from "./bands-model.ts";
 import { cutTitle, ticketKey } from "./branch-ticket.ts";
 import { lineOf } from "./queue-list.ts";
-import { queueOf } from "./queue-model.ts";
-import type { QueueBanner } from "./queue-list.ts";
 
 const q = WORDS.team.queue;
 const d = WORDS.team.deps;
@@ -37,6 +35,8 @@ export type DepsCard = {
   dashed: boolean;
   /** It waits for a gesture of the human. */
   yellow: boolean;
+  /** « À vous » only: the gesture asked (the closed word of the page « À vous ») and how many tickets wait behind it; null on the other bands. */
+  ask: { verb: string; retains: number; text: string } | null;
   /** It is behind a ticket that waits for the human. */
   behindHuman: boolean;
   loop: boolean;
@@ -51,7 +51,7 @@ export type DepsBand = { index: number; name: string; count: number; folded: boo
 export type DepsViewModel =
   | { phase: "reading" }
   | { phase: "failed"; error: string }
-  | { phase: "ready"; stale: string | null; bands: DepsBand[]; banner: QueueBanner | null; empty: boolean };
+  | { phase: "ready"; stale: string | null; bands: DepsBand[]; empty: boolean };
 
 /** The sub-tasks as small bars: done, in progress, to come (a cancelled one is not shown), at most `SEGMENTS_MAX`, each state keeping at least one bar when it has any. */
 export function segmentsOf(counts: { ready: number; inDev: number; done: number } | undefined): Segment[] {
@@ -76,6 +76,10 @@ export function depsViewModel(store: ShellStore, team: TeamPageStore, now: numbe
   const shown = team.orderBands(host, model.bands.map((b) => b.keys));
   const plain = (keys: readonly string[]): string[] => keys.flatMap((k) => (ticketKey(k) === null ? [] : [k]));
   const lit = team.hovered === null ? null : neighboursOf(model, team.hovered);
+  const askOf = (entry: BandedEntry): DepsCard["ask"] => {
+    const human = entry.band === 0 ? entry.holds.find((h) => h.kind === "human") : undefined;
+    return human === undefined || human.kind !== "human" ? null : { verb: human.verb, retains: entry.retains, text: d.ask(human.verb, entry.retains) };
+  };
   const card = (entry: BandedEntry): DepsCard => {
     const issue = byKey.get(entry.key);
     // A hold on a ticket whose key is not a plain key is not said: the line is made of the others.
@@ -86,9 +90,9 @@ export function depsViewModel(store: ShellStore, team: TeamPageStore, now: numbe
       key: entry.key, openKey: ticketKey(entry.key), title: cutTitle(entry.title, CARD_TITLE_MAX),
       priority: word === undefined ? null : { word, tone: PRIORITY_TONES[entry.priority]! },
       segments: segmentsOf(issue?.subtasks),
-      line: lineOf({ group: entry.band === 0 ? "running" : "waiting", holds }, issue, now),
+      line: lineOf({ group: entry.group, holds }, issue, now),
       waitsFor: waits.length === 0 ? null : { key: waits[0]!, more: waits.length - 1 },
-      dashed: entry.pill === "held", yellow: entry.yellow, behindHuman: entry.behindHuman, loop: entry.loop,
+      dashed: entry.pill === "held", yellow: entry.yellow, ask: askOf(entry), behindHuman: entry.behindHuman, loop: entry.loop,
       neighbours: plain([...entry.waitsOn, ...entry.waiters]),
       role: lit === null || team.hovered === null ? null : entry.key === team.hovered ? "self" : lit.waitsOn.includes(entry.key) ? "waitsOn" : lit.waiters.includes(entry.key) ? "waiter" : null,
     };
@@ -100,7 +104,5 @@ export function depsViewModel(store: ShellStore, team: TeamPageStore, now: numbe
       cards: band.folded ? [] : keys.map((k) => card(model.entries.get(k)!)),
     };
   });
-  const b = queueOf(issues).banner;
-  const banner = b === null ? null : { key: b.key, verb: b.verb, count: b.count, text: q.banner(b.key, b.verb, b.count) };
-  return { phase: "ready", stale: read.stale ? read.error ?? "" : null, bands, banner, empty: model.empty };
+  return { phase: "ready", stale: read.stale ? read.error ?? "" : null, bands, empty: model.empty };
 }

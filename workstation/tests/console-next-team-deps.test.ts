@@ -63,19 +63,19 @@ test("a card whose own key is not a plain key cannot be opened", async () => {
   assert.equal(cards(read()).find((c) => c.key === "T-1")!.openKey, "T-1");
 });
 
-test("the four bands are always there with their count; nothing is folded under ten waiting tickets", async () => {
+test("the five bands are always there with their count; nothing is folded under ten waiting tickets", async () => {
   const { read } = await viewOfIssues([ticket("T-1", [], { ticketState: "running" }), ticket("T-2"), ticket("T-3", ["T-2"], { retained: true })]);
-  assert.deepEqual(read().bands.map((b) => [b.count, b.folded]), [[1, false], [1, false], [1, false], [0, false]]);
-  assert.deepEqual((await viewOfIssues([])).read().bands.map((b) => b.count), [0, 0, 0, 0]);
+  assert.deepEqual(read().bands.map((b) => [b.count, b.folded]), [[0, false], [1, false], [1, false], [1, false], [0, false]]);
+  assert.deepEqual((await viewOfIssues([])).read().bands.map((b) => b.count), [0, 0, 0, 0, 0]);
 });
 
 test("past ten waiting tickets the far band folds into one line with its count, and the page opens it; opening the page again closes it", async () => {
   const issues = [ticket("T-1"), ...Array.from({ length: 11 }, (_, i) => ticket(`T-${i + 2}`, ["T-1"], { retained: true }))];
   const { read, page } = await viewOfIssues(issues);
-  const waiting = () => read().bands[2]!;
+  const waiting = () => read().bands[3]!;
   assert.equal(waiting().folded, true);
   assert.deepEqual([waiting().cards.length, waiting().count], [0, 11]);
-  page.toggleBand(2);
+  page.toggleBand(3);
   assert.equal(waiting().folded, false);
   assert.equal(waiting().cards.length, 11);
   page.close();
@@ -89,7 +89,7 @@ test("the order of a band holds when priorities do not change, and a new ticket 
   await t.shell.refresh();
   const page = new TeamPageStore(() => {}, () => {});
   page.open();
-  const keys = () => (depsViewModel(t.shell, page, t.now()) as Extract<DepsViewModel, { phase: "ready" }>).bands[1]!.cards.map((c) => c.key);
+  const keys = () => (depsViewModel(t.shell, page, t.now()) as Extract<DepsViewModel, { phase: "ready" }>).bands[2]!.cards.map((c) => c.key);
   assert.deepEqual(keys(), ["T-1", "T-2", "T-3"]);
   // T-1 becomes the least urgent without leaving the band: the page keeps what is shown, and a new urgent ticket does not push in front.
   issues[0] = ticket("T-1", [], { priority: 4 });
