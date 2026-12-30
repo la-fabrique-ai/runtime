@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdUpdate } from "../src/commands/machine/update.ts";
 import { HC_MIN_VERSION } from "../src/services/herdr/hc.ts";
+import { INSTALL_STEPS } from "../src/commands/machine/install.ts";
 import { loadHosts, saveHost, type LaptopHost } from "../src/services/host/state.ts";
-import { readSteps, convergeMark } from "../../shared/src/steps/steps-file.ts";
+import { INSTALL_STEP_IDS, readSteps, convergeMark } from "../../shared/src/steps/steps-file.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
 
 let home: string;
@@ -158,4 +159,9 @@ test("--force without a terminal and without an answer gets no answer to its que
   assert.equal(await run(ctx, { force: true }), 1);
   assert.deepEqual(ctx.attachCalls, []);
   assert.ok(ctx.out_lines.some((l) => l.includes("Nothing was deployed")));
+});
+
+// The list of the steps a program may read is the command's own list: a step added to one and not the other would never be announced.
+test("the install steps a file announces are the install steps of the command", () => {
+  assert.deepEqual([...INSTALL_STEP_IDS], INSTALL_STEPS);
 });

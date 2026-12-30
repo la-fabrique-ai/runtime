@@ -30,7 +30,9 @@ export function stepsWriter(file: string | undefined, kind: StepsKind): StepsWri
   if (file === undefined) return NONE;
   if (!isAbsolute(file)) throw new ForgeError(`--steps-file takes an absolute path, not ${file.slice(0, 80)}`);
   try {
-    if (statSync(file, { throwIfNoEntry: false })?.isDirectory()) throw new Error("it is a directory");
+    // Only a regular file: a folder, or a pipe that nobody reads, would stop the command.
+    const there = statSync(file, { throwIfNoEntry: false });
+    if (there !== undefined && !there.isFile()) throw new Error("it is not a regular file");
     appendFileSync(file, "", { mode: 0o600 });
   } catch (e) {
     throw new ForgeError(`--steps-file ${file.slice(0, 120)} cannot be written: ${(e as Error).message}`);

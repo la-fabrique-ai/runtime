@@ -53,12 +53,14 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
 // viendrait après un exécuteur serait compté dans la phase des exécuteurs.
 class Phases {
   private open: ConvergePhase | null = null;
+  private readonly seen = new Set<ConvergePhase>();
   private readonly ctx: Context;
   private readonly on: boolean;
   constructor(ctx: Context, on: boolean) { this.ctx = ctx; this.on = on; }
   begin(phase: ConvergePhase): void {
     if (this.open === phase) return;
     this.open = phase;
+    this.seen.add(phase);
     if (this.on) this.ctx.out(convergeMark("begin", phase));
   }
   end(phase: ConvergePhase, ok = true): void {
@@ -67,6 +69,7 @@ class Phases {
     if (this.on) this.ctx.out(convergeMark(ok ? "end" : "fail", phase));
   }
   failOpen(): void { if (this.open !== null) this.end(this.open, false); }
+  began(phase: ConvergePhase): boolean { return this.seen.has(phase); }
   get current(): ConvergePhase | null { return this.open; }
 }
 
@@ -183,6 +186,8 @@ async function convergeAll(ctx: Context, p: ProjectConfig, cfg: ForgeConfig, opt
     }
   }
   phases.end("orchestrator-control");
+  // A project without executors still announces the phase, empty, so that a reader does not wait for it.
+  if (!phases.began("executors")) phases.begin("executors");
   phases.end("executors", failedPreparations === 0);
   for (const line of waitingLines(plan, entries)) ctx.err(line);
   // Le service ne connaît que les membres de la config qu'il a lue au démarrage.
