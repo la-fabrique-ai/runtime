@@ -10,8 +10,6 @@ import { approveSplit, chainLine, type ChainBinding } from "./approve-split.ts";
 import { button } from "./button.ts";
 import { approvalBanner } from "./main-button.ts";
 import { documentOutline, documentShape, documentView } from "./document-view.ts";
-import { outlineBeside } from "../state/widths.ts";
-import { viewportWidth } from "./viewport.ts";
 import { quote } from "./follow-head.ts";
 
 export type DocHandlers = { onVersion(n: number | null): void; onGesture(gesture: DocGesture): void; chain: ChainBinding; /** The banner's gestures: the same as the main button. */ onBanner(offer: ApproveOffer, id: "main" | "launch" | "change"): void };
@@ -20,15 +18,15 @@ const pill = (id: string, text: string, selected: boolean, onPress: () => void) 
   h_flex().id(id).flex_none().px(10).py(4).rounded(8).border_1().border_color(selected ? COLORS.accent : COLORS.line).bg(selected ? COLORS.accentSoft : "#00000000")
     .cursor_pointer().on_click(() => onPress()).child(div().text_size(12.5).text_color(selected ? COLORS.accentText : COLORS.muted).child(text));
 
-/** The text: in its reading width, with the outline on its right when the window is wider than 960 px. */
-function reading(model: DocModel) {
+/** The text: in its reading width, with the outline on its right when the page is wider than 960 px (`widths.outline`). */
+function reading(model: DocModel, outline: boolean) {
   if (model.blocks === null) return documentShape();
   if (model.empty !== null && model.blocks.length === 0) return div().text_size(13).text_color(COLORS.faint).child(model.empty);
-  const side = outlineBeside(viewportWidth()) ? documentOutline(model.blocks) : null;
+  const side = outline ? documentOutline(model.blocks) : null;
   return side === null ? documentView(model.blocks) : h_flex().id("document-row").w_full().gap(32).items_start().child(documentView(model.blocks, true)).child(side);
 }
 
-export function docTab(model: DocModel, busy: string | null, handlers: DocHandlers) {
+export function docTab(model: DocModel, busy: string | null, handlers: DocHandlers, outline: boolean) {
   const d = WORDS.docs;
   const versions = model.versions.length < 2 ? [] : [h_flex().id("doc-versions").flex_wrap().gap(6).items_center()
     .child(div().text_size(12).text_color(COLORS.faint).child(d.versions))
@@ -49,6 +47,6 @@ export function docTab(model: DocModel, busy: string | null, handlers: DocHandle
     .children(model.tab === "need" || model.old ? [] : chainLine(handlers.chain))
     .children(model.options.map((line) => div().text_size(12.5).text_color(COLORS.muted).child(line)))
     .children(model.note === null ? [] : [v_flex().gap(4).child(div().text_size(11).font_semibold().text_color(COLORS.faint).child(d.note.toUpperCase())).child(quote(model.note))])
-    .child(reading(model))
+    .child(reading(model, outline))
     .children(gestures.length === 0 ? [] : [h_flex().flex_wrap().gap(8).children(gestures)]);
 }

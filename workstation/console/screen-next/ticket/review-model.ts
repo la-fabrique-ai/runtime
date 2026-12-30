@@ -6,7 +6,7 @@
 import type { CodeFetchReply, CodeReadReply, DiffLine, FileView } from "../../../../shared/src/console-engine/code-diff.ts";
 import type { IssueDetail, VisitStepView } from "../../engine/contract.ts";
 import type { Loadable } from "../state/loadable.ts";
-import { PILOT_PANEL_PX, type ShellWidths } from "../state/widths.ts";
+import { pageWidth, type ShellWidths } from "../state/widths.ts";
 import type { Want } from "../store/review-store.ts";
 import { carousel, pillWidth, type Carousel } from "./carousel.ts";
 import { splitRows, type SplitRow } from "./diff-columns.ts";
@@ -115,7 +115,7 @@ const unwrap = <T>(l: Loadable<T> | undefined): T | undefined => (l?.phase === "
 const SPLIT_FROM_PX = 1000;
 
 /** The pixels a pill row may take: the window less the rail, the menu, the Pilot's panel when open and the page's margins. */
-export const rowRoom = (width: number, widths: ShellWidths, pilotOpen: boolean): number => Math.max(300, width - widths.railPx - widths.menuPx - (pilotOpen && !widths.panelOver ? PILOT_PANEL_PX : 0) - 48);
+export const rowRoom = (width: number, widths: ShellWidths, pilotOpen: boolean): number => Math.max(300, pageWidth(width, pilotOpen && !widths.panelOver) - 48);
 
 export function reviewModel(detail: IssueDetail | undefined, key: string, reads: ReviewReads, width: number, widths: ShellWidths, pilotOpen: boolean): ReviewModel {
   const mission = detail?.mission;

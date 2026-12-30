@@ -16,7 +16,7 @@ import { AnswerDrafts } from "./shell/answer-drafts.ts";
 import { shell, type ShellView } from "./shell/shell.ts";
 import { viewportSize, viewportWidth } from "./shell/viewport.ts";
 import { HOST, OPEN_OLD, PAGE, PILOT_INTENT, PILOT_PANEL, PILOT_PART, OPEN_AT, QA_CHECKS, TABS, TEAM_VIEW, TICKET, TOUR_SEEN } from "./shared-keys.ts";
-import { widthsFor, widthsKey } from "./state/widths.ts";
+import { widthsFor, widthsKey, type ShellWidths } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
 import { NewTicketStore } from "./store/new-ticket-store.ts";
 import { PilotPageStore } from "./store/pilot-page-store.ts";
@@ -466,9 +466,15 @@ export default class NextConsole extends View {
     this.cx?.notify();
   };
 
+  /** The Pilot's panel is open on a page that has one (`ticket.pilot.open`): the page then has the window's width less the panel's, when the panel is beside it. */
+  private panelOpen(): boolean { return this.stores?.ticket.pilot.open === true; }
+
+  /** The widths of a page that can carry the panel: its choices are made on the width it has left. */
+  private pageWidths(s: Stores): ShellWidths { return widthsFor(this.width ?? viewportWidth(), s.ticket.pilot.open); }
+
   private onResize = (size: { width: number; height: number }): void => {
     this.height = size.height;
-    if (widthsKey(size.width) === widthsKey(this.width ?? viewportWidth())) { this.width = size.width; return; }
+    if (widthsKey(size.width, this.panelOpen()) === widthsKey(this.width ?? viewportWidth(), this.panelOpen())) { this.width = size.width; return; }
     this.width = size.width;
     this.cx?.notify();
   };
@@ -586,7 +592,7 @@ export default class NextConsole extends View {
         picked: (q) => this.answers?.picked(q) ?? "other", onPick: (q, which) => { this.answers?.pick(q, which); this.cx?.notify(); },
         onSend: (q) => void this.answers?.sendPicked(q), answeredOpen: () => this.answers?.answeredOpen() ?? false, onToggleAnswered: () => { this.answers?.toggleAnswered(); this.cx?.notify(); },
       },
-      page, widths: widthsFor(this.width ?? viewportWidth()), panelField: field, menuFocus: this.menuFocus,
+      page, widths: widthsFor(this.width ?? viewportWidth(), page.pilot.open), panelField: field, menuFocus: this.menuFocus,
       // « Retour » says the page the ticket was opened from (the page of a brief, « Tickets », « Briefs », else « À vous »).
       back: this.stores?.briefPage.open != null ? WORDS.briefs.page.back : this.stores?.tickets.active ? WORDS.menu.tickets : this.stores?.briefs.active ? WORDS.briefs.page.back : WORDS.ticket.back,
       follow: {
@@ -665,7 +671,7 @@ export default class NextConsole extends View {
     };
     const pilotOpen = s.ticket.pilot.open;
     return {
-      model, widths: widthsFor(this.width ?? viewportWidth()), menu: { open: t.menu, index: t.menuIndex, focus: this.menuFocus },
+      model, widths: this.pageWidths(s), menu: { open: t.menu, index: t.menuIndex, focus: this.menuFocus },
       handlers: {
         onOpen: (row) => s.ticket.openTicket(row.host, row.key), onFilter: (id) => t.setFilter(id), onSort: (id) => t.setSort(id), onBrief: (name) => t.setBrief(name),
         onMore: () => t.showMore(), onClearFilter: () => t.clearFilter(), onClearSearch: () => { this.searchField?.set_value(""); t.clearSearch(); }, onNew: () => s.newTicket.open(),
@@ -687,7 +693,7 @@ export default class NextConsole extends View {
     const b = s.briefs, host = s.shell.host;
     const pilotOpen = s.ticket.pilot.open;
     return {
-      model, widths: widthsFor(this.width ?? viewportWidth()), rereading: b.rereading, change: b.change,
+      model, widths: this.pageWidths(s), rereading: b.rereading, change: b.change,
       handlers: {
         onToggle: (name) => b.toggle(name), onToggleAllNew: () => b.toggleAllNew(), onChange: (name) => void b.showChange(name), onReread: () => b.reread(), onSend: () => void b.sendSelection(), onSendOne: (name) => void b.sendSelection(name),
         onTab: (id) => b.setTab(id), onSort: (next) => b.setSort(next), onClearSearch: () => { this.briefsSearchField?.set_value(""); b.clearSearch(); },
@@ -721,7 +727,7 @@ export default class NextConsole extends View {
       this.cx?.notify();
     };
     return {
-      model, widths: widthsFor(this.width ?? viewportWidth()), change: s.briefs.change !== null && b.open !== null && s.briefs.change.name === b.open.entry ? s.briefs.change : null, pilotOpen,
+      model, widths: this.pageWidths(s), change: s.briefs.change !== null && b.open !== null && s.briefs.change.name === b.open.entry ? s.briefs.change : null, pilotOpen,
       menu: { file: b.fileMenu, plus: b.plusMenu, index: b.menuIndex, focus: this.menuFocus }, noteField: this.briefNoteField,
       handlers: {
         onOpenTicket: (ticketKey) => { if (b.open !== null) s.ticket.openTicket(b.open.host, ticketKey); }, onPrepare: () => void b.prepareNext(), onOption: (option, on) => b.askOption(option, on),
@@ -820,7 +826,7 @@ export default class NextConsole extends View {
     const pilotModel = listed0.state !== "pilot" ? null : this.pilotModelOf(s, host);
     const pilotExists = pilotModel !== null && pilotModel.state !== "none" && pilotModel.state !== "reading";
     return shell({
-      widths: widthsFor(this.width ?? viewportWidth()),
+      widths: widthsFor(this.width ?? viewportWidth(), listed0.state === "tickets" || listed0.state === "briefs" || listed0.state === "brief" || ticketPage !== null ? s.ticket.pilot.open : false),
       rail: railModel(store),
       menu: menuModel(store, ticket.open !== null ? "ticket" : s.tickets.active ? "tickets" : s.briefs.active ? "briefs" : s.hosts.active ? "hosts" : s.project.active ? "project" : s.team.active ? "team" : s.notebook.active ? "notebook" : s.pilotPage.active ? "pilot" : "you", ticket.lastOf(host)),
       header: headerModel(store, now, listed, briefsListed, listed0.state === "project" ? { line: s.project.summary(), failed: listed0.model.phase === "failed" } : undefined, listed0.state === "team" ? listed0.model : undefined, listed0.state === "notebook" ? listed0.model : undefined, listed0.state === "hosts" ? { line: listed0.model.summary } : undefined),

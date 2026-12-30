@@ -79,7 +79,7 @@ export function ticketPageModel(store: TicketStore, now: number = Date.now(), au
     panel: store.panel,
     pilot: { open: store.pilot.open, ticket: store.pilot.ticket, panel: pilotPanelModel(store.pilot.ticket, aux.conversation, aux.chatFailed, aux.consent, aux.sending, list.map((i) => i.key)) },
     doc: tab === "need" || tab === "spec" || tab === "plan" ? docModel(tab, detail, aux.reads) : null,
-    review: tab === "review" && empty === null ? reviewModel(detail, `${open.host}/${open.key}`, aux.review ?? NO_REVIEW_READS, aux.width ?? 1440, widthsFor(aux.width ?? 1440), store.pilot.open) : null,
+    review: tab === "review" && empty === null ? reviewModel(detail, `${open.host}/${open.key}`, aux.review ?? NO_REVIEW_READS, aux.width ?? 1440, widthsFor(aux.width ?? 1440, store.pilot.open), store.pilot.open) : null,
     decide: decideModel(detail, loaded.phase === "ready" ? (loaded.stale ? "stale" : "ready") : loaded.phase === "failed" ? "failed" : "loading", open.key, open.host),
     qa: tab === "qa" ? qaModel(summary, detail, aux.qa ?? NO_QA_READS, `${open.host}/${open.key}`) : null,
     empty,
