@@ -1516,10 +1516,18 @@ async function mergeTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   const unproven: { subtask: string; branch: string; base: string; reason: string; detail: string }[] = [];
   const unprovenWhy: string[] = [];
   const leftoverNotes: string[] = [];
+  // Le travail non livré est dit à l'humain avant qu'il confirme (T-239) : celui que la lecture de la pull request a noté (`leftoverOf`),
+  // pour une sous-tâche déjà prouvée comme pour une autre.
+  const recorded = leftoverOf(comments);
+  const leftoverLine = (sid: string, l: Leftover): string => `${sid}: ${l.count} commit(s) of the team are not in its merged pull request (${l.ids.join(" ")}) and stay on the team branch`;
   for (const s of impl) {
-    if (proven.has(s.id)) continue;
+    if (proven.has(s.id)) {
+      const l = recorded.get(s.id);
+      if (l !== undefined && l.count > 0) leftoverNotes.push(leftoverLine(s.id, l));
+      continue;
+    }
     const r = await branchInBase(d.host, t, s, comments);
-    if (r.leftover !== undefined) leftoverNotes.push(`${s.id}: ${r.leftover.count} commit(s) of the team are not in its merged pull request (${r.leftover.ids.join(" ")}) and stay on the team branch`);
+    if (r.leftover !== undefined) leftoverNotes.push(leftoverLine(s.id, r.leftover));
     if (r.state === "merged") fresh.push(s.id);
     else if (r.state === "unproven") {
       unproven.push({ subtask: s.id, branch: r.branch, base: r.base, reason: r.reason ?? "unknown", detail: r.detail ?? "" });
