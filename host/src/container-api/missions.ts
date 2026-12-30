@@ -715,6 +715,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "brief-write", set: json.set, path: json.path, text: json.text };
     case "brief-links":
       return { op: "brief-links", ticket: json.ticket, briefs: json.briefs };
+    case "brief-options-spent":
+      return { op: "brief-options-spent", entries: json.entries };
     case "notebook-check":
       return { op: "notebook-check", title: json.title, text: json.text, files: json.files };
     case "brief-file":
@@ -1608,7 +1610,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       return { reply: () => ({ ok: true, links }) };
     }
     case "brief-options-spent": {
-      const spent = spendBriefOptions(briefsDir(p), req.entries);
+      const spent = spendBriefOptions(briefsDir(p), req.entries, () => d.now().getTime());
       return { reply: () => ({ ok: true, spent }) };
     }
     case "notebook-check": {

@@ -136,6 +136,6 @@ export async function setBriefOptions(ctx: Context, p: ProjectConfig, params: Pa
   if ((await ticketLines(ctx)).some((t) => cites(t.briefs, set, entry))) throw new RpcError("refused", `${set}/${entry} already has tickets: their options are the tickets' own`);
   // Comme `forge briefs push` : liées au contenu courant de l'entrée ; une version de plus les remet à zéro. Sans option, elles se décochent.
   const name = isLabel(by) && by !== AUTO_APPROVER ? by : "console";
-  writeBriefOptions(store, set, [entry], { by: name, options: [...options] });
+  writeBriefOptions(store, set, [entry], { by: name, options: [...options], request: true });
   return { set, entry, options: [...options] };
 }

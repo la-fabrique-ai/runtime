@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hashBrief } from "./brief-links.ts";
-import { isChainStamp, OPTION_NAMES, parseOptions, type ChainStamp, type TicketOptions } from "./model.ts";
+import { isChainStamp, isIsoDate, OPTION_NAMES, parseOptions, type ChainStamp, type TicketOptions } from "./model.ts";
 import { entryName } from "./brief-entries.ts";
 
 export const briefOptionsPath = (store: string, set: string): string => join(store, ".forge", "options", `${set}.json`);
@@ -15,7 +15,9 @@ export const briefOptionsPath = (store: string, set: string): string => join(sto
 // entrée, qui n'est pas une des trois options (le champ `chain` du ticket du connecteur reste ce qu'il est).
 // `hash` (T-139) : l'empreinte du brief tel que l'hôte l'a reçu à l'envoi (`entryHash`) ; les options ne valent que pour ce
 // texte. Une entrée sans empreinte (écrite avant T-139) ne coche rien.
-export type EntryOptions = TicketOptions & { chain?: ChainStamp; hash?: string };
+// `request` (T-251) : l'entrée vient d'un geste de la console (« Créer les tickets »), qui vaut pour la demande entière ; `spent` : l'heure
+// (ISO) où le premier appel de la demande l'a dépensée, posée par l'hôte seul. Ni l'une ni l'autre n'est une option.
+export type EntryOptions = TicketOptions & { chain?: ChainStamp; hash?: string; request?: true; spent?: string };
 export type SetOptions = Record<string, EntryOptions>;
 
 // Illisible ou absent : aucune option. Une option qu'on ne sait pas lire n'est jamais cochée par défaut ; un fichier qui
@@ -31,10 +33,12 @@ export function readSetOptions(store: string, set: string, onError?: (message: s
     }
     const out: SetOptions = {};
     for (const [entry, v] of Object.entries(raw)) {
-      const { chain, hash, ...rest } = (typeof v === "object" && v !== null && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
+      const { chain, hash, request, spent, ...rest } = (typeof v === "object" && v !== null && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
       if (chain !== undefined && !isChainStamp(chain)) throw new Error(`the chain option of ${entry} is not a stamp`);
       if (hash !== undefined && (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash))) throw new Error(`the hash of ${entry} is not a SHA-256`);
-      out[entry] = { ...parseOptions(typeof v === "object" && v !== null && !Array.isArray(v) ? rest : v), ...(chain !== undefined && { chain }), ...(hash !== undefined && { hash }) };
+      if (request !== undefined && request !== true) throw new Error(`the request mark of ${entry} is not true`);
+      if (spent !== undefined && (typeof spent !== "string" || !isIsoDate(spent))) throw new Error(`the spent time of ${entry} is not a date`);
+      out[entry] = { ...parseOptions(typeof v === "object" && v !== null && !Array.isArray(v) ? rest : v), ...(chain !== undefined && { chain }), ...(hash !== undefined && { hash }), ...(request === true && { request }), ...(spent !== undefined && { spent }) };
     }
     return out;
   } catch (e) {
@@ -86,7 +90,7 @@ function entryOfLink(store: string, p: string, onError?: (message: string) => vo
   const name = entryName(p.slice(cut + 1));
   const mine = readSetOptions(store, set, onError)[name];
   if (mine === undefined) return {};
-  const { hash, ...rest } = mine;
+  const { hash, request: _request, spent: _spent, ...rest } = mine;
   if (Object.keys(rest).length === 0) return {};
   if (hash === undefined) {
     onError?.(`the options of ${set}/${name} carry no hash of the text that was sent: no option is applied`);
@@ -128,7 +132,7 @@ export function optionEntriesOf(store: string, paths: readonly string[]): SpentE
     if (cut === -1) continue;
     const set = p.slice(0, cut);
     const name = entryName(p.slice(cut + 1));
-    const { hash, ...rest } = readSetOptions(store, set)[name] ?? {};
+    const { hash, request: _request, spent: _spent, ...rest } = readSetOptions(store, set)[name] ?? {};
     if (hash !== undefined && Object.keys(rest).length > 0 && !out.some((e) => e.set === set && e.name === name)) out.push({ set, name, hash });
   }
   return out;

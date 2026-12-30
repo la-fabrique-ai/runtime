@@ -6,13 +6,19 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { AUTO_APPROVER } from "../../../../shared/src/ticket/approval.ts";
-import { briefOptionsPath, entryHash, readSetOptions, type EntryOptions } from "../../../../shared/src/ticket/brief-options.ts";
+import { briefOptionsPath, entryHash, readSetOptions, type EntryOptions, type SetOptions } from "../../../../shared/src/ticket/brief-options.ts";
 import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
 import { isLabel, OPTION_NAMES, type OptionName } from "../../../../shared/src/ticket/model.ts";
 import { readable } from "./write.ts";
 import { withBriefsLock } from "./versions.ts";
 
-export type PushOptions = { by: string; options: OptionName[]; chain?: true };
+// `request` (T-251) : posé par l'hôte seul, jamais lu d'un envoi (`parsePushOptions` le refuse) : les options viennent du geste de la console
+// (`briefs.options-set`) et valent pour la demande de création entière, pas pour son premier appel.
+export type PushOptions = { by: string; options: OptionName[]; chain?: true; request?: true };
+
+// Combien de temps une option de la console, dépensée par le premier appel de la demande, reste due aux appels suivants de la même demande.
+// L'heure de la première dépense la fixe : un appel de plus ne la prolonge pas, et passé ce délai l'entrée disparaît.
+export const REQUEST_WINDOW_MS = 30 * 60_000;
 
 // `options=<json>` : `{"by": "<qui envoie>", "options": ["approve-spec", "launch"]}`.
 export function parsePushOptions(arg: string): PushOptions {
@@ -45,7 +51,9 @@ export function writeBriefOptions(store: string, set: string, names: readonly st
       for (const n of names) delete all[n];
     } else {
       const at = now();
-      const stamp: EntryOptions = { ...Object.fromEntries(given.options.map((o) => [o, { by: given.by, at }])), ...(given.chain === true && { chain: { by: given.by, at } }) };
+      const stamp: EntryOptions = {
+        ...Object.fromEntries(given.options.map((o) => [o, { by: given.by, at }])), ...(given.chain === true && { chain: { by: given.by, at } }), ...(given.request === true && { request: true as const }),
+      };
       // Avec l'empreinte du brief tel qu'il vient d'être reçu (T-139) : l'option ne vaut que pour ce texte. Un brief que
       // l'hôte ne tient pas (aucune empreinte) n'a aucune option.
       for (const n of names) {
@@ -64,7 +72,10 @@ export function writeBriefOptions(store: string, set: string, names: readonly st
 // `brief-options-spent` (T-139) : une option vaut une fois. L'orchestrateur, qui ne peut pas écrire le dossier des briefs,
 // demande à l'hôte de retirer les entrées dont il vient de passer les options aux tickets créés. Une entrée n'est retirée
 // que si elle porte encore l'empreinte donnée : un nouvel envoi entre-temps garde ses options. Rien d'autre ne bouge.
-export function spendBriefOptions(store: string, entries: unknown): number {
+// T-251 : l'entrée d'un geste de la console (`request`) vaut pour la demande de création, qui peut venir en plusieurs appels : le premier
+// la marque dépensée à l'heure `now` (elle reste), les suivants la trouvent dépensée et comptent comme retirée tant que REQUEST_WINDOW_MS
+// n'est pas passé ; ensuite elle est retirée sans compter, et un ticket créé plus tard n'en reçoit rien. Le délai part de la première dépense.
+export function spendBriefOptions(store: string, entries: unknown, now: () => number = Date.now): number {
   const bad = () => new ForgeError("brief-options-spent: entries must be a list of at most 50 { set, name, hash }");
   if (!Array.isArray(entries) || entries.length > 50) throw bad();
   const list = entries.map((e) => {
@@ -74,14 +85,24 @@ export function spendBriefOptions(store: string, entries: unknown): number {
     return { set, name, hash };
   });
   let spent = 0;
+  const at = now();
   withBriefsLock(store, () => readable(() => {
     for (const set of new Set(list.map((e) => e.set))) {
       const path = briefOptionsPath(store, set);
       if (!existsSync(path)) continue;
       const all = readSetOptions(store, set);
-      let changed = false;
+      let changed = dropElapsed(all, at);
       for (const e of list.filter((x) => x.set === set)) {
-        if (all[e.name]?.hash !== e.hash) continue;
+        const mine = all[e.name];
+        if (mine?.hash !== e.hash) continue;
+        if (mine.request === true) {
+          if (mine.spent === undefined) {
+            all[e.name] = { ...mine, spent: new Date(at).toISOString() };
+            changed = true;
+          }
+          spent += 1;
+          continue;
+        }
         delete all[e.name];
         changed = true;
         spent += 1;
@@ -93,6 +114,18 @@ export function spendBriefOptions(store: string, entries: unknown): number {
     }
   }));
   return spent;
+}
+
+// Retire les entrées dont la demande est finie (dépensées depuis plus de REQUEST_WINDOW_MS) ; dit s'il en a retiré.
+function dropElapsed(all: SetOptions, at: number): boolean {
+  let dropped = false;
+  for (const [name, o] of Object.entries(all)) {
+    if (o.spent !== undefined && at - Date.parse(o.spent) >= REQUEST_WINDOW_MS) {
+      delete all[name];
+      dropped = true;
+    }
+  }
+  return dropped;
 }
 
 // Une écriture qui ne change que l'en-tête `studio-` d'un brief (la synchro du Studio) n'en change pas le texte : les
