@@ -16,7 +16,7 @@ import { shape } from "./skeleton.ts";
 import type { InputState } from "gpui-base";
 
 const r = WORDS.review;
-export type ReviewHandlers = StepsHandlers & CodeHandlers & FilesHandlers & { onKind(kind: "tour" | "files"): void; onAcceptYes(): void; onAcceptNo(): void; onBanner(): void; onMode(mode: "split" | "unified"): void; onReadHere(): void; onProject(): void };
+export type ReviewHandlers = StepsHandlers & CodeHandlers & FilesHandlers & { onKind(kind: "tour" | "files"): void; onAcceptYes(): void; onAcceptNo(): void; onBanner(): void; onMode(mode: "split" | "unified"): void; onReadHere(): void; onProject(): void; onRetry(): void; onReopen(): void };
 
 const noteText = (n: Note): string => {
   switch (n.kind) {
@@ -28,14 +28,17 @@ const noteText = (n: Note): string => {
 
 function blocked(m: ReviewModel, key: string, h: ReviewHandlers) {
   const b = m.blocked!;
+  const name = key.split("/").at(-1) ?? "";
   const say = (text: string, id: string) => div().id(id).text_size(13).text_color(COLORS.text).child(text);
   const card = (id: string) => v_flex().id(id).flex_none().w_full().p(18).gap(12).rounded(12).border_1().border_color(COLORS.line).bg(COLORS.card);
   switch (b.kind) {
     case "no-clone": return card("review-no-clone").child(say(b.why === "not-set" ? r.noClone(b.repository) : r.noCloneNot(b.repository), "review-no-clone-text"))
       .child(h_flex().child(button("review-project", r.openProject, {}, () => h.onProject())));
-    case "no-remote": return card("review-no-remote").child(say(r.noRemote(b.repository, key.split("/").at(-1) ?? ""), "review-no-remote-text"));
+    case "no-remote": return card("review-no-remote").child(say(r.noRemote(b.repository, name), "review-no-remote-text"));
+    case "connection-closed": return card("review-closed").child(say(r.connectionClosed, "review-closed-text"))
+      .child(h_flex().gap(8).child(button("review-reopen", r.reopen, { primary: true }, () => h.onReopen())));
+    case "fetch-failed": return card("review-fetch-failed").child(say(r.fetchFailedBlock(name), "review-fetch-failed-text"));
     case "moved": return card("review-moved").child(say(r.movedBlock, "review-moved-text")).child(h_flex().child(button("review-read-here", r.readHere, { primary: true }, () => h.onReadHere())));
-    case "unreadable": return card("review-unreadable").child(say(r.unreadable(b.error), "review-unreadable-text"));
   }
 }
 
@@ -77,7 +80,7 @@ export function reviewTab(m: ReviewModel, key: string, wide: boolean, h: ReviewH
     .children(extras.failed ? [div().id("review-terminal-failed").text_size(12.5).text_color(COLORS.warning).child(r.terminalFailed)] : [])
     .children(notes)
     .children(m.mode === "tour" ? [reviewSteps(m, h)] : [])
-    .child(h_flex().id("review-switches").w_full().gap(10).items_center().justify_end().flex_wrap().child(kinds).child(modes))
+    .child(h_flex().id("review-switches").w_full().gap(10).items_center().justify_end().flex_wrap().child(button("review-retry", r.retry, { disabled: m.fetching, title: r.retryTitle }, () => h.onRetry())).child(kinds).child(modes))
     .children(m.files === null ? [] : [filesList(m.files, extras.filterField, h)])
     .children(m.banner === null ? [] : [reviewBanner(m.banner, wide, h.onBanner)])
     .children(code);

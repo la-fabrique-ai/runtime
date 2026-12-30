@@ -136,6 +136,15 @@ export class ReviewStore implements ReviewReads {
     })();
   }
 
+  /** « Récupérer de nouveau »: the one thing, with the opening of the tab, that fetches. Nothing is asked while a fetch is out. */
+  refetch(host: string, ticket: string, issueKey: string, repositories: readonly string[]): void {
+    const p = this.of(ticket);
+    if (p.fetched === null || p.fetched.phase === "fetching") return;
+    p.fetched = null; p.reads = new Map(); p.moved = false;
+    this.bringBranches(host, ticket, issueKey, repositories);
+    this.changed();
+  }
+
   /** The readings of the step in hand that are not asked yet: one request per sub-task, each once (a failed one is read again only when the tab is opened again). */
   want(host: string, ticket: string, issueKey: string, wants: readonly Want[]): void {
     const p = this.of(ticket);
