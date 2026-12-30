@@ -3313,7 +3313,11 @@ async function ticketChangesScreen(d: ApiDeps, m: HeldMission): Promise<boolean 
     const team = repoTeamMirror(m.repository);
     const origin = repoOriginMirror(m.repository);
     const tip = await mirrorTip(d.ctx, team, `refs/heads/${m.branch}`);
-    const baseTip = m.base.startsWith("origin/") ? await mirrorTip(d.ctx, origin, `refs/heads/${m.base.slice("origin/".length)}`) : await mirrorTip(d.ctx, team, `refs/heads/${m.base}`);
+    // Le haut d'une pile repose sur la branche d'en dessous (`agent/…`) : le diff de la PILE se lit contre la base du dépôt, pas contre elle,
+    // sinon un écran changé par une sous-tâche du bas échapperait à la décision (revue de sécurité de T-232).
+    const home = m.base.startsWith("origin/") ? m.base.slice("origin/".length) : await knownBase(d.ctx, d.cfg.project!, m.repository, origin);
+    if (home === null) return null;
+    const baseTip = await mirrorTip(d.ctx, origin, `refs/heads/${home}`);
     if (tip === null || baseTip === null) return null;
     return await stackChangesScreen(d.ctx, screens, team, join(origin, "objects"), baseTip, tip);
   } catch (e) {
