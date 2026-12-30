@@ -52,6 +52,13 @@ const OPTIONS: IFuseOptions<Doc> = {
 
 const NUMBER = /^t?-?(\d{1,9})$/i;
 
+/**
+ * What the library is given (T-253): a number typed as it is; else only the words that weigh. « md » and the words of one or two letters hold nothing alone, and « any » token
+ * matching would let each of them retain every line. No word that weighs: an empty pattern, nothing found.
+ */
+export const patternOf = (text: string): string =>
+  NUMBER.test(text) ? text : text.replace(/\.md\b/gi, " ").split(/[\s_-]+/).filter((w) => w.length > 2 && w.toLowerCase() !== "md").join(" ");
+
 const passagesOf = (indices: readonly (readonly [number, number])[], length: number): Passage[] =>
   indices.filter(([a, b]) => Number.isInteger(a) && Number.isInteger(b) && a >= 0 && b >= a && a < length).map(([a, b]) => ({ from: a, to: Math.min(b + 1, length) }));
 
@@ -74,8 +81,8 @@ export function searchTickets(list: IssueSummary[], request: SearchRequest): Sea
   if (typed !== null) {
     for (const doc of docs) if (doc.issue.key.match(/(\d+)$/)?.[1] === String(Number(typed[1]))) { ranked.push(doc); found.set(doc, { ...hitOf(doc), number: [{ from: 0, to: doc.issue.key.length }] }); }
   }
-  const fuse = new Fuse(docs, OPTIONS);
-  for (const result of fuse.search(text)) {
+  const pattern = patternOf(text);
+  for (const result of pattern === "" ? [] : new Fuse(docs, OPTIONS).search(pattern)) {
     const doc = result.item;
     if (found.has(doc)) continue;
     const hit = hitOf(doc);
