@@ -18,7 +18,8 @@ export function decideModel(detail: IssueDetail | undefined, phase: "loading" | 
   if (mission === undefined || phase !== "ready") return NOTHING;
   const commands = mission.deliveryCommands;
   const ship = mission.delivery === "human-review" ? terminalArgv("ship", commands?.ship, ticket, host) : null;
-  if (mission.delivery !== "held") return { ship, relaunch: null, accept: null };
+  // A ticket the human accepted despite the refusal is to review: « Livrer… », and « Relancer… » while the host offers it, never « Accepter malgré le refus… » (the engine gives no accept offer then).
+  if (mission.delivery !== "held") return { ship, relaunch: mission.delivery === "human-review" && mission.heldOffers?.relaunch === true ? terminalArgv("relaunch", commands?.relaunch, ticket, host) : null, accept: null };
   const relaunch = mission.heldOffers?.relaunch === true ? terminalArgv("relaunch", commands?.relaunch, ticket, host) : null;
   const argv = mission.heldOffers?.accept === true ? terminalArgv("accept", commands?.accept, ticket, host) : null;
   const round = mission.lastRound;

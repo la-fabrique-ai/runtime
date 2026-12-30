@@ -22,5 +22,6 @@ test("the offered gestures of a held ticket become two flags and two commands wr
 
   r.put("ticket-T-3", whole("human-review", { offered: ["accept", "relaunch"] }));
   const reviewing = (await r.action("missions.show")).data;
-  assert.deepEqual([reviewing.heldOffers, reviewing.deliveryCommands.accept, reviewing.deliveryCommands.relaunch], [undefined, undefined, undefined]);
+  // T-237.2: a ticket to review is never offered « accept »; « relaunch » is, when the host offers it (a refusal accepted, the human may still change their mind).
+  assert.deepEqual([reviewing.heldOffers, reviewing.deliveryCommands.accept, reviewing.deliveryCommands.relaunch?.[3]], [{ relaunch: true }, undefined, "relaunch"]);
 });

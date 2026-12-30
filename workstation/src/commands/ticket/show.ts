@@ -78,7 +78,8 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
     for (const l of lastRoundLines(reply.lastRound)) ctx.out(p(l));
   }
   // T-155: held after three refusals of the QA, with the gestures offered.
-  if (reply.heldCause === "three-refusals") {
+  // T-237.2: not once the human accepted that refusal: the ticket is then to review, and the "accepted by" line below says so.
+  if (reply.heldCause === "three-refusals" && reply.accepted == null) {
     ctx.out(`held after ${KO_LIMIT} refusals of the QA in a row: ${(reply.offered ?? []).includes("relaunch") ? `forge ticket ${t.id} relaunch (your instruction on stdin) sends the remaining defects back to work with it` : "the defects stay in the ticket"}`);
   }
   // T-155: a refusal accepted early: the ticket is not yours yet, it waits for the short QA that produces the dossier.

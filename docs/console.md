@@ -432,6 +432,10 @@ requests stays (no second list), or, before the pull-request stage, what it will
   - **« Demander des correctifs »** is the gesture the host offers today: the Pilot's conversation (the panel opens on the ticket; the free text, its
     confirmation and the text kept when the host refuses are the Pilot panel's). The host has no verb of its own for it. After it, the ticket goes back to
     development when the Pilot deposits the fixes, and the page shows it at its next reading.
+  - **A ticket whose last refusal the human accepted** is no longer held: the host reads it as a review (`held` false, reason `review`), so the page offers **« Livrer… »**
+    and, while the host's `offered` still lists `relaunch`, **« Relancer… »**, and never « Accepter malgré le refus… ». The head block of the ticket carries the mark
+    **« accepté malgré le refus »** with who, when, and how many defects went to the notebook (`acceptedRefusal`, read from the host's `accepted`; the engine gives the
+    count, never a defect's text). A new refusal holds the ticket again. A host from before still says « held »: the console shows what the host says and recomputes nothing.
   - **« Relancer… »** (after three refusals) and **« Accepter malgré le refus… »** are shown **only on a held ticket and only when the host's `offered` lists
     them** (the engine copies the two words it knows into `heldOffers`; any other word is dropped). The host has no protocol verb for them: they are the commands
     `forge ticket <id> relaunch` and `forge ticket <id> accept`, so each opens a terminal on its command (the argv is written by the engine, like `ship`'s).

@@ -589,6 +589,8 @@ export const WORDS = {
       review: "La revue vous attend", reviewLine: "La QA a réussi : le compte rendu de relecture est prêt.",
       merge: "Les pull requests attendent votre fusion", mergeLine: "Fusionnez-les dans l’ordre de la pile ; la page des pull requests vient avec une tranche suivante.",
       held: "Retenu : le test a échoué", heldLine: (n: number) => `La dernière QA a relevé ${n} défaut${n > 1 ? "s" : ""}.`, heldNone: "La QA a refusé le ticket.",
+      acceptedLine: (by: string, age: string | null, defects: number) => `Accepté malgré le refus par ${by}${age === null ? "" : `, il y a ${age}`}${defects > 0 ? ` · ${defects} défaut${defects > 1 ? "s" : ""} au carnet` : ""}.`,
+      acceptedTitle: "À relire : accepté malgré le refus",
       refused: "Revue refusée", refusedLine: "Votre revue a été refusée : voyez ce que la QA reproche.",
       problem: "Un problème demande votre geste", problemNone: "La forge signale un problème sans le décrire.",
       change: "Un changement est ouvert", changeLine: (file: string, revision: number, by: string, age: string | null) => `Changement demandé sur ${file === "spec" ? "la spec" : file === "split" ? "le plan" : "le brief"} v${revision} par ${by}${age === null ? "" : `, il y a ${age}`}.`,
