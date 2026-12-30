@@ -122,10 +122,10 @@ export const VERBS = {
   // T-262.3 (capacité `briefs.drafts`) : le brouillon d'un brief écrit avec le Pilote. Le canal de l'humain seul : le Pilote n'écrit que par ses
   // verbes à lui, et aucun agent n'atteint ceux-ci. `deposit` porte la révision lue (`outcome: "stale"` rend la version à montrer, rien n'est
   // écrit ; `refused` : une entrée du même nom existe) ; `delete` se fait en deux temps (sans `confirm`, une lecture de ce qui part).
-  "drafts.list": read(30_000, z.strictObject({}), d.draftsListResult, BASE),
-  "drafts.read": read(30_000, z.strictObject({ id: d.draftId }), d.draftsReadResult, [...BASE, "not-found"]),
+  "drafts.list": read(30_000, z.strictObject({}), d.draftsListResult, [...BASE, "refused"]),
+  "drafts.read": read(30_000, z.strictObject({ id: d.draftId }), d.draftsReadResult, [...BASE, "not-found", "refused"]),
   "drafts.deposit": write(30_000, z.strictObject({ id: d.draftId, revision: z.number().int().min(1), set: d.draftSet.optional() }), d.draftsDepositResult, [...BASE, "not-found", "refused"]),
-  "drafts.delete": write(30_000, z.strictObject({ id: d.draftId, confirm: z.literal(true).optional() }), d.draftsDeleteResult, [...BASE, "not-found"]),
+  "drafts.delete": write(30_000, z.strictObject({ id: d.draftId, confirm: z.literal(true).optional() }), d.draftsDeleteResult, [...BASE, "not-found", "refused"]),
   "briefs.versions": read(30_000, z.strictObject({ set: setName }), r.briefsVersionsResult, BASE),
   "project.read": read(30_000, z.strictObject({}), r.projectReadResult, BASE),
   // La CI d'UN dépôt du projet, posée ou retirée (T-206.1, capacité `project.ci-write`) : le chemin d'écriture de `forge-host team
