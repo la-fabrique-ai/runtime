@@ -25,6 +25,8 @@ let served: Promise<void>;
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "forge-api-"));
   process.env.FORGE_API_RUNTIME = join(root, "run");
+  // The host watch writes its kept result in the data folder: keep it in the temp dir.
+  process.env.XDG_DATA_HOME = join(root, "d");
   const fake = FakeIncus.withRuntime();
   for (const n of NAMES) fake.addInstance("agent-forge", n, { status: "Running" });
   stop = new AbortController();
@@ -40,6 +42,7 @@ afterEach(async () => {
   await served;
   rmSync(root, { recursive: true, force: true });
   delete process.env.FORGE_API_RUNTIME;
+  delete process.env.XDG_DATA_HOME;
 });
 
 // Envoie `payload`, lit jusqu'à la fermeture.

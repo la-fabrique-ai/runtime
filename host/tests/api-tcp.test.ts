@@ -43,7 +43,9 @@ async function start(cfg: ForgeConfig, extra: Partial<ServeDeps> = {}): Promise<
   stop = new AbortController();
   served = serveApi({
     ctx, cfg, journal: Journal.open(join(root, "journal.jsonl")), secrets: [], now: () => new Date(),
-    vmEndpoint: { host: "127.0.0.1", port }, ...extra,
+    vmEndpoint: { host: "127.0.0.1", port },
+    // La surveillance de l'hôte lit les instances d'elle-même : ce fichier compte ce qu'une DEMANDE fait appeler (host-watch.test.ts prouve qu'elle démarre).
+    hostWatchMs: 0, ...extra,
   }, stop.signal);
   // Les sockets existent quand la dernière écoute est posée.
   const last = cfg.project?.executors.kind === "vm" ? "agent-control" : NAMES.at(-1)!;

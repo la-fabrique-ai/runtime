@@ -21,6 +21,7 @@ import { handleMission, type ApiDeps, type ApiReply } from "./missions.ts";
 import { REQUEST_MAX } from "./limits.ts";
 import { readSecret } from "./secrets.ts";
 import { retryWaitingExecutors, WAITING_RETRY_MS } from "./restarts.ts";
+import { startHostWatch } from "./host-watch.ts";
 import { capturesRoot, sweepCaptures } from "./captures.ts";
 import { readControl } from "../workstation-api/control.ts";
 
@@ -41,7 +42,7 @@ const VM_RETRY_MS = 5_000;
 
 // Pour les tests : `lineTimeoutMs`, qui n'attendent pas 10 s ; `vmEndpoint`, une
 // adresse de la boucle locale à la place de celle du bridge ; `vmRetryMs`.
-export type ServeDeps = ApiDeps & { captureSweepMs?: number; finishedTickets?: () => Promise<Set<string>>; waitingRetryMs?: number; lineTimeoutMs?: number; vmEndpoint?: Endpoint; vmRetryMs?: number };
+export type ServeDeps = ApiDeps & { captureSweepMs?: number; finishedTickets?: () => Promise<Set<string>>; waitingRetryMs?: number; hostWatchMs?: number; lineTimeoutMs?: number; vmEndpoint?: Endpoint; vmRetryMs?: number };
 export type Endpoint = { host: string; port: number };
 
 export function hostSocketPath(container: string): string {
@@ -280,6 +281,8 @@ export async function serveApi(d: ServeDeps, signal: AbortSignal): Promise<void>
     retrying = true;
     void retryWaitingExecutors(d).finally(() => { retrying = false; });
   }, d.waitingRetryMs ?? WAITING_RETRY_MS);
+  // T-224 : les alertes de l'hôte se calculent ici, à part du minuteur ci-dessus (un `df` lent ne le retarde pas), et se gardent (host-watch.ts).
+  const stopWatch = startHostWatch(d, signal, d.hostWatchMs);  // `hostWatchMs: 0` : pas de surveillance (un test de frontière qui compte les appels à l'hôte) ; le service réel ne le donne jamais.
   // T-181 : les images d'un ticket terminé ou annulé s'effacent après leur délai (captures.ts) ; l'état du ticket vient de l'orchestrateur,
   // et s'il ne répond pas, rien n'est effacé ce tour-ci.
   const sweeping = setInterval(() => {
@@ -296,6 +299,7 @@ export async function serveApi(d: ServeDeps, signal: AbortSignal): Promise<void>
   if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
   clearInterval(alive);
   clearInterval(waiting);
+  stopWatch();
   clearInterval(sweeping);
   await close();
 }
