@@ -15,7 +15,7 @@ import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
 import { closePrsOfTicket } from "../../services/git/pr-close.ts";
-import { cleanPrText, withAuthorLine } from "../../services/git/pr-text.ts";
+import { cleanPrText, withAuthorLine, type PrText } from "../../services/git/pr-text.ts";
 import { tourInputFor, tourLinks } from "../../services/git/pr-tour.ts";
 import { withoutTourBlock } from "../../../../shared/src/safe-text/pr-tour-block.ts";
 import { confirmTexts, type TextChoice, type TextItem } from "./ship-texts.ts";
@@ -29,6 +29,8 @@ import { askHostTips, hostTipCapability, hostTipOnPushCapability, tellPushedTip,
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
 import { pairsOf } from "../../services/git/pairs.ts";
 import { hostHas, readCapabilities } from "../../services/host/capability.ts";
+import { prHeadCapability, readPrHead } from "../../services/git/pr-head.ts";
+import { assemblePrTitle, ticketTopic } from "../../../../shared/src/safe-text/pr-title.ts";
 import { alignCount } from "../../../../shared/src/ticket/aligned.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
 import { chooseCaptures, publishCaptures, type CapturesChoice } from "./ship-captures.ts";
@@ -206,7 +208,11 @@ export async function cmdShip(
     if (plan.proof === "host") ctx.out(`agent/${plan.task}: GitHub holds the previous delivery, kept by the host: replaced under that lease`);
   }
   // The proposed texts of the pull requests, shown before anything is signed.
-  const texts = await confirmTexts(ctx, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
+  // T-244: the topic of the ticket's titles (the QA's, read only from a host that announces it; else the ticket's title cut).
+  const head = await readPrHead(t, prHeadCapability(ctx, host));
+  for (const why of head.refused) ctx.out(`the ${why}: the ticket's title is used for the topic instead`);
+  const topic = head.topic ?? ticketTopic(t.title);
+  const texts = await confirmTexts(ctx, await textItems(ctx, root, ownerRepo, t, steps, specCommit, topic));
   // Said before the question: what is already on GitHub as the team's branch is not touched (spec T-74, point 4).
   for (const [i, { plan }] of steps.entries()) {
     if (plan.shipped && !plan.rewrite && plan.commits.length === 0 && !(specCommit && i === steps.length - 1)) {
@@ -454,16 +460,21 @@ function tourOf(c: ReturnType<Map<string, TextChoice>["get"]>, links: Awaited<Re
 // mechanical text when there is none), or an
 // open one whose text on GitHub is not the proposal. An open pull request
 // without a proposal keeps what GitHub has. Nothing is created unseen.
-async function textItems(
-  ctx: Context, root: string, ownerRepo: string, t: TicketStack, steps: Step[], specCommit: boolean,
+export async function textItems(
+  ctx: Context, root: string, ownerRepo: string, t: TicketStack, steps: Step[], specCommit: boolean, topic: string,
 ): Promise<TextItem[]> {
   const items: TextItem[] = [];
   for (const [i, step] of steps.entries()) {
-    const proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
     const { plan } = step;
+    // T-244: the title of a ticket with several pull requests is assembled here: the ticket's topic, the step, the place. One pull
+    // request keeps its title. The place counts the ticket's pull requests (cancelled left out, merged counted): `total`.
+    const assemble = (x: PrText): PrText => t.subtasks.length < 2 || topic === "" ? x
+      : { title: assemblePrTitle({ stepTitle: x.title, topic, n: step.n, total: t.subtasks.length }), body: x.body };
+    const given = t.proposals.find((p) => p.subtask === step.subtask.id);
+    const proposal = given === undefined ? undefined : assemble(given);
     const branch = `agent/${plan.task}`;
     const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.title, carries: step.subtask.carries };
-    const mechanical = () => mechanicalPrText(ctx, root, branch, plan.limit, plan.tip, about);
+    const mechanical = async () => assemble(await mechanicalPrText(ctx, root, branch, plan.limit, plan.tip, about));
     const tour = tourInputFor(t.tour, t.id, ownerRepo, step.subtask.id) ?? undefined;
     const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical, ...(tour ? { tour } : {}) };
     if (step.open) {
@@ -471,8 +482,9 @@ async function textItems(
       if (!proposal) continue;
       const text = await openPrText(ctx, root, ownerRepo, step.open);
       // What GitHub holds is the text that was published, author line included: the proposal is compared as it would be published.
-      const a = cleanPrText({ title: text.title, body: withoutSection(withoutTourBlock(text.body)) }), b = withAuthorLine(cleanPrText(proposal));
-      if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });
+      // A title already open is never rewritten here (the human may have changed it; its place is T-245's): it is compared on the body, and the proposal keeps GitHub's title.
+      const a = cleanPrText({ title: text.title, body: withoutSection(withoutTourBlock(text.body)) }), b = withAuthorLine(cleanPrText({ title: text.title, body: proposal.body }));
+      if (a.body !== b.body) items.push({ ...base, proposal: { title: text.title, body: proposal.body }, open: { url: step.open, text } });
     } else if (plan.commits.length > 0 || plan.rewrite || plan.shipped || (specCommit && i === steps.length - 1)) {
       items.push(base);
     }
