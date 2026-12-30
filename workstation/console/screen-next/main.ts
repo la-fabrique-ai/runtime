@@ -15,7 +15,7 @@ import { whileModel } from "./model/while-model.ts";
 import { AnswerDrafts } from "./shell/answer-drafts.ts";
 import { shell, type ShellView } from "./shell/shell.ts";
 import { viewportSize, viewportWidth } from "./shell/viewport.ts";
-import { HOST, OPEN_OLD, PAGE, PILOT_INTENT, PILOT_PANEL, PILOT_PART, QA_CHECKS, TABS, TEAM_VIEW, TICKET, TOUR_SEEN } from "./shared-keys.ts";
+import { HOST, OPEN_OLD, PAGE, PILOT_INTENT, PILOT_PANEL, PILOT_PART, OPEN_AT, QA_CHECKS, TABS, TEAM_VIEW, TICKET, TOUR_SEEN } from "./shared-keys.ts";
 import { widthsFor, widthsKey } from "./state/widths.ts";
 import { BriefDeposit } from "./store/brief-deposit.ts";
 import { NewTicketStore } from "./store/new-ticket-store.ts";
@@ -61,6 +61,7 @@ import { listKey } from "./state/list-keys.ts";
 import type { SubtaskMenu } from "./shell/subtask-menu.ts";
 import { ticketPageModel } from "./ticket/page-model.ts";
 import { TabsScroll } from "./ticket/tabs-scroll.ts";
+import { isTab } from "./ticket/tabs.ts";
 import { questionsModel } from "./ticket/tab-questions.ts";
 import { panelHost, pilotPanelModel } from "./ticket/pilot-model.ts";
 import { ChainStore } from "./store/chain-store.ts";
@@ -106,6 +107,8 @@ export default class NextConsole extends View {
   private lastIntent = 0;
   private readonly intents = new IntentReader();
   private sharedPart = "";
+  /** The ticket page asked for at the start (`OPEN_AT`), opened once when the host is known. */
+  private openAt: { ticket: string; tab: string | undefined } | null | undefined;
   /** The page « Pilote » in blocks: the layout is set and selected from here (never from a drawing). `windowOk`: the window of T-200 may open (no block, or the layout was refused). */
   private readonly layoutDriver = new PilotLayoutDriver();
   private windowOk = false;
@@ -216,7 +219,7 @@ export default class NextConsole extends View {
     // The parts' beat: what they share, what they asked, the layout and the window follow within a second (a click in a part is not left waiting for the slow beat).
     cx.timer.every(PARTS_MS, () => { this.partsTick(); this.pilotWindowTick(); });
     cx.timer.every(CODE_CHECK_MS, watch);
-    cx.timer.every(TICK_MS, () => { this.prepareAnswers(); shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); briefPage.tick(); pilotPage.tick(); project.tick(); notebook.tick(); hosts.tick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
+    cx.timer.every(TICK_MS, () => { this.openAtStart(); this.prepareAnswers(); shellStore.tick(); you.tick(); ticket.tick(); tickets.tick(); briefs.tick(); briefPage.tick(); pilotPage.tick(); project.tick(); notebook.tick(); hosts.tick(); this.stores?.chat.tick(panelHost(ticket.open, shellStore.host), (ticket.pilot.open && (ticket.open !== null || tickets.active || briefs.active)) || pilotPage.active); });
     // The Pilot's conversation is named by its own reading, so a text typed for it is bound to the conversation it was typed under.
     cx.timer.every(PILOT_READ_MS, () => { const host = shellStore.host; if (host !== null) void pilot.refresh(host); });
     // What the console closed on, read before « Briefs » opens (opening writes the shared key).
@@ -226,6 +229,22 @@ export default class NextConsole extends View {
     // The console closed on « Briefs »: the page is read as if it were opened (the host may not be known yet: the timer reads then).
     if (briefs.active) briefs.open();
     if (restored !== null) this.stores?.briefPage.restore(restored.set, restored.entry);
+  }
+
+  /** The ticket page named by `OPEN_AT`, once, when a host is known: the page the capture tool shows without a click. Never a path or a command: a key and a tab of the page. */
+  private openAtStart(): void {
+    const s = this.stores;
+    if (s === null || this.openAt === null) return;
+    if (this.openAt === undefined) {
+      const raw = shared(OPEN_AT) as { ticket?: unknown; tab?: unknown } | null;
+      this.openAt = typeof raw?.ticket === "string" && /^T-\d{1,6}$/.test(raw.ticket) ? { ticket: raw.ticket, tab: typeof raw.tab === "string" ? raw.tab : undefined } : null;
+      if (this.openAt === null) return;
+    }
+    const host = s.shell.host;
+    if (host === null) return;
+    const { ticket, tab } = this.openAt;
+    this.openAt = null;
+    s.ticket.openTicket(host, ticket, isTab(tab) ? tab : undefined);
   }
 
   /** One field per question the open ticket asks (« Suivi »'s head and « Questions » share it): made when the questions arrive, so the drawing only reads. */
