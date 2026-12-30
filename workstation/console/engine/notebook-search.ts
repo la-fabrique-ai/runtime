@@ -8,7 +8,7 @@
 // already cleaned by the engine; it is ranked and counted here, never read as an instruction.
 import Fuse, { type IFuseOptions } from "fuse.js";
 import type { NotebookEntryView, NotebookSubjectView, Results } from "./contract.ts";
-import { MAX_SEARCH, type Passage } from "./ticket-search.ts";
+import { MAX_SEARCH, patternOf, type Passage } from "./ticket-search.ts";
 
 export type NotebookData = Results["notebook.read"];
 export type NotebookTab = "subjects" | "pending" | "observations" | "setAside";
@@ -57,7 +57,8 @@ function rank(docs: readonly Doc[], text: string): NotebookHit[] {
   if (typed !== null) {
     for (const d of docs) if (d.tickets.some((k) => k.match(/(\d+)$/)?.[1] === String(Number(typed[1])))) hits.set(d.id, { id: d.id, title: [] });
   }
-  for (const r of new Fuse(docs, OPTIONS).search(text)) {
+  const pattern = patternOf(text);
+  for (const r of pattern === "" ? [] : new Fuse(docs, OPTIONS).search(pattern)) {
     const hit: NotebookHit = hits.get(r.item.id) ?? { id: r.item.id, title: [] };
     const m = (r.matches ?? []).find((x) => x.key === "title");
     if (m !== undefined) hit.title = passagesOf(m.indices, r.item.title.length);
