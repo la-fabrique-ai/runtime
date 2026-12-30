@@ -535,7 +535,7 @@ export default class NextConsole extends View {
   /** The button of approval in two parts, the same on « Suivi », « Spec » and « Plan »: the plan's « Approuver et donner le départ », the spec's menu « sans moi ». */
   private chainBinding(t: TicketStore, f: FollowStore): ChainBinding {
     const c = this.stores!.chain;
-    const run = (file: "spec" | "split", revision: number, id: string): void => { if (id === "auto") void c.approveAuto(revision); else if (id === "only") void c.approveOnly(file, revision); };
+    const run = (file: "spec" | "split", revision: number, id: string): void => { if (id === "auto") void c.approveAuto(revision); else if (id === "autoPlan") void c.approvePlanAlone(revision); else if (id === "only") void c.approveOnly(file, revision); };
     return {
       open: c.menuOpen && c.menuAt === "" && t.busy === null, index: c.menuIndex, focus: this.menuFocus, line: c.line(),
       onMain: (file, revision) => { if (file === "split") void c.approveAndStart(revision); else void c.approveOnly(file, revision); },

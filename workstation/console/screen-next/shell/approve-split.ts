@@ -5,6 +5,7 @@ import type { FocusHandle } from "gpui-kit";
 import { div } from "gpui-kit";
 import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
+import { chainEntries } from "../state/chain-entries.ts";
 import { splitButton } from "./split-button.ts";
 
 /** What the page knows of the menu (drawn) and what a click or a key does (the handlers); the ticket page makes one. */
@@ -22,7 +23,7 @@ export type ChainBinding = {
 const LABELS = [WORDS.chain.plan, WORDS.chain.spec, WORDS.chain.start];
 
 export function approveSplit(id: string, file: "spec" | "split", revision: number, busy: string | null, chain: ChainBinding) {
-  const entries = file === "split" ? [{ id: "only", label: WORDS.chain.only }] : [{ id: "auto", label: WORDS.chain.auto }];
+  const entries = chainEntries(file);
   return splitButton(id, {
     label: file === "split" ? WORDS.chain.plan : WORDS.chain.spec, labels: LABELS, more: WORDS.chain.more, entries,
     open: chain.open, index: chain.index, busy: busy !== null, focus: chain.focus,
