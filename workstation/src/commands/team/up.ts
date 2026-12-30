@@ -9,6 +9,7 @@ import { answered, banHint, HostUnreachable, remoteAttach, remoteAttachForwardin
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import type { LeftInstance } from "../../services/host/last-update.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import type { StepsWriter } from "../../services/host/steps-writer.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
 export const STATUS = ["forge-host", "team", "status", "--json", "--quick"];
@@ -58,7 +59,7 @@ function parseMembers(stdout: string): StatusRow[] | null {
 // `todo`: where what is left to do goes, for the caller's final block (forge
 // update adds its own); without it, up writes its own block.
 // `left`: où vont les VM que l'hôte a laissées en attente d'un redémarrage (nom, raison), pour ce que `forge update` garde.
-export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[], left?: LeftInstance[]): Promise<number> {
+export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[], left?: LeftInstance[], steps?: StepsWriter): Promise<number> {
   const mine: NextAction[] = [];
   await checkLocalHc(ctx);
   // Which containers exist before the host converges: the ones that appear were
@@ -69,8 +70,12 @@ export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[], le
   // the host converges with the mirror it has.
   const prepared = await prepareMirrors(ctx, host);
   for (const l of prepared.late) ctx.err(`WARNING: ${staleMessage(l)}`);
-  const converge = ["forge-host", "team", "converge"];
-  const converged = await (prepared.needAgent ? remoteAttachForwarding(ctx, host, converge) : remoteAttach(ctx, host, converge));
+  // With a steps file, the host announces its phases on its output, in a fixed format (--announce-steps): the lines are
+  // read here, taken out of what the human sees, and written to the file. Without one, the call is what it always was.
+  const announced = steps?.enabled === true;
+  const converge = ["forge-host", "team", "converge", ...(announced ? ["--announce-steps"] : [])];
+  const attach = announced ? { onStdoutLine: (line: string) => steps.converge(line) } : undefined;
+  const converged = await (prepared.needAgent ? remoteAttachForwarding(ctx, host, converge, attach) : remoteAttach(ctx, host, converge, false, attach));
   if (converged === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
   if (converged !== 0) return converged;
   const status = await remoteExec(ctx, host, STATUS);

@@ -9,7 +9,7 @@ import { runWithDiagnostic } from "./ui/diagnostic.ts";
 import { UsageError } from "../../shared/src/workstation-api/envelope.ts";
 import { cmdCompletion } from "./commands/completion.ts";
 import { cmdInstall } from "./commands/machine/install.ts";
-import { cmdUpdate } from "./commands/machine/update.ts";
+import { cmdUpdate, isUpdateAnswer, UPDATE_ANSWERS } from "./commands/machine/update.ts";
 import { cmdAttach } from "./commands/machine/attach.ts";
 import { cmdDetach } from "./commands/machine/detach.ts";
 import { cmdRemove } from "./commands/machine/remove.ts";
@@ -78,6 +78,8 @@ const FROM_HERE: Record<string, string> = {
 
 type LaptopOptions = {
   remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; reinstall?: boolean; fingerprint?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean; main?: boolean;
+  // forge update and forge install: the steps file (T-241), and forge update's answers given in advance.
+  stepsFile?: string; answers?: string[];
   // forge init.
   agent?: string;
   // forge call.
@@ -117,7 +119,7 @@ async function dispatch(
       return cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
     case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
-    case "update": return cmdUpdate(ctx, { host: laptop.host, force });
+    case "update": return cmdUpdate(ctx, { host: laptop.host, force, stepsFile: laptop.stepsFile, answers: laptop.answers });
     case "attach": return cmdAttach(ctx, a);
     case "detach": return cmdDetach(ctx, a);
     case "remove": return cmdRemove(ctx, { host: laptop.host, force });
@@ -265,7 +267,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   const { values, positionals } = parseArgs({
     args: process.argv.slice(2),
     options: {
-      force: { type: "boolean" },
+      force: { type: "boolean" }, "steps-file": { type: "string" }, answer: { type: "string", multiple: true },
       remote: { type: "string" }, host: { type: "string" }, "ssh-persist": { type: "string" },
       json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
       pid: { type: "string" }, "rss-kib": { type: "string" }, count: { type: "string" }, "limit-kib": { type: "string" }, "peak-kib": { type: "string" }, fresh: { type: "boolean" }, "bypass-permissions": { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
@@ -353,6 +355,15 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if ((values.pid !== undefined || values["rss-kib"] !== undefined || values.count !== undefined || values["limit-kib"] !== undefined || values["peak-kib"] !== undefined) && cmd !== "notify") {
     throw new ForgeError("--pid, --rss-kib, --count, --limit-kib and --peak-kib only go with notify");
   }
+  if (values["steps-file"] !== undefined && cmd !== "install" && cmd !== "update") {
+    throw new ForgeError("--steps-file only goes with install and update: forge update --host <name> --steps-file /path/steps.log");
+  }
+  if (values.answer !== undefined && cmd !== "update") {
+    throw new ForgeError("--answer only goes with update: forge update --host <name> --answer go-back-or-diverge");
+  }
+  for (const a of values.answer ?? []) {
+    if (!isUpdateAnswer(a)) throw new ForgeError(`--answer takes one of ${UPDATE_ANSWERS.join(", ")}, not ${a.slice(0, 60)}`);
+  }
   if (values["ask-again"] && cmd !== "install") throw new ForgeError("--ask-again only goes with install: forge install --ask-again");
   if (values.agent !== undefined && cmd !== "init") throw new ForgeError("--agent only goes with init: forge init --agent <claude|codex|opencode>");
   if (values["ssh-persist"] !== undefined && cmd !== "install") {
@@ -362,6 +373,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values.fingerprint && cmd !== "hosts") throw new ForgeError("--fingerprint only goes with hosts: forge hosts --fingerprint <name>");
   const laptop = {
     reinstall: values.reinstall === true, fingerprint: values.fingerprint === true,
+    stepsFile: values["steps-file"], answers: values.answer,
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent, main: values.main === true,
     by: values.by, paramsFile: values["params-file"],

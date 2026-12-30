@@ -14,6 +14,7 @@ import { HostUnreachable } from "../src/services/host/remote.ts";
 import {
   forgeKeyPath, inventoryPath, knownHostsPath, loadHosts, preferencesPath, saveHost, type InstallStep,
 } from "../src/services/host/state.ts";
+import { readSteps } from "../../shared/src/steps/steps-file.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
 
 // Every laptop path lives in a temporary home: never the real one, never the
@@ -1105,4 +1106,32 @@ test("a remote host too small for one executor of 2 GiB is told so after its fir
   await assert.rejects(cmdInstall(ctx, REMOTE), /forge-acme has 3\.7 GiB[^]*one executor of 2 GiB/);
   assert.ok(!called(ctx).some((c) => c.startsWith("ansible-galaxy collection") || (c.startsWith("ansible-playbook") && !c.endsWith("--version"))), called(ctx).join("\n"));
   assert.deepEqual(loadHosts()[0].done, []);
+});
+
+// T-241.1: --steps-file announces the steps the command runs (the ones already done are not announced).
+test("install --steps-file announces the steps it runs, and the terminal says what it said", async () => {
+  const world: World = { vm: null };
+  await finishedLocal(world);
+  const plain = laptop(world);
+  assert.equal(await cmdInstall(plain, OPTS), 0);
+
+  const file = join(home, "install-steps.log");
+  const ctx = laptop(world);
+  assert.equal(await cmdInstall(ctx, { ...OPTS, stepsFile: file }), 0);
+  const r = readSteps(readFileSync(file, "utf8"), "install");
+  assert.deepEqual(r.steps.filter((s) => s.status !== "pending").map((s) => [s.id, s.status]),
+    [["inventory", "done"], ["playbook", "done"], ["ssh", "done"], ["claude", "done"], ["setup", "done"], ["image", "done"]]);
+  assert.equal(r.rejected, 0);
+  assert.deepEqual(ctx.out_lines, plain.out_lines);
+  assert.deepEqual(ctx.err_lines, plain.err_lines);
+});
+
+test("install --steps-file: a step that fails is the one announced as failed", async () => {
+  const world: World = { vm: null };
+  await finishedLocal(world);
+  const file = join(home, "install-steps.log");
+  const ctx = laptop(world, { attachRules: [{ match: "ansible-playbook", code: 2 }] });
+  await assert.rejects(cmdInstall(ctx, { ...OPTS, stepsFile: file }), ForgeError);
+  const r = readSteps(readFileSync(file, "utf8"), "install");
+  assert.deepEqual(r.steps.filter((s) => s.status !== "pending").map((s) => [s.id, s.status]), [["inventory", "done"], ["playbook", "failed"]]);
 });
