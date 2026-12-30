@@ -157,6 +157,10 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
       attachCalls.push({ argv, opts: attachOpts });
       const joined = argv.join(" ");
       const rule = (opts.attachRules ?? []).find((r) => joined.includes(r.match));
+      // Un programme lancé avec `onStdoutLine` : les lignes de `stdout` de la règle y passent ; celles qu'il ne prend pas sont la sortie.
+      if (rule?.stdout !== undefined) {
+        for (const line of rule.stdout.split("\n").filter((l) => l !== "")) if (attachOpts?.onStdoutLine?.(line) !== true) out_lines.push(line);
+      }
       if (rule) return rule.code ?? 0;
       if (opts.incus && argv[0] === "incus") return opts.incus.run(argv.slice(1)).code;
       return opts.attachCode ?? 0;

@@ -40,6 +40,7 @@ import {
   saveDeclined, saveHost, selectHost, validHostName, type InstallStep, type LaptopHost, type Question,
 } from "../../services/host/state.ts";
 import { hasProject } from "../team/up.ts";
+import { stepsWriter, type StepsWriter } from "../../services/host/steps-writer.ts";
 import { clearRedo } from "../../services/host/last-update.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 import { ensureHostCertificate, takesCertificate, trustAuthority, writeCertificateVars } from "../../services/install/host-cert.ts";
@@ -51,6 +52,8 @@ export type InstallOptions = {
   now?: () => Date; askAgain?: boolean;
   // Install over a host that is already a forge (T-40.2), after a yes.
   reinstall?: boolean;
+  // Où la commande annonce ses étapes à un programme (shared/src/steps/steps-file.ts) ; absent : rien n'est écrit.
+  stepsFile?: string;
 };
 
 type Outcome = "done" | "already there" | "declined";
@@ -96,14 +99,20 @@ async function hostAgentKind(ctx: Context, host: LaptopHost): Promise<AgentKind 
 
 export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promise<number> {
   // The admin's connection forge opens (once, before the playbook) is closed when the install ends, however it ends.
+  const steps = stepsWriter(opts.stepsFile, "install");
   try {
-    return await install(ctx, opts);
+    const code = await install(ctx, opts, steps);
+    steps.finish(code === 0);
+    return code;
+  } catch (e) {
+    steps.finish(false);
+    throw e;
   } finally {
     await closeAdminConnections(ctx);
   }
 }
 
-async function install(ctx: Context, opts: InstallOptions): Promise<number> {
+async function install(ctx: Context, opts: InstallOptions, steps: StepsWriter): Promise<number> {
   const checkout = opts.checkout ?? repoRoot();
   if (opts.sshPersist !== undefined && !PERSIST.test(opts.sshPersist)) {
     throw new ForgeError(`--ssh-persist takes a number and s, m, h, d or w (30m, 8h, 2d), not ${opts.sshPersist}`);
@@ -156,13 +165,16 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   const step = async (s: InstallStep, run: () => Promise<Outcome>, always = false): Promise<void> => {
     if (!always && host.done.includes(s)) { outcomes.push([s, "already there"]); return; }
     let outcome: Outcome;
+    steps.begin(s);
     try {
       outcome = await run();
     } catch (e) {
+      steps.fail(s);
       if (!(e instanceof ForgeError)) throw e;
       const Failure = e instanceof HostUnreachable ? HostUnreachable : ForgeError;
       throw new Failure(`${e.message}\nThe ${label(s, host.kind, agentKind, host.vmSupport === true)} step failed: ${next(s)}`);
     }
+    steps.end(s);
     host.done = INSTALL_STEPS.filter((x) => x === s || host.done.includes(x));
     saveHost(host);
     outcomes.push([s, outcome]);

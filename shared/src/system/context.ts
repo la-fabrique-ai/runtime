@@ -27,7 +27,9 @@ export type ExecOptions = {
   // programme dans une VM peut répondre sans fin).
   maxOutputBytes?: number;
 };
-export type AttachOptions = { env?: Record<string, string>; cwd?: string };
+// `onStdoutLine` : la sortie du programme passe par un tuyau, ligne à ligne ; une ligne que le rappel prend (vrai) n'est
+// pas écrite sur la sortie du processus, les autres passent telles quelles. Absent : la sortie est héritée, comme toujours.
+export type AttachOptions = { env?: Record<string, string>; cwd?: string; onStdoutLine?: (line: string) => boolean };
 
 export type Prompt = {
   // Le numéro affiché que l'utilisateur a choisi, de 1 à items.length (pas
@@ -234,11 +236,25 @@ function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
 // superpose à l'environnement hérité ; opts.cwd absent : celui de forge.
 function attach(argv: string[], opts?: AttachOptions): Promise<number> {
   return new Promise((resolve) => {
+    const filter = opts?.onStdoutLine;
     const child = spawn(argv[0], argv.slice(1), {
-      stdio: "inherit",
+      stdio: filter === undefined ? "inherit" : ["inherit", "pipe", "inherit"],
       env: opts?.env ? { ...process.env, ...opts.env } : process.env,
       cwd: opts?.cwd,
     });
+    if (filter !== undefined) {
+      let rest = "";
+      child.stdout!.setEncoding("utf8");
+      child.stdout!.on("data", (c: string) => {
+        rest += c;
+        for (let nl = rest.indexOf("\n"); nl !== -1; nl = rest.indexOf("\n")) {
+          const line = rest.slice(0, nl);
+          rest = rest.slice(nl + 1);
+          if (!filter(line)) process.stdout.write(`${line}\n`);
+        }
+      });
+      child.stdout!.on("end", () => { if (rest !== "" && !filter(rest)) process.stdout.write(rest); });
+    }
     child.on("error", () => resolve(127));
     child.on("close", (code, signal) => resolve(exitCode(code, signal)));
   });

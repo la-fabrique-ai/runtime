@@ -1,7 +1,7 @@
 // Commands run on the forge host from the laptop, over the SSH alias forge
 // wrote in ~/.ssh/config.d/agent-forge.config; and the admin's, by address,
 // on a machine that has no alias (yet).
-import { answerText, ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
+import { answerText, ForgeError, type AttachOptions, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
 import { shellQuote } from "../../../../shared/src/safe-text/shell.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -88,10 +88,10 @@ function sayOutdated(ctx: Context, host: { name: string }, argv: string[], code:
 }
 
 // Inherits the terminal; `tty` for a command that asks the user something.
-export async function remoteAttach(ctx: Context, host: LaptopHost, argv: string[], tty = false): Promise<number> {
+export async function remoteAttach(ctx: Context, host: LaptopHost, argv: string[], tty = false, opts?: AttachOptions): Promise<number> {
   const shut = await passGate(ctx, host);
   if (shut !== null) { ctx.err(shut.stderr.trimEnd()); return shut.code; }
-  return sayOutdated(ctx, host, argv, await ctx.attach(["ssh", ...NO_AGENT, ...(tty ? ["-t"] : []), host.name, "--", remoteCommand(argv)]));
+  return sayOutdated(ctx, host, argv, await ctx.attach(["ssh", ...NO_AGENT, ...(tty ? ["-t"] : []), host.name, "--", remoteCommand(argv)], opts));
 }
 
 // The agent forwarded, for the host commands that reach GitHub with it (the
@@ -100,8 +100,8 @@ export async function remoteAttach(ctx: Context, host: LaptopHost, argv: string[
 // to a multiplexed session only if the master connection does, and the master
 // is opened by forge without it (services/host/connection.ts). This costs one key touch
 // per command, which suits a deliberate gesture.
-export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: string[]): Promise<number> {
-  return ctx.attach(["ssh", "-A", "-o", "ControlPath=none", host.name, "--", remoteCommand(argv)]).then((code) => sayOutdated(ctx, host, argv, code));
+export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: string[], opts?: AttachOptions): Promise<number> {
+  return ctx.attach(["ssh", "-A", "-o", "ControlPath=none", host.name, "--", remoteCommand(argv)], opts).then((code) => sayOutdated(ctx, host, argv, code));
 }
 
 // The same, its output captured (forge sync --json keeps stdout for its own

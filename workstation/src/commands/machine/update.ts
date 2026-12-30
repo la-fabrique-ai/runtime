@@ -16,9 +16,23 @@ import { checkoutHead, INSTALL_STEPS, playbook, resumeCommand } from "./install.
 import { hostForgeCommit, relation, short } from "../../services/host/behind.ts";
 import { captureOutput, writeLastUpdate, type LeftInstance } from "../../services/host/last-update.ts";
 import { up } from "../team/up.ts";
+import { stepsWriter, type StepsWriter } from "../../services/host/steps-writer.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
-export type UpdateOptions = { host?: string; checkout?: string; now?: () => Date; force?: boolean };
+// Les questions que `forge update --force` pose, et que la carte de la console peut couvrir : une réponse donnée d'avance
+// (`--answer <question>`) vaut oui à cette question seule, sans --force. Liste fermée : toute autre valeur est refusée.
+//   deploy-without-version : déployer sans savoir ce que l'hôte fait tourner ;
+//   go-back-or-diverge     : revenir en arrière, ou diverger du commit que l'hôte fait tourner.
+export const UPDATE_ANSWERS = ["deploy-without-version", "go-back-or-diverge"] as const;
+export type UpdateAnswer = (typeof UPDATE_ANSWERS)[number];
+export const isUpdateAnswer = (v: string): v is UpdateAnswer => (UPDATE_ANSWERS as readonly string[]).includes(v);
+
+export type UpdateOptions = {
+  host?: string; checkout?: string; now?: () => Date; force?: boolean;
+  // Où la commande annonce ses étapes à un programme (shared/src/steps/steps-file.ts) ; absent : rien n'est écrit.
+  stepsFile?: string;
+  answers?: readonly string[];
+};
 
 // Au-delà, le résumé rappelle que forge install met aussi le système à jour.
 const SYSTEM_DAYS = 30;
@@ -75,6 +89,15 @@ async function outsideDeploy(ctx: Context, checkout: string, from: string, to: s
   return outsideAreas(r.stdout);
 }
 
+function answersOf(list: readonly string[] | undefined): ReadonlySet<UpdateAnswer> {
+  const given = new Set<UpdateAnswer>();
+  for (const a of list ?? []) {
+    if (!isUpdateAnswer(a)) throw new ForgeError(`--answer takes one of ${UPDATE_ANSWERS.join(", ")}, not ${a.slice(0, 60)}`);
+    given.add(a);
+  }
+  return given;
+}
+
 export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise<number> {
   const checkout = opts.checkout ?? repoRoot();
   const now = (opts.now ?? (() => new Date()))();
@@ -88,9 +111,13 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
   if (!INSTALL_STEPS.every((s) => host.done.includes(s))) {
     throw new ForgeError(`${host.name}'s install is not finished: ${resumeCommand(host)}`);
   }
+  const steps = stepsWriter(opts.stepsFile, "update");
   try {
-    return await update(ctx, host, checkout, now, opts.force === true);
+    const code = await update(ctx, host, checkout, now, { force: opts.force === true, answers: answersOf(opts.answers) }, steps);
+    steps.finish(code === 0);
+    return code;
   } catch (e) {
+    steps.finish(false);
     if (!(e instanceof HostUnreachable)) throw e;
     ctx.err(e.message);
     return 2;
@@ -120,7 +147,13 @@ export async function requireIncusBeforeDeploy(ctx: Context, host: LaptopHost): 
   }
 }
 
-async function update(realCtx: Context, host: LaptopHost, checkout: string, now: Date, force: boolean): Promise<number> {
+type Consent = { force: boolean; answers: ReadonlySet<UpdateAnswer> };
+
+async function update(realCtx: Context, host: LaptopHost, checkout: string, now: Date, consent: Consent, steps: StepsWriter): Promise<number> {
+  // A question is open to a yes given in advance for it (--answer), or to --force, which asks it; --force alone never answers.
+  const open = (q: UpdateAnswer): boolean => consent.force || consent.answers.has(q);
+  const yes = async (q: UpdateAnswer, label: string): Promise<boolean> => consent.answers.has(q) || (await ctx.prompt.confirm(label)) === true;
+  steps.begin("verify");
   // What the command says is kept (bounded) in last-update.json, once it has run to its end.
   const captured = captureOutput(realCtx);
   const ctx = captured.ctx;
@@ -131,11 +164,11 @@ async function update(realCtx: Context, host: LaptopHost, checkout: string, now:
   // L'hôte n'a pas dit son commit : sans lui, rien ne prouve qu'on avance. Refus, sauf --force après un oui.
   if (asked.kind === "failed") {
     ctx.out(`${host.name} did not say which commit it runs: ${asked.why}`);
-    if (!force) {
+    if (!open("deploy-without-version")) {
       ctx.out(`Nothing was deployed on ${host.name}: fix that, then forge update --host ${host.name}. To deploy this checkout anyway: forge update --host ${host.name} --force.`);
       return 1;
     }
-    if ((await ctx.prompt.confirm(`Deploy ${short(head || undefined)} on ${host.name} without knowing what it runs?`)) !== true) {
+    if (!(await yes("deploy-without-version", `Deploy ${short(head || undefined)} on ${host.name} without knowing what it runs?`))) {
       ctx.out(`Nothing was deployed on ${host.name}.`);
       return 1;
     }
@@ -152,19 +185,20 @@ async function update(realCtx: Context, host: LaptopHost, checkout: string, now:
           ? `This checkout is at ${short(head)}, which does not contain what ${host.name} runs (${short(old)}): the two have diverged.`
           : `This checkout is at ${short(head)}, and does not have what ${host.name} runs (${short(old)}) even after git fetch.`;
       ctx.out(what);
-      if (!force) {
+      if (!open("go-back-or-diverge")) {
         ctx.out(`Nothing was deployed on ${host.name}: git pull, then forge update --host ${host.name}. To deploy this checkout anyway: forge update --host ${host.name} --force.`);
         return 1;
       }
       const question = rel === "behind"
         ? `Go back: deploy ${short(head)} on ${host.name} in place of the newer ${short(old)}?`
         : `Diverge: deploy ${short(head)} on ${host.name} in place of ${short(old)}, which it does not contain?`;
-      if ((await ctx.prompt.confirm(question)) !== true) {
+      if (!(await yes("go-back-or-diverge", question))) {
         ctx.out(`Nothing was deployed on ${host.name}.`);
         return 1;
       }
     }
   }
+  steps.begin("deploy");
   await playbook(ctx, host, checkout, { tags: ["forge-deploy"] });
   if (head) host.deployed = head; else delete host.deployed;
   saveHost(host);
@@ -204,6 +238,7 @@ async function update(realCtx: Context, host: LaptopHost, checkout: string, now:
   // The shared connection, opened once and without the agent, for what follows.
   await ensureConnection(ctx, host);
   await runSetup(ctx, host);
+  steps.end("deploy");
   // L'image n'est construite que par forge install (#230).
   for (const kind of hostImages(host)) {
     const image = await imageDecision(ctx, host, checkout, kind);
@@ -212,7 +247,9 @@ async function update(realCtx: Context, host: LaptopHost, checkout: string, now:
     else if (image === "ask") install(`${name} was built from a commit this checkout does not know`, `asks whether to rebuild ${name}`);
   }
   const left: LeftInstance[] = [];
-  const code = await up(ctx, host, todo, left);
+  // The three phases of converge: the host announces them (team converge --announce-steps), the first one from here.
+  steps.begin("orchestrator-control");
+  const code = await up(ctx, host, todo, left, steps);
   for (const l of lines) ctx.out(l);
   // A command that stopped before here (a refusal, a host that does not answer) wrote nothing: the old file stays.
   if (code === 0) {
