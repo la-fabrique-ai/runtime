@@ -9,6 +9,7 @@ import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../container-api/missions.ts";
 import { HOST_GIT_CWD } from "../services/git/mirror.ts";
+import { updateLockField } from "../services/project/update-lock.ts";
 import { branchRecord } from "../services/git/branch-records.ts";
 import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../services/briefs/store.ts";
 import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
@@ -228,7 +229,7 @@ export function pauseText(p: PauseState): string {
 export async function readStatus(ctx: Context, p: ProjectConfig): Promise<Result<"status">> {
   const { members } = await memberStatuses(ctx, p, null);
   const pilotRestart = pilotRestartReading();
-  return { members, problems: null, tickets: null, ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}) };
+  return { members, problems: null, tickets: null, ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}), ...updateLockField(new Date()) };
 }
 
 // `tickets.list` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.

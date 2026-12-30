@@ -47,6 +47,7 @@ import { relayReadyCommand } from "./relay-ready.ts";
 import { repoCheckCommand } from "./repo-check.ts";
 import { shippedCommand } from "./shipped.ts";
 import { shippedTipsCommand } from "./shipped-tips.ts";
+import { updateLockCommand } from "./update-lock.ts";
 import { acceptTicketCommand, chainTicketCommand, mergeTicketCommand, pauseTicketCommand, passTicketCommand, relaunchTicketCommand } from "./merged.ts";
 import { briefsListCommand } from "./briefs-list.ts";
 import { receiveCommand } from "./receive.ts";
@@ -55,7 +56,7 @@ import { prepareReadCommand, prepareRemoveCommand, preparePushCommand } from "./
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "shipped-tips", "merge-ticket", "chain-ticket", "pass-ticket", "pause-ticket", "resume-ticket", "relaunch-ticket", "accept-ticket", "peer-comments", "pr-states", "pr-closed",
   "briefs-receive", "briefs-push", "briefs-versions", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
-  "project-read", "project-write", "project-waits", "prepare-push", "prepare-read", "prepare-remove", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key", "relay-ready", "contributor",
+  "project-read", "project-write", "project-waits", "prepare-push", "prepare-read", "prepare-remove", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key", "relay-ready", "contributor", "update-lock",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -80,6 +81,8 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   if (sub === "relay-key") return relayKeyCommand(ctx, args.slice(1), opts);
   if (sub === "relay-ready") return relayReadyCommand(ctx, args.slice(1), opts);
   if (sub === "contributor") return contributorCommand(ctx, args.slice(1), opts);
+  // Le verrou d'une mise à jour ou d'une installation (T-241.2) : sans projet, une ligne JSON.
+  if (sub === "update-lock") return updateLockCommand(ctx, args.slice(1), opts);
   // Plusieurs dépôts en un appel : une seule connexion transmise (relecture de la #234).
   if (sub === "repo-check") return repoCheckCommand(ctx, args.slice(1));
   const cfg = loadConfig(configPath());
