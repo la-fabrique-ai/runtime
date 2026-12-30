@@ -23,6 +23,7 @@ import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
+import { PILOT_DRAFTS_CAPABILITY, isDraftId } from "../../../../shared/src/container-api/drafts.ts";
 import { HostError, type HostApi } from "./host-client.ts";
 import { stageAndState, stageFields } from "../../../../shared/src/ticket/stage-state.ts";
 import { readTicketSensitivity, type ReadSensitivity } from "../../../../shared/src/container-api/qa-tour.ts";
@@ -263,6 +264,12 @@ const VERBS: VerbSet = {
   "set-depends-on": { need: ["id", "on"] },
   "link-briefs": { need: ["id", "briefs"] },
   "write-brief": { need: ["set", "path", "text"] },
+  // Le brouillon d'un NOUVEAU brief (T-262) : le Pilote l'écrit (`id` : celui que l'hôte a rendu ; sans `id`, un brouillon neuf), dit qu'il
+  // attend une réponse, ou qu'il a fini. Aucun verbe ne dépose un brief, ne supprime un brouillon ni ne crée un ticket : ce sont les gestes
+  // de l'humain, par le protocole du poste, jamais ceux du Pilote.
+  "write-draft": { need: ["title", "text"], may: ["id"] },
+  "ask-draft": { need: ["id"] },
+  "finish-draft": { need: ["id"] },
   // Sur un ticket préparé sur un écran (spec du lot 4, §5).
   inbox: { need: ["id"] },
   ask: { need: ["id", "questions"] },
@@ -454,6 +461,50 @@ async function writeBrief(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     }
   }
   return { ok: true, tickets };
+}
+
+// Les verbes du brouillon (T-262) : l'hôte seul l'écrit, sous `.forge/drafts/<identifiant>/`. Le Pilote ne donne jamais un chemin ni un
+// nom de fichier : l'identifiant que l'hôte a rendu, validé par sa forme, ou rien pour un brouillon neuf. Le texte est un texte d'agent :
+// ses bornes et le contrôle des secrets sont ceux de l'hôte, qui refuse sans masquer. Le journal garde l'identifiant, jamais le texte.
+function draftHost(d: ChannelDeps, verb: string): HostApi & Required<Pick<HostApi, "writeDraft" | "markDraft">> {
+  const host = hostOf(d);
+  if (host.writeDraft === undefined || host.markDraft === undefined || !(host.capabilities?.() ?? []).includes(PILOT_DRAFTS_CAPABILITY)) {
+    throw new ChannelError(`${verb}: the host does not know drafts (an older host): update the host, then write the brief again; nothing was written`);
+  }
+  return host as HostApi & Required<Pick<HostApi, "writeDraft" | "markDraft">>;
+}
+
+async function viaHost<T>(verb: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    throw new ChannelError(`${verb}: the host refused: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+async function writeDraft(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
+  const host = draftHost(d, "write-draft");
+  const id = req.id === undefined ? null : req.id;
+  if (id !== null && !isDraftId(id)) throw new ChannelError("write-draft: id must be the identifier the host gave for the draft (leave it out for a new draft)");
+  const title = line(req.title, "write-draft: title");
+  const body = text(req.text, "write-draft: text", CHANNEL_FILE_MAX);
+  const request = Buffer.byteLength(JSON.stringify({ op: "draft-write", id, title, text: body }), "utf8");
+  if (request > HOST_REQUEST_MAX) {
+    throw new ChannelError(`write-draft: the draft is too large to send to the host (${request} bytes once encoded, at most ${HOST_REQUEST_MAX}): ` +
+      "fewer quotes, backslashes or control characters, or a shorter text");
+  }
+  const r = await viaHost("write-draft", () => host.writeDraft(id, title, body));
+  d.log(`write-draft ${r.id}: ${Buffer.byteLength(body, "utf8")} bytes, revision ${r.revision}`);
+  return { ok: true, id: r.id, revision: r.revision, state: r.state };
+}
+
+async function markDraft(d: ChannelDeps, req: Obj, verb: "ask-draft" | "finish-draft"): Promise<ChannelReply> {
+  const host = draftHost(d, verb);
+  if (!isDraftId(req.id)) throw new ChannelError(`${verb}: id must be the identifier the host gave for the draft`);
+  const state = verb === "ask-draft" ? "asking" : "ready";
+  const r = await viaHost(verb, () => host.markDraft(req.id as string, state));
+  d.log(`${verb} ${r.id}: ${r.state}`);
+  return { ok: true, id: r.id, revision: r.revision, state: r.state };
 }
 
 // Les tickets d'une importation (spec des briefs, §6.3). Rejouée après une
@@ -1149,6 +1200,11 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return changeDepends(d, ticketId(req.id), req.on, op === "depends-add");
     case "write-brief":
       return writeBrief(d, req);
+    case "write-draft":
+      return writeDraft(d, req);
+    case "ask-draft":
+    case "finish-draft":
+      return markDraft(d, req, op);
     case "link-briefs": {
       const id = ticketId(req.id);
       const dir = store(d);

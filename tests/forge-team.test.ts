@@ -395,6 +395,18 @@ test("control: write-brief sends its stdin verbatim, the final newline kept", as
   assert.equal(received[0], JSON.stringify({ op: "write-brief", set: "notes", path: "tech.md", text: "# Tech\n\n" }));
 });
 
+// T-262 : un brouillon s'écrit avec son titre sur la première ligne ; ask-draft et finish-draft ne prennent que l'identifiant.
+test("control: write-draft takes the title from the first line of stdin and the rest as the text; ask-draft and finish-draft take an id", async () => {
+  answer = '{"ok":true,"id":"i","revision":1,"state":"writing"}';
+  const r = await control(["write-draft"], "A title\n\n# Body\n");
+  assert.deepEqual([r.code, r.stdout], [0, "ok draft i revision 1 writing\n"]);
+  assert.equal(received[0], JSON.stringify({ op: "write-draft", title: "A title", text: "# Body\n" }));
+  await control(["write-draft", "an-id"], "T\nx\n");
+  assert.equal(received[1], JSON.stringify({ op: "write-draft", id: "an-id", title: "T", text: "x\n" }));
+  await control(["finish-draft", "an-id"], "");
+  assert.equal(received[2], JSON.stringify({ op: "finish-draft", id: "an-id" }));
+});
+
 // Après T-21 : un compte rendu laissé par une mission d'avant n'est jamais rendu
 // pour celle-ci. Le dossier de mission, que l'hôte recrée à chaque assign, date
 // le début de la mission.

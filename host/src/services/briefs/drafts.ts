@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDraftId } from "../../../../shared/src/container-api/drafts.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { isBriefPath, isSetName, writeAtomic } from "../../../../shared/src/ticket/brief-links.ts";
 import { prSecretProblems } from "../../../../shared/src/safe-text/pr-secrets.ts";
@@ -38,8 +39,7 @@ export type Draft = {
 };
 export type DraftSummary = Omit<Draft, "text">;
 
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export const isDraftId = (s: unknown): s is string => typeof s === "string" && ID.test(s);
+export { isDraftId };
 
 const draftsRoot = (store: string): string => join(store, ".forge", "drafts");
 const draftDir = (store: string, id: string): string => join(draftsRoot(store), id);

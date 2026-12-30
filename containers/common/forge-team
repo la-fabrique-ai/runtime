@@ -92,7 +92,10 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team priority <id> <0-4>                       (1 the most urgent, 4 the least, 0 none)
        forge-team set-depends-on <id> [<ticket>…]           (the tickets <id> waits for, all of them; none clears it; before <id> is launched)
        forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)
-       forge-team write-brief <set> <path>                  (the Markdown text on stdin)
+       forge-team write-brief <set> <path>                  (the Markdown text on stdin; only to update a brief the human has already deposited)
+       forge-team write-draft [<id>]                        (a NEW brief, as a draft: the title on the first line of stdin, a blank line, then the Markdown text; no <id>: a new draft, the answer gives its id and its revision; with the <id> the host gave: the draft is replaced)
+       forge-team ask-draft <id>                            (the draft waits for the human's answer)
+       forge-team finish-draft <id>                         (the draft is ready to deposit; the human alone deposits or deletes it)
   the preparation of every ticket (opened by open; the human approves and launches by their own gestures):
        forge-team inbox <id>                                (read it before you act; JSON)
        forge-team ask <id>                                  (a JSON array of {text, context, recommended, type?} on stdin; [] for none)
@@ -233,6 +236,18 @@ function controlRequest(command, args) {
     case "write-brief":
       exactly(2, "a brief set and a path ending in .md");
       return { op: "write-brief", set: args[0], path: args[1], text: readStdin("brief", true) };
+    case "write-draft": {
+      if (args.length > 1) usage("write-draft takes the draft id the host gave, or nothing for a new draft");
+      const all = readStdin("draft", true);
+      const cut = all.indexOf("\n");
+      if (cut < 0) usage("write-draft reads the title on the first line of stdin, a blank line, then the text");
+      const body = all.slice(cut + 1);
+      return { op: "write-draft", ...(args.length === 1 && { id: args[0] }), title: all.slice(0, cut).replace(/\r$/, ""), text: body.replace(/^\r?\n/, "") };
+    }
+    case "ask-draft":
+    case "finish-draft":
+      exactly(1, "the draft id the host gave");
+      return { op: command, id: args[0] };
     case "create-tickets": {
       exactly(0, "no argument");
       const shape = "create-tickets reads a JSON array of {title, text, repository, base?, briefs, priority?, on?} on stdin";
@@ -598,6 +613,11 @@ function printControl(req, reply) {
     case "propose-spec":
     case "propose-split":
       w(`ok revision ${reply.revision}`);
+      return;
+    case "write-draft":
+    case "ask-draft":
+    case "finish-draft":
+      w(`ok draft ${reply.id} revision ${reply.revision} ${reply.state}`);
       return;
     case "write-brief":
       // Les tickets qui pointent vers ce fichier : le Pilote s'en occupe dans la même conversation.

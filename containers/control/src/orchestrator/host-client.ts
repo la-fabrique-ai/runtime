@@ -1,3 +1,4 @@
+import { DRAFT_STATES, isDraftId, type DraftMark, type DraftStamp, type DraftState } from "../../../../shared/src/container-api/drafts.ts";
 import { isRedoState, REBUILD_CAPABILITY } from "../../../../shared/src/container-api/rebuild.ts";
 import { CI_STATE_CAPABILITY, isCiPass } from "../../../../shared/src/container-api/ci-state.ts";
 import { isUnprovenReason, MERGED_PROOF_CAPABILITY, PR_LEFTOVER_IDS_MAX, PR_MERGED_CAPABILITY } from "../../../../shared/src/container-api/merged-proof.ts";
@@ -169,6 +170,11 @@ export interface HostApi {
   // L'hôte seul écrit dans le dossier des briefs : un brief du Pilote (les
   // tickets qui pointent vers lui), et les liens d'un ticket.
   writeBrief(set: string, path: string, text: string): Promise<{ tickets: string[] }>;
+  // T-262 : le brouillon de brief du Pilote (`id` null : un nouveau, dont l'hôte tire l'identifiant), et ce qu'il en dit. Absents d'un hôte
+  // plus ancien, ou qui n'annonce pas PILOT_DRAFTS_CAPABILITY : le canal le refuse sans rien envoyer. Ni dépôt ni suppression : ce sont
+  // les gestes de l'humain, par le protocole du poste.
+  writeDraft?(id: string | null, title: string, text: string): Promise<DraftStamp>;
+  markDraft?(id: string, state: DraftMark): Promise<DraftStamp>;
   setLinks(ticket: string, briefs: string[]): Promise<BriefLink[]>;
   // T-139 : les options d'un brief passent une fois aux tickets créés ; l'hôte retire ces entrées (l'empreinte dit laquelle) et
   // rend combien il en a retiré : moins que demandé, c'est qu'un autre appel les a déjà passées.
@@ -525,6 +531,12 @@ function parseWritten(r: Obj): { tickets: string[] } {
   return { tickets: r.tickets as string[] };
 }
 
+function parseStamp(r: Obj): DraftStamp {
+  if (!exact(r, ["ok", "id", "revision", "state"]) || !isDraftId(r.id) || !Number.isSafeInteger(r.revision) ||
+    !(DRAFT_STATES as readonly unknown[]).includes(r.state)) throw new Error("réponse draft invalide");
+  return { id: r.id, revision: r.revision as number, state: r.state as DraftState };
+}
+
 function parseLinksReply(r: Obj): BriefLink[] {
   if (!exact(r, ["ok", "links"]) || !Array.isArray(r.links)) throw new Error("réponse brief-links invalide");
   return (r.links as unknown[]).map((l) => {
@@ -750,6 +762,8 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     },
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
+    writeDraft: (id, title, text) => run({ op: "draft-write", id, title, text }, parseStamp),
+    markDraft: (id, state) => run({ op: "draft-mark", id, state }, parseStamp),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),
     spendOptions: (entries) => run({ op: "brief-options-spent", entries }, (r) => (typeof r.spent === "number" ? r.spent : 0)),
     checkNotebookEntry: (e) => run({ op: "notebook-check", title: e.title, text: e.text, files: e.files }, () => undefined),

@@ -465,6 +465,18 @@ A host set up before keeps its single-agent containers, which `forge-host list`,
 `stop`, `delete` and `egress` still manage; `forge-host setup` removes the old
 key-bindings block once from the host's herdr config.
 
+## The Pilot's verbs for a brief draft
+
+A brief written with the Pilot is a **draft**, not a brief: the host keeps it under `.forge/drafts/<id>/` of the briefs folder, and no ticket, queue, list of briefs or executor reads it (see [Briefs](briefs.md)). The Pilot has three verbs on its channel, `forge-team` in its container; they follow the capability `briefs.pilot-drafts` that the host announces in its status reply (a host without it refuses the verbs and says so, and the Pilot writes nothing):
+
+| Verb | What it does |
+| --- | --- |
+| `forge-team write-draft [<id>]` | The title on the first line of stdin, a blank line, then the Markdown text. Without an id: a new draft, the id is drawn by the host. With the id the host gave: the title and text are replaced. The reply gives the id, the revision and the state. A write puts a draft that was `asking` or `ready` back to `writing`, and the revision goes up when the title or the text changes. |
+| `forge-team ask-draft <id>` | The draft is `asking`: the Pilot waits for your answer. |
+| `forge-team finish-draft <id>` | The draft is `ready`: ready to deposit. |
+
+The Pilot never gives a path or a file name, only the id the host gave (a refused form is refused before the host is asked). A text with a secret or an escape sequence is refused, never masked; the reply names the kind, never the value. At most 50 drafts: past that, a new draft is refused with a message that says to deposit or delete one. **No verb of the Pilot, of the orchestrator or of an executor deposits a brief, deletes a draft or creates a ticket**: depositing and deleting are your gestures, on your channel (the protocol verbs for them come with the next sub-task of the ticket). `write-brief` is unchanged: the Pilot's instructions keep it for updating a brief you have already deposited.
+
 ## Commands that no longer exist
 
 The first contributor model is gone, and with it two commands:
