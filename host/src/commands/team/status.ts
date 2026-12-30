@@ -7,9 +7,8 @@ import type { ProjectConfig } from "../../../../shared/src/config/project-config
 import type { ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
 import { pilotInstructionsStale } from "../../services/sessions/pilot.ts";
 import { pilotRestartReading } from "../../services/sessions/pilot-stale.ts";
-import { baseState, memberStatuses, pauseProblems } from "../../workstation-api/reads.ts";
-import { currentDiskProblems } from "../../services/project/disk-state.ts";
-import { currentMemoryProblems } from "../../services/project/memory-state.ts";
+import { baseState, memberStatuses } from "../../workstation-api/reads.ts";
+import { hostAlertLines } from "../../services/project/host-alerts.ts";
 
 // Les problèmes du dernier tour de l'orchestrateur, demandés à son canal par
 // aiuser dans le contrôle (`forge-team problems --json`) ; null si le contrôle
@@ -90,7 +89,9 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
   const pilotRestart = pilotRestartReading();
   const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp);
   // Un état déjà en dépassement (T-18.2) est un problème de l'hôte, que le contrôle ne voit pas.
-  const memory = quick ? [] : [...await currentMemoryProblems(ctx), ...await currentDiskProblems(ctx), ...pauseProblems(members)];
+  // T-224.2 : le résultat gardé par le service de l'hôte, jamais un calcul ; `--quick` ne lit rien de la surveillance.
+  const watch = quick ? null : hostAlertLines();
+  const memory = watch?.lines ?? [];
   // Un orchestrateur muet ne se cache pas derrière le problème de mémoire : la liste le dit aussi.
   const all = problems === null ? (memory.length > 0 ? [...memory, ORCHESTRATOR_UNAVAILABLE] : null) : [...memory, ...problems];
   const contributor = Object.entries(p.repositories).filter(([, r]) => r.contributor).map(([name]) => name);
@@ -134,6 +135,7 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
       ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${dep}${pend}${refused}${b}${stopped}`));
     }
   }
+  if (watch?.ageMs != null) ctx.out(`host alerts computed ${Math.round(watch.ageMs / 1000)} s ago`);
   if (problems === null && memory.length === 0) ctx.out(ORCHESTRATOR_UNAVAILABLE);
   if (all !== null && all.length > 0) {
     ctx.out("");

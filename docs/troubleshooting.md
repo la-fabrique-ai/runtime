@@ -93,6 +93,13 @@ A problem that names no ticket (a refresh that failed, an executor whose
 state is unknown) is under `PROBLEMS` in `forge team status`, and at the end
 of `forge tickets`.
 
+The host's own alerts (memory over its limits, a full disk or inodes, a pause too long) are computed by the host service
+`forge api serve` every minute and kept in `<data>/api/host-alerts.json` (usually `~/.local/share/agent-forge/api/host-alerts.json`:
+`{"version", "computedAt", "lines"}`). `forge team status` prints the last line `host alerts computed N s ago`. If a line says
+`host monitoring: not read …`, the result is absent, unreadable or more than 3 minutes old: the service is probably stopped.
+On the host, `systemctl --user status forge-api` (or the unit's name on your install) and `journalctl --user -u forge-api` say so, and its
+log says `the host alerts were not computed` when a run fails. Read the file with `cat`: `computedAt` is the instant of the run.
+
 Studio import problems use the code `studio-import`. A rate-limit message gives
 the wait in seconds. The bridge retries automatically, within an hour. If a
 token belongs to another organisation of the Studio than

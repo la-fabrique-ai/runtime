@@ -1526,8 +1526,8 @@ per request with the same `id`, in the order they finish. What a session never c
   input. At most 16 requests run at once; one more is refused (`refused`), not queued. The client closes first
   (45 s, 9 minutes, 180 requests) so that it never sends a line the host is closing on;
 - a request without an `id`, or that is not valid JSON, is refused alone: the session goes on.
-- the host's memory in the session's process is kept for one thing only: the disk problems of `tickets.list`, for 5 seconds
-  ([the reading budget](#the-reading-budget)); it serves the reads of that session and nothing else.
+- the session's process keeps nothing between reads: the host's alerts come from [the kept result of the host
+  monitoring](#the-host-alerts-t-224).
 - a read that outlives its budget is answered `timeout` and frees its place (one of the 16), but the work behind it is
   not cancelled: it may still run on the host until it ends, while another request takes the place. A session never
   holds more than 16 answers pending, yet a run of slow reads can leave more than 16 handlers running for a while.
@@ -1674,18 +1674,27 @@ gain at most the 125 ms between the two reads (468 against 343), and is left for
 count of the first run (0 with the console open, 272 closed) was drowned by the host's own load and is not a figure of
 the console's; the second run skipped it (`--rest 0`).
 
-**What the host keeps for `tickets.list`, and what it does not (T-208).** A `tickets.list` read lists the Incus instances
-once and shares that list between the members' state, the memory problems and the disk problems (it listed them three
-times before). The `df` calls on the running executors (`df -P` and `df -Pi`, one per executor and per option) and the two
-`systemctl show -p MemoryMin` of the host's reserve start together instead of one after the other: the same commands, the same
-arguments, the same lines of problems in the same order. One thing is kept: **the disk problems' lines (never the text of
-`df`) for 5 seconds**, in the memory of the `forge-host rpc` process, for one context, which is one session: reads over the
-same session in those 5 seconds reuse them, a one-shot read (a process of its own) and another session compute them. No gesture
-clears it (gestures run in another process): the 5 seconds are the guarantee, and the lines leave the host only in `tickets.list`'s
-`problems`, as before. Nothing else is kept: the members' state (a pause set between two reads shows on the next one), the
-host's memory, the control's answer and the mirrors are read on every read, and no gesture reads this state to decide. The
-verbs, fields and capabilities do not change. The aim for `tickets.list` is under 0.7 s in median, measured by the maintainer
-against a real host with `measure.sh` (the split's `tickets.list`); the figures above are from before.
+**What the host keeps for `tickets.list`, and what it does not (T-208, T-224).** A `tickets.list` read lists the Incus instances
+once and shares that list with the members' state. It computes no host alert any more (see
+[the host alerts](#the-host-alerts-t-224)): the 5-second memory of the disk lines is gone. The members' state (a pause set between
+two reads shows on the next one), the control's answer and the mirrors are read on every read, and no gesture reads this state to
+decide. The verbs, fields and capabilities do not change. The aim for `tickets.list` is under 0.7 s in median, measured by the
+maintainer against a real host with `measure.sh` (the split's `tickets.list`); the figures above are from before.
+
+<a id="the-host-alerts-t-224"></a>
+**The host alerts (T-224).** The lines about the host (the memory over its limits, an executor's disk or inodes at 90 % or more,
+a pause too long) are computed in one place: the host service `forge api serve`, by a timer of its own (60 seconds, the first run at
+the service's start, never two at once; a failed run is logged and the service goes on). After each run it writes, in the host's
+data folder (`<data>/api/host-alerts.json`, mode 0600 in a 0700 folder, written whole then renamed), the alert lines as they are
+rendered and the instant of the run, nothing else (no `df` output, no configuration). Texts and thresholds are those of before.
+
+`tickets.list` (`problems`), `status` (`problems`) and `forge team status` read that file and run no `df`, no `systemctl` and no
+instance read for the alerts. `forge team status --quick` reads nothing of it. No mission is assigned on this result: it only informs
+the display. When the file is **absent, unreadable, of an unknown version or older than 3 minutes**, the reading puts one line first:
+`host monitoring: not read yet …`, `host monitoring: not read for N minutes …` or `host monitoring: its kept result is unreadable …`.
+It never answers an empty list for a result it did not read, and the last kept lines of a too old result stay after that line.
+No field or capability is added: the numeric age is in `forge team status` (`host alerts computed N s ago`); a structured age comes
+with T-225.
 
 **The trace of a `tickets.list` read (T-208.2).** Outside the protocol (no verb, field or capability), the host times its own
 stages on every `tickets.list` and writes **one line** when the read lasts **1000 ms or more** (`TRACE_THRESHOLD_MS`). The line
@@ -1693,12 +1702,12 @@ holds only stage names, durations in milliseconds and whole numbers, never a tic
 a piece of configuration:
 
 ```
-tickets.list trace: total=2312ms control=1500ms mirrors=40ms members=300ms memory=120ms disk=250ms assembly=3ms executors=3 repositories=2 tickets=190 skipped=0
+tickets.list trace: total=2312ms control=1500ms mirrors=40ms members=300ms alerts=2ms assembly=3ms executors=3 repositories=2 tickets=190 skipped=0
 ```
 
 - `control`: the whole read of the control container, one figure (what happens in it, its call to `host.status` included, cannot be
-  told apart from the host); `mirrors`: the git mirrors' tips; `members`: the instance list and the members' state; `memory` and
-  `disk`: the two problem reads, which start together (their sum can exceed the time they took); `assembly`: building the
+  told apart from the host); `mirrors`: the git mirrors' tips; `members`: the instance list and the members' state; `alerts`:
+  the read of the kept host alerts (one small file; it replaces the former `memory` and `disk` stages); `assembly`: building the
   answer. The stages that run one after the other add up to `total` within a few ms.
 - `executors` (running), `repositories` (mirrors read) and `tickets` (lines read) are counts; `skipped` is how many slow reads
   wrote no line since the last one, because **at most one line a second** is written.

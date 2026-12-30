@@ -39,7 +39,7 @@ test("every case of non-reading says not read, never an empty list", () => {
   put("[]");
   assert.equal(readHostAlerts(NOW, path).read, false);
   writeHostAlerts([], new Date(NOW.getTime() - HOST_ALERTS_STALE_MS - 1000), path);
-  assert.deepEqual(readHostAlerts(NOW, path), { read: false, reason: "stale", ageMs: HOST_ALERTS_STALE_MS + 1000 });
+  assert.deepEqual(readHostAlerts(NOW, path), { read: false, reason: "stale", ageMs: HOST_ALERTS_STALE_MS + 1000, lines: [] });
   writeHostAlerts([], new Date(NOW.getTime() + 60_000), path);
   assert.equal(readHostAlerts(NOW, path).read, false);
 });
