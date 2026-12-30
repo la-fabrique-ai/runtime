@@ -90,7 +90,7 @@ export function bandsOf(all: readonly IssueSummary[], unfolded: ReadonlySet<numb
   const idle = (key: string): boolean => {
     const issue = issueOf.get(key);
     const stage = issue === undefined ? null : stageOf(issue);
-    return stage !== null && PREPARING.has(stage) && (issue?.working ?? []).length === 0 && pillOf.get(key) === "running";
+    return stage !== null && PREPARING.has(stage) && (issue?.working ?? []).length === 0 && issue?.pilot?.state !== "working" && pillOf.get(key) === "running";
   };
   const depths = new Map<string, number>();
   /** The depth the tickets that wait for `key` count from: « À vous » counts as « leaving next ». */

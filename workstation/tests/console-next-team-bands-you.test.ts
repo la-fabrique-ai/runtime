@@ -35,6 +35,12 @@ test("a ticket an agent works on is running, in preparation or not", () => {
   assert.deepEqual(keysOf([ticket("T-1", { ticketStage: "plan", ticketState: "running", working }), ticket("T-2", { ticketState: "replacement" })])[1], ["T-1", "T-2"]);
 });
 
+test("a ticket in preparation that the Pilot works on is running, and what waits for it stands one band below", () => {
+  const pilot = { state: "working", on: null, since: "2026-12-30T10:00:00Z" };
+  const m = keysOf([ticket("T-1", { ticketStage: "plan", ticketState: "running", pilot }), behind("T-2", ["T-1"])]);
+  assert.deepEqual(m, [[], ["T-1"], [], ["T-2"], []]);
+});
+
 test("a ticket behind a ticket « À vous » keeps its dependency band and the yellow; one « À vous » that waits for a ticket stays in « À vous »", () => {
   const m = bandsOf([you("T-1", "review"), behind("T-2", ["T-1"]), behind("T-3", ["T-2"]), you("T-4", "question", { dependsOn: [{ key: "T-3", status: "dev", satisfied: false }] })]);
   assert.deepEqual(m.bands.map((b) => b.keys), [["T-1", "T-4"], [], [], ["T-2"], ["T-3"]]);

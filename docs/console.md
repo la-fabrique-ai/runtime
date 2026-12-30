@@ -514,8 +514,7 @@ The same tickets, in **five bands stacked from top to bottom** (T-252). The band
 
 `team/bands-model.ts`
 computes the bands (pure, no Herdr), `team/deps-view.ts` the cards, `shell/deps-view.ts` draws them. The cards of the executors are the same as in « Par priorité ». **The banner of « Par priorité » is not drawn in this view**: the band says
-the same, with the gesture and the count on each card, the heaviest first. It stays in « Par priorité », where there is no band to say it. `team/bands-model.ts`
-computes the bands (pure, no Herdr), `team/deps-view.ts` the cards, `shell/deps-view.ts` draws them. The cards of the executors and the banner are the same as in « Par priorité ».
+the same, with the gesture and the count on each card, the heaviest first. It stays in « Par priorité », where there is no band to say it. A ticket whose Pilot is preparing it (`pilot.state` working) stays in « En cours », like one an executor works on.
 
 - **Five bands, always drawn**, each with its count (« · 0 » when empty), so none appears or leaves. The most urgent is on the left, then ticket number; at equal priority a ticket stands under the one it waits for.
   Cards have a fixed width and height (the text is not measured: the title is cut) and wrap inside their band; the page scrolls down only. At 960 px the cards are narrower (three to a row), same drawing.
