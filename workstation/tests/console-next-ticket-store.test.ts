@@ -3,7 +3,7 @@
 // write at a time, a priority that goes through `tickets.priority`, and a host that does not know the new fields.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TicketStore, type Kept } from "../console/screen-next/store/ticket-store.ts";
+import { FRESH_MS, TicketStore, type Kept } from "../console/screen-next/store/ticket-store.ts";
 import { ticketPageModel } from "../console/screen-next/ticket/page-model.ts";
 import { detail, issue, make, refused } from "./console-next-fixture.ts";
 
@@ -104,6 +104,7 @@ test("a gesture the host no longer offers when it is sent sends nothing: the tic
   await s.ticket.readDetail(true);
   s.ticket.choose("cancel");
   offered = false;
+  s.advance(FRESH_MS + 1);
   await s.ticket.yes("");
   assert.equal(s.calls.filter((c) => c.action === "tickets.cancel").length, 0);
   assert.equal(s.ticket.panel, null);
@@ -124,6 +125,7 @@ test("a change goes with the version the panel named, and a version that moved m
   assert.deepEqual(s.calls.filter((c) => c.action === "spec.change").map((c) => c.payload), [{ host: "a", issueKey: "T-41", text: "plus court", revision: 2 }]);
   s.ticket.choose("change");
   spec = 3;
+  s.advance(FRESH_MS + 1);
   await s.ticket.yes("encore");
   assert.equal(s.calls.filter((c) => c.action === "spec.change").length, 1, "version 3 is not the version 2 the panel showed");
   assert.match(s.notes.at(-1)!, /version a changé/);

@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
-import { CommandError, type Action, type BriefsLocal, type DepositedBrief, type IssueSummary, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
+import { CommandError, type Action, type BriefsLocal, type DepositedBrief, type IssueDetail, type IssueSummary, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
 import { OPTION_NAMES, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../shared/src/ticket/model.ts";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
@@ -49,6 +49,8 @@ import { connectionOpen } from "../../src/services/host/connection.ts";
 import { createContext } from "../../../shared/src/system/context.ts";
 import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
+/** What a gesture that reads the ticket back replies: the mission (`data`), the ticket as `issues.show` gives it (`read`), and what the runtime said. */
+type Written = { data: MissionDetail; read: IssueDetail; warnings?: Warning[] };
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
 /** A whole list older than this is read again by a search. */
 const WHOLE_LIST_MS = 20_000;
@@ -356,17 +358,37 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       const [read, team] = await Promise.all([ticket(forge, id(key), fresh), members(forge, fresh).catch(() => undefined)]);
       return missionOf_(key, read, team);
     };
+    /** The ticket as `issues.show` gives it, from one read (the one function for a read and for what a write reads back: the same cleaning). */
+    const issueShown = (key: string, whole: Awaited<ReturnType<typeof ticket>>, mission: MissionDetail | undefined) => {
+      const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
+      // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
+      const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, stage: whole.stage, state: whole.state, stateReason: whole.stateReason, stateSince: whole.stateSince, briefs: whole.briefs?.map((b) => b.path), sensitivity: whole.tour?.sensitivity ?? undefined, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+      // Who waits for it is in the list, not in the ticket: the list the engine already holds (never a read of its own, the page does not wait for it);
+      // without one, or an old one, the own priority shows and the next read of the page completes it.
+      const held = shownLists.get(host);
+      const waited = held !== undefined && nowMs() - held.at <= SHOWN_LIST_MS ? shownEffective(held.tickets).get(key) : undefined;
+      return { ...issueOf(line, kept(key).opened), host, ...effectiveOf(waited), description: consoleTicketText(t.description, whole.dossier), ...qaSummaryOf(whole.dossier), url: "", ...(mission ? { mission } : {}) };
+    };
+    /**
+     * T-247.2: the one read after a write: the ticket and the team, once. The reply carries the mission (`data`, as before) and the ticket as `issues.show` gives
+     * it (`read`), so the screen takes what the engine read and does not read again.
+     */
+    const readBack = async (key: string) => {
+      const [whole, team] = await Promise.all([ticket(forge, id(key), true), members(forge, true).catch(() => undefined)]);
+      const mission = await missionOf_(key, whole, team);
+      return { data: mission, read: issueShown(key, whole, mission) };
+    };
     // T-247.1: the steps of a write, timed for the measure tool (engine/gesture-times.ts: names and numbers only).
     const timing = (gestureName: string) => new GestureRun(home, gestureName, () => performance.now());
     // Un geste de l'humain sur un ticket ouvert, puis le ticket tel que l'hôte l'a. `done` dit, d'après la lecture, que le geste a eu lieu.
     const ticketGesture = async (issueKey: unknown, verb: "ticket.pause" | "ticket.resume" | "ticket.comment", more: { text?: string; gesture?: string },
-      done: (raw: Awaited<ReturnType<typeof ticket>>) => boolean): Promise<{ data: MissionDetail; warnings?: Warning[] }> => {
+      done: (raw: Awaited<ReturnType<typeof ticket>>) => boolean): Promise<Written> => {
       const ticketKey = id(issueKey);
       const run = timing(verb.replace("ticket.", "tickets."));
       try { return await ticketGestureRun(run, ticketKey, verb, more, done); } finally { run.finish(); }
     };
     const ticketGestureRun = async (run: GestureRun, ticketKey: string, verb: "ticket.pause" | "ticket.resume" | "ticket.comment", more: { text?: string; gesture?: string },
-      done: (raw: Awaited<ReturnType<typeof ticket>>) => boolean): Promise<{ data: MissionDetail; warnings?: Warning[] }> => {
+      done: (raw: Awaited<ReturnType<typeof ticket>>) => boolean): Promise<Written> => {
       let warnings: Warning[] = [];
       try {
         warnings = (verb === "ticket.comment" ? await gesture(forge, verb, { id: ticketKey, text: more.text!, gesture: more.gesture! }, run) : await gesture(forge, verb, { id: ticketKey }, run)).warnings;
@@ -377,9 +399,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const raw = await ticket(forge, ticketKey, true).catch(() => undefined);
         if (raw === undefined || !done(raw)) throw new CommandError(UNKNOWN, "outcome_unknown");
       }
-      const after = await run.time("after", () => show(ticketKey, true)).catch(() => undefined);
+      const after = await run.time("after", () => readBack(ticketKey)).catch(() => undefined);
       if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
-      return { data: after, ...(warnings.length > 0 ? { warnings } : {}) };
+      return { ...after, ...(warnings.length > 0 ? { warnings } : {}) };
     };
     // Only what the protocol says decides: a refusal throws at once (a question no longer at the screen's revision:
     // `stale`); an unknown outcome reads the ticket back once.
@@ -391,30 +413,31 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       if (typeof n !== "string" || !/^[1-9][0-9]{0,8}$/.test(n)) throw new CommandError("Demande introuvable.");
       // A Pilot's question goes with the revision the screen saw; the host alone says whether it is still current.
       if (mode !== "request" && !(Number.isSafeInteger(revision) && revision! >= 0)) throw new CommandError("Demande introuvable.");
-      const before = await run.time("before", () => show(key, true));
-      const findTarget = (mission: MissionDetail) => mode === "request"
-        ? mission.development?.requests.find(r => r.id === n)
-        : mission.questions.find(q => q.id === n);
-      const target = findTarget(before);
-      if (!target) throw new CommandError("Demande introuvable.");
-      const text = mode === "validate" && "proposals" in target ? target.proposals.at(-1) : supplied;
+      // T-247.2: no read before. The screen read the ticket (or holds a fresh reading) and sent the revision it saw; the host alone refuses what is no longer
+      // current. Only accepting a proposal reads first: the text is the proposal the ticket holds.
+      let text = supplied;
+      if (mode === "validate") {
+        const target = (await run.time("before", () => show(key, true))).questions.find((q) => q.id === n);
+        if (!target) throw new CommandError("Demande introuvable.");
+        if (target.answer !== undefined) throw new CommandError(REFUSED);
+        text = target.proposals.at(-1);
+      }
       if (typeof text !== "string" || !text.trim()) throw new CommandError("Réponse vide.");
-      if (target.answer !== undefined) throw new CommandError(REFUSED);
       const how = mode === "request" ? { text }
         : mode === "validate" ? { accept: true as const, revision: revision! }
         : { text, revision: revision! };
       const { receipt, warnings } = await answerTicket(forge, key, n, how, run);
-      const after = await run.time("after", () => show(key, true)).catch(() => undefined);
+      const after = await run.time("after", () => readBack(key)).catch(() => undefined);
       const extra = warnings.length > 0 ? { warnings } : {};
+      const mission = after?.data;
+      const target = mission === undefined ? undefined : mode === "request" ? mission.development?.requests.find((r) => r.id === n) : mission.questions.find((q) => q.id === n);
       if (receipt === "accepted") {
-        if (after) return { data: after, ...extra };
-        target.answer = text;
-        return { data: { ...before, stale: true as const }, ...extra };
+        if (after) return { ...after, ...extra };
+        throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
       }
-      const current = after && findTarget(after);
-      if (after && current) {
-        if (current.answer === text.replace(/[\r\n]+$/, "")) return { data: after };
-        if (current.answer !== undefined) throw new CommandError("Une autre réponse est enregistrée pour cette demande.");
+      if (after && target) {
+        if (target.answer === text.replace(/[\r\n]+$/, "")) return { ...after };
+        if (target.answer !== undefined) throw new CommandError("Une autre réponse est enregistrée pour cette demande.");
       }
       throw new CommandError("Forge n’a pas confirmé l’action. Vérifiez le ticket avant de réessayer.", "outcome_unknown");
     };
@@ -444,9 +467,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       }
       // The reply is the mission alone (the screen reads a success of another form as an unknown outcome). Done but not
       // read back: the screen reads the ticket again, as after an outcome it does not know.
-      const after = await run.time("after", () => show(ticketKey, true)).catch(() => undefined);
+      const after = await run.time("after", () => readBack(ticketKey)).catch(() => undefined);
       if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
-      return { data: after };
+      return after;
     };
     const nowMs = (): number => Date.now();
     /** T-206.2: the GitHub name of a repository the project declares (the host's list, never the screen's word). */
@@ -530,15 +553,8 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "issues.show": async ({ key, fresh }) => {
         // One `ticket.read` and one `status`, started together: the issue and, when the ticket has a mission, the mission too.
         const [whole, team] = await Promise.all([ticket(forge, id(key), fresh === true), members(forge, fresh === true).catch(() => undefined)]);
-        const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
-        // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
-        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, stage: whole.stage, state: whole.state, stateReason: whole.stateReason, stateSince: whole.stateSince, briefs: whole.briefs?.map((b) => b.path), sensitivity: whole.tour?.sensitivity ?? undefined, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         const mission = await missionOf_(key, whole, team).catch(() => undefined);
-        // Who waits for it is in the list, not in the ticket: the list the engine already holds (never a read of its own, the page does not wait for it);
-        // without one, or an old one, the own priority shows and the next read of the page completes it.
-        const held = shownLists.get(host);
-        const waited = held !== undefined && nowMs() - held.at <= SHOWN_LIST_MS ? shownEffective(held.tickets).get(key) : undefined;
-        return { data: { ...issueOf(line, kept(key).opened), host, ...effectiveOf(waited), description: consoleTicketText(t.description, whole.dossier), ...qaSummaryOf(whole.dossier), url: "", ...(mission ? { mission } : {}) } };
+        return { data: issueShown(key, whole, mission) };
       },
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
       "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
@@ -805,9 +821,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
           const raw = await ticket(forge, ticketKey, true).catch(() => undefined);
           if (raw?.preparation?.phase !== "launched") throw new CommandError(UNKNOWN, "outcome_unknown");
         }
-        const after = await show(ticketKey, true).catch(() => undefined);
+        const after = await readBack(ticketKey).catch(() => undefined);
         if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
-        return { data: after };
+        return after;
       },
       // Cocher ou décocher une option (T-133), au canal de l'humain : le ticket relu dit où elle en est.
       "plan.option": async ({ issueKey, option, on }) => {
@@ -821,9 +837,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
           const raw = await ticket(forge, ticketKey, true).catch(() => undefined);
           if (raw === undefined || (raw.ticket.options ?? []).some((o) => o.option === option) !== on) throw new CommandError(UNKNOWN, "outcome_unknown");
         }
-        const after = await show(ticketKey, true).catch(() => undefined);
+        const after = await readBack(ticketKey).catch(() => undefined);
         if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
-        return { data: after };
+        return after;
       },
       "plan.change": ({ issueKey, revision, text }) => prepared(issueKey, "split", revision, text ?? ""),
     };

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FollowStore } from "../console/screen-next/store/follow-store.ts";
-import { TicketStore } from "../console/screen-next/store/ticket-store.ts";
+import { FRESH_MS, TicketStore } from "../console/screen-next/store/ticket-store.ts";
 import { ticketPageModel } from "../console/screen-next/ticket/page-model.ts";
 import { detail, issue, make, refused } from "./console-next-fixture.ts";
 
@@ -30,6 +30,7 @@ test("a version that changed since the screen drew it is not approved: nothing i
   const s = setup(() => mission({ gestures: { approve: { split: offered } } }), { "plan.launch": () => null });
   await open(s);
   offered = 3; // the Pilot deposited a newer plan while the human read
+  s.advance(FRESH_MS + 1);
   assert.equal(await s.follow.approve("split", 2), false);
   assert.equal(s.count("plan.launch"), 0);
   assert.match(s.notes.at(-1)!, /version a changé/);
@@ -40,6 +41,7 @@ test("if the host refuses a stale version after the send, its sentence is shown 
   const s = setup(() => mission({ gestures: { approve: { spec: 2 } } }), { "spec.validate": () => refused("stale", "La version 2 n’est plus la dernière.") });
   await open(s);
   const reads = s.count("issues.show");
+  s.advance(FRESH_MS + 1);
   assert.equal(await s.follow.approve("spec", 2), false);
   assert.match(s.notes.at(-1)!, /plus la dernière/);
   assert.ok(s.count("issues.show") > reads + 1);
@@ -83,9 +85,11 @@ test("an answer goes with the question's revision; a question already answered o
   const shown = { kind: "question" as const, id: "q1", revision: 3, text: "?", context: "", choices: [], canAnswer: true };
   assert.equal(await s.follow.answer(shown, "   "), false);
   q = { ...q, revision: 4 };
+  s.advance(FRESH_MS + 1);
   assert.equal(await s.follow.answer(shown, "JSON"), false);
   assert.equal(s.count("questions.reply"), 0);
   q = { ...q, revision: 3 };
+  s.advance(FRESH_MS + 1);
   await s.follow.answer(shown, "JSON");
   assert.deepEqual(s.calls.filter((c) => c.action === "questions.reply").map((c) => c.payload), [{ host: "a", issueKey: "T-41", questionId: "q1", text: "JSON", revision: 3 }]);
 });

@@ -1737,12 +1737,13 @@ workstation/console/measure.sh --writes [--json]
 It reads the file and prints, per gesture, the median and the largest of each step, with no host and no gesture sent. The steps
 of a run, in the order they happen:
 
-- **before**: the read before the write (the ticket and the team) that gives the revision to send, taken by the engine when the
-  gesture needs one (an answer);
+- **before**: the read before the write (the ticket and the team), taken by the engine only to accept a Pilot's proposal (an answer by
+  its proposal): the page reads before a write itself, at most once, and not at all when its reading is fresh;
 - **write**: the host's own answer to the write. The host wakes the Pilot before answering (until the host stops waiting for
   it), so this step holds that wake;
 - **wake**: only when the host answered that it did not tell the Pilot: the engine's own `pilot.start` and the second send;
-- **after**: the read after the write (the ticket and the team) that gives the page its new state, taken by the engine;
+- **after**: the read after the write (the ticket and the team) that gives the page its new state, taken by the engine and given back
+  in the reply (`read`) for the page to take as it is: the page does not read again;
 - **release**: the screen's, from the click to the moment the button un-greys (the reads the screen makes itself around the
   write are in it).
 
