@@ -694,9 +694,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const { warnings } = await gesture(forge, "ticket.depends-remove", { id: id(issueKey), on: id(on) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      // Le geste de l'humain : la priorité compte à la prochaine distribution ; un adaptateur qui ne la change pas la refuse, avec où la changer.
       // T-247.1: the screen's own step of a write, the time the button stayed grey (a gesture name and a number, nothing else).
       "gesture.released": async ({ gesture: name, ms }) => { recordRelease(home, name, ms); return { data: null }; },
+      // Le geste de l'humain : la priorité compte à la prochaine distribution ; un adaptateur qui ne la change pas la refuse, avec où la changer.
       "tickets.priority": async ({ issueKey, priority }) => {
         if (!Number.isInteger(priority) || priority < 0 || priority > 4) throw new CommandError("La priorité va de 0 (aucune) à 4.");
         const run = timing("tickets.priority");
