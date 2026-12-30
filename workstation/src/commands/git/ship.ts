@@ -482,9 +482,10 @@ export async function textItems(
       if (!proposal) continue;
       const text = await openPrText(ctx, root, ownerRepo, step.open);
       // What GitHub holds is the text that was published, author line included: the proposal is compared as it would be published.
-      // A title already open is never rewritten here (the human may have changed it; its place is T-245's): it is compared on the body, and the proposal keeps GitHub's title.
-      const a = cleanPrText({ title: text.title, body: withoutSection(withoutTourBlock(text.body)) }), b = withAuthorLine(cleanPrText({ title: text.title, body: proposal.body }));
-      if (a.body !== b.body) items.push({ ...base, proposal: { title: text.title, body: proposal.body }, open: { url: step.open, text } });
+      // The proposal is the assembled text: an open pull request whose text (title included) differs is only asked about, never rewritten unasked,
+      // and `Keep the text on GitHub` leaves a title the human changed. The place of an open title is kept up to date by T-245, not here.
+      const a = cleanPrText({ title: text.title, body: withoutSection(withoutTourBlock(text.body)) }), b = withAuthorLine(cleanPrText(proposal));
+      if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });
     } else if (plan.commits.length > 0 || plan.rewrite || plan.shipped || (specCommit && i === steps.length - 1)) {
       items.push(base);
     }
