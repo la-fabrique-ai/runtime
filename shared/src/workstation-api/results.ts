@@ -48,7 +48,7 @@ export const statusResult = z.looseObject({
 
 export const ticketsListResult = z.looseObject({
   // `briefs` : les chemins `<dossier>/<fichier>` des briefs du ticket ; absent d'un hôte plus ancien.
-  tickets: z.array(z.looseObject({ id: str, title: str, status: str, briefs: z.array(str).optional() })),
+  tickets: z.array(z.looseObject({ id: str, title: str, status: str, briefs: z.array(str).optional(), screenUnseen: z.literal(true).optional() })),
   // T-134 : le nombre de tickets de la liste qui attendent la revue de l'humain ; absent d'un hôte plus ancien.
   awaitingReview: z.number().int().nonnegative().optional(),
   problems: z.array(str),
@@ -157,6 +157,9 @@ export const ticketReadResult = z.looseObject({
   // T-181.2, absent d'un hôte d'avant (capacité `ticket.captures`) : les captures du dernier dossier de la QA, ou null (aucun tour n'en a rendu) ;
   // le poste valide sa forme (`capturesField`, captures.ts) et lit ce qui n'y est pas comme « non lu ».
   captures: loose.nullable().optional(),
+  // T-232, absent d'un hôte d'avant (capacité `ticket.screens`) : vrai quand le ticket change un écran et que la QA ne l'a pas regardé (`no-tool` ou
+  // `failed`) ; posé par l'hôte sur le diff et ce que la QA a déclaré, jamais par un texte libre. Absent sinon.
+  screenUnseen: z.literal(true).optional(),
   // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
   reviewReport: z.looseObject({ id: str, at: str, text: str }).nullable().optional(),
   prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),

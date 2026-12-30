@@ -16,6 +16,7 @@ import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import { readCitations } from "../services/briefs/citations.ts";
 import { listSets } from "../services/briefs/receive.ts";
 import { inspectImage } from "../container-api/captures.ts";
+import { screenUnseenOf } from "./captures.ts";
 import { CAPTURE_BYTES_MAX } from "../../../shared/src/container-api/qa-captures.ts";
 import { readProject } from "../services/project/write.ts";
 import { configPath } from "../services/config/paths.ts";
@@ -254,7 +255,8 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   const lines = trace.time("assembly", () => tickets.map(({ stack: _stack, rebasing: _rebasing, repositoryName: _repositoryName, ...line }, i) => {
     const w = wanted[i]!;
     // T-223 : l'état et `paused` sont ceux que le contrôle a calculés (il apprend la pause de l'hôte) ; l'hôte n'y pose plus rien.
-    return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state) };
+    const mark = screenUnseenOf(String((line as { id?: unknown }).id));
+    return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(mark ? { screenUnseen: mark } : {}) };
   }));
   // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
   // T-134 : combien de tickets attendent la revue de l'humain (`awaits: "review"`, retenus après deux QA compris) : c'est ce nombre qui

@@ -12,6 +12,9 @@ export const captureId = z.string().regex(CAPTURE_ID, "a capture id, as `ticket.
 export const captureItem = z.looseObject({
   id: captureId, format: z.string().max(16), caption: z.string(), subtask: z.string().max(64).nullable(),
   bytes: z.number().int().min(0).max(CAPTURE_BYTES_MAX), width: z.number().int().min(0).max(65_535), height: z.number().int().min(0).max(65_535),
+  // T-232 (capacité `ticket.screens`), absent d'un hôte d'avant et d'une capture qui ne vise aucune maquette : le nom du fichier de la maquette
+  // du brief, vérifié par l'hôte ; un texte seulement, jamais un chemin que le poste ouvre.
+  mockup: z.string().max(100).optional(),
 });
 
 // Le champ `captures` de `ticket.read` : le dossier du dernier tour de la QA. `none` : pourquoi il n'y a aucune image (jamais un

@@ -4,7 +4,7 @@
 // Ce que l'hôte rend est une donnée : la légende est nettoyée de nouveau (elle l'a déjà été à l'écriture), l'image est rendue en
 // base64 telle qu'elle est gardée, sans la décoder, et ne l'est que si elle pèse moins que la borne de la garde. L'identifiant vient
 // d'une forme fermée (le schéma du verbe) et ne sert qu'à choisir un fichier que l'hôte a nommé lui-même.
-import { CAPTION_MAX, CAPTURE_BYTES_MAX, LABEL_MAX, NONE_NOTE_MAX, NONE_REASONS, type CaptureRecord } from "../../../shared/src/container-api/qa-captures.ts";
+import { MOCKUP_NAME, CAPTION_MAX, CAPTURE_BYTES_MAX, LABEL_MAX, NONE_NOTE_MAX, NONE_REASONS, type CaptureRecord } from "../../../shared/src/container-api/qa-captures.ts";
 import { RpcError } from "../../../shared/src/workstation-api/envelope.ts";
 import type { Params, Result } from "../../../shared/src/workstation-api/verbs.ts";
 import { capturesRoot, cleanText, lookCapture, readCaptures } from "../container-api/captures.ts";
@@ -15,11 +15,20 @@ export function capturesFieldOf(ticket: string, root: string = capturesRoot()): 
   if (r === null) return null;
   return {
     round: r.round, at: r.at,
-    items: r.captures.map((c) => ({ id: c.id, format: c.format, caption: cleanText(c.caption, CAPTION_MAX), subtask: c.subtask, bytes: c.bytes, width: c.width, height: c.height })),
+    items: r.captures.map((c) => ({ id: c.id, format: c.format, caption: cleanText(c.caption, CAPTION_MAX), subtask: c.subtask, bytes: c.bytes, width: c.width, height: c.height, ...(typeof c.mockup === "string" && MOCKUP_NAME.test(c.mockup) ? { mockup: c.mockup } : {}) })),
     refused: r.refused.map((x) => ({ label: cleanText(x.label, LABEL_MAX), reason: cleanText(x.reason, 200) })),
     none: r.none === null ? null
       : { reason: (NONE_REASONS as readonly string[]).includes(r.none.reason) ? r.none.reason : "not-given", note: cleanText(r.none.note, NONE_NOTE_MAX) },
   };
+}
+
+// T-232 : la marque « écran non regardé » du dernier dossier de la QA, posée par l'hôte à l'écriture du dossier ; vrai ou absent.
+export function screenUnseenOf(ticket: string, root?: string): true | undefined {
+  try {
+    return readCaptures(root ?? capturesRoot(), ticket)?.screenUnseen === true ? true : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // `capture.read` : une image, ses octets en base64 ; trois refus de code stable.
