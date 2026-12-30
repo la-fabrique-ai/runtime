@@ -4,9 +4,9 @@
 // commentaire. Aucun champ du connecteur : un adaptateur ne la lit que comme du texte. Le programme, jamais la QA, décide de ce que
 // dit la pull request d'une sous-tâche qui porte un défaut accepté : une phrase fixe, jamais le défaut d'un défaut de sécurité.
 import { DEFECT_REASONS, OBSERVATION_TEXT_MAX, type DefectReason, type QaObservation } from "../container-api/missions.ts";
-import type { Comment } from "./model.ts";
+import type { Comment, Ticket } from "./model.ts";
 import type { PrProposal } from "./review.ts";
-import { lastVerdict, qaPasses, SECURITY_MARK, VERDICT_AUTHOR } from "./verdicts.ts";
+import { heldForHuman, lastVerdict, qaPasses, SECURITY_MARK, VERDICT_AUTHOR } from "./verdicts.ts";
 
 // La phrase fixe d'une pull request à défaut accepté, et la ligne du compte rendu de relecture.
 export const ACCEPTED_PR_SENTENCE = "A defect was accepted by the human despite the QA's refusal.";
@@ -58,6 +58,10 @@ export function acceptanceOfLast(comments: Comment[]): Acceptance | null {
   const last = lastVerdict(comments);
   return last === null ? null : acceptancesOf(comments).findLast((a) => a.event === last.event) ?? null;
 }
+
+// « Retenu » pour toutes les lectures : la QA a retenu le ticket pour l'humain ET l'humain n'a pas accepté ce verdict. Un ticket accepté est
+// « à relire » (T-237). `heldForHuman` reste le fait brut, que les gestes « relancer » et « accepter » lisent.
+export const heldNotAccepted = (t: Ticket, comments: Comment[]): boolean => heldForHuman(t, comments) && acceptanceOfLast(comments) === null;
 
 // Les défauts d'un verdict, tels que son commentaire les garde (le texte entier), ou null quand le verdict est inconnu.
 export const defectsOfVerdict = (comments: Comment[], event: number): AcceptedDefect[] | null =>
