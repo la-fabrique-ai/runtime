@@ -247,7 +247,15 @@ plan, then the other tabs and the Pilot's panel (below).
   the page's reading (never used as the base of the next gesture); the reading that follows runs behind, greys nothing, and confirms or corrects it.
   Other gestures (« Approuver » included) show what the engine read back.
 - **The Pilot's panel** opens and closes by the button, keeps its state from one page to the next (`next.pilotPanel`) and says on which ticket it is
-  open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation is described under T-171.4 below. From 1360 px it takes its 340 px from the page; under 1360 px it is drawn over the page (the same on the page « Tickets »).
+  open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation is described under T-171.4 below.
+  **A message of the Pilot is shown formatted** (T-257): paragraphs, lists, bold, italic, inline code and code blocks, by the same reading and the same
+  blocks as the documents of the tabs Need, Spec and Plan (a compact drawing: no reading width, no outline), never a second one. A message of the human
+  stays plain text (its `**` stay `**`), and so do the host's own notices. A long message keeps its line breaks and stays in its bubble: a very long word
+  is cut, and a wide code block scrolls sideways inside its own block. **The only link is a ticket's key**: `T-<n>` in the form the console expects,
+  and only when that ticket is in the list the console holds, opens that ticket (as every other ticket link does). Everything else stays text: a
+  sub-task (`T-12.3`), a branch, a path, an address (`https://…`, even in a Markdown link or image: the address is shown, never opened or loaded), an
+  unknown key, a tag or HTML, a bold word that looks like a button. Nothing in a message sends, approves or launches anything. The Pilot's page itself
+  (header, queue column) shows no message; its terminal is a window, not drawn by the console. From 1360 px it takes its 340 px from the page; under 1360 px it is drawn over the page (the same on the page « Tickets »).
 - **Reading and widths.** The frame (the tabs, with their state from the list) is drawn at once; the header's pills, title and line are grey shapes of their
   size until the list is read; a detail that arrives moves nothing; a read that fails keeps what was shown, marked old. The same two widths as the rest
   of the shell: at 960 px the line of tabs scrolls sideways and the buttons keep their place.

@@ -77,6 +77,13 @@ const HOSTS: HostsState = {
 const prepared = (state: "prepared" | "failed") => ({ state, fingerprint: FINGERPRINT, at: "2026-12-26T11:04:08Z", seconds: 41 });
 const EXECUTORS = [{ name: "exec-1", state: "prepared" as const }, { name: "exec-2", state: "prepared" as const }, { name: "exec-3", state: "failed" as const }];
 const profile = { agent: "claude" as const, model: null, effort: null };
+// A conversation of the Pilot that shows every mark a message can take: a bold title, a list, code (inline and a wide block), ticket keys (known T-1, T-2; an unknown one, a sub-task and an address stay text).
+const PILOT_CODE = "forge ticket T-2 accept --host sample --keep-going --message \"a very long line of a command that does not fit in the bubble\"";
+const PILOT_MESSAGES = [
+  { who: "human" as const, at: "2026-12-30T09:00:00Z", text: "Où en sont T-1 et T-2 ? **Merci**" },
+  { who: "pilot" as const, at: "2026-12-30T09:01:00Z", text: `**Point sur la file**\n\n- T-1 est en développement, \`T-1.2\` attend la QA\n- *T-2* attend ta relecture\n- T-9999 n’existe pas ici\n\nPour l’accepter :\n\n\`\`\`\n${PILOT_CODE}\n\`\`\`\n\nDétails : https://example.com/une/adresse/tres/longue/qui/reste/du/texte/sans/espace` },
+].map((m) => ({ ...m, shown: m.text }));
+
 const AGENTS: AgentsView = { host: HOST, roles: { pilot: profile, dev: profile, qa: profile }, tickets: {}, credentials: { claude: false, codex: false, opencode: false }, running: {} };
 
 const crew = [...TEAM.map(({ name, kind, present, session, mission, orchestrator }) => ({ name, kind, present, session,
@@ -171,7 +178,7 @@ export async function command(action: string, json = "{}"): Promise<Reply<Action
     case "agents.read": return { data: AGENTS };
     case "notebook.search": return { data: { host: HOST, ...searchNotebook({ host: HOST, canPage: true, ...notebookOf(NOTEBOOK) }, { text: String(payload.text ?? ""), kind: typeof payload.kind === "string" ? payload.kind : null, importance: typeof payload.importance === "string" ? payload.importance : null }) } };
     case "notebook.read": return { data: { host: HOST, canPage: true, ...notebookOf(NOTEBOOK) } };
-    case "pilot.messages": return { data: { host: HOST, session: "idle", accepts: true, truncated: false, messages: [] } };
+    case "pilot.messages": return { data: { host: HOST, session: "idle", accepts: true, truncated: false, messages: PILOT_MESSAGES } };
     default: return { error: { code: "failed", message: REFUSED } };
   }
 }
