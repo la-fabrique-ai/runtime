@@ -80,7 +80,7 @@ export const LINES: TicketLine[] = [
 const prUrl = (n: number): string => ["https:", "", "prs", String(n)].join("/");
 
 const subtask = (id: string, status: string, text: string, more: object = {}) =>
-  ({ id, repository: "web", position: Number(id.split(".")[1]), rank: 1, status, kind: "implementation", fixes: null, reason: null, branch: `agent/${id}`, pr: null, text, ...more });
+  ({ id, repository: "web", position: Number(id.split(".")[1]), rank: 1, status, kind: "implementation", fixes: null, reason: null, branch: `agent/${id}`, pr: null, text, title: text.split("\n")[0], ...more });
 
 const whole = (line: TicketLine, description: string, subtasks: object[]) => ({
   ticket: { id: line.id, title: line.title, description, status: line.status, priority: line.priority, repositories: [{ name: "web", base: "main" }] },

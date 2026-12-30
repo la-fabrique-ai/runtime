@@ -57,5 +57,12 @@ STATES["next-ticket-qa-passed"] = ticketAt("T-2", "qa");
 STATES["next-ticket-review-walkthrough"] = ticketAt("T-2", "review");
 STATES["next-ticket-pull-request-open"] = ticketAt("T-7", "pull-request");
 
-// T-258: the same page with the Pilot's panel open on the ticket of the long sub-task titles (T-44): the capture tool opens the ticket and its tab « Suivi » (a ticket's page needs a click).
-STATES["next-follow-pilot"] = { layout: "console-next", "next.page": "tickets", "next.pilotPanel": { open: true, host: "sample", ticket: "T-44" } };
+// T-258: the Pilot's panel open on T-44 (the ticket of the long sub-task titles) and its tab « Suivi » open with no click (`next.openAt`). `next-follow` has the panel shut.
+const FOLLOW = { layout: "console-next", "next.openAt": { ticket: "T-44", tab: "follow" } };
+const PANEL = (ticket: string | null) => ({ "next.pilotPanel": { open: true, host: "sample", ticket } });
+STATES["next-follow-pilot"] = { ...FOLLOW, ...PANEL("T-44") };
+STATES["next-follow"] = { ...FOLLOW };
+// The other tabs of T-44 with the panel open: `next-tab-<tab>-pilot`.
+for (const tab of ["need", "questions", "spec", "plan", "development", "qa", "review"]) STATES[`next-tab-${tab}-pilot`] = { layout: "console-next", "next.openAt": { ticket: "T-44", tab }, ...PANEL("T-44") };
+// The other pages with the panel open: `next-page-<page>-pilot` (the pages that draw it).
+for (const page of ["you", "tickets", "team", "notebook", "briefs", "pilot", "project", "hosts"]) STATES[`next-page-${page}-pilot`] = { layout: "console-next", "next.page": page, ...PANEL(null) };
