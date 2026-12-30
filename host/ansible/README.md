@@ -386,6 +386,17 @@ there. It checks that the certificate is installed beside the key, that no `.new
   replacing older `github.com` entries, so the first clone never asks to trust
   a key. A failed fetch stops the run.
 
+## Accounts without a password expiry
+
+devsec gives every password 60 days (`PASS_MAX_DAYS`), and `useradd` copies it into each new
+account, locked or not. The forge account (`forge_user.name`) is locked: `forge_users/tasks/account.yml`
+reads its `/etc/shadow` entry on every run (tag `forge-deploy`, so `forge update` repairs an existing
+host, an expired account included) and, only when the account has no password hash, sets no maximum
+age, no "change at next login" mark and no account expiry date. No password is given. The admin
+account is exempt through `hardening_users_without_password_ageing`. `aiuser` in the image and the
+`incus` system account are not touched (no SSH login; `incus` is a system account); `forge-relay`
+is not an Ansible account. `tests/verify/forge_users.yml` fails if the forge account expires.
+
 ## The egress chain
 
 The `firewall` role also fills the `output` chain of the `inet forge_host`

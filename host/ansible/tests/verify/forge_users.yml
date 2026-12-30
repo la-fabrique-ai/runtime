@@ -168,3 +168,24 @@
   retries: 10
   delay: 3
   failed_when: verify_forge_api.stdout != 'active'
+
+# Issue #120: the forge user is locked, and the hardening's 60-day password
+# ageing must not apply to it, or SSH asks for a new password once the delay
+# has passed and a login without a terminal fails. shadow: hash, last change,
+# min, max, warn, inactive, expire, flag.
+- name: Read the forge user's password ageing
+  ansible.builtin.getent:
+    database: shadow
+    key: "{{ forge_users[0].name }}"
+
+- name: Check the forge user's password never expires
+  ansible.builtin.assert:
+    that:
+      - getent_shadow[forge_users[0].name][0] is match('^[!*]+$')
+      - getent_shadow[forge_users[0].name][1] != '0'
+      - getent_shadow[forge_users[0].name][3] in ['', '-1']
+      - getent_shadow[forge_users[0].name][6] in ['', '-1']
+    fail_msg: >-
+      The forge user's password or account expires (shadow fields, last change
+      to expire: {{ getent_shadow[forge_users[0].name][1:] | join(':') }}):
+      run the installation or forge update again from the admin account.
