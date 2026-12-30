@@ -68,7 +68,8 @@ import { RELAUNCH_CLOSE, RELAUNCH_MAX, RELAUNCH_OPEN, relaunchesOf, relaunchNote
 import { fixesOf } from "./fix-groups.ts";
 import { writeAcceptedPrTexts } from "./accept-texts.ts";
 import { acceptableEarly, awaitsDossier, heldNotAccepted, acceptanceNote, acceptancesOf, stoppedNote, acceptedObservations, acceptedPrText, acceptedReviewNote, defectsOfVerdict, securityFirst } from "../../../../shared/src/ticket/accept.ts";
-import { chainOfBriefs, optionEntriesOf, optionsOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
+import { notAppliedText, type NotAppliedReason } from "../../../../shared/src/ticket/brief-options-note.ts";
+import { chainOfBriefs, optionEntriesOf, optionsOfBriefs, tickedOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
 import { AUTO_APPROVER, approvalOf, approvalOption, optionsList } from "../../../../shared/src/ticket/approval.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RANK, RuleError, stacksToWatch } from "./rule.ts";
@@ -538,20 +539,36 @@ async function applyBriefOptions(d: ChannelDeps, tickets: { id: string; links: B
     const found = tickets.map(({ id, links }) => {
       const said = (m: string) => d.log(`create-tickets ${id}: ${m}`);
       const paths = links.map((l) => l.path);
-      return { id, said, chain: chainOfBriefs(store(d), paths, said), options: optionsOfBriefs(store(d), paths, said), entries: optionEntriesOf(store(d), paths) };
+      return {
+        id, said, chain: chainOfBriefs(store(d), paths, said), options: optionsOfBriefs(store(d), paths, said), entries: optionEntriesOf(store(d), paths),
+        ticked: tickedOfBriefs(store(d), paths),
+      };
     });
+    // Une option cochée que le texte du brief ne porte plus (réécrit depuis le clic) n'est jamais posée : la note le dit (T-251.2).
+    const rewritten = async ({ id, options, ticked }: (typeof found)[number]) =>
+      noteNotApplied(d, id, ticked.filter((o) => options[o] === undefined), "rewritten");
     const entries = found.flatMap((f) => f.entries).filter((e, i, all) => all.findIndex((x) => x.set === e.set && x.name === e.name) === i);
+    let blocked: NotAppliedReason | null = null;
     if (entries.length > 0) {
       try {
         const spent = await hostOf(d).spendOptions(entries);
         // Moins que demandé : un appel en même temps a déjà passé ces options, qui ne valent qu'une fois.
         if (spent < entries.length) throw new Error("spent by another call");
       } catch (e) {
+        blocked = (e as Error).message === "spent by another call" ? "spent" : "not-retired";
         d.log(`create-tickets: the options of ${entries.map((x) => `${x.set}/${x.name}`).join(", ")} could not be retired (${(e as Error).message}): none is applied`);
-        return;
       }
     }
-    for (const { id, said, chain, options } of found) {
+    if (blocked !== null) {
+      for (const f of found) {
+        await rewritten(f);
+        await noteNotApplied(d, f.id, Object.keys(f.options) as OptionName[], blocked);
+      }
+      return;
+    }
+    for (const f of found) {
+      const { id, said, chain, options } = f;
+      await rewritten(f);
       // « Enchaîner » (T-136) : même source, même règle (chaque brief cité l'a) ; un adaptateur qui ne la garde pas la perd, dit.
       if (chain !== undefined) {
         if (d.tickets.setTicketChain === undefined) said("the ticket base does not keep the chain option: the chain option of its briefs is not applied");
@@ -564,9 +581,22 @@ async function applyBriefOptions(d: ChannelDeps, tickets: { id: string; links: B
       const r: Ticket | undefined = d.tickets.setTicketOptions === undefined ? undefined : await d.tickets.setTicketOptions({ id, options });
       said(r === undefined ? `the ticket base does not keep options: ${Object.keys(options).join(", ")} of its briefs are not applied`
         : `options of its briefs: ${Object.keys(options).join(", ")}`);
+      if (r === undefined) await noteNotApplied(d, id, Object.keys(options) as OptionName[], "not-kept");
     }
   } catch (e) {
     d.log(`create-tickets: the options of the briefs were not applied: ${(e as Error).message}`);
+  }
+}
+
+// La note du ticket pour des options cochées qui n'ont pas été posées (T-251.2) : quelles options et pourquoi, la raison d'une liste
+// fermée (`NotAppliedReason`), jamais un texte de l'hôte, d'un agent ou d'un brief. Sans option, aucune note. Une note qui ne s'écrit
+// pas est dite au journal de l'orchestrateur et ne retient rien.
+async function noteNotApplied(d: ChannelDeps, ticket: string, options: OptionName[], reason: NotAppliedReason): Promise<void> {
+  if (options.length === 0) return;
+  try {
+    await d.tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: notAppliedText(options, reason) });
+  } catch (e) {
+    d.log(`create-tickets ${ticket}: the note of the options not applied (${options.join(", ")}: ${reason}) was not written: ${(e as Error).message}`);
   }
 }
 

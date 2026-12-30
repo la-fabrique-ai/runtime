@@ -49,7 +49,8 @@ export type ReadyModel = {
   files: { list: { path: string; shown: string; bytes: string }[]; index: number; count: string; label: string } | null;
   file: FileView;
   tickets: { title: string; rows: TicketLine[]; next: NextButton; unread: number; summary: string; said: string[]; request: RequestCardView };
-  options: { view: OptionsCardView; summary: string; said: { text: string; ok: boolean }[] };
+  /** `lost`: the options ticked that a ticket did not get, one line each (T-251.2); empty when every ticked option was put on its ticket. */
+  options: { view: OptionsCardView; summary: string; said: { text: string; ok: boolean }[]; lost: string[] };
   versions: { view: VersionsView; summary: string };
   /** The one card folded open (960 px), else null. */
   card: CardId | null;
@@ -114,6 +115,11 @@ function optionsView(page: BriefPage): OptionsCardView {
   return { kind: "ready", version: versions.length === 1 ? versions[0]! : null, boxes, scope: W.options.scope(card.tickets, versions), apart: card.apart.length === 0 ? null : W.options.apart(card.apart) };
 }
 
+/** The options ticked for a ticket that it did not get, one line per ticket and reason: the ticket's key, the options' names and the reason's words, all from closed lists. */
+function lostLines(page: BriefPage): string[] {
+  return page.tickets.flatMap((t) => (t.notApplied ?? []).map((n) => W.options.lost(t.key, n.options.map((o) => W.options.names[o] ?? o), W.options.lostWhy[n.reason] ?? n.reason)));
+}
+
 /** The options card of a brief without ticket whose host takes the request: boxes ticked now, written with the request. */
 function beforeView(draft: Draft, enabled: boolean): OptionsCardView {
   const boxes = PAGE_OPTIONS.map((option) => ({ option, name: W.options.names[option]!, note: W.options.notes[option]!, checked: draft.ticked.includes(option) }));
@@ -146,6 +152,7 @@ export function briefPageModel(input: Input): BriefPageModel {
   const request = requestCardView(page, draft, input.busy, input.now);
   // A brief without ticket whose host takes the request: its options are ticked here, before the creation.
   const before = request.kind === "idle" || request.kind === "queued" || request.kind === "running";
+  const lost = before ? [] : lostLines(page);
   const optionsCardView = before ? beforeView(draft, request.kind === "idle" && input.busy === null) : optionsView(page);
   // The folded tickets card opens by itself while the brief has none and the human has not chosen a card.
   const card = input.card ?? (draft.auto && page.tickets.length === 0 && request.kind !== "none" ? "tickets" : null);
@@ -155,7 +162,7 @@ export function briefPageModel(input: Input): BriefPageModel {
       ? { list: page.files.map((f) => ({ path: f.path, shown: within(f.shown, page.entry), bytes: sizeWords(f.bytes) })), index, count: W.file.count(index + 1, page.files.length), label: within(page.files[index]?.shown ?? "", page.entry) } : null,
     file: fileView(info, input.read),
     tickets: { title: page.tickets.length === 0 ? W.request.titleNone : W.tickets.title(page.tickets.length), rows: page.tickets.map(ticketLine), next, unread: page.unreadTickets, summary: request.summary ?? W.tickets.summary(page.tickets.length, toPrepare), said: said?.card === "tickets" ? said.lines.map((l) => l.text) : [], request: request.view },
-    options: { view: optionsCardView, summary: before ? WORDS.briefs.page.optionsBefore.summary(draft.ticked.length) : W.options.summary(onBoxes), said: said?.card === "options" ? said.lines : [] },
+    options: { view: optionsCardView, summary: before ? WORDS.briefs.page.optionsBefore.summary(draft.ticked.length) : `${W.options.summary(onBoxes)}${lost.length > 0 ? ` · ${W.options.lostSummary(lost.length)}` : ""}`, said: said?.card === "options" ? said.lines : [], lost },
     versions: {
       view: {
         current: v.current, date, modified,

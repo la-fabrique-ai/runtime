@@ -13,6 +13,7 @@ import { briefEntries, ticketsOfEntry } from "../../../shared/src/ticket/brief-e
 import { TICKET_STATUSES } from "../../../shared/src/ticket/model.ts";
 import { BriefImageCache, checkImage } from "../../src/services/briefs/image-cache.ts";
 import { parseEntries } from "../../src/services/briefs/state.ts";
+import { parseNotApplied } from "../../../shared/src/ticket/brief-options-note.ts";
 import { CommandError, type BriefPage, type BriefPageFileInfo, type BriefPageFileRead, type BriefPageTicket } from "./contract.ts";
 import { cleanLine, cleanText, titleOf } from "./brief-text.ts";
 import { compare } from "./briefs-local.ts";
@@ -21,6 +22,8 @@ import { briefFile, briefSets, briefTicketsOf, listBriefs, plainVerb, ticket, ti
 import { call } from "./rpc.ts";
 import { readRequest } from "./briefs-request.ts";
 
+/** The notes of options not applied one ticket shows: a ticket has one per reason at most. */
+const NOT_APPLIED_MAX = 4;
 /** At most this many tickets of a brief are read one by one (their offers and the version of their links); the others are listed, with what the list gives. */
 const TICKET_READS = 40;
 const PARALLEL = 4;
@@ -74,7 +77,7 @@ export async function readBriefPage(forge: Forge, params: { set: unknown; entry:
   const stamps = found.files.map((f) => listed.files.find((l) => l.path === f.path)?.modified).filter((m): m is number => typeof m === "number");
 
   // Each ticket is read once: what the host offers on it and the version of its links. One that fails is counted, not guessed.
-  const read = new Map<string, { canPrepare: boolean; links: BriefPageTicket["links"]; version: number | null; options: string[] | null }>();
+  const read = new Map<string, { canPrepare: boolean; links: BriefPageTicket["links"]; version: number | null; options: string[] | null; notApplied: NonNullable<BriefPageTicket["notApplied"]> }>();
   let unreadTickets = Math.max(0, mine.length - TICKET_READS);
   const jobs = mine.slice(0, TICKET_READS).map((t) => async () => {
     try {
@@ -85,6 +88,8 @@ export async function readBriefPage(forge: Forge, params: { set: unknown; entry:
         canPrepare: (whole.actions ?? []).some((a) => a.verb === "ticket.prepare"),
         // The options the human ticked (`ticket.options`): absent from an older host, then not known (never read as none ticked).
         options: support.options && Array.isArray(whole.ticket.options) ? whole.ticket.options.map((o) => o?.option).filter((o): o is string => typeof o === "string" && (PAGE_OPTIONS as readonly string[]).includes(o)) : null,
+        // T-251.2: the orchestrator's notes of the journal that say an option could not be put on this ticket (closed words only; any other note is not read).
+        notApplied: (Array.isArray(whole.comments) ? whole.comments : []).flatMap((c) => (c && c.author === "orchestrator" && c.kind === "note" && typeof c.text === "string" ? [parseNotApplied(c.text)] : [])).filter((n) => n !== null).slice(0, NOT_APPLIED_MAX),
         links: links.map((l) => ({ path: cleanLine(l.path.slice(set.length + 1), 400), version: Number.isSafeInteger(l.version) && l.version! >= 0 ? l.version! : null, present: l.present === true })),
         version: entryVersion(set, entry, links.map((l) => ({ path: l.path, ...(typeof l.version === "number" ? { version: l.version } : {}) }))),
       });
@@ -105,6 +110,7 @@ export async function readBriefPage(forge: Forge, params: { set: unknown; entry:
       options: got?.options ?? null, preparing: typeof raw?.preparing === "string" ? cleanLine(raw.preparing, 24) : null,
       canPrepare: got === undefined ? null : got.canPrepare, version: got === undefined ? null : got.version,
       changingBrief: raw?.changing?.file === "brief", links: got?.links ?? [],
+      ...(got !== undefined && got.notApplied.length > 0 ? { notApplied: got.notApplied } : {}),
     };
   });
 

@@ -5,7 +5,8 @@ import type { RunBlockCode, RunGesture, RunKind, RunState } from "../../../share
 import type { NotebookSearchReply } from "./notebook-search.ts";
 import type { SearchReply } from "./ticket-search.ts";
 import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
-import type { SubtaskKind, SubtaskStatus } from "../../../shared/src/ticket/model.ts";
+import type { OptionName, SubtaskKind, SubtaskStatus } from "../../../shared/src/ticket/model.ts";
+import type { NotAppliedReason } from "../../../shared/src/ticket/brief-options-note.ts";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
 import type { CodeFetchReply, CodeReadReply } from "../../../shared/src/console-engine/code-diff.ts";
 import type { PilotConversation } from "../../../shared/src/workstation-api/pilot-conversation.ts";
@@ -865,6 +866,8 @@ export type BriefPageTicket = PageTicket & {
   title: string;
   /** The links of the ticket to the files of this entry, with the version the host gave each (absent: null, never guessed). */
   links: { path: string; version: number | null; present: boolean }[];
+  /** T-251.2: the options ticked for this ticket's brief that the orchestrator could not put on it, with the reason from its closed list: read from the notes of the ticket's journal (`ticket.read`), absent when there are none or the host wrote none. */
+  notApplied?: { options: OptionName[]; reason: NotAppliedReason }[];
 };
 
 /** The page of one deposited brief (`briefs.page`, T-197). */

@@ -82,9 +82,10 @@ function box(b: OptionBox, enabled: boolean, h: CardHandlers) {
 function optionsBody(m: ReadyModel, busy: boolean, h: CardHandlers) {
   const v = m.options.view;
   const said = m.options.said.map((x) => line(x.text, x.ok ? COLORS.ok : COLORS.warning));
+  const lost = m.options.lost.map((text) => line(text, COLORS.warning));
   if (v.kind === "before") return optionsBefore(v, m.options.said, h.onTick);
-  if (v.kind !== "ready") return v_flex().gap(8).child(line(v.text)).children(said);
-  return v_flex().gap(10).children(v.boxes.map((b) => box(b, !busy, h))).child(line(v.scope, COLORS.faint)).children(v.apart === null ? [] : [line(v.apart, COLORS.faint)]).children(said);
+  if (v.kind !== "ready") return v_flex().gap(8).child(line(v.text)).children(lost).children(said);
+  return v_flex().gap(10).children(v.boxes.map((b) => box(b, !busy, h))).child(line(v.scope, COLORS.faint)).children(v.apart === null ? [] : [line(v.apart, COLORS.faint)]).children(lost).children(said);
 }
 
 function versionsBody(m: ReadyModel, change: { name: string; read: Loadable<Change> } | null, h: CardHandlers) {
