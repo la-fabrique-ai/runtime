@@ -160,6 +160,9 @@ export const ticketReadResult = z.looseObject({
   // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
   reviewReport: z.looseObject({ id: str, at: str, text: str }).nullable().optional(),
   prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),
+  // T-244, absents d'un hôte d'avant (capacité `tickets.pr-head`) : l'objectif et le sujet court de la dernière QA qui les a déposés.
+  prGoal: str.optional(),
+  prTopic: str.optional(),
   // Ce que le ticket accepte maintenant (§4) : une indication pour un menu.
   actions: z.array(z.looseObject({ verb: str, params: z.record(str, z.unknown()) })),
 });

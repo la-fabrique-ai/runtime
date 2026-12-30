@@ -45,6 +45,7 @@ import { recordReading } from "../../../shared/src/ticket/qa-record-reading.ts";
 import { tourReading } from "../../../shared/src/container-api/qa-tour.ts";
 import { tourOf, tourStateOf } from "../../../shared/src/ticket/tour.ts";
 import { dossierOf, dossierReading, dossierWrittenOf } from "../../../shared/src/ticket/dossier.ts";
+import { prHeadOf } from "../../../shared/src/ticket/pr-head.ts";
 import { proposalsOf, reviewOf, toShip, withCurrentFollowUp } from "../../../shared/src/ticket/review.ts";
 import { acceptableEarly, acceptanceOfLast, awaitsDossier, heldNotAccepted } from "../../../shared/src/ticket/accept.ts";
 import { heldCause, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
@@ -476,6 +477,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     // T-148 : le relevé cumulé de ce que la QA a vérifié (chaque ligne avec son commit et sa marque) et ce qui est à revérifier ; null sans relevé.
     record: recordReading(recordOf(comments, tk.id)),
     prProposals: proposalsOf(comments),
+    // T-244 (capacité `tickets.pr-head`) : l'objectif et le sujet court que la dernière QA a déposés ; chacun absent quand aucune QA n'en a déposé.
+    ...(({ goal, topic }) => ({ ...(goal === undefined ? {} : { prGoal: goal }), ...(topic === undefined ? {} : { prTopic: topic }) }))(prHeadOf(comments)),
     // Lot 4 : la préparation d'un ticket préparé sur un écran, null pour un ticket du terminal.
     preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments, { changing: tk.changing ?? null, rank: reply.queueRank ?? null }),
   };

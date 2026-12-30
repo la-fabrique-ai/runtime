@@ -10,6 +10,7 @@ import { recordReading } from "../../../../shared/src/ticket/qa-record-reading.t
 import { tourReading } from "../../../../shared/src/container-api/qa-tour.ts";
 import { tourOf, tourStateOf } from "../../../../shared/src/ticket/tour.ts";
 import { dossierOf, dossierReading, dossierWrittenOf } from "../../../../shared/src/ticket/dossier.ts";
+import { prHeadOf } from "../../../../shared/src/ticket/pr-head.ts";
 import { proposalsOf } from "../../../../shared/src/ticket/review.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import type { Run } from "../../../../shared/src/ticket/model.ts";
@@ -105,6 +106,8 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     // T-148 : le relevé cumulé de ce que la QA a vérifié (chaque ligne avec son commit et sa marque) et ce qui est à revérifier ; null sans relevé.
     record: recordReading(recordOf(comments, id)),
     prProposals: proposalsOf(comments).map(({ subtask, title, body }) => ({ subtask, title, body })),
+    // T-244 (capacité `tickets.pr-head`) : l'objectif et le sujet court de la dernière QA qui les a déposés ; absents sinon.
+    ...(({ goal, topic }) => ({ ...(goal === undefined ? {} : { prGoal: goal }), ...(topic === undefined ? {} : { prTopic: topic }) }))(prHeadOf(comments)),
   }));
   return 0;
 }
