@@ -181,7 +181,7 @@
 - name: Check the forge user's password never expires
   ansible.builtin.assert:
     that:
-      - getent_shadow[forge_users[0].name][0] is match('[!*]')
+      - getent_shadow[forge_users[0].name][0] is match('^[!*]+$')
       - getent_shadow[forge_users[0].name][1] != '0'
       - getent_shadow[forge_users[0].name][3] in ['', '-1']
       - getent_shadow[forge_users[0].name][6] in ['', '-1']

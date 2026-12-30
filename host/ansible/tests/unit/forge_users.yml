@@ -236,7 +236,7 @@
     - name: Check it only touches a locked account, and only when something is set (idempotent)
       ansible.builtin.assert:
         that:
-          - unit_chage_tasks[0].when is search('forge_users_shadow\[0\] is match\(.\[!\*\].\)')
+          - unit_chage_tasks[0].when is search('forge_users_shadow\[0\] is match\(.\^\[!\*\]\+\$.\)')
           - unit_chage_tasks[0].when is search('forge_users_shadow\[3\] not in')
           - unit_chage_tasks[0].when is search('forge_users_shadow\[6\] not in')
           - unit_chage_tasks[0].when is search('forge_users_shadow\[1\] == ')

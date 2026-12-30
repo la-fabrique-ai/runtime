@@ -37,7 +37,7 @@
     # shadow: hash, last change, min, max, warn, inactive, expire, flag
     forge_users_shadow: "{{ getent_shadow[forge_user.name] }}"
   when: >-
-    forge_users_shadow[0] is match('[!*]')
+    forge_users_shadow[0] is match('^[!*]+$')
     and (forge_users_shadow[3] not in ['', '-1']
          or forge_users_shadow[1] == '0'
          or forge_users_shadow[6] not in ['', '-1'])
