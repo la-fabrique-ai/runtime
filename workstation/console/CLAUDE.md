@@ -70,4 +70,11 @@ Un test du moteur de la console (`console/engine/`) appelle le moteur **dans son
 - **Ne prouve pas** : un état autre que celui affiché, un autre poste, un autre thème (rendu logiciel sans GPU ici) ; une image n'est pas un test.
 
 ## Ce que ton compte rendu dit d'un changement d'écran
-Dans « What was verified » : `check:module` **lancé ou non lancée** (et pourquoi : app absente), sur quel commit ; la **capture prise ou non** (écran et état) et **jointe ou non** (le chemin d'une image jusqu'à l'humain n'existe pas encore : dis qu'elle n'est pas jointe) ; ce que tu n'as pas pu voir (aspect, états suivants), dans « Needs your attention ». Ne dis jamais « vérifié » d'un aspect que personne n'a vu.
+Dans « What was verified » : `check:module` **lancé ou non lancée** (et pourquoi : app absente), sur quel commit ; la **capture prise ou non** (écran et état) et **jointe ou non** (ta capture reste la tienne : une image n'arrive à l'humain que par la QA, qui dépose les siennes avec son dossier ; dis qu'elle n'est pas jointe, et ce que tu y as vu) ; ce que tu n'as pas pu voir (aspect, états suivants), dans « Needs your attention ». Ne dis jamais « vérifié » d'un aspect que personne n'a vu.
+
+## Ce que la QA doit d'un ticket qui change un écran
+Runtime déclare ses écrans à l'hôte (`forge project`, « les écrans », dépôt `runtime`) ; la QA lit cette règle dans `containers/common/skills/qa/SKILL.md`, qui est celle de tout projet. Ce que Runtime déclare :
+- **Les largeurs** : `1440` et `960` (la fenêtre « 1440 » est de 1280 px, voir plus haut).
+- **La commande de capture** : `workstation/console/shot.sh` (`sh workstation/console/shot.sh console <état>... [--width 1440|960] [--out <dossier>]`) ; les états sont ceux de `sample/states.ts`.
+- **Les dossiers qui sont de l'écran** : `workstation/console/screen` et `workstation/console/screen-next`.
+Un ticket dont le diff touche l'un de ces dossiers doit des captures de chaque écran changé aux deux largeurs ; la QA les regarde, les compare à la maquette du brief quand il en porte une, et un défaut visible compte dans son verdict. Sans `xvfb` ni Herdr App dans l'exécuteur, la QA le dit (`no-tool`) et le ticket arrive marqué « écran non regardé ». La règle du développeur ci-dessus reste : tu prends ta capture, tu la regardes, tu dis ce que tu as vu.
