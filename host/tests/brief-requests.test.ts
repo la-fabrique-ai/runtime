@@ -214,7 +214,7 @@ test("the options are written bound to the brief as it is now, refused when it h
   const set = (options: string[], rules: ExecRule[] = [tickets()], by: string | null = "alice") => run("briefs.options-set", { set: "shop", entry: "a.md", options }, rules, by);
   assert.deepEqual(await set(["approve-spec", "launch"]), { set: "shop", entry: "a.md", options: ["approve-spec", "launch"] });
   const written = readSetOptions(store(), "shop")["a.md"]!;
-  assert.deepEqual(Object.keys(written).sort(), ["approve-spec", "hash", "launch"]);
+  assert.deepEqual(Object.keys(written).sort(), ["approve-spec", "hash", "launch", "request"]);
   assert.equal(written.hash, entryHash(store(), "shop", "a.md"));
   assert.equal(written.launch!.by, "alice");
   assert.deepEqual(Object.keys(optionsOfBriefs(store(), ["shop/a.md"])).sort(), ["approve-spec", "launch"]);
