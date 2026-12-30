@@ -1689,6 +1689,15 @@ the service's start, never two at once; a failed run is logged and the service g
 data folder (`<data>/api/host-alerts.json`, mode 0600 in a 0700 folder, written whole then renamed), the alert lines as they are
 rendered and the instant of the run, nothing else (no `df` output, no configuration). Texts and thresholds are those of before.
 
+**The forge account's password expiry (T-261).** The same run adds one line when the password of the forge account (the account the
+service runs under) expires in 14 days or less (`PASSWORD_EXPIRY_ALERT_DAYS`; SSH itself warns at 7) or has expired: the account, the
+days left or `has expired`, and the repair (rerun the update or the install from the admin account, which removes the expiry). The
+service reads its own account's expiry with `chage -l <account>`, which needs no privilege and never reads `/etc/shadow`; the line is
+composed from a validated number, never from the command's output. `never` (the state of a host repaired by T-260) and a far expiry give
+no line. A command that fails, times out or answers something unexpected gives **no** expiry line (never a false "all well"), is logged once
+(`the password expiry of the forge account was not read`), and the other alerts go on. No field or capability changes. `forge update`
+reads no host state at its end, so it says nothing more: the host alerts are the reading.
+
 `tickets.list` (`problems`), `status` (`problems`) and `forge team status` read that file and run no `df`, no `systemctl` and no
 instance read for the alerts. `forge team status --quick` reads nothing of it. No mission is assigned on this result: it only informs
 the display. When the file is **absent, unreadable, of an unknown version or older than 3 minutes**, the reading puts one line first:

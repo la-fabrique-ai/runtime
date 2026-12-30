@@ -100,6 +100,10 @@ The host's own alerts (memory over its limits, a full disk or inodes, a pause to
 On the host, `systemctl --user status forge-api` (or the unit's name on your install) and `journalctl --user -u forge-api` say so, and its
 log says `the host alerts were not computed` when a run fails. Read the file with `cat`: `computedAt` is the instant of the run.
 
+A line `the password of the forge account … expires in N days` (or `has expired`) is the symptom of the forge account's password expiry
+(SSH says `your password will expire in N days` at each login, and the login fails on the day): rerun `forge update` or the install from
+the admin account; the fix of T-260 removes the expiry and the line disappears at the next run (one minute).
+
 Studio import problems use the code `studio-import`. A rate-limit message gives
 the wait in seconds. The bridge retries automatically, within an hour. If a
 token belongs to another organisation of the Studio than
