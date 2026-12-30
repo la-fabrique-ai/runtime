@@ -313,7 +313,7 @@ message gives both ways out: declare that repository (`project.repositories` on 
 
 ### A session "works" and never answers, after a machine restarted
 
-On a project whose containers go out by the proxy (the default), the Pilote, or an executor, shows
+On a project whose containers go out by the proxy (the default), the Pilot, or an executor, shows
 "working" in the console and in `forge team status` and never answers its first message. You may
 see "Remote managed settings failed to load" on its screen.
 
@@ -335,8 +335,7 @@ go out.
 
 What to do: update (`forge update`, or `forge team up`): the converge pushes the new launcher into every
 container and VM, with no gesture more, and no image rebuild. A session that was already stuck keeps the
-old environment until it is started again: for the Pilote, use "Relaunch the Pilote" (the console's
-gesture); an executor's session starts again with its next mission. Nothing here restarts the
+old environment until it is started again: for the Pilot, use `forge pilot --fresh` (the console's **Relancer le Pilote**); an executor's session starts again with its next mission. Nothing here restarts the
 terminal program or the other sessions, and nothing opens a direct way out.
 
 ### Other cases
