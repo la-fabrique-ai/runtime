@@ -91,7 +91,7 @@ test("an answer goes with the question's revision; a question already answered o
   q = { ...q, revision: 3 };
   s.advance(FRESH_MS + 1);
   await s.follow.answer(shown, "JSON");
-  assert.deepEqual(s.calls.filter((c) => c.action === "questions.reply").map((c) => c.payload), [{ host: "a", issueKey: "T-41", questionId: "q1", text: "JSON", revision: 3 }]);
+  assert.deepEqual(s.calls.filter((c) => c.action === "questions.reply").map((c) => c.payload), [{ host: "a", issueKey: "T-41", questionId: "q1", text: "JSON", revision: 3, quick: true }]);
 });
 
 test("a comment goes once with an id made for this send; an empty one does not go; two gestures at once: the second waits", async () => {

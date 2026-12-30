@@ -112,8 +112,8 @@ test("sending sends the question drawn, with its revision for the Pilot's and no
   assert.deepEqual([fieldOf(s, q1).value(), fieldOf(s, q2).value(), fieldOf(s, r1).value()], ["", "brouillon 2", "réponse r1"]);
   await s.drafts.send(r1);
   assert.deepEqual(s.calls.filter((c) => c.action === "questions.reply" || c.action === "requests.answer").map((c) => [c.action, c.payload]), [
-    ["questions.reply", { host: "a", issueKey: "T-41", questionId: "q1", text: "réponse 1", revision: 2 }],
-    ["requests.answer", { host: "a", issueKey: "T-41", requestId: "r1", text: "réponse r1" }],
+    ["questions.reply", { host: "a", issueKey: "T-41", questionId: "q1", text: "réponse 1", revision: 2, quick: true }],
+    ["requests.answer", { host: "a", issueKey: "T-41", requestId: "r1", text: "réponse r1", quick: true }],
   ]);
   assert.equal(fieldOf(s, q2).value(), "brouillon 2", "the draft of a question not sent is as it was");
 });
