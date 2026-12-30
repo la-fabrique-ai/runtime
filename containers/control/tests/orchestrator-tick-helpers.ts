@@ -304,8 +304,11 @@ export class FakeHost implements HostApi {
   }
   // T-72 : ce que dit la lecture « dans le socle » ; par défaut, la branche n'y est pas.
   inBaseReplies = new Map<string, ReplaceOutcome>();
-  async inBase(b: StackBranch): Promise<ReplaceOutcome> {
+  // T-239 : ce que le dernier appel a demandé (`proof`, `linked`, `pr`).
+  inBaseAsked: Parameters<HostApi["inBase"]>[1][] = [];
+  async inBase(b: StackBranch, opts?: Parameters<HostApi["inBase"]>[1]): Promise<ReplaceOutcome> {
     this.calls.push(`in-base ${b.branch}`);
+    this.inBaseAsked.push(opts);
     return this.inBaseReplies.get(b.branch) ?? { kind: "replaced", onto: "abc", oldTip: "def", tip: "ghi", commits: 1 };
   }
   // T-56 : ce que rend `arrived` (par défaut : la base a avancé d'un commit, sans fichier en commun) ; une HostError à lever, sinon.

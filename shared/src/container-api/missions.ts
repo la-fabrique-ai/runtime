@@ -4,7 +4,7 @@
 import type { AsideState } from "./aside.ts";
 import type { RedoState } from "./rebuild.ts";
 import type { CiPass } from "./ci-state.ts";
-import type { NotMerged, Unproven } from "./merged-proof.ts";
+import type { NotMerged, PrMerged, PrOtherBase, Unproven } from "./merged-proof.ts";
 import type { ExecutorPause } from "./pause-state.ts";
 import type { QaDossier } from "./qa-dossier.ts";
 import type { QaTour } from "./qa-tour.ts";
@@ -235,7 +235,10 @@ export type ReplaceOutcome =
   | { kind: "no-object"; onto: string; commits: number }
   // T-220, seulement pour une lecture qui demande `proof` (merged-proof.ts) : les deux autres valeurs de « fusionnée ? ».
   | NotMerged
-  | Unproven;
+  | Unproven
+  // T-239, seulement pour une lecture qui demande `pr` (merged-proof.ts).
+  | PrMerged
+  | PrOtherBase;
 
 // Ce que rend le verbe `align` (T-74) : les branches de l'équipe alignées sur les commits signés, déjà
 // alignées (`current`), ou le refus de la première branche qui ne tient pas, rien n'ayant bougé.

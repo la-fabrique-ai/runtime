@@ -1,6 +1,6 @@
 import { isRedoState, REBUILD_CAPABILITY } from "../../../../shared/src/container-api/rebuild.ts";
 import { CI_STATE_CAPABILITY, isCiPass } from "../../../../shared/src/container-api/ci-state.ts";
-import { isUnprovenReason, MERGED_PROOF_CAPABILITY } from "../../../../shared/src/container-api/merged-proof.ts";
+import { isUnprovenReason, MERGED_PROOF_CAPABILITY, PR_LEFTOVER_IDS_MAX, PR_MERGED_CAPABILITY } from "../../../../shared/src/container-api/merged-proof.ts";
 import { isExecutorPause, PAUSE_STATE_CAPABILITY } from "../../../../shared/src/container-api/pause-state.ts";
 import { ASIDE_STATES, type AsideAction, type AsideEffect, type AsideReason, type AsideState } from "../../../../shared/src/container-api/aside.ts";
 import { connect } from "node:net";
@@ -142,7 +142,11 @@ export interface HostApi {
   // hôte plus ancien : une HostError (« unknown field check »), jamais « fusionnée ».
   // T-220 : avec `proof`, et seulement si l'hôte annonce MERGED_PROOF_CAPABILITY (sinon la demande reste celle d'avant), la
   // réponse a trois valeurs : `no-object` (fusionnée), `not-merged` (non) et `unproven` (pas prouvé, avec sa raison).
-  inBase(branch: StackBranch, opts?: { proof?: boolean }): Promise<ReplaceOutcome>;
+  // T-239 : seulement si l'hôte annonce PR_MERGED_CAPABILITY (sinon la demande reste celle d'avant, sans `linked` ni `pr`) : `linked` garde
+  // l'épreuve par l'arbre mais la fait dire « pas prouvé : la pull request n'est pas encore lue » au lieu de « non » ou « conflit » ;
+  // `pr` (ce que le poste a lu : la branche où elle est entrée, le commit de fusion, le sommet à la fusion) fait refaire par l'hôte les
+  // deux contrôles de la pull request fusionnée : `pr-merged` (avec le travail non livré), `pr-other-base` ou `unproven`.
+  inBase(branch: StackBranch, opts?: { proof?: boolean; linked?: boolean; pr?: { base: string; merge: string; tip: string } }): Promise<ReplaceOutcome>;
   // Décision 51 : l'hôte rafraîchit les miroirs des dépôts qui ont une clé de
   // déploiement, au plus toutes les cinq minutes ; un échec n'échoue pas le verbe.
   refresh(): Promise<Refreshed>;
@@ -486,6 +490,12 @@ function parseReplaced(r: Obj): ReplaceOutcome {
   if (o.kind === "unproven" && exact(o, ["kind", "onto", "reason", "detail"]) && isStr(o.onto) && isUnprovenReason(o.reason) && isStr(o.detail)) {
     return { kind: "unproven", onto: o.onto, reason: o.reason, detail: o.detail };
   }
+  if (o.kind === "pr-other-base" && exact(o, ["kind", "base", "onto"]) && isStr(o.base) && isStr(o.onto)) return { kind: "pr-other-base", base: o.base, onto: o.onto };
+  if (o.kind === "pr-merged" && exact(o, ["kind", "onto", "leftover"]) && isStr(o.onto) && exact(o.leftover, ["count", "ids"]) &&
+    typeof o.leftover.count === "number" && Number.isInteger(o.leftover.count) && o.leftover.count >= 0 &&
+    Array.isArray(o.leftover.ids) && o.leftover.ids.length <= PR_LEFTOVER_IDS_MAX && o.leftover.ids.every((i) => isStr(i) && /^[0-9a-f]{12}$/.test(i))) {
+    return { kind: "pr-merged", onto: o.onto, leftover: { count: o.leftover.count, ids: o.leftover.ids as string[] } };
+  }
   if (o.kind === "needs-agent" && exact(o, ["kind", "reason", "detail"], ["oldBase", "oldTip"]) && isStr(o.reason) && isStr(o.detail) &&
     (o.oldBase === undefined || isStr(o.oldBase)) && (o.oldTip === undefined || isStr(o.oldTip))) {
     return { kind: "needs-agent", reason: o.reason, detail: o.detail, ...(o.oldBase === undefined || o.oldTip === undefined ? {} : { oldBase: o.oldBase, oldTip: o.oldTip }) };
@@ -690,8 +700,14 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     },
     align: (repository, branches) => run({ op: "align", repository, branches }, parseAligned),
     // `proof` ne part que vers un hôte qui a annoncé sa capacité à une lecture d'état d'avant : un autre refuserait la clé, ou recevrait une forme qu'il ne connaît pas.
-    inBase: (b, opts) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true,
-      ...(opts?.proof === true && announced.includes(MERGED_PROOF_CAPABILITY) ? { proof: true } : {}) }, parseReplaced),
+    // `linked` et `pr` de même : seulement vers un hôte qui annonce PR_MERGED_CAPABILITY ; un `pr` qu'il ne peut pas recevoir se retombe sur l'épreuve par l'arbre.
+    inBase: (b, opts) => {
+      const newer = announced.includes(PR_MERGED_CAPABILITY);
+      const pr = newer ? opts?.pr : undefined;
+      return run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true,
+        ...(pr !== undefined ? { pr } : opts?.proof === true && announced.includes(MERGED_PROOF_CAPABILITY) ? { proof: true } : {}),
+        ...(pr === undefined && newer && opts?.linked === true && opts.proof === true ? { linked: true } : {}) }, parseReplaced);
+    },
     refresh: () => run({ op: "refresh" }, parseRefreshed),
     base: async (repository, branch, contains) => {
       const ask = async (withContains: boolean, ids = contains) => run({
