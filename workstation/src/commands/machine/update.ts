@@ -16,6 +16,7 @@ import { checkoutHead, INSTALL_STEPS, playbook, resumeCommand } from "./install.
 import { hostForgeCommit, relation, short } from "../../services/host/behind.ts";
 import { captureOutput, writeLastUpdate, type LeftInstance } from "../../services/host/last-update.ts";
 import { up } from "../team/up.ts";
+import { takeHostLock } from "../../services/host/update-lock.ts";
 import { stepsWriter, type StepsWriter } from "../../services/host/steps-writer.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
@@ -112,7 +113,10 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
     throw new ForgeError(`${host.name}'s install is not finished: ${resumeCommand(host)}`);
   }
   const steps = stepsWriter(opts.stepsFile, "update");
+  // Avant le premier geste sur l'hôte : un autre poste qui le change le refuse (host.update-lock) ; sans la capacité, rien.
+  let lock: Awaited<ReturnType<typeof takeHostLock>> | undefined;
   try {
+    lock = await takeHostLock(ctx, host, "update");
     const code = await update(ctx, host, checkout, now, { force: opts.force === true, answers: answersOf(opts.answers) }, steps);
     steps.finish(code === 0);
     return code;
@@ -122,6 +126,7 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
     ctx.err(e.message);
     return 2;
   } finally {
+    await lock?.release();
     // The admin's connection the playbook opened once.
     await closeAdminConnections(ctx);
   }

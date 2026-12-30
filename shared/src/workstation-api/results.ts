@@ -41,6 +41,9 @@ export const statusResult = z.looseObject({
     pending: z.looseObject({ reason: str, at: str.nullable(), since: str.optional() }).optional(),
     last: str.optional(),
   }).optional(),
+  // T-241.2 (capacité `host.update-lock`) : une mise à jour ou une installation est en cours depuis ce poste (texte d'un poste, jamais une clé ni un chemin) ;
+  // absent sans verrou, et d'un hôte plus ancien.
+  updateLock: z.looseObject({ station: str, kind: z.enum(["update", "install"]), since: str, until: str }).optional(),
 });
 
 export const ticketsListResult = z.looseObject({

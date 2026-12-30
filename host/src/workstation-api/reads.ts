@@ -2,6 +2,7 @@
 // `tickets-read`, `ticket-read`, `revision-read` et `brief-read`, déplacées ici. Chacune
 // rend son objet (sans `version`) et lève une RpcError ; les verbes de forge team les
 // enveloppent encore (host/src/commands/team/).
+import { updateLockField } from "../services/project/update-lock.ts";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { resolutionOf } from "../../../shared/src/ticket/resolution.ts";
@@ -228,7 +229,7 @@ export function pauseText(p: PauseState): string {
 export async function readStatus(ctx: Context, p: ProjectConfig): Promise<Result<"status">> {
   const { members } = await memberStatuses(ctx, p, null);
   const pilotRestart = pilotRestartReading();
-  return { members, problems: null, tickets: null, ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}) };
+  return { members, problems: null, tickets: null, ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}), ...updateLockField(new Date()) };
 }
 
 // `tickets.list` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.

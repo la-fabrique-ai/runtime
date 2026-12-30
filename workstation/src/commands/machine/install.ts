@@ -40,6 +40,7 @@ import {
   saveDeclined, saveHost, selectHost, validHostName, type InstallStep, type LaptopHost, type Question,
 } from "../../services/host/state.ts";
 import { hasProject } from "../team/up.ts";
+import { takeHostLock, type HostLock } from "../../services/host/update-lock.ts";
 import { stepsWriter, type StepsWriter } from "../../services/host/steps-writer.ts";
 import { clearRedo } from "../../services/host/last-update.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
@@ -100,19 +101,21 @@ async function hostAgentKind(ctx: Context, host: LaptopHost): Promise<AgentKind 
 export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promise<number> {
   // The admin's connection forge opens (once, before the playbook) is closed when the install ends, however it ends.
   const steps = stepsWriter(opts.stepsFile, "install");
+  const held: { lock?: HostLock } = {};
   try {
-    const code = await install(ctx, opts, steps);
+    const code = await install(ctx, opts, steps, held);
     steps.finish(code === 0);
     return code;
   } catch (e) {
     steps.finish(false);
     throw e;
   } finally {
+    await held.lock?.release();
     await closeAdminConnections(ctx);
   }
 }
 
-async function install(ctx: Context, opts: InstallOptions, steps: StepsWriter): Promise<number> {
+async function install(ctx: Context, opts: InstallOptions, steps: StepsWriter, held: { lock?: HostLock }): Promise<number> {
   const checkout = opts.checkout ?? repoRoot();
   if (opts.sshPersist !== undefined && !PERSIST.test(opts.sshPersist)) {
     throw new ForgeError(`--ssh-persist takes a number and s, m, h, d or w (30m, 8h, 2d), not ${opts.sshPersist}`);
@@ -140,6 +143,10 @@ async function install(ctx: Context, opts: InstallOptions, steps: StepsWriter): 
   let vm: LimaInstance | null = null;
   if (target.kind === "lima") ({ host, vm } = await limaHost(ctx, target.listed, key, agent));
   else host = target.listed ?? (await newRemoteHost(ctx, target.address, key, agent));
+
+  // Before the first gesture on a host already listed (the same lock as forge update: one run at a time, from any machine);
+  // a host that does not announce `host.update-lock`, or that is not reachable yet, has none.
+  if (target.listed !== undefined) held.lock = await takeHostLock(ctx, host, "install");
 
   // The agent this host already runs (agents.read on the host): forge install
   // --host asks for that agent's credential, not the laptop's last choice. The
