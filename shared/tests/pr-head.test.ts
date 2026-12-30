@@ -26,6 +26,13 @@ test("a link, a mention, a closing word, a secret and a value of the host refuse
   }
 });
 
+test("a goal GitHub would link, notify or draw as a section is refused: a reference, a commit id, an email, a heading, HTML, a hidden comment", () => {
+  for (const goal of ["closes the loop with #12", "see owner/repo#12", "since a1b2c3d4e5", "mail me a@b.example", "# Tests\nall green", "<b>big</b>", "a <!-- hidden --> b", "mention &#64;bob here", "key ghp_" + "a".repeat(36)]) {
+    assert.equal(checkPrHead({ goal }).ok, false, goal);
+  }
+  assert.equal(checkPrHead({ goal: "Adds 1234567 rows to a table in 2026 and keeps the decade-old API." }).ok, true);
+});
+
 test("a topic that would change the shape of a title is refused: a break, markup, a type prefix, too long", () => {
   for (const topic of ["two\nlines", "a `b`", "<b>x</b>", "fix: the outline", "feat(ui)!: x", "x".repeat(PR_TOPIC_MAX + 1), "a\u200Bb", "  "]) {
     assert.equal(checkPrHead({ topic }).ok, false, JSON.stringify(topic));

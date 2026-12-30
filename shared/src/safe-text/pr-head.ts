@@ -22,6 +22,10 @@ export type PrHeadCheck = { ok: true; head: PrHead } | { ok: false; problems: st
 const TITLE_MARKUP = /[`<>[\]\\|*_~#@{}]/;
 // A bare address is not changed by the body check (GitHub makes it a link itself): refused here.
 const BARE_ADDRESS = /(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/|\bwww\.|\bmailto:)/i;
+// What GitHub turns into a link, a back-reference or a notification without a click, which the body check leaves alone (an email
+// address, `#12`, `owner/repo#12`, `GH-12`, a commit id), and what forges a section of a body (a line that starts a heading, HTML).
+const AUTO_REFERENCE = /@|#\s*[0-9]|\bGH-[0-9]|(?<![0-9A-Za-z])(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![0-9A-Za-z])/i;
+const FORGED_SECTION = /^\s*#|[<>]/m;
 const CONVENTIONAL_PREFIX = /^[A-Za-z]+(?:\([^)]*\))?!?:/;
 
 function checkOne(name: "goal" | "topic", raw: unknown, hostValues: readonly string[], problems: string[]): string | undefined {
@@ -36,6 +40,7 @@ function checkOne(name: "goal" | "topic", raw: unknown, hostValues: readonly str
     if (TITLE_MARKUP.test(text) || CONVENTIONAL_PREFIX.test(text)) { problems.push("the topic holds markup or a conventional prefix that would change the shape of a title: plain words only"); return undefined; }
   } else {
     if (prLength(text) > PR_GOAL_MAX) { problems.push(`the goal is longer than ${PR_GOAL_MAX} characters: a few lines`); return undefined; }
+    if (AUTO_REFERENCE.test(text) || FORGED_SECTION.test(text)) { problems.push("the goal holds an address, a reference (#12, a commit id), an email, a heading or markup that GitHub would act on or draw: plain sentences only"); return undefined; }
     if (text.split("\n").length > PR_GOAL_LINES_MAX) { problems.push(`the goal is longer than ${PR_GOAL_LINES_MAX} lines: a few lines`); return undefined; }
   }
   const secrets = prSecretProblems(text, hostValues);
