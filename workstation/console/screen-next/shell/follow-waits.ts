@@ -19,7 +19,7 @@ function line(row: WaitRow, busy: string | null, handlers: WaitsHandlers) {
   const badges = [...(row.rank === "furthest" ? [badge(w.furthestBadge, "merge")] : []), ...(row.rank === "far" ? [badge(w.far, "neutral")] : []), ...(row.asksYou ? [badge(w.asksYou, "held")] : [])];
   const top = h_flex().gap(10).items_center()
     .child(v_flex().flex_1().min_w_0().gap(3)
-      .child(h_flex().gap(8).items_center().child(div().text_size(12).font_semibold().text_color(COLORS.faint).child(row.key)).child(div().text_size(14).text_color(COLORS.text).child(titleText(row.title ?? ""))))
+      .child(h_flex().gap(8).items_start().child(div().flex_none().text_size(12).font_semibold().text_color(COLORS.faint).child(row.key)).child(div().flex_1().min_w_0().text_size(14).text_color(COLORS.text).child(titleText(row.title ?? ""))))
       .child(div().text_size(12).text_color(COLORS.faint).child(row.where)))
     .children(badges).child(div().flex_none().text_size(12.5).text_color(row.cancelled ? TONES.held.fg : COLORS.muted).child(until))
     .children(row.canStop ? [button(`wait-stop-${row.key}`, "✕", { disabled: busy !== null }, () => handlers.onStop(row.key))] : []);

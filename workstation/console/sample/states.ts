@@ -56,3 +56,6 @@ STATES["next-ticket-qa-held"] = ticketAt("T-40", "qa");
 STATES["next-ticket-qa-passed"] = ticketAt("T-2", "qa");
 STATES["next-ticket-review-walkthrough"] = ticketAt("T-2", "review");
 STATES["next-ticket-pull-request-open"] = ticketAt("T-7", "pull-request");
+
+// T-258: the same page with the Pilot's panel open on the ticket of the long sub-task titles (T-44): the capture tool opens the ticket and its tab « Suivi » (a ticket's page needs a click).
+STATES["next-follow-pilot"] = { layout: "console-next", "next.page": "tickets", "next.pilotPanel": { open: true, host: "sample", ticket: "T-44" } };
