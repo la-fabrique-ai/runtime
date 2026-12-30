@@ -7,6 +7,7 @@ import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { icon } from "./icon.ts";
+import { wheelBox } from "./wheel.ts";
 
 export type BriefsControlHandlers = { onTab(id: TabId): void; onSortMenu(): void; onClearSearch(): void };
 const COUNT_PX = 22;
@@ -33,6 +34,6 @@ export function briefsControls(model: BriefsModel, sortOpen: boolean, handlers: 
   const sort = model.searching ? sortBox.opacity(0.5) : sortBox.cursor_pointer().hover((style) => style.bg(COLORS.card)).on_click(() => handlers.onSortMenu());
   return v_flex().flex_none().px(24).pt(20).pb(12).gap(12)
     .child(h_flex().gap(12).items_center().child(search).child(sort))
-    .child(h_flex().id("briefs-tabs").min_w_0().overflow_x_scroll().gap(8).items_center().children(model.tabs.map((t) => tab(model, t.id, t.count, handlers))))
+    .child(wheelBox(h_flex().id("briefs-tabs").min_w_0().overflow_x_scroll().gap(8).items_center().children(model.tabs.map((t) => tab(model, t.id, t.count, handlers))), { axis: "horizontal", boxPx: null }))
     .child(div().h(18).flex_none().min_w_0().truncate().text_size(12.5).text_color(COLORS.muted).child(phrase));
 }

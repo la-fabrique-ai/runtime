@@ -10,6 +10,7 @@ import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
 import { icon } from "./icon.ts";
+import { wheelBox } from "./wheel.ts";
 
 export type ControlHandlers = { onFilter(id: FilterId): void; onMenu(kind: MenuKind): void; onClearSearch(): void };
 
@@ -46,7 +47,7 @@ export function ticketsControls(model: TicketsModel, open: MenuKind | null, hand
   const sort = select("tickets-sort", WORDS.tickets.sort, searching ? WORDS.tickets.relevance : WORDS.tickets.sorts[model.view.sort]!, 150, open === "sort", handlers, "sort");
   const brief = select("tickets-brief", WORDS.tickets.brief, model.view.brief ?? WORDS.tickets.allBriefs, 96, open === "brief", handlers, "brief", WORDS.tickets.briefTitle);
   const line = phrase(model);
-  const chips = h_flex().id("tickets-filters").min_w_0().overflow_x_scroll().gap(8).items_center().children(model.filters.map((f) => chip(model, f.id, f.count, handlers)));
+  const chips = wheelBox(h_flex().id("tickets-filters").min_w_0().overflow_x_scroll().gap(8).items_center().children(model.filters.map((f) => chip(model, f.id, f.count, handlers))), { axis: "horizontal", boxPx: null });
   // Beside the pills from 1200 px; under them below it, where its line is kept whether it says something or not.
   const said = div().h(18).flex_none().min_w_0().truncate().text_size(12.5).text_color(COLORS.muted).child(line);
   return v_flex().flex_none().px(24).pt(20).pb(12).gap(12)

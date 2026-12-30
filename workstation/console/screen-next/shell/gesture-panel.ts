@@ -8,6 +8,7 @@ import type { Panel } from "../store/ticket-store.ts";
 import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
+import { wheelBox } from "./wheel.ts";
 
 export type PanelHandlers = { onYes(): void; onNo(): void; onPick(id: string): void };
 /** What the panel draws of a gesture: the ticket page's `Panel` is one, and the page of a brief (T-197) gives the same form from its own store. */
@@ -23,7 +24,7 @@ export function gesturePanel(panel: PanelView, field: TextareaState | null, hand
   return v_flex().id("gesture-panel").flex_none().mx(24).mt(14).p(16).gap(10).rounded(12).border_1().border_color(danger ? TONES.alert.fg : TONES.held.fg).bg(danger ? TONES.alert.bg : TONES.held.bg)
     .child(div().text_size(14).font_semibold().text_color(COLORS.text).child(panel.title))
     .children(panel.lines.map((line) => div().text_size(13).text_color(COLORS.muted).child(line)))
-    .children(choices.length > 0 ? [v_flex().gap(2).max_h(180).overflow_y_scrollbar().children(choices)] : [])
+    .children(choices.length > 0 ? [wheelBox(v_flex().gap(2).max_h(180).overflow_y_scrollbar().children(choices), { axis: "vertical", boxPx: 180, contentPx: choices.length * 32 - 2 })] : [])
     .children(panel.text && field !== null ? [div().w_full().min_h(64).child(Textarea.new(field))] : [])
     .child(h_flex().gap(8).items_center()
       .child(unreadable ? button("panel-no", WORDS.ticket.panel.close, {}, handlers.onNo)

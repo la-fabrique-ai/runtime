@@ -6,9 +6,11 @@ import type { PickerModel } from "../project/types.ts";
 import { COLORS, MONO } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
+import { wheelBox } from "./wheel.ts";
 
 const W = WORDS.projectPage.clone;
 export const PICKER_LIST_PX = 176;
+const contentPx = (rows: number) => rows * 32 - 2; // a row is 30 high, 2 between rows (the note under a truncated list is counted as a row)
 export type PickerHandlers = { onSelect(name: string): void; onOpen(name: string): void; onParent(): void; onChoose(): void };
 
 const link = (id: string, label: string, onPress: () => void) =>
@@ -26,8 +28,9 @@ function list(model: PickerModel, handlers: PickerHandlers) {
   const b = model.body;
   if (b.kind === "reading") return div().h(PICKER_LIST_PX).text_size(12.5).text_color(COLORS.muted).child(W.reading);
   if (b.kind === "failed") return div().h(PICKER_LIST_PX).text_size(12.5).text_color(COLORS.warning).child(`${W.readFailed} ${b.error}`);
-  return v_flex().id("picker-list").flex_none().h(PICKER_LIST_PX).overflow_y_scrollbar().gap(2)
+  const box = v_flex().id("picker-list").flex_none().h(PICKER_LIST_PX).overflow_y_scrollbar().gap(2)
     .children(b.entries.map((e) => entry(e, handlers))).children(b.truncated ? [div().flex_none().text_size(11.5).text_color(COLORS.faint).child(W.truncated)] : []);
+  return wheelBox(box, { axis: "vertical", boxPx: PICKER_LIST_PX, contentPx: contentPx(b.entries.length + (b.truncated ? 1 : 0)) });
 }
 
 export function pickerPanel(model: PickerModel, handlers: PickerHandlers) {
