@@ -1,10 +1,20 @@
 // A text as a readable document: headings, paragraphs, lists, tables, code, quotes, rules. Written here and not given to `TextView.markdown`: that view
 // opens a link it finds and may load an image, and the text is an agent's (a datum: no link of it is clickable, no image of it is loaded). Inline marks are
 // removed (`**`, `` ` ``, links become their words, images their alt text), so what the human reads is plain text. No Herdr in it.
+import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { WORDS } from "../words.ts";
 
-/** A run of a line: plain words, a code span, strong or emphasised words. Always text: a span has no address, no image, no behaviour. */
-export type Span = { text: string; mark: "plain" | "code" | "strong" | "em" };
+/**
+ * A run of a line: plain words, a code span, strong or emphasised words. Always text: a span has no address, no image, no behaviour.
+ * The one more kind is `ticket` (only where the caller names the tickets the console knows): its `text` is the key as written, `key` the ticket it opens.
+ */
+export type Span = { text: string; mark: "plain" | "code" | "strong" | "em" } | { text: string; mark: "ticket"; key: string };
+
+/**
+ * How a text is read. A document has none (links lose their address, no ticket is a link). A message of the Pilot is read with `addresses` (an address stays as
+ * text, never dropped, never a link or an image) and `tickets`, the keys the console holds: only a whole `T-<n>` among them becomes a `ticket` span.
+ */
+export type ReadOptions = { tickets?: ReadonlySet<string>; addresses?: boolean };
 
 /** Each block keeps `text` (the plain words, marks removed) and `spans` (the same words cut by their marks, for the drawing). */
 export type Block =
@@ -52,15 +62,38 @@ function pieces(text: string): string[] {
 const push = (out: Span[], span: Span) => {
   if (span.text === "") return;
   const last = out.at(-1);
-  if (last !== undefined && last.mark === span.mark && span.mark !== "code") last.text += span.text;
+  if (last !== undefined && last.mark === span.mark && span.mark !== "code" && span.mark !== "ticket") last.text += span.text;
   else out.push({ ...span });
 };
 
+// A key standing alone: not inside a word, a path, an address, a branch name (`agent/T-1.2`), a sub-task (`T-12.3`) or a longer key.
+const KEY = /(?<![\w/.:#@~-])[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}(?![\w/-]|\.\w)/g;
+
+/** The words of a span cut at the keys of known tickets; a code span and any text with no known key are returned as they are. */
+function withTickets(spans: Span[], tickets: ReadonlySet<string>): Span[] {
+  if (tickets.size === 0) return spans;
+  const out: Span[] = [];
+  for (const span of spans) {
+    if (span.mark === "code" || span.mark === "ticket") { out.push(span); continue; }
+    let at = 0;
+    for (const m of span.text.matchAll(KEY)) {
+      if (!isTicketId(m[0]) || !tickets.has(m[0])) continue;
+      push(out, { text: span.text.slice(at, m.index), mark: span.mark });
+      out.push({ text: m[0], mark: "ticket", key: m[0] });
+      at = m.index + m[0].length;
+    }
+    push(out, { text: span.text.slice(at), mark: span.mark });
+  }
+  return out;
+}
+
 /** Words outside a code span: links become their words (the address is dropped), images their alt text, then strong and emphasis marks cut the words into spans. */
-function rich(text: string): Span[] {
+function rich(text: string, addresses: boolean): Span[] {
+  // With `addresses` the address of a link or an image stays in the words, as text (never a link, never loaded); without, it is dropped.
+  const shown = (words: string, address: string) => (!addresses ? words : words === "" ? address : words === address ? words : `${words} (${address})`);
   const words = text
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!\[([^\]]*)\]\(([^)]*)\)/g, (_m, alt: string, address: string) => shown(alt, address))
+    .replace(/\[([^\]]*)\]\(([^)]*)\)/g, (_m, label: string, address: string) => shown(label, address))
     .replace(/<(https?:\/\/[^>\s]*)>/g, "$1")
     .replace(/~~(.+?)~~/g, "$1");
   const out: Span[] = [];
@@ -87,11 +120,11 @@ function rich(text: string): Span[] {
  * One piece of a line as spans. A backtick run closed by a run of the same length makes a code span; one that is not closed is dropped (the words around it stay):
  * a backtick of the Markdown is never shown as it is.
  */
-function spansOfPiece(s: string): Span[] {
+function spansOfPiece(s: string, addresses: boolean): Span[] {
   const out: Span[] = [];
   let from = 0;
   let i = 0;
-  const flush = (to: number) => { for (const span of rich(s.slice(from, to))) push(out, span); };
+  const flush = (to: number) => { for (const span of rich(s.slice(from, to), addresses)) push(out, span); };
   while (i < s.length) {
     if (s[i] !== "`") { i++; continue; }
     let j = i;
@@ -119,14 +152,14 @@ function spansOfPiece(s: string): Span[] {
 }
 
 /** The spans of a line, trimmed at both ends. All of the text is kept (a link keeps its words, a mark is dropped). */
-export function spansOf(text: string): Span[] {
+export function spansOf(text: string, options: ReadOptions = {}): Span[] {
   const out: Span[] = [];
-  for (const piece of pieces(text)) for (const span of spansOfPiece(piece)) push(out, span);
+  for (const piece of pieces(text)) for (const span of spansOfPiece(piece, options.addresses === true)) push(out, span);
   const first = out[0];
   if (first !== undefined && first.mark !== "code") first.text = first.text.trimStart();
   const last = out.at(-1);
   if (last !== undefined && last.mark !== "code") last.text = last.text.trimEnd();
-  return out.filter((s) => s.text !== "");
+  return withTickets(out.filter((s) => s.text !== ""), options.tickets ?? new Set());
 }
 
 /** Plain words of a line: no marks, a link is its words (the address is dropped), an image its alt text, a code span its text, and never a backtick of the Markdown. */
@@ -134,7 +167,7 @@ export function plain(text: string): string {
   return spansOf(text).map((s) => s.text).join("");
 }
 
-const inline = (text: string): { text: string; spans: Span[] } => { const spans = spansOf(text); return { text: spans.map((s) => s.text).join(""), spans }; };
+const inlineOf = (text: string, options: ReadOptions = {}): { text: string; spans: Span[] } => { const spans = spansOf(text, options); return { text: spans.map((s) => s.text).join(""), spans }; };
 
 /** The headings a reader jumps between: the second and third levels, else the first. */
 export function outline(blocks: Block[]): { index: number; level: 1 | 2 | 3; text: string }[] {
@@ -165,7 +198,12 @@ function headingOf(line: string): { level: number; text: string } | null {
 }
 const isRow = (line: string) => line.includes("|");
 
-export function parseDocument(source: string): Block[] {
+/**
+ * The blocks of a text. The same parser reads a document and a message of the Pilot (`options` is the only difference); a text is read once, in pieces,
+ * and never gives more than `MAX_BLOCKS` blocks and a last `cut`.
+ */
+export function parseDocument(source: string, options: ReadOptions = {}): Block[] {
+  const inline = (text: string) => inlineOf(text, options);
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const out: Block[] = [];
   let paragraph: string[] = [];

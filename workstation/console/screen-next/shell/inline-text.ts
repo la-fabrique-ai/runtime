@@ -9,7 +9,8 @@ type Look = { size: number; color: `#${string}`; semibold?: boolean };
 
 export function inlineText(spans: Span[], look: Look) {
   const base = () => { const d = div().text_size(look.size).text_color(look.color); return look.semibold === true ? d.font_semibold() : d; };
-  if (spans.every((s) => s.mark === "plain")) return base().child(spans.map((s) => s.text).join(""));
+  // A `ticket` span is drawn as its words here (the opening of its ticket is the Pilot's bubble, in a later sub-task).
+  if (spans.every((s) => s.mark === "plain" || s.mark === "ticket")) return base().child(spans.map((s) => s.text).join(""));
   const parts = spans.flatMap((s) => {
     if (s.mark === "code") return [div().flex_none().px(5).rounded(4).bg(COLORS.page).border_1().border_color(COLORS.lineSoft).text_size(look.size - 1).font_family(MONO).text_color(COLORS.text).child(s.text)];
     const words = s.text.split(/(?<= )/).filter((w) => w !== "");
