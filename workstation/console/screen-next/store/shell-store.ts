@@ -88,6 +88,15 @@ export class ShellStore {
     this.changed();
   }
 
+  /** A priority the host accepted: the ticket's line changes now, in the lists held; the next read of the lists confirms or corrects it. */
+  setPriority(host: string, key: string, priority: number): void {
+    { const lists = this.issues;
+      const held = lists.get(host);
+      if (held?.phase === "ready") lists.set(host, { ...held, value: held.value.map((i) => (i.key === key ? { ...i, priority } : i)) });
+    }
+    this.changed();
+  }
+
   /** The projects in the order shown. */
   get shownProjects(): Project[] {
     if (this.projects.phase !== "ready") return [];

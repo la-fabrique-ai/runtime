@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FollowStore } from "../console/screen-next/store/follow-store.ts";
-import { TicketStore } from "../console/screen-next/store/ticket-store.ts";
+import { FRESH_MS, TicketStore } from "../console/screen-next/store/ticket-store.ts";
 import { detail, issue, make } from "./console-next-fixture.ts";
 
 function setup(onShow: (key: string) => void) {
@@ -22,9 +22,11 @@ for (const away of ["another ticket", "the list"]) {
     const s = setup(() => { if (armed) { armed = false; if (away === "the list") s.ticket.close(); else s.ticket.openTicket("a", "T-9"); } });
     await s.shell.refresh(); s.ticket.openTicket("a", "T-5"); await s.ticket.readDetail(true);
     armed = true;
+    s.advance(FRESH_MS + 1);
     assert.equal(await s.follow.approve("spec", 2), false);
     s.ticket.openTicket("a", "T-5"); await s.ticket.readDetail(true);
     armed = true;
+    s.advance(FRESH_MS + 1);
     await s.ticket.send("pause", {});
     assert.equal(s.count("spec.validate") + s.count("tickets.pause"), 0);
   });

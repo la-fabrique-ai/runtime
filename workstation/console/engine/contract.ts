@@ -1322,6 +1322,8 @@ export type Reply<A extends Action> = {
   stale?: A extends "pilot.send" ? never : true;
   /** What the runtime said besides the data (a Pilot not told, a clone left behind…): the screen ignores it for now. */
   warnings?: { code: string; message: string }[];
+  /** T-247.2: after a write that reads the ticket back, the ticket as `issues.show` gives it: the screen takes it and does not read again. */
+  read?: A extends "pilot.send" ? never : IssueDetail;
 } | { error: { code: ErrorCode; message: string } };
 
 /** Only fixed operator-facing messages cross the CLI boundary. */

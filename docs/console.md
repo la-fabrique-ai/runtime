@@ -234,6 +234,13 @@ plan, then the other tabs and the Pilot's panel (below).
   under way, and a second click sends nothing. « Pilote » and « Plus » stay to its right; the options of the ticket stay in « Plus ». **On « Spec » and
   « Plan »**, a yellow banner above the text carries the same gestures (« Demander un changement », « Approuver et lancer », « Approuver »), with the same
   version check. No new gesture towards the host.
+- **The reads around a write** (T-247.2): a write gesture of the page reads the ticket **at most once before** and **once after**. The reading before
+  is the one the page already holds when it is fresh (read less than 5 s ago, by a read that began after the ticket's last write ended: `FRESH_MS`), and
+  is read once when it is not; the version it holds is always the one sent, and the host refuses an old one. The reading after is the engine's: the reply of
+  a write that reads the ticket back carries it (`read`, the ticket as a read of the page gives it, cleaned by the same function), and the page takes it
+  without reading again. A reply with none (a verb that reads nothing back, an outcome read back) is followed by one read. The two-step « Approuver et
+  donner le départ » reads nothing between its two writes (the reply of the first says whether the start is offered). Changing a priority changes the
+  line when the host has said yes, and the lists of the hosts are read behind, without holding the button.
 - **The Pilot's panel** opens and closes by the button, keeps its state from one page to the next (`next.pilotPanel`) and says on which ticket it is
   open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation is described under T-171.4 below. From 1360 px it takes its 340 px from the page; under 1360 px it is drawn over the page (the same on the page « Tickets »).
 - **Reading and widths.** The frame (the tabs, with their state from the list) is drawn at once; the header's pills, title and line are grey shapes of their

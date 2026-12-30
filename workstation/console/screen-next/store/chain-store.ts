@@ -86,7 +86,7 @@ export class ChainStore {
     try {
       if (!(await this.follow.approve("split", shown, HELD))) return;
       if (!this.stillOpen(o)) return;
-      const after = await this.t.reread(o.host, o.key).catch(() => null);
+      const after = await this.t.before(o.host, o.key).catch(() => null);
       if (after === null) { this.t.notice(WORDS.chain.unreadable, "warning"); this.left = { key: o.key, what: "start" }; return; }
       // The host offers the start or the plan's approval, never both: no start is sent unless it is offered now (an older host launches on approval).
       if (after.mission?.gestures?.launch !== true) {
@@ -116,7 +116,7 @@ export class ChainStore {
         sent++;
       }
       if (!this.stillOpen(o)) return;
-      const fresh = await this.t.reread(o.host, o.key).catch(() => null);
+      const fresh = await this.t.before(o.host, o.key).catch(() => null);
       if (fresh === null) { this.t.notice(WORDS.chain.unreadable, "warning"); return; }
       const have = new Set((fresh.mission?.options ?? []).map((x) => x.option));
       if (!OPTIONS.every((x) => have.has(x.option))) { this.t.notice(WORDS.chain.optionsMissing, "warning"); return; }

@@ -26,11 +26,15 @@ export function engine(handlers: Record<string, Handler>) {
     const out = await handlers[action]?.(payload);
     if (out instanceof Error) return { error: { code: "failed", message: out.message } };
     if (typeof out === "object" && out !== null && "__error" in out) return { error: (out as any).__error };
+    // T-247.2: a write that reads the ticket back replies with `read` beside its data.
+    if (typeof out === "object" && out !== null && "__reply" in out) return (out as any).__reply;
     return { data: out };
   };
   return { reader, calls, count: (action: string) => calls.filter((c) => c.action === action).length };
 }
 
+/** A reply that carries what the engine read back after a write (`read`, the ticket as `issues.show` gives it). */
+export const written = (data: unknown, read: unknown) => ({ __reply: { data, read } });
 export const refused = (code: string, message = code) => ({ __error: { code, message } });
 
 /** The shell and « À vous » stores over a stand-in engine, one host `a`, a clock the test moves. */

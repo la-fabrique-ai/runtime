@@ -18,6 +18,8 @@ export type GestureKind = PlusKind | "cancel-subtask" | "unwait" | "chain";
 export type Built = { action: string; payload: Record<string, unknown>; happened: (detail: IssueDetail) => boolean; done: string };
 export const TICKET_NOTICE = "ticket-gesture";
 const DETAIL_EVERY_MS = 6_000;
+/** T-247.2: a reading of the ticket is « fresh » for a gesture, and not read again before it, when it is this young (and was started after the ticket's last gesture ended). */
+export const FRESH_MS = 5_000;
 
 export type Choice = { id: string; label: string };
 /** A gesture that asks first: what it says, what it lets choose, whether it takes a text, and where it stands. */
@@ -63,7 +65,10 @@ export class TicketStore {
   pilot: { open: boolean; host: string | null; ticket: string | null };
   /** The gesture under way (a priority too): the buttons wait for its issue. */
   busy: string | null = null;
-  private details = new Map<string, { loadable: Loadable<IssueDetail>; at: number }>();
+  /** `at`: when the reading arrived; `from`: when it started (a reading that started before the last gesture of the ticket ended is not fresh). */
+  private details = new Map<string, { loadable: Loadable<IssueDetail>; at: number; from: number }>();
+  /** When the last write of each ticket ended: a reading started before it does not say what the write did. */
+  private wrote = new Map<string, number>();
   private reading = new Map<string, Promise<void>>();
   /** The tickets whose last read the host answered « not found » to: only that says the ticket is missing. */
   private unknown = new Set<string>();
@@ -200,19 +205,19 @@ export class TicketStore {
     if (under !== undefined) return under;
     const held = this.details.get(id);
     if (!force && held !== undefined && this.now() - held.at < DETAIL_EVERY_MS) return Promise.resolve();
-    const one = this.fetchDetail(o.host, o.key, id, held?.loadable).finally(() => { this.reading.delete(id); });
+    const one = this.fetchDetail(o.host, o.key, id, held?.loadable, this.now()).finally(() => { this.reading.delete(id); });
     this.reading.set(id, one);
     return one;
   }
 
-  private async fetchDetail(host: string, key: string, id: string, held: Loadable<IssueDetail> | undefined): Promise<void> {
+  private async fetchDetail(host: string, key: string, id: string, held: Loadable<IssueDetail> | undefined, from: number): Promise<void> {
     try {
       const reply = await this.read("issues.show", { host, key });
       if ("data" in reply || reply.error.code !== "ticket_not_found") this.unknown.delete(id); else this.unknown.add(id);
-      this.details.set(id, { loadable: "data" in reply ? arrived(reply.data as IssueDetail) : missed(held, reply.error.message), at: this.now() });
+      this.details.set(id, { loadable: "data" in reply ? arrived(reply.data as IssueDetail) : missed(held, reply.error.message), at: this.now(), from });
     } catch (error) {
       this.unknown.delete(id);
-      this.details.set(id, { loadable: missed(held, failure(error)), at: this.now() });
+      this.details.set(id, { loadable: missed(held, failure(error)), at: this.now(), from });
     }
     this.settle();
     this.changed();
@@ -220,10 +225,43 @@ export class TicketStore {
 
   async reread(host: string, key: string): Promise<IssueDetail | null> {
     // A reading for a gesture: the engine starts its own, joined to no read under way (T-209.2).
+    const from = this.now();
     const reply = await this.read("issues.show", { host, key, fresh: true });
     if (!("data" in reply)) return null;
-    this.details.set(rowId(host, key), { loadable: arrived(reply.data as IssueDetail), at: this.now() });
+    this.details.set(rowId(host, key), { loadable: arrived(reply.data as IssueDetail), at: this.now(), from });
     return reply.data as IssueDetail;
+  }
+
+  /** The reading a gesture goes on: the one the screen holds when it is fresh (T-247.2), else one read. The revision it carries still goes to the host, which refuses an old one. */
+  async before(host: string, key: string): Promise<IssueDetail | null> {
+    return this.held(host, key) ?? await this.reread(host, key);
+  }
+
+  /** The held reading, if it is fresh: ready, not marked old, young, and started after the ticket's last write ended. Null otherwise. */
+  held(host: string, key: string): IssueDetail | null {
+    const id = rowId(host, key);
+    const h = this.details.get(id);
+    if (h === undefined || h.loadable.phase !== "ready" || h.loadable.stale) return null;
+    if (this.now() - h.at >= FRESH_MS || h.from < (this.wrote.get(id) ?? -Infinity)) return null;
+    return h.loadable.value;
+  }
+
+  /** What the engine read back after a write, taken as the page's reading: the screen does not read it again. Null when the reply carries none. */
+  private take(host: string, key: string, reply: { read?: unknown }): boolean {
+    const read = reply.read;
+    if (typeof read !== "object" || read === null || (read as IssueDetail).key !== key) return false;
+    const at = this.now();
+    this.details.set(rowId(host, key), { loadable: arrived(read as IssueDetail), at, from: at });
+    return true;
+  }
+
+  private wroteNow(host: string, key: string): void { this.wrote.set(rowId(host, key), this.now()); }
+
+  /** After a write that went through: the reply's reading is the page's; without one (a verb that reads nothing back, or a write read back from an unknown outcome), one read. */
+  private async after(o: { host: string; key: string }, outcome: Awaited<ReturnType<Writes["send"]>>): Promise<void> {
+    this.wroteNow(o.host, o.key);
+    if (outcome.kind === "done" && this.take(o.host, o.key, outcome.reply as { read?: unknown })) return;
+    await this.reread(o.host, o.key).catch(() => null);
   }
 
   /** A read of the engine made for the page (the older versions): the same reader as the detail's. */
@@ -351,8 +389,15 @@ export class TicketStore {
         settle: async () => { await this.shell.refresh(); const s = this.summary(); return s === undefined ? null : s.priority === value; },
       });
       this.say(outcome, WORDS.ticket.panel.doneWords.priority ?? "");
-      if (outcome.kind === "done") await this.shell.refresh();
+      // T-247.2: the line changes when the host has said yes; the lists of the hosts are read behind, and the button does not wait for the slowest.
+      if (outcome.kind === "done") { this.wroteNow(o.host, o.key); this.shell.setPriority(o.host, o.key, value); this.patchPriority(o.host, o.key, value); void this.shell.refresh(); }
     } finally { this.busy = null; this.changed(); this.released("tickets.priority", since, o.host); }
+  }
+
+  /** The priority the host accepted, on the ticket's reading held by the page. */
+  private patchPriority(host: string, key: string, value: number): void {
+    const id = rowId(host, key), h = this.details.get(id);
+    if (h?.loadable.phase === "ready") this.details.set(id, { ...h, loadable: { ...h.loadable, value: { ...h.loadable.value, priority: value } } });
   }
 
   private say(outcome: Awaited<ReturnType<Writes["send"]>>, done: string): void {
@@ -461,7 +506,7 @@ export class TicketStore {
     const since = this.now();
     let sent: string | null = null;
     try {
-      const fresh = await this.reread(o.host, o.key).catch(() => null);
+      const fresh = await this.before(o.host, o.key).catch(() => null);
       if (fresh === null) { this.notice(WORDS.gesture.unreadable, "warning"); return false; }
       // The ticket was changed during the read: the gesture was for the other one, nothing is sent.
       if (!this.is(o)) return false;
@@ -474,7 +519,7 @@ export class TicketStore {
         settle: async () => { const again = await this.reread(o.host, o.key).catch(() => null); return again === null ? null : built.happened(again); },
       });
       this.say(outcome, built.done);
-      if (outcome.kind === "done" || outcome.kind === "settled") { await this.reread(o.host, o.key).catch(() => null); void this.shell.refresh(); }
+      if (outcome.kind === "done" || outcome.kind === "settled") { await this.after(o, outcome); void this.shell.refresh(); }
       // A refusal (a version that changed under the screen) reads the ticket again, so the page says what it is now.
       else if (outcome.kind === "refused") await this.reread(o.host, o.key).catch(() => null);
       return outcome.kind === "done" || (outcome.kind === "settled" && outcome.happened);
@@ -501,7 +546,7 @@ export class TicketStore {
     const since = this.now();
     let sent: string | null = null;
     try {
-      const reread = await this.reread(o.host, o.key).catch(() => null);
+      const reread = await this.before(o.host, o.key).catch(() => null);
       if (reread === null) { this.panel = null; return this.notice(WORDS.gesture.unreadable, "warning"); }
       if (!this.is(o)) return;
       const prepared = await this.prepare(kind, reread, more, o);
@@ -514,7 +559,7 @@ export class TicketStore {
       });
       if (this.is(o)) this.panel = null;
       this.say(outcome, m.doneWords[kind === "cancel-subtask" ? "cancelSubtask" : kind === "approve-spec" || kind === "approve-plan" || kind === "approve-launch" ? "option" : kind] ?? "");
-      if (outcome.kind === "done" || outcome.kind === "settled") { await this.reread(o.host, o.key).catch(() => null); void this.shell.refresh(); }
+      if (outcome.kind === "done" || outcome.kind === "settled") { await this.after(o, outcome); void this.shell.refresh(); }
     } finally {
       this.busy = null;
       this.changed();

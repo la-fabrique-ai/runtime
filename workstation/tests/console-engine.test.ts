@@ -495,9 +495,8 @@ test("a question the host says changed since the screen read it is refused as st
 test("an answer in doubt is read back once: the same text is a success, another is said, nothing is outcome_unknown", async (t) => {
   for (const [stored, expected] of [["GIN", null], ["BRIN", /Une autre réponse/], [null, "outcome_unknown"]] as const) {
     const r = runtime(t);
-    const open = whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], requests: [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: null, answer: null, revision: 0 }] });
     const after = whole("dev", { subtasks: [subtask("T-3.1", "in-dev")], requests: [{ id: "1", subtask: "T-3.1", text: "Quel index ?", recommended: null, answer: stored, revision: 0 }] });
-    r.put("ticket.read", [{ v: 1, ok: true, data: open }, { v: 1, ok: true, data: after }]);
+    r.put("ticket.read", [{ v: 1, ok: true, data: after }]); // the one reading after the write: nothing is read before it (T-247.2)
     r.put("request.answer", refusal("timeout"));
     const reply = await r.action("requests.answer", { issueKey: "T-3", requestId: "1", text: "GIN" });
     if (expected === null) assert.equal(reply.data.development.requests[0].answer, "GIN");
