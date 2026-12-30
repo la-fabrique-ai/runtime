@@ -48,17 +48,17 @@ test("branchInBase: merged, no and not proven are three values; a host without t
   const t = await tickets.getTicket({ id: "T-2" });
   const s = (await tickets.listSubtasks({ ticket: "T-2" }))[0]!;
   host.inBaseReplies.set("agent/T-2.1", merged);
-  assert.deepEqual((await branchInBase(host, t, s)).state, "merged");
+  assert.deepEqual((await branchInBase(host, t, s, [])).state, "merged");
   host.inBaseReplies.set("agent/T-2.1", no);
-  const n = await branchInBase(host, t, s);
+  const n = await branchInBase(host, t, s, []);
   assert.deepEqual([n.state, n.merged, n.legacy], ["no", false, false]);
   assert.match(n.why, /agent\/T-2\.1 is not in origin\/.*base does not contain/);
   host.inBaseReplies.set("agent/T-2.1", unproven);
-  const u = await branchInBase(host, t, s);
+  const u = await branchInBase(host, t, s, []);
   assert.deepEqual([u.state, u.merged, u.reason], ["unproven", false, "conflict"]);
   assert.match(u.why, /agent\/T-2\.1 is not proven in origin\/.*conflict/);
   host.inBaseReplies.set("agent/T-2.1", legacyNo);
-  const old = await branchInBase(host, t, s);
+  const old = await branchInBase(host, t, s, []);
   assert.deepEqual([old.state, old.legacy], ["no", true]);
 });
 
