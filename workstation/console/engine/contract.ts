@@ -717,6 +717,8 @@ export interface PullRequestState {
   openInto?: string;
 }
 
+/** T-247.4: the new screen asks the host's yes alone: the reply carries no reading (`data: null`) and the screen reads behind. Optional: the old screen sends none. */
+interface Quick { quick?: true }
 interface OfMission extends OnHost {
   issueKey: string;
 }
@@ -1059,11 +1061,11 @@ export interface Payloads {
   /** An earlier version of the spec or the plan, read only (ticket.revision): its text, cleaned by the engine. */
   "tickets.revision": OfMission & { file: PreparedFile; revision: number };
   /** Put a ticket on hold (ticket.pause), confirmed on the screen: its missions are stopped with their delay, their work kept. Only on the host's offer. */
-  "tickets.pause": OfMission;
+  "tickets.pause": OfMission & Quick;
   /** Lift the pause of a ticket (ticket.resume): it starts nothing. Only on the host's offer. */
-  "tickets.resume": OfMission;
+  "tickets.resume": OfMission & Quick;
   /** Comment a ticket at any step (ticket.comment): a free text, once per `gesture` (an id the screen made for this send). Only on the host's offer. */
-  "tickets.comment": OfMission & { text: string; gesture: string };
+  "tickets.comment": OfMission & Quick & { text: string; gesture: string };
   /** T-178: « Nouveau ticket » of the new console: the host's `ticket.new` (a title and a need, no brief), once per `gesture` (an id the screen made for this send: sent again, the host answers `already`). The host's refusal keeps its own sentence. */
   "tickets.new": OnHost & { title: string; text: string; gesture: string };
   /**
@@ -1130,10 +1132,10 @@ export interface Payloads {
    */
   "ci.write": OnHost & { repository: string; ci: { command: string; timeoutSeconds?: number } | null; from: { command: string; timeoutSeconds?: number } | null };
   /** Validate the current proposal of a question. */
-  "questions.validate": OfMission & { questionId: string; revision: number };
+  "questions.validate": OfMission & Quick & { questionId: string; revision: number };
   /** Record a free-text answer through request.answer. `revision`: the question's, as the screen showed it. */
-  "questions.reply": OfMission & { questionId: string; text: string; revision: number };
-  "requests.answer": OfMission & { requestId: string; text: string };
+  "questions.reply": OfMission & Quick & { questionId: string; text: string; revision: number };
+  "requests.answer": OfMission & Quick & { requestId: string; text: string };
   /** Refresh development. The orchestrator starts executors. */
   "develop.start": OfMission;
 
@@ -1246,9 +1248,9 @@ export interface Results {
   /** forge cancelled the ticket. Its new status is read again. */
   "tickets.cancel": null;
   /** The ticket as the host has it after the pause, the resume or the comment (a refusal of the host carries its own sentence). */
-  "tickets.pause": MissionDetail;
-  "tickets.resume": MissionDetail;
-  "tickets.comment": MissionDetail;
+  "tickets.pause": MissionDetail | null;
+  "tickets.resume": MissionDetail | null;
+  "tickets.comment": MissionDetail | null;
   /** The ticket the host created (`already`: this gesture had created it before). */
   "tickets.new": { issueKey: string; already: boolean };
   /** What the host answers (`ticket` names the ticket): `confirmed` false is the read, which wrote nothing; `already`: nothing to set or close. Never read from an exit code. */
@@ -1286,8 +1288,8 @@ export interface Results {
   "prepare.read": { host: string; supported: boolean; script: { fingerprint: string; files: number } | null };
   "prepare.output": { host: string; executor: string; state: PrepareView["state"] | null; fingerprint: string | null; at: string | null; seconds: number | null; text: string; bytes: number };
   "prepare.remove": { host: string; removed: true; executors: { executor: string; effect: string }[] };
-  "questions.validate": MissionDetail;
-  "questions.reply": MissionDetail;
+  "questions.validate": MissionDetail | null;
+  "questions.reply": MissionDetail | null;
   "spec.write": MissionDetail;
   "spec.change": MissionDetail;
   "spec.validate": MissionDetail;
@@ -1298,7 +1300,7 @@ export interface Results {
   "plan.option": MissionDetail;
   "plan.change": MissionDetail;
   "develop.start": MissionDetail;
-  "requests.answer": MissionDetail;
+  "requests.answer": MissionDetail | null;
   "lead.build": MissionDetail;
   "dev.done": MissionDetail;
   "review.verdict": MissionDetail;

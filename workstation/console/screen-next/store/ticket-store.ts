@@ -435,8 +435,8 @@ export class TicketStore {
     const base = { host: o.host, issueKey: o.key };
     const g = detail.mission?.gestures;
     switch (kind) {
-      case "pause": return g?.pause === true ? { action: "tickets.pause", payload: base } : "changed";
-      case "resume": return g?.resume === true ? { action: "tickets.resume", payload: base } : "changed";
+      case "pause": return g?.pause === true ? { action: "tickets.pause", payload: { ...base, quick: true } } : "changed";
+      case "resume": return g?.resume === true ? { action: "tickets.resume", payload: { ...base, quick: true } } : "changed";
       case "cancel": return g?.cancel === true ? { action: "tickets.cancel", payload: base } : "changed";
       case "pass": return g?.pass?.on === true ? { action: "tickets.pass", payload: { ...base, on: true, confirm: true } } : "changed";
       case "unwait": {

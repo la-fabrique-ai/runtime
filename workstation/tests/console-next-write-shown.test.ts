@@ -20,10 +20,10 @@ function setup(over: Record<string, (p: any) => unknown> = {}) {
   const t = make({
     "issues.list": () => [issue("T-41", "spec-approval", 1, { ticketStage: "development" })],
     "issues.show": async () => { if (slow) await gate; return view(); },
-    // The host says yes and the reply carries no reading: the page has only the certain result until the reading comes.
-    "tickets.comment": () => written({}, undefined),
-    "tickets.pause": () => written({}, undefined),
-    "questions.reply": () => written({}, undefined),
+    // The host says yes and the reply is the engine's quick one (`data: null`, no reading): the page has only the certain result until the reading comes.
+    "tickets.comment": () => written(null, undefined),
+    "tickets.pause": () => written(null, undefined),
+    "questions.reply": () => written(null, undefined),
     ...over,
   } as any);
   const draws = { n: 0 };
@@ -79,6 +79,15 @@ test("a refusal of the host leaves the page as it was, says why, and shows nothi
   assert.equal(JSON.stringify(s.shown()), before);
   assert.ok(s.notices.some((n) => n.includes("Le fil est fermé.")));
   assert.equal(s.ticket.busy, null);
+});
+
+test("the gestures that show a certain result ask the engine quick, so it replies at the host's yes", async () => {
+  const s = setup();
+  await s.open();
+  s.release();
+  await s.follow.comment("un");
+  await s.ticket.send("pause", {});
+  assert.ok(s.calls.filter((c: any) => c.action === "tickets.comment" || c.action === "tickets.pause").every((c: any) => c.payload.quick === true));
 });
 
 test("a double click on a comment sends once", async () => {
