@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CodeDeps } from "../console/engine/code-read.ts";
+import type { CodeDeps, TeamAnswer } from "../console/engine/code-read.ts";
 import type { TicketWhole } from "../console/engine/forge.ts";
 
 export const HOST = "forge-test";
@@ -20,6 +20,8 @@ export type Fixture = {
   /** Commit on a branch of the working repository (created from `from`), then push it to the mirror. */
   branch(name: string, from: string, files: Files, remove?: string[]): string;
   deps: CodeDeps;
+  /** T-238.1: what the fake host side answers (a test changes it), and what was asked of it. */
+  host: { open: boolean; team: TeamAnswer; asked: string[] };
   /** The marker files that exist (the names of the traps that ran). */
   ran(): string[];
 };
@@ -36,8 +38,9 @@ export function makeFixture(): Fixture {
   writeFileSync(join(work, ".gitattributes"), "* filter=trap diff=trap\n");
   git(work, "add", "-A"); git(work, "commit", "-q", "-m", "init");
   git(work, "push", "-q", mirror, "main");
+  const host: Fixture["host"] = { open: true, team: { team: "runtime" }, asked: [] };
   const fixture: Fixture = {
-    dir, work, mirror, clone, markers,
+    dir, work, mirror, clone, markers, host,
     branch(name, from, files, remove = []) {
       git(work, "checkout", "-q", "-B", name, from);
       write(files);
@@ -48,6 +51,8 @@ export function makeFixture(): Fixture {
     },
     deps: {
       clonePath: (host, repository) => (host === HOST && repository === "runtime" ? clone : undefined),
+      connected: async () => host.open,
+      teamOf: async (_h, ownerRepo) => { host.asked.push(ownerRepo); return host.team; },
       fetchOptions: { address: () => mirror, uploadPack: "git-upload-pack", protocols: ["file"] },
     },
     ran: () => readdirSync(markers),
