@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hashBrief } from "./brief-links.ts";
-import { isChainStamp, isIsoDate, OPTION_NAMES, parseOptions, type ChainStamp, type TicketOptions } from "./model.ts";
+import { isChainStamp, isIsoDate, OPTION_NAMES, parseOptions, type ChainStamp, type OptionName, type TicketOptions } from "./model.ts";
 import { entryName } from "./brief-entries.ts";
 
 export const briefOptionsPath = (store: string, set: string): string => join(store, ".forge", "options", `${set}.json`);
@@ -120,6 +120,17 @@ export function optionsOfBriefs(store: string, paths: readonly string[], onError
 export function chainOfBriefs(store: string, paths: readonly string[], onError?: (message: string) => void): ChainStamp | undefined {
   const mine = paths.map((p) => entryOfLink(store, p, onError).chain);
   return mine.length > 0 && mine.every((c) => c !== undefined) ? mine[0] : undefined;
+}
+
+// Les options que l'humain a cochées pour un ticket créé depuis ces briefs, sans regarder si le texte est resté celui qu'il a vu : ce
+// que la note d'une option non posée nomme (T-251.2). Même règle que `optionsOfBriefs` : chaque brief cité l'a.
+export function tickedOfBriefs(store: string, paths: readonly string[]): OptionName[] {
+  const mine = paths.map((p) => {
+    const cut = p.indexOf("/");
+    if (cut === -1) return {} as EntryOptions;
+    return readSetOptions(store, p.slice(0, cut))[entryName(p.slice(cut + 1))] ?? {};
+  });
+  return mine.length === 0 ? [] : OPTION_NAMES.filter((name) => mine.every((o) => o[name] !== undefined));
 }
 
 // Les entrées d'options que ces liens (`<jeu>/<chemin>`) citent, avec l'empreinte rangée à l'envoi : celles que la création

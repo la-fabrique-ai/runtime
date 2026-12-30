@@ -251,6 +251,10 @@ export const WORDS = {
         confirmOn: (option: string) => `Cocher « ${option} »`, confirmOff: (option: string) => `Décocher « ${option} »`, forTickets: (keys: string[]) => `Tickets touchés : ${keys.join(", ")}.`, yesOn: "Oui, cocher", yesOff: "Oui, décocher",
         oneByOne: "Un ticket à la fois ; un refus de l’hôte n’annule pas les autres.", done: (n: number) => `${n} ticket${n > 1 ? "s" : ""} mis à jour.`, refused: (key: string, message: string) => `${key} : refusé · ${message}`, unknown: "Forge n’a pas confirmé un des gestes : la console relit avant d’en envoyer un autre.",
         offChanged: "L’hôte n’offre plus ce geste sur ce ticket : rien n’est parti pour lui.",
+        // T-251.2: an option ticked before the creation that the orchestrator could not put on a ticket; the reasons are its closed list.
+        lost: (key: string, names: string[], why: string) => `${key} : ${names.join(", ")} ${names.length > 1 ? "n’ont pas été posées" : "n’a pas été posée"} · ${why}`,
+        lostWhy: { spent: "déjà dépensée par une autre demande de création, ou la demande est finie", rewritten: "le brief a été réécrit depuis la case cochée", "not-retired": "l’hôte n’a pas pu retirer l’entrée de l’option", "not-kept": "la base des tickets ne garde pas les options" } as Record<string, string>,
+        lostSummary: (n: number) => `${n} non posée${n > 1 ? "s" : ""}`,
       },
       versions: {
         title: "VERSIONS", current: (n: number) => `Version ${n}`, date: (date: string) => `déposée le ${date}`,
