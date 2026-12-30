@@ -241,6 +241,11 @@ plan, then the other tabs and the Pilot's panel (below).
   without reading again. A reply with none (a verb that reads nothing back, an outcome read back) is followed by one read. The two-step « Approuver et
   donner le départ » reads nothing between its two writes (the reply of the first says whether the start is offered). Changing a priority changes the
   line when the host has said yes, and the lists of the hosts are read behind, without holding the button.
+- **What the page shows when a write returns** (T-247.3): the button is grey only while the write is under way. Nothing is shown as done before the host
+  answered; a refusal (the host's, or a version that is no longer current) leaves the page as it was and says why in one line. For the four gestures whose
+  result is certain once the host said yes (a comment, a pause or a resume, an answer to a question), a reply without a reading shows that result at once on
+  the page's reading (never used as the base of the next gesture); the reading that follows runs behind, greys nothing, and confirms or corrects it.
+  Other gestures (« Approuver » included) show what the engine read back.
 - **The Pilot's panel** opens and closes by the button, keeps its state from one page to the next (`next.pilotPanel`) and says on which ticket it is
   open (« Ouvert sur T-36 »; nothing says the Pilot reads it). Its conversation is described under T-171.4 below. From 1360 px it takes its 340 px from the page; under 1360 px it is drawn over the page (the same on the page « Tickets »).
 - **Reading and widths.** The frame (the tabs, with their state from the list) is drawn at once; the header's pills, title and line are grey shapes of their

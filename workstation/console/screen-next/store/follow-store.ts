@@ -45,11 +45,13 @@ export class FollowStore {
       if (question.kind === "question") {
         const q = m.questions.find((x) => x.id === question.id);
         if (q === undefined || q.answer !== undefined || q.revision !== question.revision) return "changed";
-        return { action: "questions.reply", payload: { ...base, questionId: q.id, text, revision: q.revision }, happened: (d) => d.mission?.questions.find((x) => x.id === q.id)?.answer !== undefined, done: WORDS.follow.answerDone };
+        return { action: "questions.reply", payload: { ...base, questionId: q.id, text, revision: q.revision, quick: true }, happened: (d) => d.mission?.questions.find((x) => x.id === q.id)?.answer !== undefined, done: WORDS.follow.answerDone,
+          certain: (d) => d.mission === undefined ? d : { ...d, mission: { ...d.mission, questions: d.mission.questions.map((x) => x.id === q.id ? { ...x, answer: text } : x) } } };
       }
       const r = (m.development?.requests ?? []).find((x) => x.id === question.id);
       if (r === undefined || r.answer !== undefined) return "changed";
-      return { action: "requests.answer", payload: { ...base, requestId: r.id, text }, happened: (d) => (d.mission?.development?.requests ?? []).find((x) => x.id === r.id)?.answer !== undefined, done: WORDS.follow.answerDone };
+      return { action: "requests.answer", payload: { ...base, requestId: r.id, text, quick: true }, happened: (d) => (d.mission?.development?.requests ?? []).find((x) => x.id === r.id)?.answer !== undefined, done: WORDS.follow.answerDone,
+        certain: (d) => d.mission?.development === undefined ? d : { ...d, mission: { ...d.mission, development: { ...d.mission.development, requests: d.mission.development.requests.map((x) => x.id === r.id ? { ...x, answer: text } : x) } } } };
     }, WORDS.follow.answerStale);
   }
 
@@ -70,7 +72,8 @@ export class FollowStore {
     if (typed === "") { this.t.notice(WORDS.follow.comment.empty, "info"); return Promise.resolve(false); }
     const gesture = `c${this.now().toString(36)}${(counter++).toString(36)}`;
     return this.t.runGesture("comment", (fresh, at) => fresh.mission?.gestures?.comment === true
-      ? { action: "tickets.comment", payload: { host: at.host, issueKey: at.key, text: typed, gesture },
-        happened: (d) => (d.mission?.comments ?? []).some((c) => c.text === threadText(typed)), done: WORDS.follow.comment.sent } : "changed");
+      ? { action: "tickets.comment", payload: { host: at.host, issueKey: at.key, text: typed, gesture, quick: true },
+        happened: (d) => (d.mission?.comments ?? []).some((c) => c.text === threadText(typed)), done: WORDS.follow.comment.sent,
+        certain: (d) => d.mission === undefined ? d : { ...d, mission: { ...d.mission, comments: [...(d.mission.comments ?? []), { id: gesture, author: "human", at: new Date(this.now()).toISOString(), text: threadText(typed) }] } } } : "changed");
   }
 }

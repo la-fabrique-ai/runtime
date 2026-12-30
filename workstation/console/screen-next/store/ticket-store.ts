@@ -15,7 +15,9 @@ import { rowId } from "../you/rows.ts";
 
 /** What a panel asks first: a line of « Plus », or the cancel of one sub-task. */
 export type GestureKind = PlusKind | "cancel-subtask" | "unwait" | "chain";
-export type Built = { action: string; payload: Record<string, unknown>; happened: (detail: IssueDetail) => boolean; done: string };
+export type Built = { action: string; payload: Record<string, unknown>; happened: (detail: IssueDetail) => boolean; done: string;
+  /** T-247.3: for a gesture whose result is certain once the host said yes (a comment, a pause or resume, an answer): the page's reading with that result, shown at the return of the write when the reply carries no reading; the reading behind confirms or corrects it. */
+  certain?: (detail: IssueDetail) => IssueDetail };
 export const TICKET_NOTICE = "ticket-gesture";
 const DETAIL_EVERY_MS = 6_000;
 /** T-247.2: a reading of the ticket is « fresh » for a gesture, and not read again before it, when it is this young (and was started after the ticket's last gesture ended). */
@@ -66,7 +68,7 @@ export class TicketStore {
   /** The gesture under way (a priority too): the buttons wait for its issue. */
   busy: string | null = null;
   /** `at`: when the reading arrived; `from`: when it started (a reading that started before the last gesture of the ticket ended is not fresh). */
-  private details = new Map<string, { loadable: Loadable<IssueDetail>; at: number; from: number }>();
+  private details = new Map<string, { loadable: Loadable<IssueDetail>; at: number; from: number; shown?: true }>();
   /** When the last write of each ticket ended: a reading started before it does not say what the write did. */
   private wrote = new Map<string, number>();
   private reading = new Map<string, Promise<void>>();
@@ -241,7 +243,7 @@ export class TicketStore {
   held(host: string, key: string): IssueDetail | null {
     const id = rowId(host, key);
     const h = this.details.get(id);
-    if (h === undefined || h.loadable.phase !== "ready" || h.loadable.stale) return null;
+    if (h === undefined || h.loadable.phase !== "ready" || h.loadable.stale || h.shown === true) return null;
     if (this.now() - h.at >= FRESH_MS || h.from < (this.wrote.get(id) ?? -Infinity)) return null;
     return h.loadable.value;
   }
@@ -257,11 +259,27 @@ export class TicketStore {
 
   private wroteNow(host: string, key: string): void { this.wrote.set(rowId(host, key), this.now()); }
 
-  /** After a write that went through: the reply's reading is the page's; without one (a verb that reads nothing back, or a write read back from an unknown outcome), one read. */
-  private async after(o: { host: string; key: string }, outcome: Awaited<ReturnType<Writes["send"]>>): Promise<void> {
+  /** After a write that went through: the reply's reading is the page's; else the certain result of the gesture, read again behind; else (a verb that reads nothing back) one read. Never grey while it reads. */
+  private async after(o: { host: string; key: string }, outcome: Awaited<ReturnType<Writes["send"]>>, certain?: (detail: IssueDetail) => IssueDetail): Promise<void> {
     this.wroteNow(o.host, o.key);
+    // An unknown outcome settled by a reading: that reading is already the page's.
+    if (outcome.kind === "settled") return;
     if (outcome.kind === "done" && this.take(o.host, o.key, outcome.reply as { read?: unknown })) return;
+    if (outcome.kind === "done" && certain !== undefined && this.show(o.host, o.key, certain)) { this.quiet(o); return; }
     await this.reread(o.host, o.key).catch(() => null);
+  }
+
+  /** The certain result of a gesture on the page's reading, marked as not read from the host: it is never a base for the next gesture. */
+  private show(host: string, key: string, certain: (detail: IssueDetail) => IssueDetail): boolean {
+    const id = rowId(host, key), h = this.details.get(id);
+    if (h?.loadable.phase !== "ready") return false;
+    this.details.set(id, { ...h, loadable: { ...h.loadable, value: certain(h.loadable.value) }, shown: true });
+    return true;
+  }
+
+  /** A reading behind a write: nothing is greyed and the page is drawn again only when it arrives; it confirms or corrects what the page shows, and a failure leaves the page as it is. */
+  private quiet(o: { host: string; key: string }): void {
+    void this.reread(o.host, o.key).then(() => { if (this.is(o)) this.changed(); }).catch(() => undefined);
   }
 
   /** A read of the engine made for the page (the older versions): the same reader as the detail's. */
@@ -417,8 +435,8 @@ export class TicketStore {
     const base = { host: o.host, issueKey: o.key };
     const g = detail.mission?.gestures;
     switch (kind) {
-      case "pause": return g?.pause === true ? { action: "tickets.pause", payload: base } : "changed";
-      case "resume": return g?.resume === true ? { action: "tickets.resume", payload: base } : "changed";
+      case "pause": return g?.pause === true ? { action: "tickets.pause", payload: { ...base, quick: true } } : "changed";
+      case "resume": return g?.resume === true ? { action: "tickets.resume", payload: { ...base, quick: true } } : "changed";
       case "cancel": return g?.cancel === true ? { action: "tickets.cancel", payload: base } : "changed";
       case "pass": return g?.pass?.on === true ? { action: "tickets.pass", payload: { ...base, on: true, confirm: true } } : "changed";
       case "unwait": {
@@ -519,9 +537,9 @@ export class TicketStore {
         settle: async () => { const again = await this.reread(o.host, o.key).catch(() => null); return again === null ? null : built.happened(again); },
       });
       this.say(outcome, built.done);
-      if (outcome.kind === "done" || outcome.kind === "settled") { await this.after(o, outcome); void this.shell.refresh(); }
+      if (outcome.kind === "done" || outcome.kind === "settled") { await this.after(o, outcome, built.certain); void this.shell.refresh(); }
       // A refusal (a version that changed under the screen) reads the ticket again, so the page says what it is now.
-      else if (outcome.kind === "refused") await this.reread(o.host, o.key).catch(() => null);
+      else if (outcome.kind === "refused") this.quiet(o);
       return outcome.kind === "done" || (outcome.kind === "settled" && outcome.happened);
     } finally {
       if (mine) this.busy = null;
@@ -559,7 +577,7 @@ export class TicketStore {
       });
       if (this.is(o)) this.panel = null;
       this.say(outcome, m.doneWords[kind === "cancel-subtask" ? "cancelSubtask" : kind === "approve-spec" || kind === "approve-plan" || kind === "approve-launch" ? "option" : kind] ?? "");
-      if (outcome.kind === "done" || outcome.kind === "settled") { await this.after(o, outcome); void this.shell.refresh(); }
+      if (outcome.kind === "done" || outcome.kind === "settled") { await this.after(o, outcome, certainOf(kind)); void this.shell.refresh(); }
     } finally {
       this.busy = null;
       this.changed();
@@ -588,4 +606,16 @@ export function happened(kind: GestureKind, subtask: string | undefined, detail:
     case "replace": return g.replace !== true;
     case "cancel-subtask": return !(g.cancelSubtasks ?? []).some((c) => c.subtask === subtask);
   }
+}
+
+/** The certain result of a pause or a resume once the host said yes, on the ticket as the page holds it; other gestures show what the engine read back. */
+function certainOf(kind: GestureKind): ((detail: IssueDetail) => IssueDetail) | undefined {
+  if (kind !== "pause" && kind !== "resume") return undefined;
+  return (d) => {
+    if (d.mission === undefined) return d;
+    const { pause: _p, resume: _r, ...rest } = d.mission.gestures ?? {};
+    const gestures = kind === "pause" ? { ...rest, resume: true as const } : { ...rest, pause: true as const };
+    if (kind === "resume") { const { ticketState: _s, ...held } = d; return { ...held, mission: { ...d.mission, gestures } }; }
+    return { ...d, ticketState: "paused", mission: { ...d.mission, gestures } };
+  };
 }
