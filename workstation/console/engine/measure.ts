@@ -12,13 +12,14 @@
 // host it only reads: the same read verbs the console sends, and, for the rest figure, `/proc/stat`. It never sends a gesture.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { createContext } from "../../../shared/src/system/context.ts";
 import { callHost } from "../../src/services/host/rpc-client.ts";
 import { closeSession } from "../../src/services/host/rpc-session.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
+import { readTimes, summarise, type WriteSummary } from "./gesture-times.ts";
 import { FILES, parseAlive, parsePid, reqFile, resFile } from "./spool.ts";
 
 /** The budget: a ticket read and its page, hot, from a machine against a remote host (docs/reading.md). */
@@ -287,7 +288,40 @@ export function render(r: Record<string, unknown>): string {
   ].join("\n");
 }
 
+/** The console's own folder, where the engine keeps what it measured of the gestures (the engine's own rule for it). */
+const consoleHome = (): string => process.env.FORGE_CONSOLE_HOME ?? process.env.MISSION_CONTROL_HOME ?? join(homedir(), ".config", "agent-forge", "console");
+
+const WRITE_HELP = {
+  before: "the read before the write (the ticket and the team, to get the revision to send)",
+  write: "the write: the host's own answer, its wake of the Pilot included",
+  wake: "the wake this engine asks when the host did not tell the Pilot (pilot.start, then the write again)",
+  after: "the read after the write (the ticket and the team, to give the page the new state)",
+  release: "the screen's own: from the click to the moment the button un-greys",
+};
+
+/** The lines of the write measure: for each gesture the human made, each step's median over the last runs, in the order of a gesture. */
+export function renderWrites(s: WriteSummary): string {
+  const names = Object.keys(s).sort();
+  if (names.length === 0) return "no write gesture measured yet: make one in the console (approve, answer, pause, comment, priority), then run this again";
+  return [
+    "write gestures, as the human made them (the last runs kept per gesture; nothing is sent by this tool):",
+    ...names.flatMap((name) => [
+      `  ${name} (${s[name]!.runs} runs)`,
+      ...Object.entries(s[name]!.stages).map(([stage, st]) => `    ${stage.padEnd(8)} median ${String(st.median).padStart(6)} ms   max ${String(st.max).padStart(6)}   (${st.n})`),
+    ]),
+    "steps:",
+    ...Object.entries(WRITE_HELP).map(([k, v]) => `  ${k.padEnd(8)} ${v}`),
+  ].join("\n");
+}
+
 export async function main(args: string[]): Promise<void> {
+  if (args[0] === "--writes") {
+    const json = args.includes("--json");
+    if (args.some((a) => a !== "--writes" && a !== "--json")) { console.error("usage: measure.sh --writes [--json]"); process.exitCode = 2; return; }
+    const s = summarise(readTimes(consoleHome()));
+    console.log(json ? JSON.stringify(s) : renderWrites(s));
+    return;
+  }
   const o = parseArgs(args);
   if (typeof o === "string") { console.error(o); process.exitCode = 2; return; }
   const result = await measure(o, (line) => { if (!o.json) console.error(line); });

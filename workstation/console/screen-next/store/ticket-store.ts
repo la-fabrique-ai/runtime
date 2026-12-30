@@ -344,6 +344,7 @@ export class TicketStore {
     if (o === null || this.busy !== null) return this.changed();
     this.busy = "priority";
     this.changed();
+    const since = this.now();
     try {
       const outcome = await this.writes.send({
         send: () => this.write("tickets.priority", { host: o.host, issueKey: o.key, priority: value }),
@@ -351,7 +352,7 @@ export class TicketStore {
       });
       this.say(outcome, WORDS.ticket.panel.doneWords.priority ?? "");
       if (outcome.kind === "done") await this.shell.refresh();
-    } finally { this.busy = null; this.changed(); }
+    } finally { this.busy = null; this.changed(); this.released("tickets.priority", since, o.host); }
   }
 
   private say(outcome: Awaited<ReturnType<Writes["send"]>>, done: string): void {
@@ -457,6 +458,8 @@ export class TicketStore {
     if (this.busy !== null && mine) { this.notice(WORDS.gesture.busy, "warning"); return false; }
     if (mine) this.busy = kind;
     this.changed();
+    const since = this.now();
+    let sent: string | null = null;
     try {
       const fresh = await this.reread(o.host, o.key).catch(() => null);
       if (fresh === null) { this.notice(WORDS.gesture.unreadable, "warning"); return false; }
@@ -465,6 +468,7 @@ export class TicketStore {
       const built = build(fresh, { host: o.host, key: o.key });
       if (built === null) return false;
       if (built === "changed") { this.notice(changedWord, "warning"); return false; }
+      sent = built.action;
       const outcome = await this.writes.send({
         send: () => this.write(built.action, built.payload),
         settle: async () => { const again = await this.reread(o.host, o.key).catch(() => null); return again === null ? null : built.happened(again); },
@@ -477,7 +481,13 @@ export class TicketStore {
     } finally {
       if (mine) this.busy = null;
       this.changed();
+      if (mine && sent !== null) this.released(sent, since, o.host);
     }
+  }
+
+  /** T-247.1: how long the button stayed grey, given to the engine for the measure tool (the gesture's action name and a number; nothing is waited for, nothing is shown). */
+  private released(action: string, since: number, host: string): void {
+    void Promise.resolve().then(() => this.write("gesture.released", { host, gesture: action, ms: Math.max(0, Math.round(this.now() - since)) })).catch(() => undefined);
   }
 
   /** One gesture, for the ticket and the version shown: the ticket is read again first; a gesture the host no longer offers sends nothing. One at a time; an unknown outcome is read back first. */
@@ -488,6 +498,8 @@ export class TicketStore {
     this.busy = kind;
     this.changed();
     const m = WORDS.ticket.panel;
+    const since = this.now();
+    let sent: string | null = null;
     try {
       const reread = await this.reread(o.host, o.key).catch(() => null);
       if (reread === null) { this.panel = null; return this.notice(WORDS.gesture.unreadable, "warning"); }
@@ -495,6 +507,7 @@ export class TicketStore {
       const prepared = await this.prepare(kind, reread, more, o);
       if (prepared === null) { this.panel = null; return; }
       if (prepared === "changed") { this.panel = null; return this.notice(kind === "change" ? m.staleVersion : WORDS.gesture.changed, "warning"); }
+      sent = prepared.action;
       const outcome = await this.writes.send({
         send: () => this.write(prepared.action, prepared.payload),
         settle: async () => { const again = await this.reread(o.host, o.key).catch(() => null); return again === null ? null : happened(kind, this.panel?.subtask ?? prepared.subtask, again, more); },
@@ -505,6 +518,7 @@ export class TicketStore {
     } finally {
       this.busy = null;
       this.changed();
+      if (sent !== null) this.released(sent, since, o.host);
     }
   }
 }

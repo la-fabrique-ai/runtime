@@ -1133,6 +1133,8 @@ export interface Payloads {
   "tickets.undepend": OfMission & { on: string };
   /** Change the ticket's priority (ticket.priority), from 0 (none) to 4; it counts at the next hand-out. Refused when the ticket manager's adapter does not take it. */
   "tickets.priority": OfMission & { priority: number };
+  /** T-247.1: the time the button of a write stayed grey, taken by the screen and kept for the measure tool: the gesture's action name and a number of milliseconds. Sends nothing to a host. */
+  "gesture.released": OnHost & { gesture: string; ms: number };
   /** Hand the ticket to Pilot. fresh: true stops its current session and opens this ticket in a new conversation
    * without the previous context. Omit fresh or pass false to keep a running session. */
   "missions.create": OfMission & { details?: string[]; fresh?: boolean };
@@ -1314,6 +1316,7 @@ export interface Results {
   "tickets.depend": null;
   "tickets.undepend": null;
   "tickets.priority": null;
+  "gesture.released": null;
   "missions.create": Mission;
   "missions.list": Mission[];
   "missions.show": MissionDetail;

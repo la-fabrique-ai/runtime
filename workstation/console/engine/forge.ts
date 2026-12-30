@@ -3,6 +3,7 @@
 // over the host's SSH alias (rpc.ts). A refusal says nothing was written; an unknown outcome
 // may have taken effect, and the engine reads back before saying anything else.
 // `briefs.push` alone still runs the console's `forge` (briefs push, §11 of the design).
+import type { GestureRun } from "./gesture-times.ts";
 import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList, PreviewEnv } from "./contract.ts";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -179,12 +180,16 @@ type GestureVerb = Extract<VerbName, `ticket.${string}` | "request.answer">;
  * the Pilot now running, wakes it. A refusal is never read as "already applied": a refused
  * replay, or a failed start, leaves the gesture's success with its warning.
  */
-export async function gesture<V extends GestureVerb>(forge: Forge, verb: V, params: Params<V>): Promise<Called<V>> {
-  const first = await call(forge.host, verb, params);
+export async function gesture<V extends GestureVerb>(forge: Forge, verb: V, params: Params<V>, run?: GestureRun): Promise<Called<V>> {
+  // T-247.1: `run` times the write (the host's own answer, its wake of the Pilot included) and, apart, the wake this engine asks when the host did not tell the Pilot.
+  const first = await (run ? run.time("write", () => call(forge.host, verb, params)) : call(forge.host, verb, params));
   if (!first.warnings.some((w) => w.code === "pilot-not-told")) return first;
-  try {
+  const wake = async (): Promise<Called<V>> => {
     await call(forge.host, "pilot.start", {}, { pilot: true });
-    const again = await call(forge.host, verb, params);
+    return call(forge.host, verb, params);
+  };
+  try {
+    const again = await (run ? run.time("wake", wake) : wake());
     return { data: first.data, warnings: [...first.warnings.filter((w) => w.code !== "pilot-not-told"), ...again.warnings] };
   } catch {
     return first;
@@ -207,10 +212,10 @@ export async function closeAfterCancelling(forge: Forge, ticketId: string): Prom
  * whether it was stored; the caller reads the ticket back.
  */
 export async function answer(
-  forge: Forge, id: string, n: string, how: { text: string; revision?: number } | { accept: true; revision: number },
+  forge: Forge, id: string, n: string, how: { text: string; revision?: number } | { accept: true; revision: number }, run?: GestureRun,
 ): Promise<{ receipt: "accepted" | "unknown"; warnings: Warning[] }> {
   try {
-    const { warnings } = await gesture(forge, "request.answer", { id, request: Number(n), ...how });
+    const { warnings } = await gesture(forge, "request.answer", { id, request: Number(n), ...how }, run);
     return { receipt: "accepted", warnings };
   } catch (error) {
     if (error instanceof CommandError && error.code === "outcome_unknown") return { receipt: "unknown", warnings: [] };
