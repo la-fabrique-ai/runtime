@@ -12,6 +12,38 @@
   # forge update aussi : la release et forge-api lisent son home et son uid.
   tags: [forge-deploy]
 
+# The account is locked (no password), but useradd copies PASS_MAX_DAYS (60
+# days, set by os_hardening) into it when it is created: past that delay sshd
+# asks for a new password and a login without a terminal fails (issue #120).
+# The rule is set here, after the hardening, and not in the hardening's list
+# of exempt accounts: it is read and repaired on every run, forge update
+# included, so an existing host (even an already expired account) is fixed
+# without a manual step. Only the maximum age, the "change at next login"
+# mark and an account expiry date go; no password is ever given. A password
+# (a hash, not "!" or "*") is never touched.
+- name: Read the forge user's password ageing
+  ansible.builtin.getent:
+    database: shadow
+    key: "{{ forge_user.name }}"
+  tags: [forge-deploy]
+
+- name: Remove the forge user's password ageing (locked account, SSH keys only)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['chage', '--maxdays', '-1', '--expiredate', '-1']
+         + (['--lastday', lookup('pipe', 'date +%F')] if forge_users_shadow[1] == '0' else [])
+         + [forge_user.name] }}
+  vars:
+    # shadow: hash, last change, min, max, warn, inactive, expire, flag
+    forge_users_shadow: "{{ getent_shadow[forge_user.name] }}"
+  when: >-
+    forge_users_shadow[0] is match('[!*]')
+    and (forge_users_shadow[3] not in ['', '-1']
+         or forge_users_shadow[1] == '0'
+         or forge_users_shadow[6] not in ['', '-1'])
+  changed_when: true
+  tags: [forge-deploy]
+
 - name: Restrict the forge user's home to its owner
   # os_hardening sets existing homes to 0700 on every run. A home created
   # later with another mode would make the second run report a change.

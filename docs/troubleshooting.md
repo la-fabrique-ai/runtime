@@ -287,6 +287,25 @@ days remain. Past the expiry, a workstation that relies on the certificate alone
 host. Run `forge update --host <name>` from a workstation that still has the host's pinned key
 (the one that installed it), with your SSH agent running.
 
+### `your password will expire in N days`, or `Password change required but no TTY available`
+
+The host's hardening gives every password a 60-day life, and `useradd` copied that limit into the
+forge account when it was created. The account has no password (it is locked, you enter by key),
+yet once the delay passes SSH asks for a new password, and a login without a terminal fails: no
+more `forge`, console or update for that account. Earlier installs left the account like this
+(issue `la-fabrique-ai/runtime#120`); the installation now removes the limit on every run.
+
+From the admin account (the only one that keeps its access, because it is exempt), run the
+installation or `forge update` again: it repairs the account, even one already expired, and a
+second run changes nothing. For a host the installation cannot reach, run this as the admin, with
+the forge account's name (`forge` below):
+
+```
+sudo chage --maxdays -1 --expiredate -1 --lastday "$(date +%F)" forge
+```
+
+No password is set: the account stays locked. Accounts that do have a password keep the 60 days.
+
 ### `forge update` says this checkout is older than what the host runs
 
 The host runs a commit this checkout does not contain, most often because another workstation

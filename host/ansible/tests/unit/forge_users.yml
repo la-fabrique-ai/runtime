@@ -207,3 +207,44 @@
             path: "{{ unit_cert_dir.path }}"
             state: absent
           changed_when: false
+
+# T-260 (issue #120): the forge user is locked, yet useradd copies the
+# hardening's 60-day PASS_MAX_DAYS into it; past the delay sshd asks for a new
+# password and a login without a terminal fails. The account task must drop the
+# ageing on every run (an existing host is repaired by the same pass), only on
+# an account without a password, and take the name from the install's variable.
+- name: Forge user has no password ageing
+  hosts: render
+  gather_facts: false
+  vars:
+    unit_account_file: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../roles/forge_users/tasks/account.yml') }}"
+    unit_account_tasks: "{{ unit_account_file | from_yaml }}"
+    unit_chage_tasks: >-
+      {{ unit_account_tasks | selectattr('name', 'search', 'password ageing') | rejectattr('name', 'search', 'Read') | list }}
+    unit_chage_text: "{{ unit_chage_tasks | to_json }}"
+  tasks:
+    - name: Check one task removes the maximum age, the expiry date and the change mark
+      ansible.builtin.assert:
+        that:
+          - unit_chage_tasks | length == 1
+          - "'chage' in unit_chage_text"
+          - "'--maxdays' in unit_chage_text and \"'-1'\" in unit_chage_text"
+          - "'--expiredate' in unit_chage_text"
+          - "'--lastday' in unit_chage_text"
+          - "'forge_users_shadow[1] == ' in unit_chage_text"
+
+    - name: Check it only touches a locked account, and only when something is set (idempotent)
+      ansible.builtin.assert:
+        that:
+          - unit_chage_tasks[0].when is search('forge_users_shadow\[0\] is match\(.\[!\*\].\)')
+          - unit_chage_tasks[0].when is search('forge_users_shadow\[3\] not in')
+          - unit_chage_tasks[0].when is search('forge_users_shadow\[6\] not in')
+          - unit_chage_tasks[0].when is search('forge_users_shadow\[1\] == ')
+          - unit_chage_tasks[0].tags == ['forge-deploy']
+
+    - name: Check the account is still created locked, with no name in the roles' files
+      ansible.builtin.assert:
+        that:
+          - (unit_account_tasks | selectattr('name', 'eq', 'Create the forge user') | first)['ansible.builtin.user'].password == '!'
+          - "'forge_user.name' in unit_chage_text"
+          - "'name: forge' not in unit_account_file"
