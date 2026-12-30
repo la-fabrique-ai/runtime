@@ -311,6 +311,33 @@ When `origin` names a repository the project does not declare at all and the pro
 message gives both ways out: declare that repository (`project.repositories` on the host, then
 `forge team up`), or repoint `origin` if it was renamed.
 
+### A session "works" and never answers, after a machine restarted
+
+On a project whose containers go out by the proxy (the default), the Pilot, or an executor, shows
+"working" in the console and in `forge team status` and never answers its first message. You may
+see "Remote managed settings failed to load" on its screen.
+
+How to recognise it, from the host, by reading only:
+
+- `forge-proxy`'s log has no line from that session;
+- the session's process has connections waiting (`SYN-SENT`) to port 443 of outside addresses:
+  it goes out directly, and the host blocks that, as it must;
+- the terminal program (`herdr-core serve`) was started by the system at boot, not by forge.
+
+Why: a terminal program the system started at boot has not the instance's environment, so it has not
+the proxy, and the sessions it starts inherit that. Since then, `forge-agent` (the session's launcher)
+reads the proxy settings itself, from the file forge writes as root
+(`/etc/profile.d/agent-forge-proxy.sh`), whatever started the terminal program. It sets them for
+the agent's process only, never for the terminal program. When that file is absent (nothing is set), the
+launcher sets nothing. When it is there but unusable (a link, not root's, writable by others,
+a value of the wrong shape), the launcher stops and says so, instead of starting a session that cannot
+go out.
+
+What to do: update (`forge update`, or `forge team up`): the converge pushes the new launcher into every
+container and VM, with no gesture more, and no image rebuild. A session that was already stuck keeps the
+old environment until it is started again: for the Pilot, use `forge pilot --fresh` (the console's **Relancer le Pilote**); an executor's session starts again with its next mission. Nothing here restarts the
+terminal program or the other sessions, and nothing opens a direct way out.
+
 ### Other cases
 
 - **A preview** that does not start, a page that never answers, an executor
