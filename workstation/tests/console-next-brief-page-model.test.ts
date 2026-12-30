@@ -76,7 +76,6 @@ test("the versions card: the current one, the versions the tickets come from whe
   assert.equal(m.versions.view.current, 2);
   assert.equal(m.versions.view.older.length, 1);
   assert.notEqual(m.versions.view.older[0]!.changing, null);
-  assert.notEqual(m.versions.view.unknown, null);
   assert.equal(m.versions.view.modified, true);
   for (const local of [undefined, "current", "behind", "absent"]) assert.equal(ready(pageOf([], local === undefined ? {} : { local })).versions.view.modified, false);
   assert.equal(ready(pageOf([ticket("T-1", { version: 2 })])).versions.view.older.length, 0);

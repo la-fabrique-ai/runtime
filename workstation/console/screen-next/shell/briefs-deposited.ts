@@ -73,7 +73,7 @@ export function depositedBlock(view: DepositedView) {
       const refsOff = view.tab === "refs" && b.citations !== "computed" ? [note(W.deposited.noReferences[b.citations]!)] : [];
       const empty = b.rows.length > 0 ? [] : [div().flex_none().px(2).py(6).text_size(13).text_color(COLORS.muted).child(b.total === 0 ? W.deposited.empty : view.searching ? W.deposited.emptySearch : W.deposited.emptyTab)];
       const hint = W.deposited.hint[view.tab];
-      const right = view.searching ? "" : hint !== undefined && !(view.tab === "refs" && b.citations !== "computed") ? hint : b.undated ? W.deposited.undated : W.deposited.order[view.sort]!;
+      const right = view.searching ? "" : hint !== undefined && !(view.tab === "refs" && b.citations !== "computed") ? hint : b.undated ? "" : W.deposited.order[view.sort]!;
       return wrap(b.rows.length, right, [...notes, ...refsOff, ...b.rows.map((r) => row(r, b.multiSets, view.narrow, view.handlers)), ...empty]);
     }
   }

@@ -31,7 +31,7 @@ function body(file: FileView) {
     case "none": return note(W.none, COLORS.muted);
     case "blocks": return documentView(file.blocks);
     case "image": {
-      if (file.path === null) return v_flex().gap(4).child(note(W.imageNone, COLORS.muted)).child(note(file.shown, COLORS.faint));
+      if (file.path === null) return note(file.shown, COLORS.faint);
       const size = imageSize(file.width, file.height);
       return v_flex().gap(6).child(image(file.path).w(size.w).h(size.h).flex_none().rounded(6)).child(note(`${file.shown} · ${file.size}`, COLORS.faint));
     }

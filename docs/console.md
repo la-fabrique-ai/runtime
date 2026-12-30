@@ -304,12 +304,12 @@ the size of what is coming hold the places.
   person or a peer with that line is not one**; a report no sub-task is named by stays in the comments), **« ⋯ »** (its menu holds « Annuler la sous-tâche », when the host
   lists it). It opens a panel that **names what the host says is lost** (the sub-tasks stacked on it, its pull request, its partial work) and asks the
   reason; **« Non » sends nothing**. A fix or a resolution of a replacement is a sub-task like the others, with what the host says of it (`resolves`).
-  **No count of commits**: the host does not give it.
+  There is no count of commits (the host does not give it); nothing on the page says so.
 - **« Vos gestes et l'équipe »** is built **only from what the engine can date**: the versions (written, approved — **« approuvée par l'option du ticket,
   sans lecture »** when the host says it was the option, « approuvée par vous » only for a gesture; the thread of steps says « sans lecture » too), the
   options with who and when, the pause, the change asked, the « pass now », the QA passes, the reports and the comments. A line without a readable date
-  is not written. **What it does not contain** (said under the list): the moment of the launch, of a priority change, of an answer, a replacement's own
-  notes (the host dates none of them).
+  is not written. It does not contain the moment of the launch, of a priority change, of an answer, a replacement's own
+  notes (the host dates none of them); no line under the list says so.
 - **« Commenter »** (`tickets.comment`, when the host offers it): read by the agent at its next mission; nothing stops. Sent once, with an id made for this
   send. At the **pull-request stage and in the replacement**, « Suivi » keeps the head block alone: no journal, no « Commenter » (the
   mock-ups of those two steps).
@@ -379,7 +379,7 @@ requests stays (no second list), or, before the pull-request stage, what it will
   `next.qaChecks`, by ticket and for the dossier they were ticked on (the commit the tests were written at, and what the tests say: a new dossier starts
   empty). They go to no host, decide no gesture and are no proof of a review. Every text of the folder is an agent's, cleaned by the engine and drawn as data:
   none decides a label, a colour, the sensitivity or a gesture. The engine hands it over as `mission.qaFolder` (`engine/qa-folder.ts`), built from the
-  `dossier`, `tour` and `qa` fields `ticket.read` already carries: no field, verb or capability is added. **Not shown, no host data**: the line of the QA's
+  `dossier`, `tour` and `qa` fields `ticket.read` already carries: no field, verb or capability is added. **Not shown, no host data, and not said**: the line of the QA's
   security pass (the reading of the ticket does not carry it).
 - **Questions** lists every question and answer, the Pilot's and the executors', open ones first, as cards the width of the page (T-227). **The question is read whole**
   (the tab bounds only a hostile size, far above any question), as the agent's text in plain blocks: a fenced block of the text (` ``` ` or `~~~`) is a block of

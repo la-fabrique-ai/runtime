@@ -29,7 +29,7 @@ export type OptionsCardView =
   | { kind: "ready"; version: number | null; boxes: OptionBox[]; scope: string; apart: string | null }
   /** T-214: a brief without ticket on a host that takes the request: the boxes are ticked before the creation (`enabled`: false once the request has left or while a gesture is under way). */
   | { kind: "before"; boxes: { option: PageOption; name: string; note: string; checked: boolean }[]; hint: string; enabled: boolean };
-export type VersionsView = { current: number | null; date: string | null; older: { text: string; changing: string | null }[]; unknown: string | null; modified: boolean };
+export type VersionsView = { current: number | null; date: string | null; older: { text: string; changing: string | null }[]; modified: boolean };
 export type FileView =
   | { kind: "loading" }
   | { kind: "failed"; error: string }
@@ -160,7 +160,6 @@ export function briefPageModel(input: Input): BriefPageModel {
       view: {
         current: v.current, date, modified,
         older: v.older.map((o) => ({ text: W.versions.from(o.tickets.map((t) => t.key), o.version, v.current), changing: o.tickets.some((t) => t.changingBrief) ? W.versions.changing : null })),
-        unknown: v.unknown.length === 0 ? null : W.versions.unknownKeys(v.unknown),
       },
       summary: W.versions.summary(v.current, modified),
     },

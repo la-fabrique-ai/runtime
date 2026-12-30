@@ -30,8 +30,7 @@ export function followSide(journal: JournalLine[] | null, replacement: boolean, 
     : journal.length === 0 ? [div().text_size(13).text_color(COLORS.faint).child(j.none)] : journal.map((l, i) => entry(l, now, i));
   const box = v_flex().id("follow-journal").flex_none().gap(6).p(16).rounded(12).border_1().border_color(COLORS.line).bg(COLORS.card)
     .child(div().text_size(11).font_semibold().text_color(COLORS.faint).child((replacement ? j.titleReplacement : j.title).toUpperCase()))
-    .children(list)
-    .children(journal === null ? [] : [div().pt(6).text_size(11.5).text_color(COLORS.faint).child(j.missing)]);
+    .children(list);
   const c = WORDS.follow.comment;
   const write = !comment.show ? [] : [v_flex().id("follow-comment").flex_none().gap(8).p(16).rounded(12).border_1().border_color(COLORS.line).bg(COLORS.card)
     .child(div().text_size(11).font_semibold().text_color(COLORS.faint).child(c.title.toUpperCase()))
