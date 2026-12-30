@@ -9,6 +9,7 @@
 import { hostname } from "node:os";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { closeAdminConnections } from "./admin-connection.ts";
 import { askHello, hostHas } from "./capability.ts";
 import { remoteExec } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
@@ -72,7 +73,7 @@ export async function takeHostLock(
   };
   // Une interruption rend le verrou avant de quitter : la commande ne le tient pas jusqu'à la fin du bail.
   const onSignal = (signal: NodeJS.Signals): void => {
-    void release().finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
+    void release().then(() => closeAdminConnections(ctx)).catch(() => {}).finally(() => process.exit(signal === "SIGINT" ? 130 : 143));
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);

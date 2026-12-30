@@ -66,7 +66,11 @@ export function takeUpdateLock(station: string, kind: LockKind, now: Date, path 
     }
     const held = readUpdateLock(now, path);
     if (held !== null) return { taken: false, held };
-    // Expiré ou illisible : retiré, puis la création exclusive décide entre les prises concurrentes.
+    // Expiré ou illisible : retiré, puis la création exclusive décide entre les prises concurrentes. Relu juste avant de retirer :
+    // un autre poste a pu poser le sien entre-temps, on ne retire jamais un verrou qui vit (la fenêtre restante est de quelques
+    // microsecondes, entre cette lecture et le retrait).
+    const again = readUpdateLock(now, path);
+    if (again !== null) return { taken: false, held: again };
     rmSync(path, { force: true });
   }
   const held = readUpdateLock(now, path);

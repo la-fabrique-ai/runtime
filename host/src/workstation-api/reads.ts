@@ -2,7 +2,6 @@
 // `tickets-read`, `ticket-read`, `revision-read` et `brief-read`, déplacées ici. Chacune
 // rend son objet (sans `version`) et lève une RpcError ; les verbes de forge team les
 // enveloppent encore (host/src/commands/team/).
-import { updateLockField } from "../services/project/update-lock.ts";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { resolutionOf } from "../../../shared/src/ticket/resolution.ts";
@@ -10,6 +9,7 @@ import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../container-api/missions.ts";
 import { HOST_GIT_CWD } from "../services/git/mirror.ts";
+import { updateLockField } from "../services/project/update-lock.ts";
 import { branchRecord } from "../services/git/branch-records.ts";
 import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../services/briefs/store.ts";
 import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
