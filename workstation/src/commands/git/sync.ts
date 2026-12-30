@@ -274,7 +274,7 @@ async function run(
           say(`${t.id}: ${s.id}: its pull request comes from a fork: it does not count`);
           note("closed", s.pr);
         } else {
-          const sent = sentOf(t.repository, r);
+          const sent = sentOf(link.repository, r); // the link's own spelling: the control compares it exactly with the recorded URL
           if (sent === null) {
             say(`${t.id}: ${s.id}: GitHub gives no usable merge commit for ${p(s.pr)}: not sent`);
             continue;

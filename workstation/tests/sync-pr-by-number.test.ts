@@ -121,3 +121,14 @@ test("the host's reasons are said sub-task by sub-task, and the work left on the
   assert.match(said, /T-4\.1: merged, but 2 commits of the team \(1{12} 2{12}\) are not in the pull request: the ticket stays open/);
   assert.match(said, /T-4\.2: GitHub says agent\/T-4\.2 is merged, but the host does not prove it: its merge commit is not yet in origin\/main.*forge sync again.*forge ticket T-4 merged/);
 });
+
+test("a recorded link that differs from the ticket's repository in case only is read, and sent with the link's own spelling", async () => {
+  const cased = rpcAnswers("ticket.read", {
+    ticket: { id: "T-4", title: "Merge", description: "d", status: "pr-review", priority: 1, repositories: [{ name: "web", base: "main" }] },
+    held: false, lastQa: "ok", briefs: [], subtasks: [{ ...sub(1), pr: "https://github.com/O/Web/pull/11" }, sub(2)], requests: [], comments: [],
+    mission: { spec: null, answers: null, split: null }, actions: [],
+  });
+  const ctx = fakeContext({ rules: rules(NEW, LIST, cased, github([squashed(11), { number: 12, state: "OPEN" }]), hostSays("pr-states", '{"done":false}\n')) });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+  assert.equal(sent(ctx)[0]!.prs["T-4.1"].repository, "O/Web");
+});
