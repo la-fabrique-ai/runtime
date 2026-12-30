@@ -16,6 +16,8 @@ import {
 } from "../../../../shared/src/container-api/missions.ts";
 import {
   mergedOf,
+  hasLeftover,
+  leftoverOf,
   mergedText,
   provenOf,
 } from "../../../../shared/src/ticket/merged.ts";
@@ -166,12 +168,13 @@ export async function noteMergedByHost(tickets: Connector, host: HostApi, q: QaC
     // qui ne l'est pas attend le tour de `closeMergedTickets`, le ticket reste tel quel.
     if (allMerged(all, known)) {
       for (const x of all.filter((y) => y.kind === "implementation" && y.status !== "cancelled" && !proven.has(y.id))) {
-        if (!(await branchInBase(host, q.ticket, x)).merged) break;
+        if (!(await branchInBase(host, q.ticket, x, comments)).merged) break;
         await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: x.id, text: mergedText([x.id], new Map(), "host") });
         proven.add(x.id);
       }
     }
-    if (allMerged(all, proven)) {
+    // Du travail non livré (T-239) n'est jamais fermé en silence : le ticket reste tel quel.
+    if (allMerged(all, proven) && !hasLeftover(all, comments)) {
       await tickets.setTicketStatus({ id: q.ticket.id, status: "done" });
       q.ticket.status = "done";
     }
@@ -367,7 +370,15 @@ export async function closeMergedTickets(
       const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
       const impl = live(subtasks).filter((s) => s.kind === "implementation");
       if (impl.length === 0 || impl.some((s) => s.pr === null)) continue;
-      const proven = provenOf((await tickets.listComments({ ticket: ticket.id })).comments);
+      const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+      const proven = provenOf(comments);
+      // Du travail non livré (T-239) : la sous-tâche est fusionnée, le ticket n'est pas fermé en silence ; le problème le dit à chaque passage.
+      const left = leftoverOf(comments);
+      const lacking = impl.filter((s) => (left.get(s.id)?.count ?? 0) > 0);
+      if (lacking.length > 0) {
+        say(report, "other", `${ticket.id}: ${lacking.map((s) => `${s.id} has ${left.get(s.id)!.count} commit(s) of the team not in its merged pull request (${left.get(s.id)!.ids.join(" ")})`).join("; ")}: the ticket is not closed`);
+        continue;
+      }
       const fresh: string[] = [];
       let proved = true;
       for (const s of impl) {
@@ -375,7 +386,7 @@ export async function closeMergedTickets(
         // (`pr-states` en `pr-review`, ou d'avant la marque) ne dispense pas de la preuve. « Pas prouvé » comme « non » : rien n'est
         // écrit, le ticket reste tel quel et le passage suivant réessaie.
         if (proven.has(s.id)) continue;
-        if (!(await branchInBase(host, ticket, s)).merged) { proved = false; break; }
+        if (!(await branchInBase(host, ticket, s, comments)).merged) { proved = false; break; }
         fresh.push(s.id);
       }
       if (!proved) continue;

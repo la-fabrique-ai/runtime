@@ -231,7 +231,7 @@ async function mergedAhead(tickets: Connector, host: HostApi, q: QaCandidate, st
   const b = q.stack[stale]!;
   if (q.subtasks[stale]!.pr === null || !b.base.startsWith("origin/")) return false;
   try {
-    if (!(await branchInBase(host, q.ticket, q.subtasks[stale]!)).merged) return false;
+    if (!(await branchInBase(host, q.ticket, q.subtasks[stale]!, (await tickets.listComments({ ticket: q.ticket.id })).comments)).merged) return false;
   } catch (e) {
     if (!(e instanceof HostError)) throw e;
     say(report, "host-error", `${q.ticket.id}: merged? ${b.branch}: ${e.message}`);

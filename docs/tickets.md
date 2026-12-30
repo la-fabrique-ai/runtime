@@ -1311,6 +1311,18 @@ case.
   A stack merged one pull request at a time and then rewritten by GitHub can leave a middle branch whose
   trial merge conflicts (a later branch re-edits the same file, already in the base): it is not proven, and
   the ticket is closed by your word (below), never by a second criterion.
+  **A recorded pull request decides (T-239).** A sub-task that has a pull request recorded by `forge ship` is merged when GitHub
+  says *that* pull request (read by its number, by `forge sync` on your workstation) is merged, and the host has redone two checks in
+  its mirrors: the merge commit GitHub gives is in `origin/<base>` of the ticket (the right base), and the tip of the team's branch is in
+  the tip the pull request had when it was merged (nothing is left on the team's side). Both pass: forge notes the merge with the mark
+  "read on the pull request", and the sub-task **stays merged**: no later pass reads it again, whatever `main` becomes. The tree proof above
+  stays for a sub-task **without** a recorded pull request; with one that `forge sync` has not read yet it may still say "merged", but it
+  never says "not" or "conflict" against it: it says "not proven: the pull request is not read yet", and the ticket does not change.
+  A pull request merged into another branch is not said merged, with its reason; a merge commit the mirror does not have yet is "not
+  proven" after one refresh and one new read, never a refusal. **Work not delivered:** when the team holds commits the pull request did not
+  have at its merge, the sub-task is merged and forge says so on the ticket (a note, then a problem at each pass): how many commits, and
+  their short ids (at most ten, never their text). The ticket is **not closed in silence**; the work is neither lost nor dropped without your
+  gesture. A host or a workstation from before this change keeps the tree proof, as before.
   The signature header `forge ship` wrote is dropped when a signed branch is
   replayed: the replayed commit is unsigned, and `forge ship` signs it again.
   **The host decides for itself.** It refuses to replace a branch an executor
