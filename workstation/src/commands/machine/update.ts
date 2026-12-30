@@ -113,11 +113,13 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
     throw new ForgeError(`${host.name}'s install is not finished: ${resumeCommand(host)}`);
   }
   const steps = stepsWriter(opts.stepsFile, "update");
+  // A value outside the list is refused before anything is asked of the host, the lock included.
+  const answers = answersOf(opts.answers);
   // Avant le premier geste sur l'hôte : un autre poste qui le change le refuse (host.update-lock) ; sans la capacité, rien.
   let lock: Awaited<ReturnType<typeof takeHostLock>> | undefined;
   try {
     lock = await takeHostLock(ctx, host, "update");
-    const code = await update(ctx, host, checkout, now, { force: opts.force === true, answers: answersOf(opts.answers) }, steps);
+    const code = await update(ctx, host, checkout, now, { force: opts.force === true, answers }, steps);
     steps.finish(code === 0);
     return code;
   } catch (e) {
