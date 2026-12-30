@@ -11,6 +11,7 @@ import { readEnvFile } from "../../services/project/dotenv.ts";
 import { forgeProject, incus, listInstances, type Instance } from "../../services/incus/incus.ts";
 import { checkDeployKey } from "../../services/project/deploy-key.ts";
 import { hostPath } from "../../services/config/host-paths.ts";
+import { convergeMark, type ConvergePhase } from "../../../../shared/src/steps/steps-file.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { markPilotInstructionsStale, restartPilotForUpdate } from "../../services/sessions/pilot.ts";
 import { CONTROL, ensureRepoMirrors, ORCHESTRATOR, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
@@ -37,6 +38,40 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   if (team !== undefined) {
     throw new ForgeError(`a project converges as a whole: forge team converge, without a team (got ${printableText(team)}).\n${TEAM_USAGE}`);
   }
+  const phases = new Phases(ctx, opts.announceSteps === true);
+  try {
+    return await convergeAll(ctx, p, cfg, opts, phases);
+  } catch (e) {
+    phases.failOpen();
+    throw e;
+  }
+}
+
+// Les trois phases de la convergence, annoncées au poste qui la suit (`--announce-steps`), une ligne d'un format fixe
+// chacune sur la sortie (shared/src/steps/steps-file.ts) : le poste ne lit aucun texte libre. Sans l'option, rien
+// n'est écrit. Le contrôle passe avant les exécuteurs dans l'ordre de la convergence : un membre « contrôle » qui
+// viendrait après un exécuteur serait compté dans la phase des exécuteurs.
+class Phases {
+  private open: ConvergePhase | null = null;
+  private readonly ctx: Context;
+  private readonly on: boolean;
+  constructor(ctx: Context, on: boolean) { this.ctx = ctx; this.on = on; }
+  begin(phase: ConvergePhase): void {
+    if (this.open === phase) return;
+    this.open = phase;
+    if (this.on) this.ctx.out(convergeMark("begin", phase));
+  }
+  end(phase: ConvergePhase, ok = true): void {
+    if (this.open !== phase) return;
+    this.open = null;
+    if (this.on) this.ctx.out(convergeMark(ok ? "end" : "fail", phase));
+  }
+  failOpen(): void { if (this.open !== null) this.end(this.open, false); }
+  get current(): ConvergePhase | null { return this.open; }
+}
+
+async function convergeAll(ctx: Context, p: ProjectConfig, cfg: ForgeConfig, opts: TeamOptions, phases: Phases): Promise<number> {
+  phases.begin("orchestrator-control");
   // Un .env illisible, ouvert aux autres ou mal formé arrête tout, avant le premier container.
   if (p.executors.env !== null) readEnvFile(p.executors.env);
   // La liste de lancement d'avant (une par projet) devient celle du premier dépôt ; l'aperçu ne lit plus ce .env (T-46).
@@ -98,6 +133,10 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   let failedPreparations = redo.filter((r) => r.effect === "failed").length;
   for (const m of plan.order.map((n) => byName.get(n)!)) {
     const decision = plan.decisions.get(m.name)!;
+    if (m.kind === "executor" && phases.current !== "executors") {
+      phases.end("orchestrator-control");
+      phases.begin("executors");
+    }
     // Un instance qui tourne et dont l'agrandissement attend : le reste converge, pas sa limite.
     const growWaits = decision.wait && decision.what === "grow";
     // Une instance à créer ou à démarrer qui ne tient pas : on n'y touche pas.
@@ -143,10 +182,16 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
       ctx.out(`NOTE: ${m.name}: its instructions changed; its session on ${holding.subtask} keeps the old ones until its next mission.`);
     }
   }
+  phases.end("orchestrator-control");
+  phases.end("executors", failedPreparations === 0);
   for (const line of waitingLines(plan, entries)) ctx.err(line);
   // Le service ne connaît que les membres de la config qu'il a lue au démarrage.
   await restartApiService(ctx);
-  if (control !== null) await pilotSession(ctx, control.changed);
+  if (control !== null) {
+    phases.begin("pilot");
+    await pilotSession(ctx, control.changed);
+    phases.end("pilot");
+  }
 
   const instances = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
   printTable(ctx, wanted.map((m) => [m.name, m.kind, instances.get(m.name)?.status ?? "Missing", missionLabel(m, heldMission(instances.get(m.name)))]));

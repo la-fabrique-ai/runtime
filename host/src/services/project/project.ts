@@ -158,6 +158,8 @@ export type TeamOptions = {
   json?: boolean; quick?: boolean; repository?: string; base?: string; stdin?: () => Promise<string>; hostMemory?: number;
   // team preview run : la base du projet plutôt qu'un ticket, et les ports du Mac.
   ports?: string;
+  // team converge : annonce ses trois phases par des lignes d'un format fixe (shared/src/steps/steps-file.ts), pour le poste qui le suit.
+  announceSteps?: boolean;
   // Les tests remplacent les processus suivis et la fin du terminal.
   run?: RunDeps;
   // Le chemin de /dev/kvm, que les tests fixent.

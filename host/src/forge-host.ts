@@ -46,7 +46,7 @@ type LaptopOptions = {
   // forge setup --relay.
   withRelay?: boolean;
 };
-type CommandArgs = { json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; ports?: string };
+type CommandArgs = { json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; ports?: string; announceSteps?: boolean };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
 
 function dispatch(
@@ -60,7 +60,7 @@ function dispatch(
     case "list": return cmdList(ctx);
     case "egress": return cmdEgress(ctx, a, b);
     case "upload-pack": return cmdUploadPack(ctx, a, undefined, b);
-    case "team": return cmdTeam(ctx, positionals.slice(1), { json: args.json, quick: args.quick, repository: args.repository, base: args.base, force, ports: args.ports });
+    case "team": return cmdTeam(ctx, positionals.slice(1), { json: args.json, quick: args.quick, repository: args.repository, base: args.base, force, ports: args.ports, announceSteps: args.announceSteps });
     case "api": return cmdApi(ctx, a);
     case "rpc":
       if (a !== undefined) throw new UsageError("usage: forge rpc [--session] < request.json (one request of the protocol on stdin, one answer line)");
@@ -172,7 +172,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
       vm: { type: "boolean" }, session: { type: "boolean" }, relay: { type: "boolean" },
-      ports: { type: "string" },
+      ports: { type: "string" }, "announce-steps": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
     allowPositionals: true,
@@ -215,6 +215,9 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values.json && !["team", "agents", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
+  if (values["announce-steps"] && !(cmd === "team" && positionals[1] === "converge")) {
+    throw new ForgeError("--announce-steps only goes with team converge: forge-host team converge --announce-steps");
+  }
   if (values.ports !== undefined && cmd !== "team") {
     throw new ForgeError("--ports only goes with team preview run: forge team preview run T-24 --ports 3000=49213");
   }
@@ -238,7 +241,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     by: values.by, paramsFile: values["params-file"], vm: values.vm === true, session: values.session === true, withRelay: values.relay === true,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
-    { json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, ports: values.ports },
+    { json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, ports: values.ports, announceSteps: values["announce-steps"] },
     { pid: values.pid, rssKib: values["rss-kib"], count: values.count, limitKib: values["limit-kib"], peakKib: values["peak-kib"] });
 }
 
