@@ -44,8 +44,9 @@ export function passwordExpiryLine(account: string, daysLeft: number | null): st
 // Jamais une ligne fausse : une lecture qui échoue ne donne aucune ligne d'échéance, et l'échec est journalisé une fois par changement d'état.
 // (l'état est tenu par contexte du service : un échec qui dure ne remplit pas le journal à chaque minute.)
 const expiryFailing = new WeakSet<Context>();
-async function expiryLines(d: ApiDeps, at: Date, account: string): Promise<string[]> {
+async function expiryLines(d: ApiDeps, at: Date, given?: string): Promise<string[]> {
   try {
+    const account = given ?? userInfo().username;
     const days = await readPasswordDaysLeft(d.ctx, account, at);
     expiryFailing.delete(d.ctx);
     return passwordExpiryLine(account, days);
@@ -57,7 +58,7 @@ async function expiryLines(d: ApiDeps, at: Date, account: string): Promise<strin
 }
 
 // Un calcul, écrit d'un coup. Un `df` lent ne retarde que ce minuteur-ci.
-export async function computeHostAlerts(d: ApiDeps, account: string = userInfo().username): Promise<void> {
+export async function computeHostAlerts(d: ApiDeps, account?: string): Promise<void> {
   if (d.cfg.project === null) return;
   const at = d.now();
   const instances = await listInstances(d.ctx);
