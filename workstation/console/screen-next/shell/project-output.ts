@@ -6,6 +6,7 @@ import type { OutputModel } from "../project/types.ts";
 import { COLORS, MONO } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { shape } from "./skeleton.ts";
+import { wheelBox } from "./wheel.ts";
 
 const W = WORDS.projectPage.output;
 export const OUTPUT_PX = 240;
@@ -24,8 +25,9 @@ function body(model: OutputModel) {
     : b.lines.map((line) => div().flex_none().text_size(12).font_family(MONO).text_color(COLORS.text).child(line === "" ? " " : line));
   return [
     div().flex_none().text_size(11.5).text_color(COLORS.faint).child(b.head),
-    v_flex().id("output-text").flex_none().h(OUTPUT_PX - 20).p(10).rounded(8).bg("#0F1218").border_1().border_color(COLORS.lineSoft).overflow_y_scrollbar()
+    wheelBox(v_flex().id("output-text").flex_none().h(OUTPUT_PX - 20).p(10).rounded(8).bg("#0F1218").border_1().border_color(COLORS.lineSoft).overflow_y_scrollbar()
       .children(b.clipped > 0 ? [div().flex_none().text_size(11.5).text_color(COLORS.faint).child(W.clipped(b.clipped))] : []).children(lines),
+      { axis: "vertical", boxPx: OUTPUT_PX - 40, rows: b.lines.length + (b.clipped > 0 ? 1 : 0), rowPx: 19 }),
   ];
 }
 

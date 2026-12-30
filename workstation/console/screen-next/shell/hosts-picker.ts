@@ -6,6 +6,7 @@ import type { PickerEntry, PickerModel } from "../hosts/types.ts";
 import { COLORS, MONO } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { button } from "./button.ts";
+import { wheelBox } from "./wheel.ts";
 
 const W = WORDS.hostsPage.picker;
 export const HOSTS_PICKER_LIST_PX = 150;
@@ -26,8 +27,9 @@ export function hostsPicker(host: string, model: PickerModel, handlers: HostsPic
   const b = model.body;
   const list = b.kind === "reading" ? div().h(HOSTS_PICKER_LIST_PX).text_size(12.5).text_color(COLORS.muted).child(W.reading)
     : b.kind === "failed" ? div().h(HOSTS_PICKER_LIST_PX).text_size(12.5).text_color(COLORS.warning).child(`${W.readFailed} ${b.error}`)
-    : v_flex().id(`${scope}-list`).flex_none().h(HOSTS_PICKER_LIST_PX).overflow_y_scrollbar().gap(2)
-      .children(b.entries.map((e) => entry(scope, e, handlers))).children(model.truncated ? [div().flex_none().text_size(11.5).text_color(COLORS.faint).child(W.truncated)] : []);
+    : wheelBox(v_flex().id(`${scope}-list`).flex_none().h(HOSTS_PICKER_LIST_PX).overflow_y_scrollbar().gap(2)
+      .children(b.entries.map((e) => entry(scope, e, handlers))).children(model.truncated ? [div().flex_none().text_size(11.5).text_color(COLORS.faint).child(W.truncated)] : []),
+      { axis: "vertical", boxPx: HOSTS_PICKER_LIST_PX, contentPx: (b.entries.length + (model.truncated ? 1 : 0)) * 32 - 2 });
   const head = h_flex().flex_none().h(22).gap(12).items_center()
     .child(div().flex_1().min_w_0().truncate().text_size(12).font_family(MONO).text_color(COLORS.muted).child(model.shown))
     .children(model.hasParent ? [link(`${scope}-parent`, W.parent, handlers.onParent)] : []);

@@ -9,6 +9,7 @@ import type { TabsScroll } from "../ticket/tabs-scroll.ts";
 import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { icon } from "./icon.ts";
+import { wheelBox } from "./wheel.ts";
 
 const RING = 8;
 
@@ -36,5 +37,5 @@ export function ticketTabs(view: TabsView, onTab: (tab: Tab) => void) {
       .children(t.note === null ? [] : [div().flex_none().text_size(12).text_color(t.yellow ? TONES.held.fg : COLORS.faint).child(t.note)]);
   });
   const line = row.children(tabs);
-  return view.handle === null ? line : line.track_scroll(view.handle);
+  return wheelBox(view.handle === null ? line : line.track_scroll(view.handle), { axis: "horizontal", boxPx: null });
 }

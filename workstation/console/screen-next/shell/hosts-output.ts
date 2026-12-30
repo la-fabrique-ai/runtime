@@ -5,6 +5,7 @@ import { v_flex } from "gpui-base";
 import type { HostOutput } from "../hosts/types.ts";
 import { COLORS, MONO } from "../theme.ts";
 import { WORDS } from "../words.ts";
+import { wheelBox } from "./wheel.ts";
 
 const W = WORDS.hostsPage.output;
 export const OUTPUT_PX = 240;
@@ -14,5 +15,6 @@ export function hostOutput(host: string, output: HostOutput) {
     : output.lines.map((line) => div().flex_none().text_size(12).font_family(MONO).text_color(COLORS.text).child(line === "" ? " " : line));
   return v_flex().id(`host-${host}-output`).flex_none().mx(16).mb(12).p(12).gap(8).rounded(8).bg("#0F1218").border_1().border_color(COLORS.lineSoft)
     .child(div().flex_none().text_size(11.5).text_color(COLORS.faint).child(output.head))
-    .child(v_flex().id(`host-${host}-output-text`).flex_none().h(OUTPUT_PX - 40).overflow_y_scrollbar().children(lines));
+    .child(wheelBox(v_flex().id(`host-${host}-output-text`).flex_none().h(OUTPUT_PX - 40).overflow_y_scrollbar().children(lines),
+      { axis: "vertical", boxPx: OUTPUT_PX - 40, rows: output.lines.length, rowPx: 19 }));
 }
