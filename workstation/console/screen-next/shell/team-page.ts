@@ -69,6 +69,6 @@ export function teamPage(view: TeamView) {
   return v_flex().id("page-area").flex_1().min_h_0().overflow_y_scrollbar().p(24).gap(GAP)
     .children(old === "" ? [] : [div().flex_none().h(18).truncate().text_size(12.5).text_color(COLORS.warning).child(old)])
     .children(body)
-    // Under the cards: the queue, in the view the human chose (kept by `next.teamView`, see `TeamPageStore.view`); the cards above and the banner are the same in both.
+    // Under the cards: the queue, in the view the human chose (kept by `next.teamView`, see `TeamPageStore.view`); the cards above are the same in both; the banner is only in « Par priorité ».
     .child(view.choice === "dependencies" ? dependenciesSection(view, switcher) : queueSection({ model: view.queue, widths: view.widths, onOpen: view.onOpen, switcher }));
 }

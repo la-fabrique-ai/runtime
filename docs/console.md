@@ -527,15 +527,26 @@ explains, `team/queue-list.ts` turns it into rows, `shell/queue-list.ts` draws t
 
 #### The view « Dépendances » (T-203)
 
-The same tickets, in **four bands stacked from top to bottom**: « En cours », « Partent ensuite » (waiting, nothing holds them), « Attendent un ticket » and « Plus loin » (a ticket is one band lower than the lowest
-of those it waits for, among the tickets of the queue: a dependency done and satisfied does not count; a chain deeper than the fourth band is drawn in the fourth, in order of depth). `team/bands-model.ts`
-computes the bands (pure, no Herdr), `team/deps-view.ts` the cards, `shell/deps-view.ts` draws them. The cards of the executors and the banner are the same as in « Par priorité ».
+The same tickets, in **five bands stacked from top to bottom** (T-252). The band of a ticket comes from the host's closed state, reason, dependencies and priority, never from a title:
 
-- **Four bands, always drawn**, each with its count (« · 0 » when empty), so none appears or leaves. The most urgent is on the left, then ticket number; at equal priority a ticket stands under the one it waits for.
+1. **« À vous »**: every ticket whose closed state is « you » (the same source as the pill « vous » of the queue: review, pull request, a question, an approval, a launch, a pause, a problem). The forge is done; only the
+   human's gesture is left. **It never folds** and does not count toward the fold bound. A ticket « À vous » that waits for another ticket stays here: its gesture is possible now. Each card says the **gesture asked**
+   (the closed word of the page « À vous », « Relire », « Fusionner »…) and **how many tickets wait behind it**, directly or not; the order is the most held first, then priority, then number.
+2. **« En cours »**: only what an agent works on (state running or replacement). The host gives « running » to any ticket nothing else holds, so a ticket still being prepared (stage request to plan) with no executor
+   on it (`working` empty) is **not** running: it is « Plus loin » (or « À vous » when it waits for the human, « Attendent un ticket » when it waits for one). A ticket that waits for another ticket is never in « En cours ».
+3. **« Partent ensuite »**: only the tickets that wait for a free executor, with no gesture to give first. A ticket whose state the host does not give is « Plus loin », never here.
+4. **« Attendent un ticket »** and 5. **« Plus loin »**: a ticket is one band lower than the lowest of those it waits for, among the tickets of the queue (a dependency done and satisfied does not count; a chain deeper than the fifth band is
+   drawn in the fifth, in order of depth). A ticket « À vous » counts as « Partent ensuite » for those that wait for it: what a gesture of the human unlocks stays in « Attendent un ticket », in yellow.
+
+`team/bands-model.ts`
+computes the bands (pure, no Herdr), `team/deps-view.ts` the cards, `shell/deps-view.ts` draws them. The cards of the executors are the same as in « Par priorité ». **The banner of « Par priorité » is not drawn in this view**: the band says
+the same, with the gesture and the count on each card, the heaviest first. It stays in « Par priorité », where there is no band to say it. A ticket whose Pilot is preparing it (`pilot.state` working) stays in « En cours », like one an executor works on.
+
+- **Five bands, always drawn**, each with its count (« · 0 » when empty), so none appears or leaves. The most urgent is on the left, then ticket number; at equal priority a ticket stands under the one it waits for.
   Cards have a fixed width and height (the text is not measured: the title is cut) and wrap inside their band; the page scrolls down only. At 960 px the cards are narrower (three to a row), same drawing.
 - **A card**: the key, the priority as a pill, the title (cut to 60 characters, text of an agent), its sub-tasks as small bars (done green, in progress violet, to come grey; at most 14), and a line saying where it
   stands or **what holds it** (the same words as « Par priorité »). A card opens its ticket on click.
-- **Past ten waiting tickets** the far bands fold into one line with their count (« N tickets plus loin »), lowest band first; a click opens it. What is opened belongs to the page and is not kept from one opening to the next.
+- **Past ten waiting tickets** (« À vous » and « En cours » do not count) the far bands fold into one line with their count (« N tickets plus loin »), lowest band first; a click opens it. What is opened belongs to the page and is not kept from one opening to the next.
 - **Nothing jumps.** A band keeps the order it showed (`state/stable-order.ts`); a card changes band only when its ticket changes situation.
 
 **No lines are drawn between cards: the fallback of the brief.** Herdr App's types offer a path (`PathBuilder`, `window.paint_path`), but no code of this repository uses it, no API gives the place of an element after its layout

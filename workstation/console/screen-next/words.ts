@@ -123,13 +123,14 @@ export const WORDS = {
     // The view « Dépendances »: the bands, from the top, and the line that folds a far one. No line is drawn between cards: a held card says which ticket it waits for.
     deps: {
       views: { priority: "Par priorité", dependencies: "Dépendances" }, viewTitle: "Choisir comment la file est rangée",
-      bands: ["En cours", "Partent ensuite", "Attendent un ticket", "Plus loin"],
+      bands: ["À vous", "En cours", "Partent ensuite", "Attendent un ticket", "Plus loin"],
       bandCount: (name: string, n: number) => `${name} · ${n}`,
-      fold: [undefined, undefined, (n: number) => `${n} ticket${n > 1 ? "s" : ""} attendent un ticket`, (n: number) => `${n} ticket${n > 1 ? "s" : ""} plus loin`] as ((n: number) => string)[],
+      ask: (verb: string, n: number) => (n === 0 ? verb : `${verb} · retient ${n} ticket${n > 1 ? "s" : ""}`),
+      fold: [undefined, undefined, undefined, (n: number) => `${n} ticket${n > 1 ? "s" : ""} attendent un ticket`, (n: number) => `${n} ticket${n > 1 ? "s" : ""} plus loin`] as ((n: number) => string)[],
       unfold: "Déplier", unfoldTitle: "Montre les cartes de cette bande",
       waitsFor: (key: string, more: number) => (more > 0 ? `attend ${key} +${more}` : `attend ${key}`),
       loop: "boucle de dépendances",
-      note: "Un ticket est une bande plus bas que le plus bas de ceux qu’il attend. Le filet à gauche d’une carte retenue porte le ticket qu’elle attend ; passer sur une carte éclaire ceux qu’elle attend et ceux qui l’attendent. En jaune : ce qui attend votre geste, et ce qui est derrière.",
+      note: "« À vous » : ce que la forge a fini et qui n’attend que votre geste, le plus lourd d’abord, avec le nombre de tickets retenus. « En cours » : un agent y travaille. « Partent ensuite » : seulement ce qui attend un exécuteur libre. Un ticket est une bande plus bas que le plus bas de ceux qu’il attend. Le filet à gauche d’une carte retenue porte le ticket qu’elle attend ; passer sur une carte éclaire ceux qu’elle attend et ceux qui l’attendent. En jaune : ce qui attend votre geste, et ce qui est derrière.",
     },
   },
   // The page « Tickets »: the project's whole list. What a line says comes from the host's closed codes and from numbers; a title or a brief's name is data.
