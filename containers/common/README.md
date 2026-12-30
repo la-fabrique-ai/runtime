@@ -16,7 +16,10 @@ A change to a critical file is said in the report and needs a human review.
 ## What is here
 
 - `forge-agent`: reads the Claude token (a file of mode 600), exports it to the agent's process
-  only, and applies the agent's settings (Claude Code, Codex or OpenCode).
+  only, and applies the agent's settings (Claude Code, Codex or OpenCode). It also reads the proxy settings
+  from the file forge writes as root (`/etc/profile.d/agent-forge-proxy.sh`: a regular file, root's, not
+  writable by others, read as text, the closed list of variables, each value of the expected shape) and
+  gives them to the agent's process only: a session gets the proxy whatever started the terminal program.
 - `forge-team`: one JSON line to the container API's socket, one answer back.
 - `agent-instructions.md`: the instructions of every session. forge adds after them, in this order, the section it generates for the kind of instance (`agent-place-container.md`, `agent-place-vm.md` with the VM's packages, or the control's note on its executors' kind), then the role's prompt (`containers/control/pilot-prompt.md`, `containers/executor/executor-prompt.md`).
 - `roles.json`, `skills/`, `agents/`: the reference kit, what each role receives besides its prompt.
@@ -53,7 +56,8 @@ what the agent writes back.
 
 - `forge-team` writes to the container API's socket (`/var/lib/forge/api.sock` inside the
   container); the host checks every request.
-- `forge-agent` hands the token to the agent's process and nothing else.
+- `forge-agent` hands the token and the proxy settings to the agent's process and nothing else. It stops,
+  rather than start a session without the proxy, when root's proxy file is present but unusable.
 
 ## Tests
 

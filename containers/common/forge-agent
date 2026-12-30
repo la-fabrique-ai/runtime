@@ -17,6 +17,15 @@
 # Le .env du rôle (`/home/aiuser/.config/forge/env`), s'il existe, est lu ligne à
 # ligne et ses variables exportées à ce seul processus, donc à claude : jamais au
 # core hc. Il n'est ni `source` ni `eval` : une valeur est du texte, `$(…)` compris.
+# Le proxy de la machine (T-250) : en sortie filtrée, forge écrit en root le fichier
+# /etc/profile.d/agent-forge-proxy.sh. Le lanceur le lit, lui aussi ligne à ligne, jamais `source` ni
+# `eval`, et exporte à ce seul processus les variables de la liste fermée de forge, chacune seulement si
+# sa valeur a la forme attendue : une session reçoit ainsi le proxy quoi qu'ait démarré le core hc (le
+# système, au démarrage de la machine, ne lui donne pas l'environnement de l'instance). Fichier absent
+# (sortie ouverte) : rien n'est posé. Fichier présent mais inutilisable (lien, pas à root, modifiable
+# par un autre, illisible, valeur mal formée, proxy absent) : le lanceur s'arrête, jamais une session
+# sans proxy. Il est lu après le .env du rôle, qui ne change donc pas le proxy, et rien que l'agent a
+# pu écrire n'en décide.
 # L'outil, son modèle et son effort viennent de l'hôte, qui les lit dans ses
 # réglages (host/src/services/project/agents.ts) à chaque lancement :
 # `--forge-agent claude|codex|opencode`, `--forge-model <nom>`, `--forge-effort
@@ -42,6 +51,9 @@ set -e
 # FORGE_TOKEN_FILE et FORGE_ENV_FILE ne sont surchargés que par les tests.
 TOKEN_FILE="${FORGE_TOKEN_FILE:-/home/aiuser/.config/forge/claude-token}"
 ENV_FILE="${FORGE_ENV_FILE:-/home/aiuser/.config/forge/env}"
+# Le fichier de proxy de root et son propriétaire attendu : surchargés par les tests seulement.
+PROXY_FILE="${FORGE_PROXY_FILE:-/etc/profile.d/agent-forge-proxy.sh}"
+PROXY_OWNER="${FORGE_PROXY_OWNER_UID:-0}"
 
 if [ "${1:-}" = "--forge-task" ]; then
   shift
@@ -250,6 +262,53 @@ load_env() {
   done < "$ENV_FILE"
 }
 if [ -f "$ENV_FILE" ]; then load_env; fi
+
+# Le proxy de la machine, lu dans le fichier de root (voir l'en-tête). La forme de chaque valeur est celle
+# que host/src/services/egress/strict.ts écrit (proxyEnv, instanceEnv) ; un nom hors de la liste est
+# ignoré, jamais exporté.
+proxy_refuse() { echo "forge-agent: $PROXY_FILE $1 : la session ne démarre pas sans le proxy de la machine (forge update la répare)." >&2; exit 1; }
+proxy_value_ok() {
+  local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+  local url="^http://$octet\\.$octet\\.$octet\\.$octet:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])\$"
+  case "$1" in
+    HTTP_PROXY | HTTPS_PROXY | http_proxy | https_proxy) [[ "$2" =~ $url ]] ;;
+    NO_PROXY | no_proxy) [ "$2" = "localhost,127.0.0.1,::1" ] ;;
+    NODE_USE_ENV_PROXY) [ "$2" = "1" ] ;;
+    MAVEN_ARGS) [ "$2" = "-gs /etc/forge/maven-settings.xml" ] ;;
+    *) return 2 ;;
+  esac
+}
+load_proxy() {
+  local n=0 line key value rc meta i have=""
+  local -a keys=() values=()
+  if [ -L "$PROXY_FILE" ]; then proxy_refuse "est un lien"; fi
+  if [ ! -e "$PROXY_FILE" ]; then return 0; fi
+  if [ ! -f "$PROXY_FILE" ]; then proxy_refuse "n'est pas un fichier ordinaire"; fi
+  meta="$(stat -c '%u %A' -- "$PROXY_FILE")" || proxy_refuse "est illisible"
+  if [ "${meta%% *}" != "$PROXY_OWNER" ]; then proxy_refuse "n'appartient pas à root"; fi
+  case "${meta#* }" in ?????w???? | ????????w?) proxy_refuse "est modifiable par un autre que root" ;; esac
+  [ -r "$PROXY_FILE" ] || proxy_refuse "est illisible"
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    case "$line" in *[![:space:]]*) ;; *) continue ;; esac
+    case "$line" in "#"*) continue ;; esac
+    case "$line" in "export "*=*) ;; *) proxy_refuse "ligne $n : attendu export CLE='VALEUR'" ;; esac
+    line="${line#export }"
+    key="${line%%=*}"
+    value="${line#*=}"
+    if [ "${#value}" -lt 2 ]; then proxy_refuse "ligne $n : valeur mal formée"; fi
+    case "$value" in \'*\') value="${value:1:${#value}-2}" ;; *) proxy_refuse "ligne $n : valeur mal formée" ;; esac
+    rc=0
+    proxy_value_ok "$key" "$value" || rc=$?
+    if [ "$rc" -eq 2 ]; then continue; fi
+    if [ "$rc" -ne 0 ]; then proxy_refuse "ligne $n : valeur de $key mal formée"; fi
+    keys+=("$key"); values+=("$value")
+    if [ "$key" = HTTPS_PROXY ]; then have=1; fi
+  done < "$PROXY_FILE"
+  if [ -z "$have" ]; then proxy_refuse "ne donne pas HTTPS_PROXY"; fi
+  for i in "${!keys[@]}"; do export "${keys[$i]}=${values[$i]}"; done
+}
+load_proxy
 
 # Un avant-plan ne verrait pas les signaux avant la fin de claude : bash diffère
 # ses trappes jusqu'à la fin de la commande, et sans trappe un TERM tuerait ce
