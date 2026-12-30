@@ -262,6 +262,9 @@ export default class NextConsole extends View {
   /** The page « Pilote » of this console (the menu's entry, and the Pilot panel's « Terminal »). */
   private openPilotPage(s: Stores): void { s.briefPage.close(); s.ticket.close(); s.tickets.close(); s.briefs.close(); s.project.close(); s.hosts.close(); s.notebook.close(); s.pilotPage.open(); this.readChat(s.chat); }
 
+  /** The keys of the tickets in the list this console holds for the host: the only ones a Pilot message may link. */
+  private knownTickets(s: Stores, host: string | null): string[] { const l = host === null ? undefined : s.shell.issues.get(host); return l?.phase === "ready" ? l.value.map((i) => i.key) : []; }
+
   private pilotModelOf(s: Stores, host: string | null): ReturnType<typeof pilotPageModel> {
     return pilotPageModel({ session: s.chat.of(host)?.session ?? null, live: liveStateOf(host), control: s.pilotPage.controlOf(host), issues: host === null ? null : (() => { const l = s.shell.issues.get(host); return l?.phase === "ready" ? l.value : null; })() });
   }
@@ -653,7 +656,7 @@ export default class NextConsole extends View {
       search: { field: this.searchField, error: t.searchError },
       form: { state: s.newTicket.state, titleField: this.newTitleField, needField: this.newNeedField, onCreate: () => this.createTicket(), onCancel: () => this.cancelNewTicket() },
       pilot: !pilotOpen ? null : {
-        model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending),
+        model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending, this.knownTickets(s, host)),
         field: this.pilotPanelField,
         handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.openPilotPage(s) },
       },
@@ -676,7 +679,7 @@ export default class NextConsole extends View {
       },
       search: { field: this.briefsSearchField, error: b.searchError }, menu: { open: b.menu, index: b.menuIndex, focus: this.menuFocus },
       pilot: !pilotOpen ? null : {
-        model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending),
+        model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending, this.knownTickets(s, host)),
         field: this.pilotPanelField,
         handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.toOldPage("pilot") },
       },
@@ -714,7 +717,7 @@ export default class NextConsole extends View {
         onPlusClose: () => { b.closeMenus(); this.cx?.notify(); }, onPlusKey: key,
       },
       pilot: !pilotOpen ? null : {
-        model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending),
+        model: pilotPanelModel(null, s.chat.of(panelHost(null, host)), s.chat.failed, s.pilot.consent !== null && s.pilot.consent.host === host && s.pilot.consent.slot === PANEL_SLOT, s.pilot.sending, this.knownTickets(s, host)),
         field: this.pilotPanelField,
         handlers: { onClose: () => s.ticket.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT), onKeep: () => { s.pilot.keep(); this.cx?.notify(); }, onTerminal: () => this.toOldPage("pilot") },
       },

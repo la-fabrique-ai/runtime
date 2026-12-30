@@ -12,7 +12,7 @@ import { WORDS } from "../console/screen-next/words.ts";
 import { detail, engine, issue, make, refused } from "./console-next-fixture.ts";
 
 const C1 = "11111111-1111-1111-1111-111111111111", C2 = "22222222-2222-2222-2222-222222222222";
-const conv = (over: Record<string, unknown> = {}) => ({ host: "a", session: "idle", conversation: C1, accepts: true, truncated: false, messages: [{ who: "pilot", at: "t1", text: "hello" }], ...over });
+const conv = (over: Record<string, unknown> = {}) => ({ host: "a", session: "idle", conversation: C1, accepts: true, truncated: false, messages: [{ who: "pilot", at: "t1", text: "hello", shown: "hello" }], ...over });
 
 test("the panel's state is kept from one page to the next, and a value that is not of the form is ignored", async () => {
   const kept: unknown[] = [];
@@ -40,7 +40,7 @@ test("the panel says on which ticket it is open and nothing about the Pilot read
 });
 
 test("the conversation shows the last messages only, a reading that fails keeps the old one marked old, and a reading of another host is not shown", async () => {
-  const many = Array.from({ length: 80 }, (_, i) => ({ who: "pilot", at: `t${i}`, text: `m${i}` }));
+  const many = Array.from({ length: 80 }, (_, i) => ({ who: "pilot", at: `t${i}`, text: `m${i}`, shown: `m${i}` }));
   let answer: any = conv({ messages: many });
   const e = engine({ "pilot.messages": () => answer });
   const writer = new PilotWriter(e.reader, e.reader, () => 0, () => {});
