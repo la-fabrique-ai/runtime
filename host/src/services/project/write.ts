@@ -15,6 +15,7 @@ import { hostPath } from "../config/host-paths.ts";
 import { ensureMirror, refreshMirror } from "../git/mirror.ts";
 import { vmSupport } from "../incus/incus.ts";
 import { repoOriginMirror } from "./project.ts";
+import { checkedScreens, screensProblem, type ScreensSetting } from "../../../../shared/src/config/screens.ts";
 import { DEFAULT_CI_TIMEOUT_SECONDS, isCiCommand, isCiTimeout, REPO_NAME, type CiSetting, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { isPushed } from "./pushed.ts";
@@ -25,7 +26,8 @@ import { hostReserveBytes } from "./team-memory.ts";
 // à l'écriture, vrai la garde, faux la retire, "create" la crée sur l'hôte.
 // `contributor` : se lit seulement ; il ne s'écrit que par `forge team contributor` (après « prêt ? »).
 // `ci` : la commande de CI du dépôt ; à l'écriture, absent la garde, null la retire (capacité `project.ci`).
-export type GuideRepository = { repo: string; deployKey: boolean | "create"; base: string | null; contributor?: boolean; ci?: CiSetting | null };
+export type GuideRepository = { repo: string; deployKey: boolean | "create"; base: string | null; contributor?: boolean; ci?: CiSetting | null; screens?: ScreensSetting | null };
+// `screens` (T-232, capacité `project.screens`) : comme `ci`, absent le garde, null le retire.
 // `kind`, `disk`, `packages` (#347) : à l'écriture, absents ils restent tels
 // quels (un guide plus ancien) ; `kind: "container"` retire les deux autres.
 export type GuideExecutors = { count: number; memory: string | null; cpu?: number | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
@@ -60,7 +62,7 @@ type Raw = Record<string, unknown>;
 const isObject = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // Les clés que le guide connaît, par niveau.
-const KNOWN_REPO = ["repo", "deployKey", "base", "contributor", "ci"];
+const KNOWN_REPO = ["repo", "deployKey", "base", "contributor", "ci", "screens"];
 const KNOWN_EXECUTORS = ["count", "memory", "cpu", "kind", "disk", "packages"];
 const KNOWN_CONTROL = ["memory"];
 const KNOWN_TOP = ["repositories", "executors", "control"];
@@ -102,7 +104,7 @@ export async function readProject(ctx: Context, path: string, opts: { kvm?: stri
   if (p === null) return { version: 1, project: null, kept: [], vm, host, bases: {}, read: {}, publicKeys: {}, studio: null };
   const project: GuideProject = {
     repositories: Object.fromEntries(Object.entries(p.repositories).map(([name, r]) =>
-      [name, { repo: r.repo, deployKey: r.deployKey !== null, base: r.base, contributor: r.contributor, ...(r.ci && { ci: r.ci }) }])),
+      [name, { repo: r.repo, deployKey: r.deployKey !== null, base: r.base, contributor: r.contributor, ...(r.ci && { ci: r.ci }), ...(r.screens && { screens: r.screens }) }])),
     executors: { count: p.executors.count, memory: p.executors.memory, cpu: p.executors.cpu, kind: p.executors.kind, disk: p.executors.disk, packages: p.executors.packages },
     control: { memory: p.control.memory },
   };
@@ -149,6 +151,12 @@ function parseIncoming(text: string): GuideProject {
       }
       entry.ci = { command: c.command, timeoutSeconds: (c.timeoutSeconds as number | undefined) ?? DEFAULT_CI_TIMEOUT_SECONDS };
     } else if (r.ci === null) entry.ci = null;
+    // Le réglage d'écrans est validé en entier : refusé avec sa faute, jamais lu à moitié.
+    if (r.screens !== undefined && r.screens !== null) {
+      const problem = screensProblem(r.screens);
+      if (problem !== null) throw bad(`repositories.${name}.screens is null or ${problem}`);
+      entry.screens = checkedScreens(r.screens);
+    } else if (r.screens === null) entry.screens = null;
     repositories[name] = entry;
   }
   const memory = (x: unknown, at: string) => {
@@ -200,6 +208,7 @@ export async function writeProject(ctx: Context, path: string, text: string): Pr
     if (old.repo !== r.repo || (old.base ?? null) !== r.base) delete entry.contributor;
     if (r.base === null) delete entry.base; else entry.base = r.base;
     if (r.ci === null) delete entry.ci; else if (r.ci !== undefined) entry.ci = r.ci;
+    if (r.screens === null) delete entry.screens; else if (r.screens !== undefined) entry.screens = r.screens;
     if (r.deployKey === false) delete entry.deployKey;
     else if (r.deployKey === true) {
       if (typeof old.deployKey !== "string") throw new ForgeError(`${name} has no deploy key to keep: say "create" to make one on the host`);

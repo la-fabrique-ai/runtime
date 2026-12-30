@@ -73,7 +73,7 @@ import { parseResearchQuestions, researchTexts, type ResearchQuestion } from "..
 import { NO_COMMIT_TITLE, noCommitReasonOf } from "../../../shared/src/ticket/no-commit.ts";
 import { checkReplacement, type ReplacementCheck } from "../services/git/replay-check.ts";
 import { SPLIT_MAX_COMMITS, splitBranch } from "../services/git/split-branch.ts";
-import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
+import { briefFile, readLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
 import { isEmptyTitle } from "../../../shared/src/safe-text/title.ts";
@@ -90,7 +90,8 @@ import type { TourState } from "../../../shared/src/container-api/qa-tour-state.
 import type { QaTour } from "../../../shared/src/container-api/qa-tour.ts";
 import { parseVerified } from "./qa-verified.ts";
 import { briefFileSummary, receiveBriefFile, type BriefFileRequest } from "./brief-file.ts";
-import { capturesRoot, commitCaptures, storeCapture, type Stored } from "./captures.ts";
+import { capturesRoot, commitCaptures, declaresNoInterface, refusesNoInterface, storeCapture, type Stored } from "./captures.ts";
+import { stackChangesScreen } from "./qa-screens.ts";
 import { allDefects, BASE_CONTAINS_MAX, DEFECT_REASONS, INSTRUCTION_MAX, type DefectReason } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { commitWorkInProgress, WipError } from "./stop-commit.ts";
@@ -3194,6 +3195,7 @@ async function handBack(
     // T-155 : de même la mission courte (le dossier d'un ticket accepté plus tôt) : sans verdict, sans rien à couvrir ni à livrer d'obligatoire.
     const dossierOnly = (await configRead(d.ctx, caller.name, QA_DOSSIER_ONLY_KEY, { timeoutMs: INCUS_MS })) === "1";
     qa = dossierOnly ? parseDossierReport(req.qa, m.ticket, d.secrets) : parseQaReport(req.qa, m.ticket, d.secrets, lastTry);
+    await checkNoInterface(d, m, req.captures);
     // Un ok sans le texte d'une sous-tâche de la pile est refusé ici, avec la sous-tâche nommée :
     // l'agent complète et redépose, sans que la QA soit rejouée.
     if (qa.verdict === "ok" && qa.dossierOnly !== true) {
@@ -3243,7 +3245,7 @@ async function handBack(
     const entry = d.journal.append(entryFields(caller, req, "ok", null, m, qa, consolidation), d.now());
     // T-181 : le dossier d'images du tour, gardé après le verdict et sans pouvoir le changer : un échec se dit, il ne se tait pas
     // (le dossier garde alors la raison), et ne refuse rien.
-    if (req.op === "done" && m.kind === "qa") keepCaptures(d, caller, m.ticket, req.captures);
+    if (req.op === "done" && m.kind === "qa") await keepCaptures(d, caller, m, req.captures);
     return { entry, reply: (id) => ({ ok: true, id }) };
   }
   if (req.op === "no-object") {
@@ -3302,11 +3304,50 @@ async function handBack(
   return { entry, reply: (id) => ({ ok: true, id }) };
 }
 
-function keepCaptures(d: ApiDeps, caller: ProjectMember, ticket: string, field: unknown): void {
+// T-232 : « ce ticket change un écran », décidé sur les fichiers du diff de la pile contre sa base et sur le réglage `screens` du dépôt
+// (jamais sur un texte d'un agent) ; vrai ou faux, ou null quand le diff n'a pas pu être lu (l'hôte ne marque ni ne refuse alors).
+async function ticketChangesScreen(d: ApiDeps, m: HeldMission): Promise<boolean | null> {
+  const screens = d.cfg.project?.repositories[m.repository]?.screens;
+  if (screens === undefined) return false;
   try {
-    commitCaptures(d.captures ?? capturesRoot(), ticket, field, d.now());
+    const team = repoTeamMirror(m.repository);
+    const origin = repoOriginMirror(m.repository);
+    const tip = await mirrorTip(d.ctx, team, `refs/heads/${m.branch}`);
+    const baseTip = m.base.startsWith("origin/") ? await mirrorTip(d.ctx, origin, `refs/heads/${m.base.slice("origin/".length)}`) : await mirrorTip(d.ctx, team, `refs/heads/${m.base}`);
+    if (tip === null || baseTip === null) return null;
+    return await stackChangesScreen(d.ctx, screens, team, join(origin, "objects"), baseTip, tip);
   } catch (e) {
-    d.ctx.err(`forge api: ${caller.name}: the images of ${ticket} were not kept: ${e instanceof Error ? e.message : String(e)}`);
+    d.ctx.err(`forge api: could not read the diff of ${m.ticket} to decide whether it changes a screen: ${e instanceof Error ? e.message : String(e)}`);
+    return null;
+  }
+}
+
+// Les noms de fichier des briefs du ticket (les liens du ticket dans le dossier des briefs) : ce contre quoi un nom de maquette se vérifie.
+function briefFileNames(d: ApiDeps, ticket: string): string[] {
+  try {
+    if (d.cfg.project === null) return [];
+    return readLinks(briefsDir(d.cfg.project), ticket).map((l) => l.path.slice(l.path.lastIndexOf("/") + 1));
+  } catch {
+    return [];
+  }
+}
+
+// `no-interface` n'est accepté que si le diff ne touche aucun écran : un ticket qui en change un le refuse, la QA le redépose avec ses
+// captures ou avec `no-tool` / `failed`. Un diff illisible ne refuse rien.
+async function checkNoInterface(d: ApiDeps, m: HeldMission, field: unknown): Promise<void> {
+  if (!declaresNoInterface(field)) return;
+  if (refusesNoInterface(field, await ticketChangesScreen(d, m))) {
+    throw new ForgeError(`done: captures: none.reason "no-interface" is not accepted: the files of this ticket's diff touch a screen the project declares; ` +
+      "take the captures at each declared width, or say no-tool or failed when the tool is missing or the capture failed, then report done again");
+  }
+}
+
+async function keepCaptures(d: ApiDeps, caller: ProjectMember, m: HeldMission, field: unknown): Promise<void> {
+  try {
+    const screenChanged = await ticketChangesScreen(d, m);
+    commitCaptures(d.captures ?? capturesRoot(), m.ticket, field, d.now(), { mockups: briefFileNames(d, m.ticket), screenChanged });
+  } catch (e) {
+    d.ctx.err(`forge api: ${caller.name}: the images of ${m.ticket} were not kept: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 

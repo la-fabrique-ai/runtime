@@ -36,7 +36,8 @@ export const HANDLERS: Handlers = {
   "ticket.read": async (ctx, p, params) => {
     const data = await (await reads()).readTicket(ctx, p, params);
     // T-181.2 : le champ facultatif des captures du dernier dossier de la QA (capacité `ticket.captures`), ajouté sans rien changer du reste.
-    return { ...data, actions: (await actions()).actionsOf(data), captures: (await captures()).capturesFieldOf(params.id) };
+    const mark = (await captures()).screenUnseenOf(params.id);
+    return { ...data, actions: (await actions()).actionsOf(data), captures: (await captures()).capturesFieldOf(params.id), ...(mark ? { screenUnseen: mark } : {}) };
   },
   "capture.read": async (_ctx, _p, params) => (await captures()).readCapture(params),
   "ticket.revision": async (ctx, _p, params) => (await reads()).readRevision(ctx, params),

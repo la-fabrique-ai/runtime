@@ -17,7 +17,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  CAPTION_MAX, CAPTURES_MAX, CAPTURES_TICKET_BYTES_MAX, CAPTURE_BYTES_MAX, CAPTURE_SIDE_MAX, CLIENT_REFUSALS, LABEL_MAX, NONE_NOTE_MAX, NONE_REASONS,
+  CAPTION_MAX, CAPTURES_MAX, MOCKUP_NAME, CAPTURES_TICKET_BYTES_MAX, CAPTURE_BYTES_MAX, CAPTURE_SIDE_MAX, CLIENT_REFUSALS, LABEL_MAX, NONE_NOTE_MAX, NONE_REASONS,
   type CaptureEntry, type CaptureFormat, type CaptureRecord, type CaptureRefusal, type ClientRefusal, type NoneReason,
 } from "../../../shared/src/container-api/qa-captures.ts";
 import { inspectImage, NOT_AN_IMAGE } from "../../../shared/src/container-api/image-header.ts";
@@ -114,8 +114,10 @@ const CLIENT_REASON: Record<ClientRefusal, string> = {
 };
 
 // Ce que `forge-team done` joint (`captures`), lu sans jamais échouer : un champ abîmé ne vaut pas un verdict refusé.
-type Manifest = { items: { id: string; caption: string; subtask: string | null }[]; refused: CaptureRefusal[]; none: { reason: NoneReason; note: string } | null };
-function readManifest(v: unknown, ticket: string): Manifest {
+type Manifest = { items: { id: string; caption: string; subtask: string | null; mockup?: string }[]; refused: CaptureRefusal[]; none: { reason: NoneReason; note: string } | null };
+// `mockups` : les noms de fichier des briefs du ticket (T-232) ; un nom de maquette qui n'y est pas, ou qui est un chemin, un lien ou
+// un texte quelconque, est ignoré : la capture reste, sans maquette.
+function readManifest(v: unknown, ticket: string, mockups: readonly string[]): Manifest {
   const out: Manifest = { items: [], refused: [], none: null };
   if (!isObj(v)) return out;
   if (Array.isArray(v.items)) {
@@ -123,7 +125,8 @@ function readManifest(v: unknown, ticket: string): Manifest {
       if (!isObj(x) || typeof x.id !== "string") continue;
       // La sous-tâche doit être de ce ticket ; autre chose devient « aucune sous-tâche ».
       const subtask = typeof x.subtask === "string" && isSubtaskId(x.subtask) && x.subtask.startsWith(`${ticket}.`) ? x.subtask : null;
-      out.items.push({ id: x.id, caption: cleanText(x.caption, CAPTION_MAX), subtask });
+      const mockup = typeof x.mockup === "string" && MOCKUP_NAME.test(x.mockup) && mockups.includes(x.mockup) ? x.mockup : undefined;
+      out.items.push({ id: x.id, caption: cleanText(x.caption, CAPTION_MAX), subtask, ...(mockup === undefined ? {} : { mockup }) });
     }
   }
   if (Array.isArray(v.refused)) {
@@ -137,12 +140,22 @@ function readManifest(v: unknown, ticket: string): Manifest {
   return out;
 }
 
+// T-232 : la QA dit « aucune interface » (`none.reason` `no-interface`, sans image) ; l'hôte ne l'accepte que si le diff ne touche aucun écran
+// (`screenChanged` : vrai refuse ; faux ou null, un diff illisible, accepte).
+export function declaresNoInterface(field: unknown): boolean {
+  // Les images listées ne comptent pas : l'agent peut lister ce que l'hôte n'a jamais reçu ; « aucune interface » et des images se contredisent.
+  return isObj(field) && isObj(field.none) && field.none.reason === "no-interface";
+}
+export const refusesNoInterface = (field: unknown, screenChanged: boolean | null): boolean => screenChanged === true && declaresNoInterface(field);
+
 // Garde le dossier du tour que la QA rend : les images qu'elle nomme et que l'hôte a reçues, avec leur légende nettoyée ; les refus ;
 // et, sans image, la raison. Le tour d'avant est remplacé en entier. Ne lève rien pour une raison de contenu.
-export function commitCaptures(root: string, ticket: string, field: unknown, now: Date): CaptureRecord {
+// `extra` (T-232) : `mockups`, les noms de fichier des briefs du ticket ; `screenChanged`, la décision de l'hôte sur le diff (vrai : le ticket
+// change un écran ; null : non lue). La marque « écran non regardé » vient de là et de la raison `no-tool` ou `failed`, rien d'autre.
+export function commitCaptures(root: string, ticket: string, field: unknown, now: Date, extra: { mockups?: readonly string[]; screenChanged?: boolean | null } = {}): CaptureRecord {
   const dir = ticketDir(root, ticket);
   const pending = readPending(dir);
-  const m = readManifest(field, ticket);
+  const m = readManifest(field, ticket, extra.mockups ?? []);
   const refused: CaptureRefusal[] = [...pending.refused, ...m.refused];
   const next = join(dir, "current.new");
   rmSync(next, { recursive: true, force: true });
@@ -155,13 +168,16 @@ export function commitCaptures(root: string, ticket: string, field: unknown, now
       continue;
     }
     renameSync(join(dir, "pending", `${item.id}.${EXT[got.format]}`), join(next, `${item.id}.${EXT[got.format]}`));
-    captures.push({ id: item.id, format: got.format, caption: item.caption, subtask: item.subtask, bytes: got.bytes, width: got.width, height: got.height });
+    captures.push({ id: item.id, format: got.format, caption: item.caption, subtask: item.subtask, bytes: got.bytes, width: got.width, height: got.height, ...(item.mockup === undefined ? {} : { mockup: item.mockup }) });
   }
   const previous = readCaptures(root, ticket);
   const record: CaptureRecord = {
     round: (previous?.round ?? 0) + 1, at: now.toISOString(), captures, refused,
     none: captures.length > 0 ? null : (m.none ?? { reason: "not-given", note: "" }),
   };
+  // Décidée sur le dossier tel que l'hôte le garde, jamais sur les mots de l'agent : un ticket qui change un écran et dont aucune image n'est
+  // gardée est « écran non regardé », quelle que soit la raison dite (no-tool, failed, not-given, ou un no-interface qui aurait passé).
+  if (extra.screenChanged === true && captures.length === 0) record.screenUnseen = true;
   writeJson(join(next, "index.json"), record);
   rmSync(join(dir, "current"), { recursive: true, force: true });
   renameSync(next, join(dir, "current"));

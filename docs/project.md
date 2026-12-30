@@ -846,6 +846,22 @@ and `forge team sync`, with the command to run; the other repositories
 converge. No ticket and no stack is created on a base the host's mirror does
 not have.
 
+### The screens of a repository (T-232)
+
+A repository can declare its screens: `project.repositories.<name>.screens`,
+`{"widths": [1440, 960], "command": "sh workstation/console/shot.sh", "dirs": ["workstation/console/screen-next"]}`.
+It is optional. Without it nothing changes: no capture is required of the QA for that repository. `widths` are one to
+four different whole numbers of pixels (200 to 4096) at which each changed screen is captured; `command` is one line
+of text (at most 1000 bytes, no control character) that takes the captures; `dirs` are one to twenty folders of the
+repository (relative, no `..`) whose files are screens. Only you write it, with `forge project` ("the screens"; an empty
+command removes it) or in the configuration file: no ticket, brief, spec or repository text gives or changes it, so a
+branch cannot edit it to dodge the rule. The host refuses anything outside this form, naming the key, before writing, and
+never reads half of it. It needs the host capability `project.screens` (`forge update --host`).
+
+The host, not an agent, decides that a ticket **changes a screen**: it lists the files the stack changes against its base,
+in its own mirror, and the answer is yes when one of them is a declared folder or under one. No text of a report takes part
+in the decision. It is what the QA's captures rule and the mark "screen not looked at" rest on ([reading](reading.md)).
+
 ### The CI command
 
 A repository can declare the command its CI runs, and the time it is given: `project.repositories.<name>.ci`,

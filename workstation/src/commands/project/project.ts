@@ -22,6 +22,7 @@ import {
   type CiSetting,
 } from "../../../../shared/src/config/project-config.ts";
 import { cloneDir } from "../../../../shared/src/config/project-config.ts";
+import { MAX_SCREEN_WIDTH, MIN_SCREEN_WIDTH, screensProblem, type ScreensSetting } from "../../../../shared/src/config/screens.ts";
 import { defaultVmCpus } from "../../../../shared/src/config/vm-cpus.ts";
 import { checkControl, CONTROL, EXECUTOR_MIN, fitFor, GIB, gib, lineFor, PREVIEW_MEMORY, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
 import { isGitRef } from "../../../../shared/src/ticket/model.ts";
@@ -48,7 +49,8 @@ export type ProjectOptions = {
 };
 
 // `ci` : la commande de CI du dépôt, seulement quand l'hôte la dit (capacité `project.ci`) ; absente, l'hôte garde la sienne.
-type Repo = { repo: string; deployKey: boolean | "create"; base: string | null; ci?: CiSetting | null };
+// `screens` (T-232) : de même, seulement quand l'hôte la dit (capacité `project.screens`).
+type Repo = { repo: string; deployKey: boolean | "create"; base: string | null; ci?: CiSetting | null; screens?: ScreensSetting | null };
 // `kind`, `disk`, `packages` (#347) : seulement quand l'hôte les dit, ou quand le guide les a demandés ;
 // absents, l'hôte garde ce qu'il a.
 type Executors = { count: number; memory: string | null; cpu?: number | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
@@ -93,6 +95,11 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
       if (r.ci !== undefined) {
         if (!isObj(r.ci) || !isCiCommand(r.ci.command) || !isCiTimeout(r.ci.timeoutSeconds)) throw bad();
         repo.ci = { command: printable(r.ci.command), timeoutSeconds: r.ci.timeoutSeconds };
+      }
+      if (r.screens !== undefined) {
+        if (screensProblem(r.screens) !== null) throw bad();
+        const c = r.screens as ScreensSetting;
+        repo.screens = { widths: [...c.widths], command: printable(c.command), dirs: c.dirs.map((d) => printable(d)) };
       }
       repositories[name] = repo;
     }
@@ -705,6 +712,39 @@ async function askCi(ctx: Context, host: LaptopHost, p: Project): Promise<Projec
   }
 }
 
+// The screens a repository declares (T-232): the widths each screen is captured at, the command that captures, and the folders of the
+// repository that are screens. Written by this guide only (a repository never sets it: an agent would edit it in its own diff to dodge
+// the rule); an empty command removes it. A host without `project.screens` refuses. Nothing declared: no capture is required.
+async function askScreens(ctx: Context, host: LaptopHost, p: Project): Promise<Project | null> {
+  requireCapability(await readCapabilities(ctx, host), "project.screens", "the screens setting");
+  const names = Object.keys(p.repositories);
+  let name = names[0];
+  if (names.length > 1) {
+    const j = await ctx.prompt.pick("Repository", names);
+    if (j === null) return null;
+    name = names[j - 1];
+  }
+  const was = p.repositories[name].screens ?? null;
+  if (was !== null) ctx.out(`${name}: ${printable(was.command)}, widths ${was.widths.join(" ")}, folders ${was.dirs.map((d) => printable(d)).join(" ")}`);
+  for (;;) {
+    const command = await (ctx.prompt.askRaw ?? ctx.prompt.ask).call(ctx.prompt, `The command that captures ${name}'s screens, such as workstation/console/shot.sh (empty: none)`);
+    if (command === null) return null;
+    let screens: ScreensSetting | null = null;
+    if (command.trim() !== "") {
+      const w = await ctx.prompt.ask(`Widths in pixels, separated by spaces (${MIN_SCREEN_WIDTH} to ${MAX_SCREEN_WIDTH}, such as 1440 960)`);
+      if (w === null) return null;
+      const d = await ctx.prompt.ask("Folders of the repository that are screens, separated by spaces (such as src/screens)");
+      if (d === null) return null;
+      const candidate = { widths: w.trim() === "" ? [] : w.trim().split(/\s+/).map(Number), command, dirs: d.trim() === "" ? [] : d.trim().split(/\s+/) };
+      const problem = screensProblem(candidate);
+      if (problem !== null) { ctx.err(`Not a screens setting: ${problem}.`); continue; }
+      screens = candidate;
+    }
+    if (JSON.stringify(screens) === JSON.stringify(was)) return null;
+    return { ...p, repositories: { ...p.repositories, [name]: { ...p.repositories[name], screens } } };
+  }
+}
+
 async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string): Promise<number> {
   let p = read.project!;
   // Les dépôts que l'hôte n'a jamais lus (une clé pas encore ajoutée, un accès
@@ -741,6 +781,8 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
     for (const n of unread) ctx.out(`  ${n}: ${host.name} cannot read it yet`);
     // The executors' kind (#347): offered on a host that can start a VM, or to go back from VMs.
     const kindItem = read.vm || p.executors.kind === "vm";
+    // T-232: the screens setting is offered only on a host that says it knows it (capability `project.screens`); an older one is never asked.
+    const screensItem = await readCapabilities(ctx, host).then((h) => hostHas(h, "project.screens"), () => false);
     const e = p.executors;
     const isVm = e.kind === "vm";
     // One entry per setting of the executors, named for what it changes: the kind, then (VMs) the CPUs, the disk, the packages.
@@ -753,12 +795,17 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
         `change the disk of each VM (${e.disk ? `${diskShown(e.disk)}` : profileDisk(read.host.rootDisk)})`,
         `add or remove apt packages (${e.packages?.length ? e.packages.join(" ") : "none"})`,
       ] : []),
-      "the CI command", "contributor mode (the GitHub App)", "nothing",
+      "the CI command", ...(screensItem ? ["the screens"] : []), "contributor mode (the GitHub App)", "nothing",
     ];
     const i = await ctx.prompt.pick("What do you want to change?", items);
     if (i === null || i === items.length) break;
     if (i === items.length - 1) { await contributorJourney(ctx, host); continue; }
-    if (i === items.length - 2) {
+    if (screensItem && i === items.length - 2) {
+      const next = await askScreens(ctx, host, p);
+      if (next !== null && (await save(next))) p = next;
+      continue;
+    }
+    if (i === items.length - (screensItem ? 3 : 2)) {
       const next = await askCi(ctx, host, p);
       if (next !== null && (await save(next))) p = next;
       continue;

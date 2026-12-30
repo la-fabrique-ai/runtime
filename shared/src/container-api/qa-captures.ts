@@ -29,9 +29,14 @@ export const CLIENT_REFUSALS = ["not-a-regular-file", "outside-the-folder", "unr
 export type ClientRefusal = (typeof CLIENT_REFUSALS)[number];
 
 // Une capture gardée. `id` et le nom du fichier gardé sont choisis par l'hôte ; `subtask` est une sous-tâche du ticket, ou null.
+// `mockup` (T-232, optionnel) : le nom du fichier de la maquette du brief que la capture vise, gardé seulement s'il est un fichier
+// des briefs du ticket (jamais un chemin ni un lien) ; absent d'un dossier d'avant et d'une capture qui n'en vise aucune.
 export type CaptureEntry = {
-  id: string; format: CaptureFormat; caption: string; subtask: string | null; bytes: number; width: number; height: number;
+  id: string; format: CaptureFormat; caption: string; subtask: string | null; bytes: number; width: number; height: number; mockup?: string;
 };
+// Un nom de fichier de maquette : des lettres, chiffres, espace, point, tiret et tiret bas ; ni « / », ni « : », ni point en tête.
+export const MOCKUP_NAME_MAX = 100;
+export const MOCKUP_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._ -]{0,99}$/;
 // Une image refusée : son étiquette (nettoyée) et la raison, une phrase de l'hôte.
 export type CaptureRefusal = { label: string; reason: string };
 
@@ -41,4 +46,7 @@ export type CaptureRefusal = { label: string; reason: string };
 export type CaptureRecord = {
   round: number; at: string; captures: CaptureEntry[]; refused: CaptureRefusal[];
   none: { reason: NoneReason; note: string } | null;
+  // `screenUnseen` (T-232, optionnel) : posé par l'hôte seul, quand le ticket change un écran (les fichiers du diff, le réglage `screens`
+  // du dépôt) et que la QA a rendu `none` avec `no-tool` ou `failed` : l'écran n'a pas été regardé. Jamais posé par un texte libre.
+  screenUnseen?: true;
 };

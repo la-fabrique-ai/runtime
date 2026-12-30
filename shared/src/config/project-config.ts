@@ -7,6 +7,7 @@ import { parseBriefsStudio, parseStudioSettings, type BriefsStudio, type StudioS
 import { validateRepo } from "../safe-text/validate.ts";
 import { domainCovers, domainEntryProblem } from "../egress/domain-entry.ts";
 import { isGitRef, isTicketId, REPO_NAME } from "../ticket/model.ts";
+import { screensProblem, type ScreensSetting } from "./screens.ts";
 
 // Le clone d'un dépôt dans un container (le Pilote, un exécuteur) : la machine de dev le nomme aussi.
 export const cloneDir = (repo: string) => `/workspace/${repo}`;
@@ -28,7 +29,8 @@ export type ProjectConfig = {
   // `contributor` : le dépôt est en mode contributeur (l'hôte publie avec la GitHub App) ; faux : la
   // livraison par l'humain (absent). Il ne se pose que par `forge project contributor`, après « prêt ? ».
   // `ci` : la commande que la CI du dépôt lance et le temps qu'on lui laisse ; absent : forge ne la lance pas.
-  repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null; base: string | null; contributor?: boolean; ci?: CiSetting }>;
+  // `screens` (T-232) : les largeurs, la commande de capture et les dossiers « d'écran » du dépôt (screens.ts) ; absent : aucune capture exigée.
+  repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null; base: string | null; contributor?: boolean; ci?: CiSetting; screens?: ScreensSetting }>;
   // `kind` : des containers (le défaut) ou des VM Incus où l'agent est root
   // (#347). `packages` : les paquets apt que l'image VM ajoute ; `disk` : la
   // taille du disque racine de la VM, null : celle du profil. Les deux, et
@@ -93,7 +95,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   for (const [name, value] of Object.entries(reposRaw)) {
     const at = `project.repositories.${name}`;
     if (!REPO_NAME.test(name)) throw invalid(at, "a repository name such as web or api-2 ([a-z0-9], dashes)", name);
-    const r = fields(value, at, ["repo", "lfs", "specDir", "deployKey", "base", "contributor", "ci"]);
+    const r = fields(value, at, ["repo", "lfs", "specDir", "deployKey", "base", "contributor", "ci", "screens"]);
     if (typeof r.repo !== "string") throw invalid(`${at}.repo`, "an owner/repo string", r.repo);
     try {
       validateRepo(r.repo);
@@ -118,8 +120,15 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
       if (!isCiTimeout(timeoutSeconds)) throw invalid(`${at}.ci.timeoutSeconds`, `an integer number of seconds from 1 to ${MAX_CI_TIMEOUT_SECONDS}`, c.timeoutSeconds);
       ci = { command: c.command, timeoutSeconds };
     }
+    let screens: ScreensSetting | undefined;
+    if (r.screens !== undefined && r.screens !== null) {
+      const bad = screensProblem(r.screens);
+      if (bad !== null) throw invalid(`${at}.screens`, bad, r.screens);
+      const c = r.screens as ScreensSetting;
+      screens = { widths: [...c.widths], command: c.command, dirs: [...c.dirs] };
+    }
     repositories[name] = { repo: r.repo, lfs: bool(invalid, `${at}.lfs`, r.lfs), specDir, deployKey: deployKey as string | null, base: base as string | null,
-      ...(bool(invalid, `${at}.contributor`, r.contributor) && { contributor: true }), ...(ci && { ci }) };
+      ...(bool(invalid, `${at}.contributor`, r.contributor) && { contributor: true }), ...(ci && { ci }), ...(screens && { screens }) };
   }
   // Un dépôt GitHub déclaré deux fois aurait deux miroirs et deux piles.
   const seen = new Map<string, string>();
