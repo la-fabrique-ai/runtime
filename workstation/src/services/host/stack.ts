@@ -44,6 +44,9 @@ export type TicketStack = {
   // T-174: the CI state the host established for each branch of the stack, on a commit; null from a host that does not say.
   // Only shown (forge ship names what was not checked alone), never a reason to refuse the ticket.
   ci: BranchCi[] | null;
+  // T-244: the goal and the short topic the last QA handed in (host capability `tickets.pr-head`); absent from a host that does not say.
+  // Agent texts: forge ship reads them only when the host announces the capability, and replays the checks before using them.
+  prGoal?: string; prTopic?: string;
 };
 
 const TICKET_ID = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
@@ -145,6 +148,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
     lastQa: raw.lastQa as "ok" | "ko" | null, accepted, review: { unchanged: review.unchanged, changed: review.changed as string[] }, previewed: mine.previewed, launch: mine.launch,
     behind: mine.behind,
+    ...(isStr(raw.prGoal) ? { prGoal: raw.prGoal } : {}), ...(isStr(raw.prTopic) ? { prTopic: raw.prTopic } : {}),
     tour: tourOfReading(raw.tour),
     ci: ciOfReading(raw.ci, new Set(mine.subtasks.map((t) => t.branch))),
     nothingToDo: !Array.isArray(raw.nothingToDo) ? [] : raw.nothingToDo.flatMap((n: unknown) => (isObj(n) && isStr(n.tip) && isStr(n.reason) ? [{ tip: n.tip, reason: n.reason }] : [])),

@@ -251,9 +251,9 @@ test("a first ship of a stack of two pushes A then B, opens B's PR against agent
   // The stack linked by its pull requests' URLs, never by branch names (the extension would push them).
   assert.ok(ctx.calls.some((c) => c.join(" ") === `gh stack link --base main ${url(1)} ${url(2)}`), JSON.stringify(ctx.calls));
   assert.deepEqual(JSON.parse(shippedSent(ctx)!), [{ subtask: "T-1.1", url: url(1) }, { subtask: "T-1.2", url: url(2) }]);
-  // The pull request of a branch with several commits is titled by its sub-task, and says its place.
+  // The pull request of a branch with several commits is titled by its sub-task, assembled with the ticket's topic and its place (T-244).
   const create = ctx.calls.find((c) => c.includes("create") && c.includes("agent/T-1.2"))!;
-  assert.equal(create[create.indexOf("--title") + 1], "The list");
+  assert.equal(create[create.indexOf("--title") + 1], "Paginate - The list (2/2)");
   assert.match(create[create.indexOf("--body") + 1], /\n\nTicket T-1, pull request 2 of 2, carrying 1 sub-task\.\n\nWritten by the Runtime agent team\.$/);
 });
 
@@ -610,7 +610,7 @@ test("a proposed text is shown and, once accepted, is the pull request's title a
   // The sub-task without proposal is asked about too.
   assert.equal(textQuestions(ctx).length, 2);
   const c = created(ctx, "agent/T-1.2")!;
-  assert.equal(c[c.indexOf("--title") + 1], "feat: list page");
+  assert.equal(c[c.indexOf("--title") + 1], "feat: Paginate - list page (2/2)");
   assert.equal(c[c.indexOf("--body") + 1], "Why and what.\n\nWritten by the Runtime agent team.");
   // A sub-task without proposal gets the mechanical text, shown first, with a right label.
   const m = created(ctx, "agent/T-1.1")!;
