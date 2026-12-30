@@ -5,6 +5,7 @@ import { test } from "node:test";
 import type { HostCard, HostsState, Project } from "../console/engine/contract.ts";
 import { hostCardModel } from "../console/screen-next/hosts/card-model.ts";
 import { hostsPageModel } from "../console/screen-next/hosts/page-model.ts";
+import { fakeMarker } from "./console-next-marker-fake.ts";
 import { DecideStore, type Launcher } from "../console/screen-next/store/decide-store.ts";
 import { HostsStore } from "../console/screen-next/store/hosts-store.ts";
 import { terminalArgv } from "../console/screen-next/ticket/terminal-argv.ts";
@@ -116,7 +117,7 @@ test("the terminal forms of the Hosts page are exact; a host out of the pattern,
 test("a second click on a command already open shows it again; a refused argv opens nothing", async () => {
   const started: string[][] = [], shown: string[] = [];
   const l: Launcher = { async start(a) { started.push(a); return "t1"; }, alive: () => true, show: (a) => { shown.push(a); } };
-  const d = new DecideStore(l, () => "/home/x", () => {});
+  const d = new DecideStore(l, fakeMarker().marker, () => "/home/x", () => {});
   assert.equal(await d.open("update", "h", "", "h", ["forge", "update", "--host", "h"], "t"), "opened");
   assert.equal(await d.open("update", "h", "", "h", ["forge", "update", "--host", "h"], "t"), "shown");
   assert.equal(started.length, 1);

@@ -291,6 +291,7 @@ export const WORDS = {
     add: "Ajouter un hôte", addTitle: "Ouvre la liste des deux façons d’ajouter un hôte",
     sections: { hosts: (n: number) => `HÔTES · ${n}`, station: "CE POSTE", stationSide: "ce qui tourne ici" },
     unreadable: "Les hôtes n’ont pas pu être lus sur ce poste : les cartes montrent ce que la console sait de la liste.", stale: "Les hôtes n’ont pas pu être relus : les cartes datent de la dernière lecture réussie.",
+    terminalUnknown: "Cette commande a un terminal dont on ne sait pas si elle tourne encore : rien n’a été lancé. Fermez ce terminal, puis cliquez de nouveau.",
     terminalFailed: "Le terminal n’a pas pu s’ouvrir.", terminalTitle: (verb: string, host: string | null) => host === null ? `forge ${verb}` : `forge ${verb} · ${host}`,
     kinds: { remote: "VM distante", lima: "VM Lima, sur ce poste" }, alias: "alias SSH",
     pills: { answering: "joignable", silent: "ne répond pas", closed: "connexion fermée", reading: "lecture…" } as Record<string, string>,
@@ -356,6 +357,7 @@ export const WORDS = {
   // La page « Projet » (T-205.3): en lecture. Un geste « › » ouvre `forge project` dans un terminal ; les autres agissent ici.
   projectPage: {
     openTerminal: "Ouvrir forge project dans un terminal", openTerminalTitle: "Ouvre forge project dans un terminal : tout ce que cette page ne fait pas s’y règle",
+    terminalUnknown: "Cette commande a un terminal dont on ne sait pas si elle tourne encore : rien n’a été lancé. Fermez ce terminal, puis cliquez de nouveau.",
     terminalFailed: "Le terminal n’a pas pu s’ouvrir.", terminalTitle: (host: string) => `Projet · ${host}`,
     summary: (project: string | null, mode: "supervised" | "contributor" | null, repositories: number, executors: number | null) => [
       ...(project === null ? [] : [project]), ...(mode === null ? [] : [mode === "supervised" ? "mode supervisé" : "mode contributeur"]),
@@ -736,7 +738,7 @@ export const WORDS = {
     acceptTitleHead: "Accepter malgré le refus de la QA ?", acceptLine: "Livrer le ticket tel qu’il est : les défauts ci-dessous partent au carnet. Un terminal s’ouvre ensuite sur forge ticket accept, qui les demande encore ; sans votre oui là-bas, rien n’est accepté.",
     acceptSecurity: "Défauts de sécurité (jamais nommés dans une pull request) :", acceptDefects: "Défauts :", acceptNoDefect: "La QA n’a nommé aucun défaut.", acceptUnread: "L’hôte ne donne pas la lecture des défauts : le terminal les nomme.",
     acceptOmitted: (n: number) => `${n} autre${n > 1 ? "s" : ""} défaut${n > 1 ? "s" : ""} non affiché${n > 1 ? "s" : ""} ici : le terminal les nomme.`, acceptTransverse: "transversal",
-    acceptYes: "Oui, ouvrir le terminal", acceptNo: "Non, ne rien faire", terminalFailed: "Le terminal n’a pas démarré : rien n’a été lancé. Lancez la commande vous-même depuis un terminal.",
+    acceptYes: "Oui, ouvrir le terminal", acceptNo: "Non, ne rien faire", terminalUnknown: "Cette commande a un terminal dont on ne sait pas si elle tourne encore : rien n’a été lancé. Fermez ce terminal, puis cliquez de nouveau.", terminalFailed: "Le terminal n’a pas démarré : rien n’a été lancé. Lancez la commande vous-même depuis un terminal.",
     terminalTitle: (kind: string, key: string, host: string) => `${kind === "ship" ? "Livrer" : kind === "accept" ? "Accepter" : "Relancer"} · ${key} · ${host}`,
     filesTitle: "Fichiers changés par le ticket", filterPlaceholder: "Filtrer par nom de fichier", filesShown: (n: number, m: number) => (n === m ? `${m} fichier${m > 1 ? "s" : ""}` : `${n} fichier${n > 1 ? "s" : ""} sur ${m}`),
     filesNone: "Aucun fichier ne correspond à ce filtre.", filesEmpty: "Aucun fichier à lister pour l’instant.", pick: "Cliquez sur un fichier pour lire sa différence.", rowsMore: (n: number) => `${n} autre${n > 1 ? "s" : ""} fichier${n > 1 ? "s" : ""} non listé${n > 1 ? "s" : ""} : affinez le filtre.`,

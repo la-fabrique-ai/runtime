@@ -33,6 +33,7 @@ import { FollowStore } from "./store/follow-store.ts";
 import { PilotChat } from "./store/pilot-chat.ts";
 import { QaStore } from "./store/qa-store.ts";
 import { DecideStore } from "./store/decide-store.ts";
+import { engineMarker } from "./store/terminal-marker.ts";
 import { ReviewStore } from "./store/review-store.ts";
 import { launcher } from "./shell/delivery-terminal.ts";
 import { TicketStore } from "./store/ticket-store.ts";
@@ -191,7 +192,7 @@ export default class NextConsole extends View {
     this.answers = new AnswerDrafts(() => TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 }), (q, text) => follow.answer(q, text));
     const pilotSession = new PilotSessionStore(write, notify, () => { if (this.stores !== null) this.readChat(this.stores.chat); this.pilotWindowTick(); });
     this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, team: teamPage, notebook, briefs, briefPage, pilotPage, pilotSession, project, hosts, newTicket, follow, chain: new ChainStore(ticket, follow), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
-      review: new ReviewStore(read, shared(TOUR_SEEN), (kept) => { setShared(TOUR_SEEN, kept); }, notify), decide: new DecideStore(launcher, () => home(), notify) };
+      review: new ReviewStore(read, shared(TOUR_SEEN), (kept) => { setShared(TOUR_SEEN, kept); }, notify), decide: new DecideStore(launcher, engineMarker(read, write), () => home(), notify) };
     this.filterField = InputState.new({ placeholder: WORDS.review.filterPlaceholder });
     this.filterField.on("change", () => { const o = ticket.open; if (o !== null) this.stores?.review.setFilter(`${o.host}/${o.key}`, this.filterField?.value() ?? ""); });
     this.pilotField = InputState.new({ placeholder: WORDS.pilotBox.placeholder });
@@ -392,6 +393,7 @@ export default class NextConsole extends View {
 
   private hostsView(model: Extract<ReturnType<typeof pageModel>, { state: "hosts" }>["model"], s: Stores): HostsView {
     return { model, widths: widthsFor(this.width ?? viewportWidth()), terminalFailed: s.decide.failed !== null && HOST_KINDS.includes(s.decide.failed as DeliveryKind),
+      terminalUnknown: s.decide.unknown !== null && HOST_KINDS.includes(s.decide.unknown as DeliveryKind),
       handlers: hostsHandlers(s, this.openProjectPage) };
   }
 
@@ -410,7 +412,7 @@ export default class NextConsole extends View {
   };
 
   private projectView(model: Extract<ReturnType<typeof pageModel>, { state: "project" }>["model"], s: Stores): ProjectView {
-    return { model, widths: widthsFor(this.width ?? viewportWidth()), terminalFailed: s.decide.failed === "project",
+    return { model, widths: widthsFor(this.width ?? viewportWidth()), terminalFailed: s.decide.failed === "project", terminalUnknown: s.decide.unknown === "project",
       ciField: this.ciField, handlers: projectHandlers(s.project, this.openProjectTerminal) };
   }
 
@@ -571,7 +573,7 @@ export default class NextConsole extends View {
       },
       qa: { onTest: (ticket, dossier, index) => qa.toggle(ticket, dossier, index), onProposal: (id) => qa.togglePr(id), onTour: () => t.setTab("review") },
       review: this.reviewHandlers(page, t, chat, review, decide),
-      reviewExtras: { filterField: this.filterField, confirming: decide.confirming === `${t.open?.host}/${t.open?.key}`, failed: decide.failed !== null },
+      reviewExtras: { filterField: this.filterField, confirming: decide.confirming === `${t.open?.host}/${t.open?.key}`, failed: decide.failed !== null, unknown: decide.unknown !== null },
       doc: {
         onVersion: (n) => void docs.select(file, n), chain, onBanner: (offer, id) => { this.stores?.chain.closeMenu(); void this.stores?.chain.run(offer, id); },
         onGesture: (g) => {

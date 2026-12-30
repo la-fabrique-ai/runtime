@@ -10,6 +10,7 @@ import { reviewModel } from "../console/screen-next/ticket/review-model.ts";
 import { ReviewStore } from "../console/screen-next/store/review-store.ts";
 import { widthsFor } from "../console/screen-next/state/widths.ts";
 import { detail, engine } from "./console-next-fixture.ts";
+import { fakeMarker } from "./console-next-marker-fake.ts";
 
 const BIN = "/opt/forge/bin/forge";
 const commands = (over: Record<string, unknown> = {}) => ({ fetch: [BIN, "fetch", "T-1", "--host", "a"], ship: [BIN, "ship", "T-1", "--host", "a"], ...over });
@@ -29,7 +30,7 @@ function launcher() {
   };
   return { l, calls, shown, setAlive: (v: boolean) => { alive = v; }, setFail: (v: boolean) => { fail = v; } };
 }
-const store = (l: Launcher) => new DecideStore(l, () => "/home/x", () => {});
+const store = (l: Launcher) => new DecideStore(l, fakeMarker().marker, () => "/home/x", () => {});
 
 test("« Livrer… » is offered only for a ticket the human reviews, on a page that is current, and only with the command the engine wrote for this ticket and this host", () => {
   assert.deepEqual(decideModel(review(), "ready", "T-1", "a").ship, commands().ship);
@@ -51,7 +52,7 @@ test("the argv that is run is exactly forge, the verb, the ticket and the host: 
   assert.equal(terminalArgv("ship", [BIN, "ship", "T-1;x", "--host", "a"], "T-1;x", "a"), null, "the ticket must be a ticket key");
   assert.equal(terminalArgv("ship", [BIN, "ship", "T-1", "--host", "-a"], "T-1", "-a"), null, "the host must be a plain alias");
   assert.equal(terminalArgv("accept", [BIN, "ship", "T-1", "--host", "a"], "T-1", "a"), null, "each gesture has its own command");
-  const start = terminalStart("ship", [BIN, "ship", "T-1", "--host", "a"], "/h");
+  const start = terminalStart("ship", [BIN, "ship", "T-1", "--host", "a"], "/h", "/m");
   assert.deepEqual(start.slice(-5), [BIN, "ship", "T-1", "--host", "a"], "the argv goes as arguments after a fixed script, never joined into a line");
   assert.ok(!start.slice(0, -5).join(" ").includes("T-1"));
 });

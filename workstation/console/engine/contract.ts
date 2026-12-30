@@ -1170,6 +1170,12 @@ export interface Payloads {
   "hosts.run-state": { host: string };
   /** T-241.3: start `forge update` for `host`, detached, after the screen's yes. `answers`: the closed answers (`deploy-without-version`, `go-back-or-diverge`) the screen covered, each an agreement to one question; never `--force`. Refuses with the code of what stops it. */
   "hosts.run": { host: string; answers?: string[] };
+  /** T-246.1: a new launch of a terminal gesture (`slot`: `<kind>|<key>`, only a key): the engine draws the token and gives the path the fixed script writes its marker to. Writes this machine's own folder only. */
+  "marker.begin": { slot: string; host?: undefined };
+  /** T-246.1: the address Herdr gave the terminal of the launch, kept so a restarted console can ask whether it is alive. */
+  "marker.address": { slot: string; address: string; host?: undefined };
+  /** T-246.1: what the marker of the slot says: none, running, finished (with the exit code) or unknown; the address kept, if any. Reads one small file of this machine. */
+  "marker.read": { slot: string; host?: undefined };
   /** T-206.2: record the folder as this machine's clone of `repository` (`hosts.json`). The engine checks it again: only a clone of the project's repository (its main working tree) under the home folder is taken. */
   "clone.choose": OnHost & { repository: string; path: string };
   /**
@@ -1334,6 +1340,9 @@ export interface Results {
   "hosts.detach": { host: string; hosts: HostsState };
   "hosts.run-state": HostRunView;
   "hosts.run": HostRunView;
+  "marker.begin": { path: string };
+  "marker.address": { ok: true };
+  "marker.read": { state: "none" | "running" | "finished" | "unknown"; exit?: number; address?: string };
   "folders.list": { host: string; repository: string; repo: string; path: string; shown: string; parent: string | null; entries: FolderEntry[]; truncated: boolean };
   "clone.choose": { host: string; repository: string; path: string; shown: string };
   "ci.write": { host: string; repository: string; ci: { command: string; timeoutSeconds: number } | null };

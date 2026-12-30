@@ -37,6 +37,7 @@ import { readHostsState, recordRead } from "./hosts-state.ts";
 import { readHostRun } from "./host-run-read.ts";
 import { runHost } from "./host-run.ts";
 import { repoRoot } from "../../src/services/install/paths.ts";
+import { beginMarker, readMarker, setMarkerAddress } from "./terminal-marker.ts";
 import { chooseClone, listFolder } from "./folder-picker.ts";
 import { prepareSend } from "./prepare-send.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
@@ -250,6 +251,10 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data: await readHostsState(home, unreachable ?? [], undefined, configuredBin) };
       },
       // T-211.1: the Hosts page's gestures on this machine: detach an attached host (the page asked), and the picker of a host's briefs folder (list, then choose; the engine checks the path again).
+      // T-246.1: the marker of a terminal gesture (the screen cannot read a file): a new launch, the terminal's address, and what the marker says.
+      "marker.begin": async ({ slot }: Payloads["marker.begin"]) => ({ data: beginMarker(home, slot) }),
+      "marker.address": async ({ slot, address }: Payloads["marker.address"]) => ({ data: setMarkerAddress(home, slot, address) }),
+      "marker.read": async ({ slot }: Payloads["marker.read"]) => ({ data: readMarker(home, slot) }),
       "hosts.detach": async ({ host }: Payloads["hosts.detach"]) => ({ data: await detachHost(home, host, configuredBin) }),
       // T-241.3: the last run of a host's command, and what stops a new one (reads; the connection is only looked at, never opened); and `forge update` started detached, after the screen's yes.
       "hosts.run-state": async ({ host }: Payloads["hosts.run-state"]) => ({ data: await readHostRun(host, repoRoot(), forgePath(configuredBin)) }),

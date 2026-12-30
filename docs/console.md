@@ -457,8 +457,17 @@ requests stays (no second list), or, before the pull-request stage, what it will
   - **« Livrer… »** opens **a terminal on `forge ship <ticket> --host <host>`** (the `deliveryCommands.ship` the engine writes) and nothing more: the console
     neither signs nor pushes, and passes `forge ship` only the ticket's key and the host's alias, **never a text an agent wrote** (title, description, branch
     name). The terminal is where the human reads and changes the text of each pull request and where the key signs. The button says so before the click, and
-    is on only for a ticket the human reviews (`human-review`), with a current page, when the host gave the command; it is off, with the reason, otherwise. A
-    `ship` terminal that is alive comes back; a second one never starts beside it.
+    is on only for a ticket the human reviews (`human-review`), with a current page, when the host gave the command; it is off, with the reason, otherwise.
+    **The click starts the command again when the previous one is over** (T-246.1), and never beside one that runs. The terminal's fixed script writes a marker
+    into a file of this machine (`start`, then `exit <code>` when the command comes back, before the shell is left open); the engine reads it (`marker.read`,
+    a few bytes, nothing but an integer) and the console never reads the text of the terminal. While the command **runs**, the click shows its terminal and
+    starts nothing; once it is **over** (the code is written) the click starts it in a **new terminal**: the old one, whose shell is still open, is neither
+    closed nor typed in (writing a command into an open shell would join text into a shell line and mix with what the human types), so its output stays
+    readable. When it cannot be told (**unknown**: an unreadable marker, a beginning without an end, a terminal with no marker), the click starts nothing
+    while a terminal of the launch is alive: it shows it and says to close it and click again; with no terminal known at all it starts nothing either.
+    Once Herdr no longer lists the terminal of the launch as live, its command cannot be going on, and the next click starts it. A console restarted finds the terminal again by the address the engine kept with the marker, asked of
+    Herdr's list of terminals (live or not); a launch whose address is lost stays unknown. A double click starts once. The same holds for the gestures of the Hosts
+    and Project pages that keep their terminal (update, install, remove, attach, `forge project`); « Relancer » and « Accepter » always start afresh.
   - **« Demander des correctifs »** is the gesture the host offers today: the Pilot's conversation (the panel opens on the ticket; the free text, its
     confirmation and the text kept when the host refuses are the Pilot panel's). The host has no verb of its own for it. After it, the ticket goes back to
     development when the Pilot deposits the fixes, and the page shows it at its next reading.
@@ -1851,6 +1860,9 @@ the host, which reads `status` and can save the aliases (above).
 | `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio?, settings?, ciWrite?, command }` | `project.read` |
 | `prepare.state` | `{ host }` | `{ host, supported, script, executors?, local }` | `hello`, `status`, and the command `forge project prepare show` |
 | `hosts.state` | `{ unreachable? }` | `{ hosts: [card], station }` | none: the inventory (`hosts.json`), `last-update.json`, the engine's last readings, `git` on this machine's forge clone (no network), `limactl` for a Lima host named in `unreachable` |
+| `marker.begin` | `{ slot }` | `{ path }` | none: a new launch of a terminal gesture (`slot` is `<kind>\|<key>`, only a key in the engine's index); the engine draws the token and gives the path the terminal's script writes (folder 0700 and file 0600 in the console's own folder); removes the slot's previous marker |
+| `marker.address` | `{ slot, address }` | `{ ok }` | none: keeps the address Herdr gave the terminal, so a restarted console can ask whether it is alive |
+| `marker.read` | `{ slot }` | `{ state, exit?, address? }` | none: `none`, `running`, `finished` (with the code) or `unknown`; reads at most 24 bytes of the marker and takes nothing but an integer |
 | `hosts.detach` | `{ host }` | `{ host, hosts }` (the state of `hosts.state` again) | none: forgets an attached host on this machine (`forgetOnThisMachine`, what `forge detach` does; writes `hosts.json`, the host's folder, the SSH block and the pinned keys); refuses a host that is not attached and a Lima VM |
 | `hosts.run-state` | `{ host }` | `{ host, run, blocks, lock, heldBy?, origin }` | `hello` and `status` (the host's lock) only while the shared connection is open; the connection is looked at (`ssh -O check`), never opened; reads the run's state file and the output of the command |
 | `hosts.run` | `{ host, answers? }` | the same as `hosts.run-state`, the run started | none: starts `forge update --host <alias> --steps-file <file> [--answer <q>]…` detached, after the checks of `hosts.run-state` again; refuses with the code of what stops it (`dependencies_missing`, `other_clone`, `connection_closed`, `running_here`, `running_elsewhere`, `installed_elsewhere`); writes the host's `run.json` |
