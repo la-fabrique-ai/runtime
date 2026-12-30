@@ -475,7 +475,9 @@ A brief written with the Pilot is a **draft**, not a brief: the host keeps it un
 | `forge-team ask-draft <id>` | The draft is `asking`: the Pilot waits for your answer. |
 | `forge-team finish-draft <id>` | The draft is `ready`: ready to deposit. |
 
-The Pilot never gives a path or a file name, only the id the host gave (a refused form is refused before the host is asked). A text with a secret or an escape sequence is refused, never masked; the reply names the kind, never the value. At most 50 drafts: past that, a new draft is refused with a message that says to deposit or delete one. **No verb of the Pilot, of the orchestrator or of an executor deposits a brief, deletes a draft or creates a ticket**: depositing and deleting are your gestures, on your channel (the protocol verbs for them come with the next sub-task of the ticket). `write-brief` is unchanged: the Pilot's instructions keep it for updating a brief you have already deposited.
+The Pilot never gives a path or a file name, only the id the host gave (a refused form is refused before the host is asked). A text with a secret or an escape sequence is refused, never masked; the reply names the kind, never the value. At most 50 drafts: past that, a new draft is refused with a message that says to deposit or delete one. **No verb of the Pilot, of the orchestrator or of an executor deposits a brief, deletes a draft or creates a ticket**: depositing and deleting are your gestures, on your channel (the protocol verbs for them are `drafts.*`, see [Reading](reading.md#a-brief-draft-draftslist-draftsread-draftsdeposit-draftsdelete)). `write-brief` is unchanged: the Pilot's instructions keep it for updating a brief you have already deposited.
+
+Your side of a draft is four verbs of the workstation protocol, `drafts.list`, `drafts.read`, `drafts.deposit` and `drafts.delete`, announced by the host capability `briefs.drafts`. A host without it has none of them: a screen offers no draft and says the host is too old. They are reserved to your channel; the Pilot, the orchestrator and an executor cannot reach them.
 
 ## Commands that no longer exist
 

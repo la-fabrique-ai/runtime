@@ -1158,6 +1158,15 @@ in the Studio is `refused`, and nothing is written.
   lost, so the values may be written; sending the same request again writes the same values.
 - A host without the capability has no other way: the command says so and sends nothing.
 
+### A brief draft (`drafts.list`, `drafts.read`, `drafts.deposit`, `drafts.delete`)
+
+Capability `briefs.drafts` of `hello` (T-262.3). Four verbs, by the human's channel only: the Pilot writes a draft by its own verbs (`write-draft`, `ask-draft`, `finish-draft`), and no agent, container or orchestrator verb deposits, reads or deletes one. A host without the capability has none of the four: a screen calls nothing and says the host is too old; it never infers it from an error text. A draft is not a brief: it lives under `.forge/drafts/<id>/` of the host's briefs folder and no list of briefs counts it. The text is an agent's: shown, never run. The contract is optional for the connector: `connector: none`.
+
+- `drafts.list` `{}` (a read): `{drafts: [{id, title, state, revision, createdAt, updatedAt, idleSeconds, attachments}]}`, the most recently written first; no text. `idleSeconds` is the time since the last write, on the host's clock; `attachments` is a count (always 0 for now). A draft is never removed by age.
+- `drafts.read` `{id}` (a read): `{draft: {id, title, state, revision, createdAt, updatedAt, idleSeconds, text, attachments: []}}`. `id` is the identifier the host drew (a UUID: any other form is `usage`). `not-found`: no such draft.
+- `drafts.deposit` `{id, revision, set?}` (a write): the revision the human read; `set` defaults to `briefs`. Answers `{outcome: "deposited", set, brief, version, replayed, draftKept}` (`replayed`: the brief was already written with the same text, only the draft was removed, `version` is then 0; `draftKept`: the Pilot rewrote the draft during the deposit, it stays) or, with no error code, `{outcome: "stale", draft}` when the revision moved: nothing is written and `draft` is the version to show. `refused`: an entry of the same name with another text exists (never overwritten), or the text no longer passes the checks; the message says what to do. `not-found`: no such draft.
+- `drafts.delete` `{id, confirm?}` (a write, two steps): without `confirm`, a read: `{id, confirmed: false, already: false, effect, draft}` says what goes and changes nothing; with `confirm: true`, it deletes: `{confirmed: true, already, effect, draft: null}`. Sent again, it deletes once (`already: true`). A draft that cannot be read can still be deleted. `not-found`: the first step on a draft that is not there.
+
 ### « Create the tickets » of a deposited brief (`briefs.request-tickets`, `briefs.requests`, `briefs.request-withdraw`, `briefs.options-set`)
 
 Capability `briefs.requests` of `hello` (T-214). Four verbs, by the human's channel only (no agent, no container, no deposit reaches them): a
