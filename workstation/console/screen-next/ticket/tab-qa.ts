@@ -4,6 +4,7 @@
 // What decides the colour, the sensitivity and the offered gestures is the host's: no text of the folder does.
 import type { CapturesView, IssueDetail, IssueSummary, LastRoundView, QaFolderView } from "../../engine/contract.ts";
 import { attentionPoints } from "./qa-attention.ts";
+import { capturesAtHead, viewerOf, type Viewer } from "./qa-viewer.ts";
 import { dossierKey, NO_QA_READS, type QaReads } from "./qa-checks.ts";
 
 export type QaTest = { n: number; run: string; expect: string; checked: boolean };
@@ -46,6 +47,12 @@ export type QaModel = {
   proposals: QaProposal[];
   /** The captures as the engine read them; null: the engine says nothing (no QA yet, or the ticket is finished). */
   captures: CapturesView | null;
+  /** The ticket the tab is of (the key the capture in large is kept under). */
+  ticket: string;
+  /** The block « Captures » goes to the head of the page, under the verdict: the ticket changes a screen. */
+  capturesAtHead: boolean;
+  /** The capture open in large, or null. */
+  viewer: Viewer | null;
 };
 
 const MAX_TEXT = 4_000;
@@ -109,5 +116,8 @@ export function qaModel(summary: IssueSummary | undefined, detail: IssueDetail |
     frameGap: folder?.frameGap ?? null,
     proposals: (mission?.prProposals ?? []).map((p) => ({ id: `${ticket}/${p.subtask}`, subtask: p.subtask, title: p.title, body: p.body, open: reads.prOpen(`${ticket}/${p.subtask}`) })),
     captures: mission?.captures ?? null,
+    ticket,
+    capturesAtHead: capturesAtHead(mission?.captures ?? null),
+    viewer: viewerOf(mission?.captures ?? null, reads.viewing(ticket)),
   };
 }

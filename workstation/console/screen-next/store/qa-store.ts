@@ -44,6 +44,12 @@ export class QaStore implements QaReads {
     this.changed();
   }
 
+  /** The capture open in large (T-233.1): one at a time, in memory only. Opening another one is the same gesture as stepping; closing changes nothing of the ticket. */
+  private viewed: { ticket: string; id: string } | null = null;
+  viewing(ticket: string): string | null { return this.viewed !== null && this.viewed.ticket === ticket ? this.viewed.id : null; }
+  openCapture(ticket: string, id: string): void { this.viewed = { ticket, id }; this.changed(); }
+  closeCapture(): void { if (this.viewed === null) return; this.viewed = null; this.changed(); }
+
   prOpen(id: string): boolean { return this.opened.has(id); }
   togglePr(id: string): void { if (!this.opened.delete(id)) this.opened.add(id); this.changed(); }
 }

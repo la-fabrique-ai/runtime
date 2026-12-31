@@ -15,6 +15,7 @@ export type { QaHandlers };
 
 export function qaTab(m: QaModel, widths: ShellWidths, handlers: QaHandlers) {
   if (m.reading) return v_flex().id("qa-tab").flex_none().w_full().gap(12).child(shape(900, 64)).child(shape(640, 110)).child(shape(640, 150));
+  const open = (id: string) => handlers.onCapture(m.ticket, id);
   const left = [
     ...(m.summary === null ? [] : [summaryBlock(m.summary)]),
     ...(m.tests === null ? [] : [testsBlock(m, handlers.onTest)]),
@@ -26,12 +27,13 @@ export function qaTab(m: QaModel, widths: ShellWidths, handlers: QaHandlers) {
     ...(m.rounds.length === 0 ? [] : [roundsBlock(m.rounds)]),
     ...(m.notes.length === 0 ? [] : [notesBlock(m.notes)]),
     ...(m.frameGap === null ? [] : [frameGapBlock(m.frameGap)]),
-    ...(m.captures === null ? [] : [capturesBlock(m.captures)]),
+    ...(m.captures === null || m.capturesAtHead ? [] : [capturesBlock(m.captures, false, open)]),
   ];
   // With nothing on the left (a held ticket whose QA wrote no dossier) the blocks of the right take the page's width.
   const columns = widths.sideBeside && left.length > 0
     ? h_flex().id("qa-columns").w_full().gap(14).items_start()
       .child(v_flex().id("qa-left").flex_1().min_w_0().gap(14).children(left)).child(v_flex().id("qa-right").w(380).flex_none().gap(14).children(right))
     : v_flex().id("qa-columns").w_full().gap(14).children(left).children(right);
-  return v_flex().id("qa-tab").flex_none().w_full().gap(14).child(verdictHead(m.head, handlers.onTour)).child(columns);
+  return v_flex().id("qa-tab").flex_none().w_full().gap(14).child(verdictHead(m.head, handlers.onTour))
+    .children(m.captures !== null && m.capturesAtHead ? [capturesBlock(m.captures, true, open)] : []).child(columns);
 }
