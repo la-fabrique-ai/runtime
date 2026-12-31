@@ -1621,9 +1621,22 @@ The options of the preparation (`ticket.option`: approve the spec, approve the s
 - **A host not updated** (no `forge-host rpc`, or an answer of another shape):
   the engine says to run `forge update --host` from this machine.
 - **Warnings** of an answer (a Pilot not told, a clone left behind…) go back
-  in the reply's `warnings`, which the screen does not show yet.
-- **A gesture whose Pilot was not told** (`pilot-not-told`: a gesture leaves
-  only the rest of its own budget to start a stopped Pilot): the engine
+  in the reply's `warnings`. The new console shows one of them: a Pilot not told (below).
+- **A gesture whose Pilot was not told** (`pilot-not-told`), on a host that
+  announces `ticket.answer-first` (T-248): the engine asks the host to answer as
+  soon as the gesture is written (`answerFirst`, for the gestures that give the
+  Pilot what follows), so the button is released at the return of the write and
+  the Pilot is woken after. If the Pilot could not be told, the engine neither
+  starts him nor sends the gesture again: the gesture is done, and its reply
+  carries the `pilot-not-told` warning. The new console's ticket page then shows
+  one warning line (« Fait. Le Pilote n'a pas pu être prévenu… ») with
+  « Relancer le Pilote », which opens the Pilot page; it is a warning, never a
+  failure of the gesture, and a Pilot told or still being woken shows nothing. A
+  wake that fails after the answer is read where the page already reads it (« Le
+  Pilote n'a rien déposé »). `forge ticket approve` and the other commands do
+  not ask: they wait for the wake and say at once whether the Pilot is told.
+- **On a host without that capability** (the form of before), a gesture leaves
+  only the rest of its own budget to start a stopped Pilot: the engine
   starts the Pilot (`pilot.start`, 180 s), then sends the same gesture once
   more, which answers `already` and wakes the Pilot now running. A refused
   replay leaves the gesture's success, with the warning.

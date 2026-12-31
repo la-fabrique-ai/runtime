@@ -618,6 +618,8 @@ export const WORDS = {
       change: "Demander un changement", start: "Donner le départ", resume: "Reprendre", retry: "Réessayer", withdraw: "Retirer le changement", brief: "Décider du brief changé",
       readSpec: "Lire la spec", readPlan: "Lire le plan", readReview: "Lire le compte rendu", readQa: "Voir la QA",
     },
+    // The gesture is done; only the Pilot could not be told. One line, and the gesture that relaunches him (the Pilot page).
+    pilotUntold: { line: "Fait. Le Pilote n’a pas pu être prévenu : relancez-le pour qu’il le voie.", relaunch: "Relancer le Pilote" },
     answerPlaceholder: "Votre réponse…", choices: "Réponses proposées :",
     optionSet: (what: string, by: string) => `Option « approuver seul ${what} » posée par ${by} : elle vaut pour la prochaine version seulement.`,
     optionNote: "L’écran ne pose ni ne coche jamais cette option : elle se pose par « Plus ».",

@@ -13,7 +13,7 @@ import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.t
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
-import { answer as answerTicket, closeAfterCancelling, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, writeCi, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
+import { answer as answerTicket, closeAfterCancelling, forgetGestureForm, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, writeCi, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { GestureRun, recordRelease } from "./gesture-times.ts";
 import { performance } from "node:perf_hooks";
 import { searchTickets } from "./ticket-search.ts";
@@ -195,6 +195,7 @@ function boundedVersion(text: string): string {
 
 /** The tests' door: what this process remembers between two gestures (the three caches above) is forgotten, as a new process would have it. */
 export function forgetEngineState(): void {
+  forgetGestureForm();
   wholeLists.clear();
   wholeNotebooks.clear();
   shownLists.clear();
