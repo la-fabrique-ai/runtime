@@ -41,6 +41,7 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
                                     (the watchdog runs it; the agents have no such verb)
   upload-pack <container> [<path>]  Serve a container's repository to git fetch (forge fetch calls it)
   hc-exec <container> <line>        The host's end of a Herdr App machine (forge hc-via calls it)
+  pilot-wake <kind> <ticket>        The tail of a gesture that answered first: wakes the Pilot, 180 s at most (started by forge rpc)
   image commit                      Print the commit agent-base was built from (forge install reads it)
   completion repos                  List managed owner/repo, one per line (the completion reads it)
   team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>

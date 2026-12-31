@@ -216,7 +216,8 @@ export const gestureResult = z.looseObject({
   ticket: str,
   already: z.boolean(),
   phase: strOrNull,
-  pilot: z.enum(["told", "started", "not told"]).nullable(),
+  // `pending` : le réveil du Pilote continue après la réponse (T-248.1, capacité `ticket.answer-first`) ; rendu à la demande `answerFirst` seule.
+  pilot: z.enum(["told", "started", "not told", "pending"]).nullable(),
   warnings,
 });
 
