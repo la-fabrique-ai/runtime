@@ -490,9 +490,10 @@ export async function textItems(
     const mechanical = async () => assemble(await mechanicalPrText(ctx, root, branch, plan.limit, plan.tip, about));
     const tour = tourInputFor(t.tour, t.id, ownerRepo, step.subtask.id) ?? undefined;
     // The list as it is known now: the open and merged ones with their address, the others "to open" without one.
-    const states: PreviewState[] = t.subtasks.map((s) => {
+    const states: PreviewState[] = t.subtasks.map((s, k) => {
       const st = steps.find((x) => x.subtask.id === s.id);
-      const title = assemble({ title: s.title, body: "" }).title;
+      // Each line of the list carries its own place, not the place of the pull request that is read.
+      const title = t.subtasks.length < 2 || topic === "" ? s.title : assemblePrTitle({ stepTitle: s.title, topic, n: k + 1, total: t.subtasks.length });
       const url = st?.open ?? headCtx.urls?.get(s.id) ?? s.pr;
       if (st === undefined) return { subtask: s.id, state: "merged", url: url ?? null, title };
       if (st.open !== undefined) return { subtask: s.id, state: "open", url: st.open, title };
