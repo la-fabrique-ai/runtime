@@ -9,8 +9,6 @@ export const HOST = `${KEY_PREFIX}host`;
 export const TICKET = `${KEY_PREFIX}ticket`;
 export const TABS = `${KEY_PREFIX}tabs`;
 export const PILOT_PANEL = `${KEY_PREFIX}pilotPanel`;
-/** A ticket's page to open when the console starts (`{ host, key, tab? }`), read once and never written: the sample states and their captures use it, as a ticket's page otherwise needs a click. A value that is not of the form is ignored. */
-export const OPEN_AT_START = `${KEY_PREFIX}openAtStart`;
 /** The page shown when the console starts: `"tickets"` for the page « Tickets », `"briefs"` for « Briefs », `"team"` for « Équipe », `"pilot"` for « Pilote », else « À vous » (a value that is not one of them is ignored). */
 export const PAGE = `${KEY_PREFIX}page`;
 /** The view of the queue on the page « Équipe »: `"priority"` (« Par priorité »), later `"dependencies"` (« Dépendances »); a value that is not one of them is ignored. */
