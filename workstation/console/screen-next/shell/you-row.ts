@@ -38,7 +38,8 @@ export function youRow(row: YouRow, below: boolean, handlers: RowHandlers) {
     .child(h_flex().gap(8).items_center()
       .child(div().flex_none().text_size(12).font_semibold().text_color(tone.fg).child(row.verb))
       .child(div().flex_none().text_size(12).text_color(COLORS.faint).child(row.key))
-      .child(div().min_w_0().truncate().text_size(12).text_color(COLORS.faint).child(row.stage === null ? "" : `· ${WORDS.stage[row.stage] ?? row.stage}`)))
+      .child(div().min_w_0().truncate().text_size(12).text_color(COLORS.faint).child(row.stage === null ? "" : `· ${WORDS.stage[row.stage] ?? row.stage}`))
+      .children(row.screenUnseen ? [div().id(`row-unseen-${row.id}`).flex_none().text_size(12).font_semibold().text_color(TONES.alert.fg).tooltip(WORDS.qa.screenUnseenTitle).child(WORDS.qa.screenUnseen)] : []))
     .child(div().h(20).truncate().text_size(14.5).font_semibold().text_color(COLORS.text).child(titleText(row.title)))
     .child(context)
     .child(div().h(16).text_size(11.5).text_color(row.long ? COLORS.alert : COLORS.faint).child(row.since));

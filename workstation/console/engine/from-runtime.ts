@@ -101,7 +101,7 @@ export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "prob
     ...(line.sprint ? { sprint: { name: line.sprint.name, state: line.sprint.state } } : {}), ...(line.rank ? { rank: line.rank } : {}),
     ...(line.dependsOn?.length ? { dependsOn: line.dependsOn.map((x) => ({ key: x.id, status: STATUS[x.status] ?? x.status, satisfied: x.satisfied })), retained: line.retained === true, ...(line.startsFrom ? { startsFrom: line.startsFrom.ticket } : {}) } : {}),
     ...(typeof line.priority === "number" ? { priority: line.priority } : {}),
-    ...(origin !== undefined ? { briefs: origin } : {}), ...(sensitivity !== undefined ? { sensitivity } : {}),
+    ...(origin !== undefined ? { briefs: origin } : {}), ...((line as { screenUnseen?: unknown }).screenUnseen === true ? { screenUnseen: true as const } : {}), ...(sensitivity !== undefined ? { sensitivity } : {}),
     // What the host's list says of a ticket's age and pull requests, kept as the host gives it: a bad date is no date, a missing list no count.
     ...(typeof line.updatedAt === "string" && !Number.isNaN(Date.parse(line.updatedAt)) ? { updatedAt: line.updatedAt } : {}),
     ...(Array.isArray(line.prs) ? { pullRequests: line.prs.length } : {}),

@@ -146,7 +146,7 @@ under 1200 px, where a row's gestures also go below its text).
   **what you hold back** (the reasons `paused` and `launch`, as `shared`'s `HELD_BY_HUMAN` says). The oldest first the
   first time they are shown (`stateSince`; a ticket with no date after the dated ones, « depuis : inconnu »); afterwards the
   order shown holds and a row that arrives is added after the others of its group, so a button under the cursor never moves.
-  A wait of three days or more is in red.
+  A wait of three days or more is in red. **« Écran non regardé »** (T-233.2) is written in red on the stage line of a row when the host marks the ticket (`screenUnseen` of `tickets.list`, capability `ticket.screens`): it changes a screen and the QA did not look at it. A host without the capability gives no mark, and nothing is shown in its place, not even a sentence about what is missing.
 - **What is asked comes from the reason.** A table of the known reasons (`screen-next/you/reasons.ts`) gives, for a reason
   code of the host, the verb in words, a colour of meaning, an icon, the group and the gestures it may carry. A reason the
   table does not know gives a generic row that only opens the ticket. A title or a context sentence is shown as a datum:
@@ -408,7 +408,13 @@ requests stays (no second list), or, before the pull-request stage, what it will
   its sub-task, its width and its place (`n sur N`), with « Précédente » and « Suivante » (also ← and →) to go to the others without closing it. **Échap** (or
   « Fermer », or leaving the tab) closes it and changes no state of the ticket: what is open is kept in memory only, never written, never sent. A capture whose
   image the host has not given yet cannot be opened. The caption is an agent's text, drawn as text; the image is a file of the engine's cache, never a path an
-  agent gave, and nothing is fetched from a distance. A held ticket keeps the old console's « dernier tour » block.
+  agent gave, and nothing is fetched from a distance. **Beside the mock-up (T-233.2).** When the QA names the brief's mock-up of the screen (the field `mockup` of a capture, T-232), the
+  large view shows the capture and the mock-up **side by side**, each in a box of its own that scrolls. The link is **the name the QA declared, never a path**: the engine looks for
+  it among the ticket's own brief files (`briefs` of the ticket, `<set>/<entry>[/…]`, the last segment equal to the name, an image's name) and the screen reads the file with the
+  action that already reads a brief file, `briefs.pageFile`, when the capture is opened (never while the screen is drawn; `qa-store.ts` keeps it in memory, a read that failed is asked
+  again at the next opening). No new verb, no new action. Without a name, with a name that is none of the ticket's brief files (or that the host did not keep), when the host gives no
+  image (`briefs.images` not announced, an image the engine refuses) or while it is read, the capture is shown alone and nothing says what is missing. **« Écran non regardé »** is also
+  a red pill in the verdict's band at the head of the tab, when the host gives the mark. A held ticket keeps the old console's « dernier tour » block.
   Two columns at 1200 px and more, one under it (nothing overlaps at 960 px). **The boxes are yours alone**: they are kept on this machine, in the key
   `next.qaChecks`, by ticket and for the dossier they were ticked on (the commit the tests were written at, and what the tests say: a new dossier starts
   empty). They go to no host, decide no gesture and are no proof of a review. Every text of the folder is an agent's, cleaned by the engine and drawn as data:

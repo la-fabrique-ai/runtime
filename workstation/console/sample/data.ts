@@ -40,7 +40,7 @@ export const LINES: TicketLine[] = [
     dependsOn: [{ id: "T-39", status: "spec", satisfied: false }], retained: true, repository: "web", repositories: ["web"], updatedAt: "2026-01-02T00:20:00Z" },
   // T-252: the view « Dépendances » has one ticket of each case of its band « À vous »: T-7 (pull request) and T-4 (a question) above, a review here, a ticket in preparation with no agent on it
   // (the host says « running » for what nothing else holds: it is not « En cours »), and one that waits for T-7 (it stays under it, in « Attendent un ticket »).
-  { id: "T-44", title: "Rename a saved search", status: "human-review", priority: 2, waiting: 1, held: false, lastQa: "ok", prs: [], subtasks: counts(0, 0, 1), stage: "review", state: "you", stateReason: { code: "review" }, stateSince: "2026-01-02T00:10:00Z",
+  { id: "T-44", title: "Rename a saved search", screenUnseen: true, status: "human-review", priority: 2, waiting: 1, held: false, lastQa: "ok", prs: [], subtasks: counts(0, 0, 1), stage: "review", state: "you", stateReason: { code: "review" }, stateSince: "2026-01-02T00:10:00Z",
     repository: "web", repositories: ["web"], awaits: "review", updatedAt: "2026-01-02T00:10:00Z" },
   { id: "T-45", title: "Saved search folders", status: "spec", priority: 3, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 0, 0), stage: "plan", state: "running",
     repository: "web", repositories: ["web"], updatedAt: "2026-01-02T00:05:00Z" },

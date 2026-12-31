@@ -16,7 +16,7 @@ import { pageWithPanel } from "./page-with-panel.ts";
 import { pilotPanel, type PilotPanelHandlers } from "./pilot-panel.ts";
 import { qaTab, type QaHandlers } from "./qa-tab.ts";
 import { captureViewer } from "./qa-viewer.ts";
-import { viewerKey } from "../ticket/qa-viewer.ts";
+import { mockupRefOf, viewerKey } from "../ticket/qa-viewer.ts";
 import { questionsTab, type QuestionsView } from "./questions-tab.ts";
 import { reviewFoot, type FootHandlers } from "./review-foot.ts";
 import { reviewTab, type ReviewExtras, type ReviewHandlers } from "./review-tab.ts";
@@ -99,8 +99,8 @@ export function ticketPage(view: TicketView) {
   // A capture open in large lies over the whole page (header, tabs, body) and moves nothing under it; Escape and the buttons only close it or step.
   const qa = page.qa;
   const viewer = qa === null || qa.viewer === null ? [] : [captureViewer(qa.viewer, view.menuFocus, {
-    onGo: (id) => view.qa.onCapture(qa.ticket, id), onClose: () => view.qa.onCaptureClose(),
-    onKey: (keystroke, v) => { const r = viewerKey(keystroke, v); if (r === null) return; if ("close" in r) view.qa.onCaptureClose(); else view.qa.onCapture(qa.ticket, r.go); },
+    onGo: (id) => view.qa.onCapture(qa.ticket, id, mockupRefOf(qa.captures, id)), onClose: () => view.qa.onCaptureClose(),
+    onKey: (keystroke, v) => { const r = viewerKey(keystroke, v); if (r === null) return; if ("close" in r) view.qa.onCaptureClose(); else view.qa.onCapture(qa.ticket, r.go, mockupRefOf(qa.captures, r.go)); },
   })];
   const main = v_flex().id("ticket-main").flex_1().min_w_0().h_full().relative()
     .child(header)

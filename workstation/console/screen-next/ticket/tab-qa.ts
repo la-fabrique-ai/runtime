@@ -28,6 +28,8 @@ export type QaHead = {
   tour: { steps: number; complete: boolean } | null;
   /** The « Revue » tab exists (the host has a review report): the button to the walkthrough goes there; without it the button is off. */
   review: boolean;
+  /** The host's mark (T-232): the ticket changes a screen and the QA did not look at it. False without it, and for a host that does not say. */
+  screenUnseen: boolean;
 };
 export type QaModel = {
   reading: boolean;
@@ -101,6 +103,7 @@ export function qaModel(summary: IssueSummary | undefined, detail: IssueDetail |
       sensitivity: summary?.sensitivity ?? detail?.sensitivity ?? null,
       tour: folder?.tour == null ? null : { steps: folder.tour.steps, complete: folder.tour.complete },
       review: mission?.reviewReport !== undefined || folder?.visit != null,
+      screenUnseen: (summary?.screenUnseen ?? detail?.screenUnseen) === true,
     },
     summary: clip(detail?.qaSummary),
     tests: viewTests,
@@ -118,6 +121,6 @@ export function qaModel(summary: IssueSummary | undefined, detail: IssueDetail |
     captures: mission?.captures ?? null,
     ticket,
     capturesAtHead: capturesAtHead(mission?.captures ?? null),
-    viewer: viewerOf(mission?.captures ?? null, reads.viewing(ticket)),
+    viewer: viewerOf(mission?.captures ?? null, reads.viewing(ticket), (ref) => reads.mockup(ticket, ref)),
   };
 }

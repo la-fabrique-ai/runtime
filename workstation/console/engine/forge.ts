@@ -35,7 +35,7 @@ export { REFUSED };
 export type { TicketLine };
 export type Subtask = ForgeTicket["subtasks"][number] & Pick<RuntimeSubtask, "kind" | "status">;
 type TicketRequest = Omit<ForgeTicket["requests"][number], "subtask"> & { subtask: string | null };
-export type TicketWhole = Omit<ForgeTicket, "subtasks" | "requests"> & { subtasks: Subtask[]; requests: TicketRequest[] };
+export type TicketWhole = Omit<ForgeTicket, "subtasks" | "requests"> & { subtasks: Subtask[]; requests: TicketRequest[]; /** T-232 (capability `ticket.screens`): the host's mark « screen not looked at »; absent from an older host. */ screenUnseen?: unknown };
 export type Member = ProjectMemberStatus;
 
 /** `bin`: the console's forge, for briefs.push only; `host`: the SSH alias of the host. */

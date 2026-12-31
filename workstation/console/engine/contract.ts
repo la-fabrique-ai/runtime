@@ -107,6 +107,8 @@ export interface IssueSummary extends OnHost {
   phase?: string;
   /** T-171: the brief files it comes from, `<set>/<file>` (the host's `briefs`, checked paths only); absent from an older host, which is not the same as no brief. */
   briefs?: string[];
+  /** T-232 (capability `ticket.screens`): the ticket changes a screen and the QA did not look at it. Present only when the host says so; an older host never sends it. */
+  screenUnseen?: true;
   /** T-171: the highest sensitivity of the ticket's walkthrough, in the host's own word (T-156), cleaned and bounded; absent without a QA ok and from an older host. */
   sensitivity?: string;
   /** Its last change (ISO 8601), as the host's list gives it (`updatedAt`); absent from an older host or when it is not a date. */
@@ -595,7 +597,12 @@ export type VisitView = { commit: string; complete: boolean; steps: VisitStepVie
  * One capture of the last QA folder (T-181.2). `image`: the file this machine's cache keeps it in (named after the identifier the host
  * drew, never a path an agent gave), or null when it is not there yet; the caption is an agent's text, cleaned and cut by the engine.
  */
-export type CaptureView = { id: string; caption: string; subtask: string | null; bytes: number; width: number; height: number; image: string | null };
+/**
+ * T-233.2: the mock-up a capture aims at, as a file of one of the ticket's own brief files (`<set>/<entry>[/…]`), found by the name the QA declared (T-232): never a path the QA wrote.
+ * `set`, `entry` and `path` are what `briefs.pageFile` takes; the screen reads the image with that action and nothing else.
+ */
+export type MockupRef = { name: string; set: string; entry: string; path: string };
+export type CaptureView = { id: string; caption: string; subtask: string | null; bytes: number; width: number; height: number; image: string | null; mockup?: MockupRef };
 /**
  * What the Test tab says of the QA's captures. `shown`: the images (`missing`: how many are not in the cache yet); `none`: why the folder
  * has none, the host's closed word (`no-interface`, `no-tool`, `failed`, `not-given`) and the QA's note, never a silence; `unread`: this

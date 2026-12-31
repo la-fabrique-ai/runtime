@@ -22,8 +22,14 @@ export function captureViewer(v: Viewer, focus: FocusHandle | null, handlers: Vi
     .child(button("qa-viewer-next", q.viewerNext, { disabled: v.next === null }, () => { if (v.next !== null) handlers.onGo(v.next); }))
     .child(button("qa-viewer-close", q.viewerClose, { title: q.viewerEscape }, () => handlers.onClose()));
   // The picture at its own size (flex_none: the box never squeezes it); a box smaller than it scrolls, across and down.
-  const scroll = div().id("qa-viewer-scroll").flex_1().min_h_0().w_full().overflow_scroll().p(16)
-    .child(t.image === null ? div() : image(t.image).w(t.width).h(t.height).flex_none());
+  const box = (id: string, picture: { image: string | null; width: number; height: number }) =>
+    div().id(id).flex_1().min_w_0().min_h_0().h_full().overflow_scroll().p(16).child(picture.image === null ? div() : image(picture.image).w(picture.width).h(picture.height).flex_none());
+  // With the brief's mock-up of the same screen (read by the name the QA declared), the two sit side by side, each in a box of its own that scrolls; without it, the capture alone.
+  const scroll = v.mockup === null
+    ? box("qa-viewer-scroll", t).w_full()
+    : h_flex().id("qa-viewer-pair").flex_1().min_h_0().w_full().items_start()
+      .child(v_flex().id("qa-viewer-capture").flex_1().min_w_0().h_full().child(div().px(16).pt(8).text_size(11).font_semibold().text_color(COLORS.faint).child(q.viewerCapture)).child(box("qa-viewer-scroll", t)))
+      .child(v_flex().id("qa-viewer-mockup").flex_1().min_w_0().h_full().border_l_1().border_color(COLORS.line).child(div().px(16).pt(8).text_size(11).font_semibold().text_color(COLORS.faint).child(q.viewerMockup)).child(box("qa-viewer-mockup-scroll", v.mockup)));
   const overlay = v_flex().id("qa-viewer").absolute().inset_0().bg(COLORS.page).on_key_down((event) => handlers.onKey(event.keystroke, v)).child(head).child(scroll);
   return focus === null ? overlay : overlay.track_focus(focus);
 }
