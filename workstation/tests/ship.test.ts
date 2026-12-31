@@ -97,7 +97,7 @@ const signed = (question: string) => Number(/^Sign and push (\d+) commits?\?/.ex
 // No control character (C0, DEL, C1): no escape sequence can rewrite what the terminal shows.
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
 // The list ship prints before its question: per task, its commits to sign, oldest first.
-const listed = (ctx: FakeContext) => ctx.out_lines.filter((l) => /^agent\/\S+:$/.test(l) || (l.startsWith("  ") && !l.startsWith("  title: ") && !l.startsWith("  | ")));
+const listed = (ctx: FakeContext) => ctx.out_lines.filter((l) => /^agent\/\S+:$/.test(l) || (l.startsWith("  ") && !l.startsWith("  title: ") && !l.startsWith("  | ") && !l.startsWith("  forge adds this block")));
 const line = (ref: string) => `  ${git(layout.container, "log", "-1", "--format=%h %s", ref)}`;
 const onGithub = (branch: string): string | null => {
   try { return git(layout.github, "rev-parse", "-q", "--verify", `refs/heads/${branch}`); } catch { return null; }
@@ -611,9 +611,14 @@ test("a proposed text is shown and, once accepted, is the pull request's title a
   assert.equal(textQuestions(ctx).length, 2);
   const c = created(ctx, "agent/T-1.2")!;
   assert.equal(c[c.indexOf("--title") + 1], "feat: Paginate - list page (2/2)");
-  assert.equal(c[c.indexOf("--body") + 1], "Why and what.\n\nWritten by the Runtime agent team.");
+  // T-245: a ticket with two pull requests opens each with the head block above the text, the others "to open" without a link.
+  const body = c[c.indexOf("--body") + 1]!;
+  assert.ok(body.startsWith("<!-- runtime:stack-head -->\n"));
+  assert.ok(body.endsWith("<!-- /runtime:stack-head -->\n\nWhy and what.\n\nWritten by the Runtime agent team."));
+  assert.ok(body.includes("(1/2)` — to open") && body.includes("(2/2)`**"));
   // A sub-task without proposal gets the mechanical text, shown first, with a right label.
   const m = created(ctx, "agent/T-1.1")!;
+  assert.ok(m[m.indexOf("--body") + 1].startsWith("<!-- runtime:stack-head -->"));
   assert.match(m[m.indexOf("--body") + 1], /Ticket T-1, pull request 1 of 2, carrying 1 sub-task\.\n\nWritten by the Runtime agent team\.$/);
 });
 

@@ -7,6 +7,11 @@ import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { publishedText, withAuthorLine, type PrText, type TextBy } from "./pr-text.ts";
 import { ownBody } from "../../../../shared/src/safe-text/pr-check.ts";
 import { tourBlock, tourBlockRoom, withTourBlock, type TourBlockInput, type TourLinks } from "../../../../shared/src/safe-text/pr-tour-block.ts";
+import { composeStackHead, headBlockRoom, withHeadBlock, type StackHeadInput } from "../../../../shared/src/safe-text/pr-stack-head.ts";
+
+// The head block a pull request of a stack starts with (T-245): the data it is composed from (never a text) and the block as the human
+// was shown it. The publisher composes it again from the data and compares: a block that differs is refused.
+export type HeadPublication = { input: StackHeadInput; shown: string };
 
 // The summary of the walkthrough a pull request ends with (T-156): the data it is composed from (never a text), the block as the
 // human was shown it, and what the links may point at. The block is composed here, after the checks of the text, by the one function
@@ -117,16 +122,25 @@ export function mergedElsewhere(pr: PrState, base: string): string {
 // The text that leaves, or the first reason it may not (a string: a secret is never in it). It is the text
 // that was shown: a text that the checks change here was not the one the human saw, and is refused.
 // The block of the walkthrough, when there is one, is added after the checks, to the checked text, the author line staying last.
-function leaving(shown: PrText, by: TextBy, tour?: TourPublication): PrText | string {
+function leaving(shown: PrText, by: TextBy, tour?: TourPublication, head?: HeadPublication): PrText | string {
   const r = publishedText(shown, by);
   if (!r.ok) return r.problems[0]!;
   const was = withAuthorLine(shown), now = withAuthorLine(r.text);
   if (!(was.title === now.title && was.body === now.body)) return "it is not the text that was shown";
-  if (tour === undefined) return r.text;
+  if (tour === undefined && head === undefined) return r.text;
   const own = ownBody(r.text.body);
-  const block = tourBlock(tour.input, tour.shown, tour.links, tourBlockRoom([...own].length));
+  // The order of a text: the head block, the description, the summary of the walkthrough, the author line (added by the caller).
+  let body = own;
+  if (head !== undefined) {
+    const composed = composeStackHead(head.input, headBlockRoom([...own].length));
+    if (!composed.ok) return composed.problems[0]!;
+    if (composed.block !== head.shown) return "the head block is not the one that was shown";
+    body = withHeadBlock(own, composed.block);
+  }
+  if (tour === undefined) return { title: r.text.title, body };
+  const block = tourBlock(tour.input, tour.shown, tour.links, tourBlockRoom([...body].length));
   if (!block.ok) return block.problem;
-  return { title: r.text.title, body: withTourBlock(own, block.text) };
+  return { title: r.text.title, body: withTourBlock(body, block.text) };
 }
 
 // `proposed`: the title and body the human saw and accepted (shown and checked
@@ -134,14 +148,14 @@ function leaving(shown: PrText, by: TextBy, tour?: TourPublication): PrText | st
 // that was not shown: without it, or with one that fails the checks, nothing is
 // created.
 export async function ensurePr(
-  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, proposed?: PrText, by: TextBy = "agent", tour?: TourPublication,
+  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, proposed?: PrText, by: TextBy = "agent", tour?: TourPublication, head?: HeadPublication,
 ): Promise<{ url: string; created: boolean }> {
   const { open } = await prState(ctx, root, ownerRepo, branch);
   if (open) return { url: open, created: false };
 
   if (proposed === undefined) throw new ForgeError(`no text was shown for ${branch}'s pull request: no PR opened`);
   // The checks run again on what leaves (T-140): the text kept or edited since it was shown does not go unchecked.
-  const text = leaving(proposed, by, tour);
+  const text = leaving(proposed, by, tour, head);
   if (typeof text === "string") throw new ForgeError(`the text of ${branch}'s pull request is refused (${text}): no PR opened`);
   // The author line closes every text forge publishes (once: a text that carries it is not doubled).
   const { title, body } = withAuthorLine(text);
@@ -170,8 +184,8 @@ export async function openPrText(ctx: Context, root: string, ownerRepo: string, 
 }
 
 // Replaces the title and body of an open pull request, once the human said yes.
-export async function replacePrText(ctx: Context, root: string, ownerRepo: string, url: string, shown: PrText, by: TextBy = "agent", tour?: TourPublication): Promise<void> {
-  const text = leaving(shown, by, tour);
+export async function replacePrText(ctx: Context, root: string, ownerRepo: string, url: string, shown: PrText, by: TextBy = "agent", tour?: TourPublication, head?: HeadPublication): Promise<void> {
+  const text = leaving(shown, by, tour, head);
   if (typeof text === "string") throw new ForgeError(`the text of ${url} is refused (${text}): the pull request keeps its text`);
   const { title, body } = withAuthorLine(text);
   const r = await ctx.exec(["gh", "pr", "edit", url, "--repo", ownerRepo, "--title", title, "--body", body], { cwd: root });

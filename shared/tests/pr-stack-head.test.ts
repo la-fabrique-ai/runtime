@@ -128,3 +128,14 @@ test("the order of a text: head block, description, walkthrough, author line", (
   assert.ok(at(HEAD_MARK_END) < at("my description") && at("my description") < at("### Reading order") && text.endsWith(AUTHOR_LINE));
   assert.equal(withoutHeadBlock(withHeadBlock("body", b)), "body");
 });
+
+test("marks inside a fenced code block are text, not marks (a text of an agent may carry them in a fence)", () => {
+  const fenced = `before\n\`\`\`\n${HEAD_MARK_BEGIN}\nmine\n${HEAD_MARK_END}\n\`\`\`\nafter`;
+  const fresh = block(input());
+  assert.deepEqual(replaceHeadBlock(fenced, fresh), { ok: false, reason: "no-marks" });
+  // With the real block too, the fenced pair does not make two pairs and is kept as it was.
+  const both = `${block(input({ goal: "Old." }))}\n\n${fenced}`;
+  const r = replaceHeadBlock(both, fresh);
+  assert.ok(r.ok && r.text.endsWith(fenced) && r.text.startsWith(fresh));
+  assert.equal(withoutHeadBlock(both), fenced);
+});

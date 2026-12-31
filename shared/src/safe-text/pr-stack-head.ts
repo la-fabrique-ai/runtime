@@ -161,6 +161,22 @@ export type ReplaceResult = { ok: true; text: string; changed: boolean } | { ok:
 
 const lineMatches = (line: string, mark: string): boolean => line === mark || line === `${mark}\r`;
 
+// Which lines of a text stand inside a fenced code block (``` or ~~~): marks there are text, never marks. The checks of a pull
+// request text leave fenced code alone, so an agent's text can carry the mark lines in a fence; they must not be read as the block.
+function fencedLines(lines: string[]): boolean[] {
+  const out: boolean[] = [];
+  let fence: string | null = null;
+  for (const line of lines) {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    const opens = m !== null && fence === null;
+    const closes = m !== null && fence !== null && m[1]![0] === fence[0] && m[1]!.length >= fence.length && line.trim() === m[1];
+    out.push(fence !== null || opens);
+    if (opens) fence = m![1]!;
+    else if (closes) fence = null;
+  }
+  return out;
+}
+
 // `text` with what is between the marks (the marks included) replaced by `block`; every other byte is returned as it was. A text
 // without the marks, with one only, with more than one pair or with the end before the begin is not modified. A block that is
 // not one this module composed (no marks at its ends) is refused. A text whose lines end with CRLF (GitHub's editor writes
@@ -169,7 +185,10 @@ export function replaceHeadBlock(text: string, block: string): ReplaceResult {
   if (!block.startsWith(`${HEAD_MARK_BEGIN}\n`) || !block.endsWith(`\n${HEAD_MARK_END}`)) return { ok: false, reason: "bad-block" };
   let begin = -1, end = -1, endAt = 0, begins = 0, ends = 0, crlf = false;
   let offset = 0;
-  for (const line of text.split("\n")) {
+  const all = text.split("\n");
+  const fenced = fencedLines(all);
+  for (const [k, line] of all.entries()) {
+    if (fenced[k]) { offset += line.length + 1; continue; }
     if (lineMatches(line, HEAD_MARK_BEGIN)) { begins++; begin = offset; crlf = line.endsWith("\r"); }
     if (lineMatches(line, HEAD_MARK_END)) { ends++; end = offset; endAt = line.length; }
     offset += line.length + 1;
@@ -185,8 +204,9 @@ export function replaceHeadBlock(text: string, block: string): ReplaceResult {
 // The text without its head block, to tell whether a pull request already holds the proposal; only a comparison.
 export function withoutHeadBlock(text: string): string {
   const lines = text.split("\n");
-  const b = lines.findIndex((l) => lineMatches(l, HEAD_MARK_BEGIN));
-  const e = lines.findIndex((l) => lineMatches(l, HEAD_MARK_END));
+  const fenced = fencedLines(lines);
+  const b = lines.findIndex((l, k) => !fenced[k] && lineMatches(l, HEAD_MARK_BEGIN));
+  const e = lines.findIndex((l, k) => !fenced[k] && lineMatches(l, HEAD_MARK_END));
   if (b < 0 || e < b) return text;
   return [...lines.slice(0, b), ...lines.slice(e + 1)].join("\n").replace(/^\s*\n+/, "");
 }

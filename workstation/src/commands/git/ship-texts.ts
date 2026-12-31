@@ -9,6 +9,7 @@ import { printable, printableText } from "../../../../shared/src/safe-text/print
 import { parseProposal } from "../../../../shared/src/ticket/review.ts";
 import { ownBody } from "../../../../shared/src/safe-text/pr-check.ts";
 import { TOUR_PLACEHOLDER_COMMIT, tourBlockPreview, tourBlockRoom, type TourBlockInput } from "../../../../shared/src/safe-text/pr-tour-block.ts";
+import { composeStackHead, headBlockRoom, type StackHeadInput } from "../../../../shared/src/safe-text/pr-stack-head.ts";
 import { cleanPrText, closedIssues, publishedText, withAuthorLine, type PrText, type TextBy } from "../../services/git/pr-text.ts";
 
 export type TextItem = {
@@ -21,12 +22,15 @@ export type TextItem = {
   mechanical: () => Promise<PrText>;
   // T-156: the data of the summary of the walkthrough that ends the pull request (never a text); absent: none.
   tour?: TourBlockInput;
+  // T-245: the data of the head block of a ticket with several pull requests, the list as it is known now (never a text); absent: none.
+  head?: StackHeadInput;
 };
 
 // What to do with one pull request: the text to publish, author line included (the mechanical text too: it is shown and checked),
 // or null to keep the text GitHub has (an open one).
 // `tour`: the summary's data and the block as it was shown; the publisher composes it again and compares (services/git/pr.ts).
-export type TextChoice = { text: PrText; by: TextBy; tour?: { input: TourBlockInput; shown: string } } | null;
+// `head`: the same for the head block of the stack (T-245).
+export type TextChoice = { text: PrText; by: TextBy; tour?: { input: TourBlockInput; shown: string }; head?: { input: StackHeadInput; shown: string } } | null;
 
 const SHOWN_LINES = 40;
 
@@ -72,7 +76,20 @@ export async function confirmTexts(ctx: Context, items: TextItem[]): Promise<Map
       }
       // The summary of the walkthrough, composed by the program after the checks: shown whole, as it will leave but for the
       // commit, which only signing makes known.
-      const block = item.tour !== undefined && checked.ok ? tourBlockPreview(item.tour, tourBlockRoom([...ownBody(text.body)].length)) : "";
+      // The head block of the stack leads the text (T-245): composed from the data, shown whole, with the list as it is known now.
+      const ownLength = [...ownBody(text.body)].length;
+      let headShown = "";
+      let headRefused = false;
+      if (item.head !== undefined && checked.ok) {
+        const h = composeStackHead(item.head, headBlockRoom(ownLength));
+        if (!h.ok) { headRefused = true; for (const p of h.problems) ctx.out(`  ${edited ? "your text is still refused" : "refused"}: the head block of the stack: ${printable(p)}`); }
+        else if (h.block !== "") {
+          headShown = h.block;
+          ctx.out("  forge adds this block of the stack above the text (the pull requests not open yet are \"to open\", without a link; once all are open, forge writes the links into each):");
+          for (const l of h.block.split("\n")) ctx.out(`  | ${printable(l)}`);
+        }
+      }
+      const block = item.tour !== undefined && checked.ok ? tourBlockPreview(item.tour, tourBlockRoom(ownLength + (headShown === "" ? 0 : [...headShown].length + 2))) : "";
       if (item.tour !== undefined && checked.ok) {
         if (block === "") ctx.out("  the pull request ends with no summary of the walkthrough: the text leaves no room for it");
         else {
@@ -86,14 +103,14 @@ export async function confirmTexts(ctx: Context, items: TextItem[]): Promise<Map
       const closes = closedIssues(text);
       if (closes.length > 0) ctx.out(`  this text closes ${closes.join(", ")}: merging the pull request closes ${closes.length === 1 ? "that issue" : "those issues"}`);
       // Nothing is published that was not shown whole.
-      const publishable = problems.length === 0 && complete;
+      const publishable = problems.length === 0 && complete && !headRefused;
       const use = item.open ? "Replace the title and body of the open pull request with this text" : "Open the pull request with this text";
       // Once taken, the mechanical text is the text: it is not offered again.
       const keep = item.open ? "Keep the text on GitHub" : mechanical ? null : "Use the mechanical text (the commits' subjects)";
       const options = [...(publishable ? [use] : []), "Edit it", ...(keep ? [keep] : []), "Stop: ship nothing"];
       const picked = await ctx.prompt.pick(`Text of ${item.branch}'s pull request?`, options);
       const choice = picked === null ? "Stop: ship nothing" : options[picked - 1];
-      if (choice === use && publishable) { out.set(item.branch, { text, by, ...(block !== "" && item.tour !== undefined ? { tour: { input: item.tour, shown: block } } : {}) }); break; }
+      if (choice === use && publishable) { out.set(item.branch, { text, by, ...(block !== "" && item.tour !== undefined ? { tour: { input: item.tour, shown: block } } : {}), ...(headShown !== "" && item.head !== undefined ? { head: { input: item.head, shown: headShown } } : {}) }); break; }
       if (choice === keep && item.open) { out.set(item.branch, null); break; }
       if (choice === keep) { source = cleanPrText(await item.mechanical()); mechanical = true; edited = false; by = "agent"; continue; }
       if (choice === "Edit it") {
