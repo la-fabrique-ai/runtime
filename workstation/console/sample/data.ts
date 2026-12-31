@@ -53,7 +53,7 @@ export const LINES: TicketLine[] = [
   { id: "T-9", title: "Slow ticket", status: "dev", priority: 0, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 0, 0), stage: "development", state: "running",
     repository: "web", repositories: ["web"], updatedAt: "2026-01-02T02:00:00Z" },
   // T-258: sub-tasks with very long titles, for the capture of the tab « Suivi » with the Pilot's panel open (the titles wrap before their pill and their menu).
-  { id: "T-44", title: "Rework the whole catalogue search so that a person finds an entry from any part of its title", status: "dev", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 1, 1), stage: "development", state: "running",
+  { id: "T-48", title: "Rework the whole catalogue search so that a person finds an entry from any part of its title", status: "dev", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(1, 1, 1), stage: "development", state: "running",
     repository: "web", repositories: ["web"], updatedAt: "2026-01-02T01:45:00Z" },
   // The tickets of the whole project (the new console's « Tickets » page): one of each kind of line the list draws: a brief, a long title that is cut, the done and the cancelled.
   { id: "T-10", title: "Export a report as a file the person keeps, with the columns they chose, the dates in their own format and a name that says what it holds", status: "dev", priority: 4, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts(0, 1, 2), stage: "development", state: "running",
@@ -115,10 +115,10 @@ export const WHOLES: Record<string, TicketWhole> = {
     subtask("T-8.1", "done", "Count the steps\n\nOne total per step."), subtask("T-8.2", "in-dev", "Show the basket\n\nThe steps on the page.", { reason: "rebase" }), subtask("T-8.3", "done", "Totals\n\nThe grand total."),
   ]),
   "T-9": whole(LINES.find((l) => l.id === "T-9")!, "A ticket whose reading is slow.", [subtask("T-9.1", "ready", "Slow thing\n\nWaits.")]),
-  "T-44": whole(LINES.find((l) => l.id === "T-44")!, "Let a person find a catalogue entry from any part of its title.", [
-    subtask("T-44.1", "done", "Index every word of every title of the catalogue, with the accents folded and the plurals reduced, so that a few letters typed anywhere in a title find its entry\n\nOne lookup."),
-    subtask("T-44.2", "in-dev", "Filter the list of results as the person types, keep the entry they were looking at in view, and say how many entries match without moving the page\n\nThe search box."),
-    subtask("T-44.3", "ready", "Say, in the person's own words and with the text they typed, when no entry matches, and offer the next best search from the same letters\n\nEmpty result."),
+  "T-48": whole(LINES.find((l) => l.id === "T-48")!, "Let a person find a catalogue entry from any part of its title.", [
+    subtask("T-48.1", "done", "Index every word of every title of the catalogue, with the accents folded and the plurals reduced, so that a few letters typed anywhere in a title find its entry\n\nOne lookup."),
+    subtask("T-48.2", "in-dev", "Filter the list of results as the person types, keep the entry they were looking at in view, and say how many entries match without moving the page\n\nThe search box."),
+    subtask("T-48.3", "ready", "Say, in the person's own words and with the text they typed, when no entry matches, and offer the next best search from the same letters\n\nEmpty result."),
   ]),
   "T-37": whole(LINES.find((l) => l.id === "T-37")!, "Let a person export the orders they placed.", []),
 };
