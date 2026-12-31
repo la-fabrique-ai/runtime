@@ -66,8 +66,12 @@ test("writes in the real folder", () => {
 });
 TS
 code=0
-(cd "$TMP/t" && REAL_DIR="$W/config/agent-forge" XDG_CONFIG_HOME="$W/config" bash "$WRAPPER" leak.test.ts >/dev/null 2>&1) || code=$?
+out="$(cd "$TMP/t" && REAL_DIR="$W/config/agent-forge" XDG_CONFIG_HOME="$W/config" bash "$WRAPPER" leak.test.ts 2>&1)" || code=$?
 check "a test that writes in a real folder fails the suite" [ "$code" -ne 0 ]
+# The guard module refuses the write in the test itself: the failure carries its name.
+check "the failure names the test and the folder" \
+  bash -c 'printf "%s" "$1" | grep -F "writes in the real folder" | grep -q . && printf "%s" "$1" | grep -F "real folder of the machine" | grep -q .' _ "$out"
+check "nothing was written in the real folder" [ -z "$(find "$W/config" -type f)" ]
 
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

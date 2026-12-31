@@ -47,7 +47,7 @@ fi
 # Not exec: the trap has to run after node.
 code=0
 : > "$TIMES"
-node --test --test-reporter=spec --test-reporter-destination=stdout \
+node --test --import="$HERE/real-dirs-guard.mjs" --test-reporter=spec --test-reporter-destination=stdout \
   --test-reporter="$HERE/slow-tests-reporter.mjs" --test-reporter-destination="$TIMES" "$@" || code=$?
 
 if [ -n "${FORGE_SLOW_TESTS:-}" ]; then

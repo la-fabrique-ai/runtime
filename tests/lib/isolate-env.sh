@@ -19,6 +19,10 @@ FORGE_REAL_DIRS=(
   "${XDG_STATE_HOME:-$HOME/.local/state}/agent-forge"
   "${XDG_CACHE_HOME:-$HOME/.cache}/agent-forge"
 )
+# The same places for the guard module loaded before each Node test file
+# (real-dirs-guard.mjs), which names the test that writes there.
+FORGE_REAL_DIRS_GUARD="$(IFS=:; echo "${FORGE_REAL_DIRS[*]}")"
+export FORGE_REAL_DIRS_GUARD
 FORGE_REAL_MARK="$RUN_TMP/real-dirs.mark"
 : > "$FORGE_REAL_MARK"
 
