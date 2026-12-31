@@ -18,7 +18,7 @@ const STAND_IN = (names: string[]) => "const H = globalThis.__next;"
 const PACKAGES: Record<string, string[]> = {
   herdr: ["agents", "appHome", "checking", "closeOverlay", "exec", "hc", "home", "openOverlay", "pickFolder", "props", "readTextFile", "run", "setShared", "shared", "terminals", "writeTextFile"],
   "gpui-kit": ["div", "image", "svg"],
-  "gpui-base": ["Input", "InputState", "ScrollHandle", "Textarea", "TextareaState", "h_flex", "v_flex"],
+  "gpui-base": ["Input", "InputState", "Popup", "ScrollHandle", "Textarea", "TextareaState", "h_flex", "v_flex"],
 };
 registerHooks({
   resolve(specifier, context, next) {

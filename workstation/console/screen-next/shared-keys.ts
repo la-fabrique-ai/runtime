@@ -22,3 +22,5 @@ export const PILOT_PART = `${KEY_PREFIX}pilotPart`;
 export const PILOT_INTENT = `${KEY_PREFIX}pilotIntent`;
 /** A ticket page to open at the start, with no click, for the test console of `shot.sh` (T-231.2): `{ ticket: "T-1", tab?: "qa" }`, read once; nothing in the console writes it. A value that is not of the form, or a tab that is not one of the page's, is ignored. */
 export const OPEN_AT = `${KEY_PREFIX}openAt`;
+/** A page of a ticket to open at the start, once (T-249): `{ host, ticket, tab, menu? }`, `menu: "approve"` opening the menu of the approval button. Read and cleared at the start; the sample states (`sample/states.ts`) set it so that a capture can show a ticket without a click. A value that is not of the form is ignored. */
+export const START_AT = `${KEY_PREFIX}startAt`;
