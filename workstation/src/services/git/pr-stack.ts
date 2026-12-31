@@ -48,7 +48,7 @@ async function viewChecked(ctx: Context, root: string, ownerRepo: string, s: Sub
   try { v = JSON.parse(r.stdout); } catch { throw new ForgeError("gh pr view printed something unreadable"); }
   if (!isObj(v) || typeof v.title !== "string") throw new ForgeError("gh pr view printed something unreadable");
   if (typeof v.url !== "string" || v.url.toLowerCase() !== url.toLowerCase()) return `${s.id}: GitHub answers with another address`;
-  if (v.headRefName !== s.branch || v.isCrossRepository !== false) return `${s.id}: its head branch is not ${s.branch} of ${printable(ownerRepo)}`;
+  if (s.branch !== `agent/${s.id}` || v.headRefName !== s.branch || v.isCrossRepository !== false) return `${s.id}: its head branch is not ${s.branch} of ${printable(ownerRepo)}`;
   const state: StackState | null = v.state === "MERGED" || (v.mergedAt !== null && v.mergedAt !== undefined) ? "merged" : v.state === "OPEN" ? "open" : v.state === "CLOSED" ? "closed" : null;
   if (state === null) return `${s.id}: GitHub says a state this forge does not know`;
   return { title: v.title, body: typeof v.body === "string" ? v.body : "", state };
