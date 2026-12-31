@@ -339,7 +339,9 @@ test("forge ticket <id> priority sends ticket.priority; the host's refusal fails
 test("forge tickets lists in the order of passage: priority 1 to 4, then 0, then the number", async () => {
   const t = (id: string, priority: number) => ({ id, title: id, status: "dev", priority, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts });
   const data = line({ tickets: [t("T-1", 0), t("T-2", 3), t("T-3", 1), t("T-4", 0)], problems: [] });
-  const ctx = fakeContext({ rules: [hostSays("tickets-read", data)] });
+  // The host announces its alerts in `status` and has none: without that answer the list would end with a "not read" line (T-225), which this test does not look at.
+  const alerts = [rpcAnswers("hello", { protocol: 1, commit: "a".repeat(40), verbs: [], capabilities: ["status.host-alerts"] }), rpcAnswers("status", { members: [], problems: null, tickets: null, hostAlerts: { lines: [], computedAt: "2026-12-29T10:00:00Z" } })];
+  const ctx = fakeContext({ rules: [hostSays("tickets-read", data), ...alerts] });
   assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
   assert.deepEqual(ctx.out_lines.map((l) => l.slice(0, 3)), ["T-3", "T-2", "T-1", "T-4"]);
 });
