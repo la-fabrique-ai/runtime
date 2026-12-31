@@ -300,7 +300,7 @@ export const WORDS = {
       attach: { label: "Attacher un hôte déjà installé", command: "forge attach", detail: "Un autre poste l’a installé. Le terminal demande son adresse, votre clé, et vous fait confirmer l’empreinte de l’hôte." },
       install: { label: "Installer un hôte neuf", command: "forge install", detail: "Une VM distante, ou une VM Lima sur ce poste. Une vingtaine de minutes." },
     },
-    rows: { state: "État", installed: "Installé", version: "Version", left: "Laissé par la mise à jour", redo: "À refaire", connection: "Connexion", project: "Projet", briefs: "Dossier des briefs", forge: "forge", console: "Console" },
+    rows: { alert: "Alerte", state: "État", installed: "Installé", version: "Version", left: "Laissé par la mise à jour", redo: "À refaire", connection: "Connexion", project: "Projet", briefs: "Dossier des briefs", forge: "forge", console: "Console" },
     state: {
       stopped: "la VM est arrêtée", unreachable: "hôte injoignable", seen: (age: string) => `vue il y a ${age}`, neverSeen: "jamais lu par la console", old: "ce qui suit est ce que la console avait lu",
       start: (name: string) => `limactl start ${name}`,

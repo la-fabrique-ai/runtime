@@ -82,7 +82,8 @@ export async function projects(names: Map<string, string>): Promise<Project[]> {
       // This read is made for every command already: the alerts it carries are kept (T-225.2), so the lists need no read of their own.
       const { data } = await call(host, "status", {});
       if (data.hostAlerts) keepAlerts(host, data.hostAlerts.lines);
-      return { host, name: names.get(host) ?? host, reachable: true, connection: "connected", ...await forge() };
+      const alerts = data.hostAlerts === undefined ? [] : shownAlerts(data.hostAlerts.lines);
+      return { host, name: names.get(host) ?? host, reachable: true, connection: "connected", ...(alerts.length > 0 ? { alerts } : {}), ...await forge() };
     } catch (error) {
       // A host that does not answer stays selectable: its reason goes with it. One that waits for the human (a signature asked
       // and not given) is not one that does not answer: the screen says which, and offers the button.
@@ -91,6 +92,12 @@ export async function projects(names: Map<string, string>): Promise<Project[]> {
     }
   }));
 }
+
+/** The alert lines the Hosts page draws: each cleaned of control and invisible characters, one line, bounded in length and number (the text is the host's). */
+const ALERT_LINES_MAX = 20, ALERT_CHARS_MAX = 300;
+const shownAlerts = (lines: string[]): string[] => lines
+  .map((text) => [...printable(String(text)).replace(INVISIBLE, "").replace(/\s+/g, " ").trim()].slice(0, ALERT_CHARS_MAX).join(""))
+  .filter((text) => text !== "").slice(0, ALERT_LINES_MAX);
 
 /** How long a host's alerts, read in `status`, are kept before `status` is read again (T-225.2). */
 export const ALERTS_MS = 30_000;
