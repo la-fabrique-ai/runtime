@@ -1,4 +1,4 @@
-# Sourced, never run, by tests/lib/run-node-tests.sh: cuts the user's folders off
+# Sourced, never run, by tests/lib/run-node-tests.sh and tests/lib/run-bash-tests.sh: cuts the user's folders off
 # for one run, so that no test reads or writes the real configuration of the
 # machine. Needs RUN_TMP (the run's own folder, removed on exit).
 #
