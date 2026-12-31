@@ -230,9 +230,9 @@ export function pauseText(p: PauseState): string {
 export async function readStatus(ctx: Context, p: ProjectConfig): Promise<Result<"status">> {
   const { members } = await memberStatuses(ctx, p, null);
   const pilotRestart = pilotRestartReading();
-  // T-224.2 : `problems` porte les alertes de l'hôte gardées, avec la ligne de non-lecture quand le résultat manque ou est trop vieux ;
-  // T-225.1 : le champ `hostAlerts` (capacité `status.host-alerts`) porte les mêmes lignes et l'instant du calcul.
-  return { members, problems: hostAlertLines().lines, tickets: null, hostAlerts: hostAlertsField(), ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}), ...updateLockField(new Date()) };
+  // T-225.1 : les alertes de l'hôte gardées (avec la ligne de non-lecture quand le résultat manque ou est trop vieux) et l'instant du calcul
+  // sont dans le champ `hostAlerts` (capacité `status.host-alerts`) ; `problems` ne change pas de sens : il reste null.
+  return { members, problems: null, tickets: null, hostAlerts: hostAlertsField(), ...(pilotInstructionsStale() ? { pilotStale: true as const } : {}), ...(pilotRestart !== undefined ? { pilotRestart } : {}), ...updateLockField(new Date()) };
 }
 
 // `tickets.list` : sans statut, ceux qui ne sont ni `done` ni `cancelled`.
