@@ -18,11 +18,11 @@ const SKELETON = 2;
 function line(row: SubtaskRow, widths: ShellWidths, busy: string | null, handlers: SubtaskHandlers) {
   const tone = TONES[row.tone];
   const meta = [row.repository, row.executor, row.duration, row.kind, row.resolves, row.pr].filter((x): x is string => x !== null && x !== "").join(" · ");
-  const gestures = h_flex().gap(8).items_center()
+  const gestures = h_flex().flex_none().gap(8).items_center()
     .children(row.report === null ? [] : [button(`subtask-report-${row.id}`, handlers.reportOpen(row.id) ? WORDS.follow.subtasks.reportHide : WORDS.follow.subtasks.report, {}, () => handlers.onReport(row.id))])
     .children(subtaskMenu(row, handlers.menu));
   const text = v_flex().flex_1().min_w_0().gap(3)
-    .child(h_flex().gap(8).items_start().child(div().flex_none().text_size(12).font_semibold().text_color(COLORS.faint).child(row.id)).child(div().flex_1().min_w_0().text_size(14).text_color(COLORS.text).child(row.title)))
+    .child(h_flex().gap(8).items_start().child(div().flex_none().text_size(12).font_semibold().text_color(COLORS.faint).child(row.id)).child(div().id(`subtask-title-${row.id}`).flex_1().min_w_0().text_size(14).text_color(COLORS.text).child(row.title)))
     .child(div().w_full().min_w_0().text_size(12).text_color(COLORS.faint).child(meta));
   const state = h_flex().flex_none().h(22).px(8).rounded(6).items_center().text_size(12).font_semibold().text_color(tone.fg).bg(tone.bg).child(row.state);
   const top = widths.gesturesBelow

@@ -128,6 +128,9 @@ arrow (the same closed list as the switch, on the host the new console shows: th
   the window's width less the panel's (`widthsFor(width, panelOpen)`, `pageWidth`), with the same thresholds (960, 1200); the menu and the rail follow the
   window; opening or closing the panel beside the page redraws (`widthsKey`). The
   first drawing asks the window (`viewport_size()`), then `on_size_change` keeps the width.
+  **A sub-task's title shrinks, its pill and menu do not** (T-258): in « Suivi »'s cards and lines the title sits in a cell that may shrink (`min_w_0`)
+  and wraps in the width that is left; the pill and the « ⋯ » menu keep their own width, so a long title never goes under them, with the panel beside the
+  page or not. The title is cut on the screen only, never in the data. Under 1 360 px the panel is over the page: what it hides is hidden, not overlapped.
 - **The band of messages** (T-167 puts « console ancienne » and « Pilote à relancer » there): a band of fixed height
   at the bottom of the page column, always there. A message is set with `store.setMessage(id, text)` and removed with
   `store.clearMessage(id)`; the band shows the first one set. The only message today is « code older than the clone's ».
