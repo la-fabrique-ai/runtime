@@ -71,8 +71,9 @@ for family in "$@"; do
     contract)
       step "contract: tests/contract/*.test.ts" bash tests/lib/run-node-tests.sh tests/contract/*.test.ts ;;
     bash)
+      # One step per script, each through the runner that cuts the machine off.
       for t in tests/test-*.sh containers/common/tests/test-*.sh; do
-        step "bash: $t" bash "$t"
+        step "bash: $t" bash tests/lib/run-bash-tests.sh "$t"
       done ;;
   esac
 done
