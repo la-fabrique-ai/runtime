@@ -18,7 +18,7 @@ export type HostAlertsReading =
   | { read: true; lines: string[]; computedAt: string; ageMs: number }
   | { read: false; reason: "missing" | "unreadable" | "unknown-version"; ageMs: null }
   // Trop vieux : les dernières lignes gardées restent à côté de la ligne de non-lecture (on ne les efface pas parce qu'elles sont vieilles).
-  | { read: false; reason: "stale"; ageMs: number; lines: string[] };
+  | { read: false; reason: "stale"; ageMs: number; lines: string[]; computedAt: string };
 
 // Écrit d'un coup : fichier temporaire en 0600 dans un dossier 0700, puis renommage.
 export function writeHostAlerts(lines: string[], computedAt: Date, path = hostAlertsPath()): void {
@@ -50,7 +50,7 @@ export function readHostAlerts(now: Date = new Date(), path = hostAlertsPath()):
   if (Number.isNaN(at) || !Array.isArray(lines) || !lines.every((l) => typeof l === "string")) return { read: false, reason: "unreadable", ageMs: null };
   const ageMs = now.getTime() - at;
   // Une horloge qui recule (un instant à venir) n'est pas un résultat frais : il se lit comme trop vieux.
-  if (ageMs < 0 || ageMs > HOST_ALERTS_STALE_MS) return { read: false, reason: "stale", ageMs: Math.max(0, ageMs), lines: lines as string[] };
+  if (ageMs < 0 || ageMs > HOST_ALERTS_STALE_MS) return { read: false, reason: "stale", ageMs: Math.max(0, ageMs), lines: lines as string[], computedAt: new Date(at).toISOString() };
   return { read: true, lines: lines as string[], computedAt: new Date(at).toISOString(), ageMs };
 }
 
@@ -68,4 +68,12 @@ export function hostAlertLines(now: Date = new Date(), path = hostAlertsPath()):
   const r = readHostAlerts(now, path);
   if (r.read) return { lines: r.lines, ageMs: r.ageMs };
   return { lines: [hostAlertsNotRead(r), ...(r.reason === "stale" ? r.lines : [])], ageMs: r.ageMs };
+}
+
+// Le champ `hostAlerts` de la lecture `status` (T-225.1) : les mêmes lignes que `hostAlertLines` (la ligne de non-lecture comprise, jamais une
+// liste vide à sa place) et l'instant du calcul du résultat gardé, `null` quand il n'y en a pas de lisible.
+export function hostAlertsField(now: Date = new Date(), path = hostAlertsPath()): { lines: string[]; computedAt: string | null } {
+  const r = readHostAlerts(now, path);
+  const computedAt = r.read || r.reason === "stale" ? r.computedAt : null;
+  return { lines: hostAlertLines(now, path).lines, computedAt };
 }

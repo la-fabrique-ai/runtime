@@ -44,6 +44,9 @@ export const statusResult = z.looseObject({
   // T-241.2 (capacité `host.update-lock`) : une mise à jour ou une installation est en cours depuis ce poste (texte d'un poste, jamais une clé ni un chemin) ;
   // absent sans verrou, et d'un hôte plus ancien.
   updateLock: z.looseObject({ station: str, kind: z.enum(["update", "install"]), since: str, until: str }).optional(),
+  // T-225.1 : les alertes de l'hôte gardées par sa surveillance (capacité `status.host-alerts`) : les lignes, la ligne de non-lecture
+  // comprise (jamais une liste vide à sa place), et l'instant du calcul (`null` sans résultat lisible). Absent d'un hôte plus ancien.
+  hostAlerts: z.looseObject({ lines: z.array(str), computedAt: str.nullable() }).optional(),
 });
 
 export const ticketsListResult = z.looseObject({
@@ -358,7 +361,7 @@ export type StatusTicketLine = {
 };
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
 // `contributor` : les dépôts en mode contributeur (leurs noms) ; absent sans aucun, et d'un hôte plus ancien.
-export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean; pilotRestart?: { pending?: { reason: string; at: string | null; since?: string }; last?: string }; contributor?: string[] };
+export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean; pilotRestart?: { pending?: { reason: string; at: string | null; since?: string }; last?: string }; hostAlerts?: { lines: string[]; computedAt: string | null }; contributor?: string[] };
 
 // Ce que rendent launch.read et launch.write : la liste de lancement d'un dépôt, null quand il n'en a pas.
 export const launchResult = z.looseObject({ repository: repositoryName, launch: launchSchema.nullable() });
