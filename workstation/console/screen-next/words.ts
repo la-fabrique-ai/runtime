@@ -728,6 +728,7 @@ export const WORDS = {
     viewerPrev: "Précédente", viewerNext: "Suivante", viewerClose: "Fermer", viewerEscape: "Échap ferme la capture ; ← et → passent à l’autre.", capturesMore: (n: number) => `${n} image${n > 1 ? "s" : ""} pas encore reçue${n > 1 ? "s" : ""} de l’hôte : elles viennent à la prochaine lecture.`,
     noCapture: { "no-interface": "Aucune capture : le changement ne touche pas d’interface.", "no-tool": "Aucune capture : l’exécuteur de la QA n’a pas de quoi en prendre.", failed: "Aucune capture : la prise a échoué.", "not-given": "Aucune capture : la QA n’en a pas jointe." } as Record<string, string>,
     noCaptureNote: (text: string) => `Note de la QA : ${text}`, capturesOldHost: "L’hôte ne sait pas encore donner les captures de la QA.", capturesUnreadable: "Les captures de la QA n’ont pas pu être lues sur l’hôte.",
+    screenUnseen: "Écran non regardé", screenUnseenTitle: "Le ticket change un écran et la QA ne l’a pas regardé.", viewerCapture: "Capture", viewerMockup: "Maquette",
     capturePending: "pas encore reçue", noCaption: "(sans légende)", refused: (label: string, reason: string) => `Image refusée : ${label} · ${reason}`, transverse: "transversale",
   },
   review: {

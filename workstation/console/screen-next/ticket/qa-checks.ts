@@ -1,3 +1,5 @@
+import type { MockupRef } from "../../engine/contract.ts";
+import type { MockupShown } from "./qa-viewer.ts";
 // The boxes the human ticks on « À essayer par vous »: for the human alone, kept on this machine, by ticket and by dossier. They go nowhere else (no verb of the
 // protocol carries them), decide no gesture and are no proof of a review. A new dossier (another commit, or other tests) is another key: its boxes start empty.
 export type TestLine = { run: string; expect: string };
@@ -15,5 +17,5 @@ export function dossierKey(commit: string | null, tests: TestLine[] | null): str
 }
 
 /** What the page reads of the boxes. */
-export type QaReads = { checked(ticket: string, dossier: string): ReadonlySet<number>; prOpen(id: string): boolean; /** The capture open in large for this ticket (T-233.1), or null. */ viewing(ticket: string): string | null };
-export const NO_QA_READS: QaReads = { checked: () => new Set(), prOpen: () => false, viewing: () => null };
+export type QaReads = { checked(ticket: string, dossier: string): ReadonlySet<number>; prOpen(id: string): boolean; /** The capture open in large for this ticket (T-233.1), or null. */ viewing(ticket: string): string | null; /** The mock-up of a capture, once read (T-233.2): null while it is read or when the host gives none. */ mockup(ticket: string, ref: MockupRef): MockupShown | null };
+export const NO_QA_READS: QaReads = { checked: () => new Set(), prOpen: () => false, viewing: () => null, mockup: () => null };

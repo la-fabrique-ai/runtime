@@ -9,13 +9,14 @@ import { COLORS } from "../theme.ts";
 import { WORDS } from "../words.ts";
 import { attentionBlock, frameGapBlock, lastRoundBlock, notesBlock, proposalsBlock, roundsBlock, summaryBlock, testsBlock, verdictHead, type QaHandlers } from "./qa-blocks.ts";
 import { capturesBlock } from "./qa-captures.ts";
+import { mockupRefOf } from "../ticket/qa-viewer.ts";
 import { shape } from "./skeleton.ts";
 
 export type { QaHandlers };
 
 export function qaTab(m: QaModel, widths: ShellWidths, handlers: QaHandlers) {
   if (m.reading) return v_flex().id("qa-tab").flex_none().w_full().gap(12).child(shape(900, 64)).child(shape(640, 110)).child(shape(640, 150));
-  const open = (id: string) => handlers.onCapture(m.ticket, id);
+  const open = (id: string) => handlers.onCapture(m.ticket, id, mockupRefOf(m.captures, id));
   const left = [
     ...(m.summary === null ? [] : [summaryBlock(m.summary)]),
     ...(m.tests === null ? [] : [testsBlock(m, handlers.onTest)]),

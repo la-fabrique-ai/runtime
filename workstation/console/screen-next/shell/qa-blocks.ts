@@ -2,6 +2,7 @@
 // no colour of its own). The verdict's colour comes from the pass's field and the sensitivity from the host's word, never from a text of the folder.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
+import type { MockupRef } from "../../engine/contract.ts";
 import type { QaDefect, QaHead, QaModel, QaRound } from "../ticket/tab-qa.ts";
 import { COLORS, TONES } from "../theme.ts";
 import { WORDS } from "../words.ts";
@@ -13,7 +14,7 @@ export type QaHandlers = {
   onProposal(id: string): void;
   onTour(): void;
   /** Open the capture of this ticket in large (T-233.1), or close it (Escape, the button, a press outside); the neighbours are opened the same way. */
-  onCapture(ticket: string, id: string): void;
+  onCapture(ticket: string, id: string, mockup?: MockupRef): void;
   onCaptureClose(): void;
 };
 
@@ -44,6 +45,7 @@ export function verdictHead(head: QaHead, onTour: () => void) {
       .child(div().text_size(15).font_semibold().text_color(head.verdict === "none" ? COLORS.text : COLORS.text).child(title))
       .children(counts === "" ? [] : [div().text_size(12.5).text_color(COLORS.muted).child(counts)])
       .children(head.running && head.verdict !== "none" ? [div().text_size(12.5).text_color(COLORS.muted).child(q.running)] : []))
+    .children(head.screenUnseen ? [pill(q.screenUnseen, TONES.alert.fg, TONES.alert.bg).id("qa-screen-unseen").tooltip(q.screenUnseenTitle)] : [])
     .children(word === null ? [] : [pill(q.sensitivity[word] ?? q.sensitivityOther(word), sensitivityTone(word).fg, sensitivityTone(word).bg)])
     .child(go);
 }

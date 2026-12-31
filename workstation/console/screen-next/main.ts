@@ -191,7 +191,7 @@ export default class NextConsole extends View {
     const follow = new FollowStore(ticket, () => Date.now());
     this.answers = new AnswerDrafts(() => TextareaState.new({ placeholder: WORDS.follow.answerPlaceholder, rows: 3 }), (q, text) => follow.answer(q, text));
     const pilotSession = new PilotSessionStore(write, notify, () => { if (this.stores !== null) this.readChat(this.stores.chat); this.pilotWindowTick(); });
-    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, team: teamPage, notebook, briefs, briefPage, pilotPage, pilotSession, project, hosts, newTicket, follow, chain: new ChainStore(ticket, follow), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify),
+    this.stores = { shell: shellStore, you, pilot, brief, ticket, tickets, team: teamPage, notebook, briefs, briefPage, pilotPage, pilotSession, project, hosts, newTicket, follow, chain: new ChainStore(ticket, follow), docs: new DocStore(ticket), chat: new PilotChat(pilot, () => Date.now(), notify), qa: new QaStore(shared(QA_CHECKS), (kept) => { setShared(QA_CHECKS, kept); }, notify, read),
       review: new ReviewStore(read, shared(TOUR_SEEN), (kept) => { setShared(TOUR_SEEN, kept); }, notify), decide: new DecideStore(launcher, engineMarker(read, write), () => home(), notify) };
     this.filterField = InputState.new({ placeholder: WORDS.review.filterPlaceholder });
     this.filterField.on("change", () => { const o = ticket.open; if (o !== null) this.stores?.review.setFilter(`${o.host}/${o.key}`, this.filterField?.value() ?? ""); });
@@ -572,7 +572,7 @@ export default class NextConsole extends View {
         onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTicket: (key) => { const o = t.open; if (o !== null) t.openTicket(o.host, key); }, onTerminal: () => { if (this.stores !== null) this.openPilotPage(this.stores); },
       },
       qa: { onTest: (ticket, dossier, index) => qa.toggle(ticket, dossier, index), onProposal: (id) => qa.togglePr(id), onTour: () => t.setTab("review"),
-        onCapture: (ticket, id) => { qa.openCapture(ticket, id); this.menuFocus?.focus(); }, onCaptureClose: () => qa.closeCapture() },
+        onCapture: (ticket, id, mockup) => { qa.openCapture(ticket, id, mockup); this.menuFocus?.focus(); }, onCaptureClose: () => qa.closeCapture() },
       review: this.reviewHandlers(page, t, chat, review, decide),
       reviewExtras: { filterField: this.filterField, confirming: decide.confirming === `${t.open?.host}/${t.open?.key}`, failed: decide.failed !== null, unknown: decide.unknown !== null },
       doc: {

@@ -34,6 +34,8 @@ export type YouRow = {
   gestures: Gesture[];
   /** The plan version the gestures done here name; null when the detail does not say. */
   version: number | null;
+  /** The host's mark « screen not looked at » (T-232); false without it, and on a host that does not give it. */
+  screenUnseen: boolean;
 };
 export type YouRows = { asked: YouRow[]; held: YouRow[]; order: { asked: string[]; held: string[] } };
 
@@ -94,6 +96,7 @@ function rowOf(issue: IssueSummary, detail: Loadable<IssueDetail> | undefined, n
     context: contextState(view.reason?.code, issue, detail),
     gestures: gesturesFor(info, read, view.reason?.code),
     version: versionOf(read),
+    screenUnseen: issue.screenUnseen === true,
   };
 }
 

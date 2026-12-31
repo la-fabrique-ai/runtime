@@ -100,7 +100,7 @@ async function captures(key: string) {
   if (key !== "T-2") return undefined;
   const appRoot = process.env.HERDR_APP_HOME ?? null;
   const home = process.env.FORGE_CONSOLE_HOME ?? process.env.MISSION_CONTROL_HOME ?? join(homedir(), ".config", "agent-forge", "console");
-  return capturesOf({ ticket: key, status: "human-review", qaPasses: 1, reading: T2_CAPTURES, announced: async () => true, cache: new CapturesCache(join(appRoot ?? home, "captures", HOST)), appRoot,
+  return capturesOf({ ticket: key, status: "human-review", qaPasses: 1, briefs: ["notes/exports/brief.md", "notes/exports/mockup.png"], reading: T2_CAPTURES, announced: async () => true, cache: new CapturesCache(join(appRoot ?? home, "captures", HOST)), appRoot,
     fetchImage: async (id) => ({ format: "png", bytes: IMAGES[id]! }) });
 }
 

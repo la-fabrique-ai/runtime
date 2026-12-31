@@ -38,7 +38,7 @@ export const IMAGES: Record<string, Buffer> = { [A]: samplePng(1280, 820, 6, [77
 export const T2_CAPTURES = {
   round: 1, at: "2026-01-02T09:30:00Z", refused: [], none: null,
   items: [
-    { id: A, format: "png", caption: "The list page at 1280 pixels", subtask: "T-2.2", bytes: IMAGES[A]!.length, width: 1280, height: 820 },
+    { id: A, format: "png", caption: "The list page at 1280 pixels", subtask: "T-2.2", bytes: IMAGES[A]!.length, width: 1280, height: 820, mockup: "mockup.png" },
     { id: B, format: "png", caption: "The list page on a phone", subtask: null, bytes: IMAGES[B]!.length, width: 390, height: 760 },
   ],
 };

@@ -333,7 +333,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       // T-181.2: the captures of the last QA folder, from the cache of this machine (a host that does not announce them is said, never guessed).
       const captures = await capturesOf({
         ticket: key, status: whole.ticket.status, qaPasses: (whole.qa ?? []).length, reading: (read as { captures?: unknown }).captures,
-        announced: () => hostAnnounces(forge, home, "ticket.captures"), cache: capturesCache(), appRoot,
+        announced: () => hostAnnounces(forge, home, "ticket.captures"), cache: capturesCache(), appRoot, briefs: whole.briefs?.map((b) => b.path),
         fetchImage: async (capture) => {
           const got = decodeCapture((await call(forge.host, "capture.read", { id: key, capture })).data, capture);
           if (got === null) throw new Error("the host's image is not the one asked for");
@@ -369,7 +369,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
     const issueShown = (key: string, whole: Awaited<ReturnType<typeof ticket>>, mission: MissionDetail | undefined) => {
       const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
       // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
-      const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, stage: whole.stage, state: whole.state, stateReason: whole.stateReason, stateSince: whole.stateSince, briefs: whole.briefs?.map((b) => b.path), sensitivity: whole.tour?.sensitivity ?? undefined, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+      const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, stage: whole.stage, state: whole.state, stateReason: whole.stateReason, stateSince: whole.stateSince, briefs: whole.briefs?.map((b) => b.path), screenUnseen: whole.screenUnseen, sensitivity: whole.tour?.sensitivity ?? undefined, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
       // Who waits for it is in the list, not in the ticket: the list the engine already holds (never a read of its own, the page does not wait for it);
       // without one, or an old one, the own priority shows and the next read of the page completes it.
       const held = shownLists.get(host);
