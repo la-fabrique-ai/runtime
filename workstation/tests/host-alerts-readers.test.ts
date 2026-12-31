@@ -1,5 +1,5 @@
 // T-225.2: `forge tickets` and the loop of `forge` show the host's alerts, read in `status` when the host announces
-// `status.host-alerts`, else in the list; each line once, an unread line like the others, the control's problems kept.
+// `status.host-alerts`, else in the list; an unread line like the others, the control's problems kept.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -63,7 +63,7 @@ test("the loop of forge shows the alerts at the home, read in `status` when anno
   }
 });
 
-test("the reader reads `status` at most once in 30 seconds and shows each line once", async () => {
+test("the reader reads `status` at most once in 30 seconds", async () => {
   const ctx = fakeContext({ rules: [hello(["status.host-alerts"]), status([MEMORY])] });
   let clock = 0;
   const read = problemsReader(ctx, host, () => clock);

@@ -1,5 +1,5 @@
 // T-225.2: where the engine reads the host's alerts (the old console's yellow notes, through `issues.list` and `missions.list`):
-// in `status` when the host announces `status.host-alerts`, at most every 30 seconds, each line once; in the list's `problems` otherwise.
+// in `status` when the host announces `status.host-alerts`, at most every 30 seconds; in the list's `problems` otherwise.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ALERTS_UNREAD, forgetHostAlerts } from "../console/engine/forge.ts";
