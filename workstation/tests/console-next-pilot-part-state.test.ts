@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { IntentReader, nextIntent, readIntent, readSnapshot } from "../console/screen-next/pilot/part-state.ts";
 
 const snap = () => ({
-  host: "h", widths: { railPx: 60, menuPx: 216, menuIcons: false, sideBeside: true, gesturesBelow: false, panelOver: false, outline: false },
+  host: "h", widths: { railPx: 60, menuPx: 216, menuIcons: false, sideBeside: true, gesturesBelow: false, panelOver: false, outline: false, panelBeside: false },
   rail: { state: "hosts", items: [{ host: "h", name: "H", initials: "h", count: { kind: "loading" }, chosen: true, unreadable: false, old: false }] },
   menu: { project: "P", entries: [{ key: "pilot", icon: "compass", count: null, opens: { kind: "here", page: "pilot" }, selected: true }] },
   model: { state: "working", head: null, restart: false, body: "terminal", button: "new-session", queue: { kind: "ready", lines: [{ key: "T-1", title: "t", on: null, since: "", rank: 1 }], working: null } },

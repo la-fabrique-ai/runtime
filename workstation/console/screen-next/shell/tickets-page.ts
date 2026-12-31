@@ -76,7 +76,7 @@ export function ticketsPage(view: TicketsView) {
     ...(model.stale !== null ? [note(`${WORDS.tickets.stale} ${model.stale}`)] : []),
   ];
   const more = model.more > 0 ? [h_flex().flex_none().justify_center().pt(8).child(button("tickets-more", WORDS.tickets.more(model.more), {}, handlers.onMore))] : [];
-  const rows = model.phase === "reading" ? Array.from({ length: SKELETON_ROWS }, (_, i) => skeletonTicketRow(folds, i)) : model.rows.map((row) => ticketRow(row, folds, handlers.onOpen, titleBudget(view.widths, view.pilot !== null)));
+  const rows = model.phase === "reading" ? Array.from({ length: SKELETON_ROWS }, (_, i) => skeletonTicketRow(folds, i)) : model.rows.map((row) => ticketRow(row, folds, handlers.onOpen, titleBudget(view.widths)));
   const body = v_flex().id("tickets-list").flex_1().min_h_0().overflow_y_scrollbar().px(24).pb(24).gap(8)
     .children(notes).children(rows).children(emptyList(model, handlers)).children(more);
   const main = v_flex().id("tickets-main").flex_1().min_w_0().h_full().relative()

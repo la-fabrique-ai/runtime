@@ -65,7 +65,7 @@ function tabBody(view: TicketView) {
   if (page.frame === "reading") return v_flex().flex_none().gap(12).child(shape(640, 90)).child(shape(640, 56));
   if (page.empty !== null) return div().text_size(13).text_color(COLORS.faint).child(page.empty);
   if (page.development !== null) return developmentTab(page.development, view.widths, page.busy, view.follow.subtasks);
-  if (page.doc !== null) return docTab(page.doc, page.busy, view.doc);
+  if (page.doc !== null) return docTab(page.doc, page.busy, view.doc, view.widths.outline);
   if (page.qa !== null) return qaTab(page.qa, view.widths, view.qa);
   if (page.review !== null) return reviewTab(page.review, page.key, view.widths.sideBeside, view.review, page.decide, view.reviewExtras);
   if (page.questions !== null) return questionsTab(page.questions, page.busy, view.questions);

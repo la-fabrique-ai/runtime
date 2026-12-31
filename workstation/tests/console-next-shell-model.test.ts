@@ -211,8 +211,8 @@ test("widths: the Pilot's panel is beside the page where the page keeps its room
   assert.deepEqual([1440, 1360, 1359, 1200, 1199, HALF, HALF - 1].map(over), [false, false, true, true, true, true, true]);
   for (const width of [1440, 1200, HALF, HALF - 1]) {
     assert.equal(rowRoom(width, widthsFor(width), false), rowRoom(width, widthsFor(width), true) + (over(width) ? 0 : PILOT_PANEL_PX), `${width}: only a panel beside narrows the page`);
-    const [closed, open] = [titleBudget(widthsFor(width), false), titleBudget(widthsFor(width), true)];
-    assert.equal(over(width) ? open === closed : open < closed, true, `${width}: the title budget takes the 340 px off only for a panel beside`);
+    const [closed, open] = [titleBudget(widthsFor(width)), titleBudget(widthsFor(width, true))];
+    assert.equal(over(width) ? open === closed : open < closed, true, `${width}: the title budget shrinks only for a panel beside`);
   }
 });
 

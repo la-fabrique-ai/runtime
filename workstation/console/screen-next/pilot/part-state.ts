@@ -74,7 +74,7 @@ function menuAndRail(v: Record<string, unknown>): { rail: RailModel; menu: MenuM
 }
 
 const widthsOf = (v: unknown): ShellWidths | null =>
-  obj(v) && typeof v.railPx === "number" && typeof v.menuPx === "number" && typeof v.menuIcons === "boolean" && typeof v.sideBeside === "boolean" && typeof v.gesturesBelow === "boolean" && typeof v.panelOver === "boolean" && typeof v.outline === "boolean" ? v as ShellWidths : null;
+  obj(v) && typeof v.railPx === "number" && typeof v.menuPx === "number" && typeof v.menuIcons === "boolean" && typeof v.sideBeside === "boolean" && typeof v.gesturesBelow === "boolean" && typeof v.panelOver === "boolean" && typeof v.outline === "boolean" && typeof v.panelBeside === "boolean" ? v as ShellWidths : null;
 
 /** The snapshot as a part reads it, or nothing: the part then draws nothing. */
 export function readSnapshot(raw: unknown): PartSnapshot | null {

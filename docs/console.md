@@ -123,7 +123,10 @@ arrow (the same closed list as the switch, on the host the new console shows: th
 - **Widths.** Exact at 1440 px and at 960 px, a blend between. From 1200 px the page's right column is beside the
   list; under it, below it, and a row's gestures go below its text. Under 960 px the menu keeps its icons. The Pilot's panel (340 px) is
   beside the page from 1360 px (the page keeps about 740 px or more); under it, it is **over** the page, at its right and as high as the page, which
-  keeps its whole width underneath: closing the panel replaces nothing. The
+  keeps its whole width underneath: closing the panel replaces nothing. **The page counts the width it has left** (T-258): with the panel
+  beside, the page's choices (the column beside or below the list, a row's gestures, a document's outline, the cards, the title budget) are made on
+  the window's width less the panel's (`widthsFor(width, panelOpen)`, `pageWidth`), with the same thresholds (960, 1200); the menu and the rail follow the
+  window; opening or closing the panel beside the page redraws (`widthsKey`). The
   first drawing asks the window (`viewport_size()`), then `on_size_change` keeps the width.
 - **The band of messages** (T-167 puts « console ancienne » and « Pilote à relancer » there): a band of fixed height
   at the bottom of the page column, always there. A message is set with `store.setMessage(id, text)` and removed with
