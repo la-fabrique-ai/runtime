@@ -927,7 +927,7 @@ export type BriefPageFileRead = { host: string; set: string; path: string; shown
 );
 
 /** What the host answered to `ticket.prepare`, as it says it (T-197). `readBack`: the answer was lost and the preparation was found by reading the ticket. */
-export interface PrepareResult { host: string; ticket: string; already: boolean; phase: string | null; pilot: "told" | "started" | "not told" | null; readBack?: true }
+export interface PrepareResult { host: string; ticket: string; already: boolean; phase: string | null; pilot: "told" | "started" | "not told" | "pending" | null; readBack?: true }
 
 /** One file of « Voir ce qui change »: the host's text against this machine's. */
 export interface BriefFileChange {

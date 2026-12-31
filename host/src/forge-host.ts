@@ -19,6 +19,7 @@ import { cmdApi } from "./commands/internal/api-serve.ts";
 import { cmdNotify } from "./commands/internal/notify.ts";
 import { cmdTeam } from "./commands/team/index.ts";
 import { cmdHcExec } from "./commands/internal/hc-exec.ts";
+import { cmdPilotWake } from "./commands/internal/pilot-wake.ts";
 import { cmdPilot } from "./commands/pilot.ts";
 import { cmdRpc, cmdRpcSession } from "./workstation-api/server.ts";
 import { help } from "./services/help.ts";
@@ -67,6 +68,7 @@ function dispatch(
       return laptop.session ? cmdRpcSession(ctx) : cmdRpc(ctx);
     case "notify": return cmdNotify(ctx, a, b, notice);
     case "hc-exec": return cmdHcExec(ctx, a, b);
+    case "pilot-wake": return cmdPilotWake(ctx, a, b);
     case "pilot":
       if (a === "send" || a === "messages") throw new UsageError(ON_THE_LAPTOP(a));
       return cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });

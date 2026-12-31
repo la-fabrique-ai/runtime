@@ -829,6 +829,23 @@ dropped; it is not retried, the fixes being created and their review marked. The
 to `request.answer`, `comment` to a gesture that adds one, `subtasks` to the
 split's approval.
 
+**Answering before the Pilot is woken** (T-248.1; capability `ticket.answer-first` of `hello`). A request for the
+gestures that give the Pilot what follows (`ticket.note`, `tell`, `comment`, `pause`, `resume`, `request-change`,
+`withdraw-change`, `approve`, `launch`, `decide-brief` and `request.answer`) may carry `answerFirst: true` (a strict boolean; any
+other value is `usage`). The host then answers as soon as the orchestrator has written the gesture, and the wake (reading the
+Pilot's session, starting it if needed, passing the hand, or typing the fixed line of a pause or a resume, which never starts the
+Pilot) goes on after the answer, in a detached `forge-host pilot-wake` program that keeps neither a secret nor the workstation's
+SSH connection. It is bounded: 180 s at most, one wake at a time per ticket (a gesture that comes while one runs only asks it for one
+more turn; a replayed gesture, answered `already`, asks for nothing), eight tickets at once. The answer's `pilot` then takes the new
+value `pending` (the wake goes on, nothing is known yet), or `not told` with the `pilot-not-told` warning when the wake could not
+start (past the bound, or the program could not be launched); the gesture is done in both cases and is not to be sent again. A
+wake that fails later changes nothing in the answer, which was sent: it is read where the page already reads a Pilot that has not
+answered (the ticket's "the Pilot has not answered" note and its "to you" state, and the Pilot's queue of lines, its reminders and
+the "Relaunch the Pilot" gesture catch the rest, as for any Pilot not told). Without the request, or on a host without the
+capability, the answer is exactly the one above, with the wake inside the write. A workstation that does not ask never sees
+`pending`: its decoder, which refuses an unknown value, is the reason the request exists. The command line (`forge ticket approve`
+and the others) does not ask.
+
 `ticket.new` carries `gesture` too, kept on the ticket: a
 ticket that already carries it, whatever its status, is answered with
 `"already": true` and its id, and nothing is created. Its line names the

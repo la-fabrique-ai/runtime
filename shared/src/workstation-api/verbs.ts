@@ -18,6 +18,9 @@ import { BRIEF_REQUEST_NOTE_RAW_MAX } from "./brief-request.ts";
 // Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés ; la borne d'un titre
 // (TICKET_TITLE_MAX) en est importée : une seule valeur pour le canal, l'hôte et ce schéma.
 const ticketId = z.string().regex(/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/, "a ticket id such as T-12");
+// T-248.1 (capacité `ticket.answer-first`) : le poste demande que l'hôte réponde dès que le geste est écrit et réveille le Pilote après.
+// Un booléen strict ; sans lui, la réponse est celle d'avant, réveil dans l'écriture.
+const answerFirst = z.boolean().optional();
 const gesture = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "1 to 64 characters of A-Z, a-z, 0-9, ., _ and -");
 // Un exécuteur, une branche de sous-tâche et une pointe (le sha d'un objet git) : executor.branch et executor.abandon.
 const executor = z.string().regex(/^agent-executor-[1-9][0-9]*$/, "an executor such as agent-executor-1");
@@ -141,14 +144,14 @@ export const VERBS = {
   }), r.gestureResult, GESTURE),
   // Il rafraîchit les clones du Pilote (60 s aujourd'hui).
   "ticket.prepare": write(90_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
-  "ticket.note": write(30_000, z.strictObject({ id: ticketId, text, gesture }), r.gestureResult, GESTURE),
-  "ticket.tell": write(30_000, z.strictObject({ id: ticketId, text, gesture }), r.gestureResult, GESTURE),
+  "ticket.note": write(30_000, z.strictObject({ id: ticketId, text, gesture, answerFirst }), r.gestureResult, GESTURE),
+  "ticket.tell": write(30_000, z.strictObject({ id: ticketId, text, gesture, answerFirst }), r.gestureResult, GESTURE),
   // Le commentaire de l'humain à toute étape (T-145, capacité `ticket.comment`) : il remplace note et tell, qui restent reçus.
-  "ticket.comment": write(30_000, z.strictObject({ id: ticketId, text, gesture }), r.gestureResult, GESTURE),
+  "ticket.comment": write(30_000, z.strictObject({ id: ticketId, text, gesture, answerFirst }), r.gestureResult, GESTURE),
   // La pause d'un ticket et sa reprise (T-151, capacité `ticket.pause`) : le chemin de `forge-host team pause-ticket` et `resume-ticket`,
   // par le canal de l'humain. Rejoués, ils ne posent rien de plus (`already`). La pause est refusée pour un ticket fini ou annulé (`phase`).
-  "ticket.pause": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
-  "ticket.resume": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  "ticket.pause": write(30_000, z.strictObject({ id: ticketId, answerFirst }), r.gestureResult, GESTURE),
+  "ticket.resume": write(30_000, z.strictObject({ id: ticketId, answerFirst }), r.gestureResult, GESTURE),
   // Enchaîner, faire passer, fermer un ticket fusionné (T-160, capacités `ticket.chain`, `ticket.pass`, `ticket.merged`) : le chemin de
   // `forge-host team chain-ticket`, `pass-ticket` et `merge-ticket`, par le canal de l'humain, en deux temps : sans `confirm`, une lecture
   // qui dit ce que le geste ferait et ne change rien ; avec `confirm`, il le fait. `on` : poser (vrai) ou retirer (faux). Aucun texte du
@@ -160,9 +163,9 @@ export const VERBS = {
   // Retiré (T-165) : plus offert dans `actions`, et sans effet ni erreur (le canal répond « déjà » sans rien écrire) pour un poste
   // ancien qui l'envoie encore ; canal de l'humain seulement. À retirer pour de bon quand aucun poste connu ne l'envoie plus.
   "ticket.spec-request": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
-  "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
+  "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture, answerFirst }), r.gestureResult, GESTURE),
   // Retirer la demande de changement d'un ticket parti (T-146, capacité `ticket.change`) : les transitions du ticket reprennent.
-  "ticket.withdraw-change": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  "ticket.withdraw-change": write(30_000, z.strictObject({ id: ticketId, answerFirst }), r.gestureResult, GESTURE),
   // Reprendre un ticket annulé (T-146, capacité `ticket.resume-cancelled`) : un nouveau ticket relié, parti des branches de l'ancien, dont la spec
   // et le plan sont à approuver. `id` est le ticket annulé ; `gesture` rend le geste rejouable (le même geste ne crée pas deux tickets).
   "ticket.resume-cancelled": write(30_000, z.strictObject({ id: ticketId, gesture }), r.gestureResult, GESTURE),
@@ -170,16 +173,16 @@ export const VERBS = {
   // transitions reprennent), `change` (une nouvelle version de la spec ou du plan : `file`, `revision`, `text` et `gesture`, comme
   // `ticket.request-change`) ou `cancel` (le ticket est annulé).
   "ticket.decide-brief": write(30_000, z.strictObject({
-    id: ticketId, decision: z.enum(["continue", "change", "cancel"]), file: file.optional(), revision: seq.optional(), text: text.optional(), gesture: gesture.optional(),
+    id: ticketId, decision: z.enum(["continue", "change", "cancel"]), file: file.optional(), revision: seq.optional(), text: text.optional(), gesture: gesture.optional(), answerFirst,
   }), r.gestureResult, GESTURE),
   // `discard` et `confirm` (T-146, capacité `ticket.plan-fates`) : après le départ, les sous-tâches à refaire qui repartent de leur base, et le oui qu'elles demandent.
   "ticket.approve": write(30_000, z.strictObject({
     id: ticketId, file, revision: seq,
     discard: z.array(z.string().regex(/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}\.[A-Za-z0-9.-]{1,30}$/, "a sub-task such as T-12.3")).max(50).optional(),
-    confirm: z.literal(true).optional(),
+    confirm: z.literal(true).optional(), answerFirst,
   }), r.gestureResult, GESTURE),
   // Lancer : crée les sous-tâches du plan approuvé et fait partir le ticket (T-133). Approuver le plan ne le fait pas.
-  "ticket.launch": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  "ticket.launch": write(30_000, z.strictObject({ id: ticketId, answerFirst }), r.gestureResult, GESTURE),
   // Cocher ou décocher une option du ticket (T-133) : approuver la spec, approuver le plan, lancer. Seul l'humain le fait.
   "ticket.option": write(30_000, z.strictObject({ id: ticketId, option: z.enum(OPTION_NAMES), on: z.boolean() }), r.gestureResult, GESTURE),
   "ticket.cancel": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
@@ -206,7 +209,7 @@ export const VERBS = {
   // Une demande d'un développeur (`text`), ou une question du Pilote (`revision`, et
   // `accept` ou `text`) : les deux formes d'une réponse en un verbe.
   "request.answer": write(30_000, z.strictObject({
-    id: ticketId, request: seq, text: text.optional(), accept: z.literal(true).optional(), revision: z.number().int().min(0).optional(),
+    id: ticketId, request: seq, text: text.optional(), accept: z.literal(true).optional(), revision: z.number().int().min(0).optional(), answerFirst,
   }), r.gestureResult, GESTURE),
   "pilot.messages": read(30_000, z.strictObject({}), r.pilotMessagesResult, [...CONTROL, "pilot-session-unverified"]),
   "pilot.send": write(300_000, z.strictObject({
