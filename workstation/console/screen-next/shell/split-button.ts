@@ -5,6 +5,7 @@ import { div } from "gpui-kit";
 import type { FocusHandle } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { COLORS } from "../theme.ts";
+import { WORDS } from "../words.ts";
 import { icon } from "./icon.ts";
 import { listMenu, type ListLine } from "./list-menu.ts";
 
@@ -33,7 +34,7 @@ export function splitButton(id: string, view: SplitView, h: SplitHandlers) {
   const main = h_flex().id(`${id}-main`).flex_none().w(mainWidth(view.labels)).h(30).rounded_l(8).items_center().justify_center().text_size(13).font_semibold()
     .border_1().border_color(edge.border).bg(edge.bg).text_color("#FFFFFF");
   const arrow = h_flex().id(`${id}-arrow`).flex_none().w(ARROW).h(30).rounded_r(8).items_center().justify_center()
-    .border_1().border_color(edge.border).bg(edge.bg).tooltip(view.more);
+    .border_1().border_color(edge.border).bg(edge.bg).tooltip(view.busy ? WORDS.chain.busyReason : view.more);
   const mainPart = view.busy ? main.opacity(0.5).child(div().child(view.label)) : main.cursor_pointer().hover((s) => s.bg("#6E6EF5")).on_click(() => h.onMain()).child(div().child(view.label));
   const arrowPart = (view.busy ? arrow.opacity(0.5) : arrow.cursor_pointer().hover((s) => s.bg("#6E6EF5")).on_click(() => h.onArrow())).child(icon("chevron-down", 14, "#FFFFFF"));
   const row = h_flex().id(id).relative().flex_none().child(mainPart).child(arrowPart);

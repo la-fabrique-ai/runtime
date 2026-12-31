@@ -4,6 +4,7 @@
 // changed refuses, an unknown outcome is read back. The screen never ticks an option on its own: only the click on the explicit label does it (here).
 import type { IssueDetail, TicketOption } from "../../engine/contract.ts";
 import { listKey } from "../state/list-keys.ts";
+import { chainEntries, type MenuEntry } from "../state/chain-entries.ts";
 import { valueOf } from "../state/loadable.ts";
 import { WORDS } from "../words.ts";
 import type { FollowStore } from "./follow-store.ts";
@@ -17,7 +18,7 @@ const OPTIONS: { option: TicketOption; done: string }[] = [
 ];
 /** What is left for the human after a chain stopped on its second gesture. */
 type Left = { key: string; what: "start" | "approve" | "options" };
-export type MenuEntry = { id: string; label: string };
+export type { MenuEntry };
 /** The version the main button or the banner approves, as the host offered it when the page was drawn. */
 export type ApproveRef = { file: "spec" | "split"; revision: number };
 
@@ -32,10 +33,8 @@ export class ChainStore {
 
   constructor(ticket: TicketStore, follow: FollowStore) { this.t = ticket; this.follow = follow; ticket.onCloseChainMenu = () => { this.menuOpen = false; }; }
 
-  /** The only entry of the menu for the file shown: the plan's « Approuver seulement », the spec's « sans moi ». */
-  entries(file: "spec" | "split"): MenuEntry[] {
-    return file === "split" ? [{ id: "only", label: WORDS.chain.only }] : [{ id: "auto", label: WORDS.chain.auto }];
-  }
+  /** The entries of the menu for the file shown: the plan's « Approuver seulement », the spec's two « sans moi ». */
+  entries(file: "spec" | "split"): MenuEntry[] { return chainEntries(file); }
 
   toggleMenu(at = ""): void { if (this.t.busy !== null) return; const open = !(this.menuOpen && this.menuAt === at); this.t.closeMenus(); this.menuOpen = open; this.menuAt = at; this.menuIndex = 0; this.t.changed(); }
   closeMenu(): void { if (!this.menuOpen) return; this.menuOpen = false; this.t.changed(); }
@@ -99,13 +98,18 @@ export class ChainStore {
   }
 
   /** At the spec: tick the plan's approval and the start for the next version, check they are ticked, then approve the spec shown. */
-  async approveAuto(shown: number): Promise<void> {
+  approveAuto(shown: number): Promise<void> { return this.approveWith(OPTIONS, shown, WORDS.chain.autoDone); }
+
+  /** « Approuver, plan sans moi »: the plan's approval alone (never the start), then the spec shown; the ticket stops at « Prêt » and waits for the start. */
+  approvePlanAlone(shown: number): Promise<void> { return this.approveWith(OPTIONS.filter((x) => x.option === "approve-plan"), shown, WORDS.chain.autoPlanDone); }
+
+  private async approveWith(wanted: { option: TicketOption; done: string }[], shown: number, doneNote: string): Promise<void> {
     const o = this.begin();
     if (o === null) return;
     try {
       const posed = new Set((valueOf(this.t.detail())?.mission?.options ?? []).map((x) => x.option));
       let sent = 0;
-      for (const { option, done } of OPTIONS) {
+      for (const { option, done } of wanted) {
         if (posed.has(option)) continue;
         if (!this.stillOpen(o)) return;
         const ok = await this.t.runGesture("option", (fresh: IssueDetail, at) => fresh.mission?.gestures?.approve?.spec !== shown ? "changed" : {
@@ -119,9 +123,9 @@ export class ChainStore {
       const fresh = await this.t.before(o.host, o.key).catch(() => null);
       if (fresh === null) { this.t.notice(WORDS.chain.unreadable, "warning"); return; }
       const have = new Set((fresh.mission?.options ?? []).map((x) => x.option));
-      if (!OPTIONS.every((x) => have.has(x.option))) { this.t.notice(WORDS.chain.optionsMissing, "warning"); return; }
+      if (!wanted.every((x) => have.has(x.option))) { this.t.notice(WORDS.chain.optionsMissing, "warning"); return; }
       if (!this.stillOpen(o)) return;
-      if (await this.follow.approve("spec", shown, HELD)) this.t.notice(WORDS.chain.autoDone, "info");
+      if (await this.follow.approve("spec", shown, HELD)) this.t.notice(doneNote, "info");
       else this.left = { key: o.key, what: "approve" };
     } finally { this.end(); }
   }
