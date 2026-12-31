@@ -12,6 +12,9 @@ export type QaHandlers = {
   onTest(ticket: string, dossier: string, index: number): void;
   onProposal(id: string): void;
   onTour(): void;
+  /** Open the capture of this ticket in large (T-233.1), or close it (Escape, the button, a press outside); the neighbours are opened the same way. */
+  onCapture(ticket: string, id: string): void;
+  onCaptureClose(): void;
 };
 
 const q = WORDS.qa;

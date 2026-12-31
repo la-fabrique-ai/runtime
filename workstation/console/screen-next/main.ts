@@ -577,7 +577,8 @@ export default class NextConsole extends View {
         onClose: () => t.setPilot(false, null), onSend: () => this.sendToPilot(false, PANEL_SLOT), onConsent: () => this.sendToPilot(true, PANEL_SLOT),
         onKeep: () => { this.stores?.pilot.keep(); this.cx?.notify(); }, onTicket: (key) => { const o = t.open; if (o !== null) t.openTicket(o.host, key); }, onTerminal: () => { if (this.stores !== null) this.openPilotPage(this.stores); },
       },
-      qa: { onTest: (ticket, dossier, index) => qa.toggle(ticket, dossier, index), onProposal: (id) => qa.togglePr(id), onTour: () => t.setTab("review") },
+      qa: { onTest: (ticket, dossier, index) => qa.toggle(ticket, dossier, index), onProposal: (id) => qa.togglePr(id), onTour: () => t.setTab("review"),
+        onCapture: (ticket, id) => { qa.openCapture(ticket, id); this.menuFocus?.focus(); }, onCaptureClose: () => qa.closeCapture() },
       review: this.reviewHandlers(page, t, chat, review, decide),
       reviewExtras: { filterField: this.filterField, confirming: decide.confirming === `${t.open?.host}/${t.open?.key}`, failed: decide.failed !== null, unknown: decide.unknown !== null },
       doc: {
@@ -616,7 +617,7 @@ export default class NextConsole extends View {
         onPick: (id) => t.pick(id),
       },
       tabsScroll: { handle: this.tabsScroll, scroll: this.tabsReveal },
-      onTab: (tab) => { this.stores?.chain.closeMenu(); t.setTab(tab); },
+      onTab: (tab) => { this.stores?.chain.closeMenu(); qa.closeCapture(); t.setTab(tab); },
       onPlusChoose: (id) => { const entry = t.entries().find((e) => e.kind === id); t.closeMenus(); if (entry !== undefined) t.choose(entry.kind); },
       onPlusClose: () => { t.closeMenus(); this.cx?.notify(); }, onPlusKey: this.onPlusKey,
       onPriorityChoose: (id) => void t.setPriority(Number(id)), onPriorityClose: () => { t.closeMenus(); this.cx?.notify(); }, onPriorityKey: this.onPriorityKey,

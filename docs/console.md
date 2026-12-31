@@ -402,7 +402,13 @@ requests stays (no second list), or, before the pull-request stage, what it will
   expect, and a box); **À regarder de près** (the points of « Needs your attention » of the review report); **the QA's rounds** (each pass of the host:
   its verdict, its defects, the fixes created for them; a defect is marked « corrigé » only when the held ticket's last round says its fix is delivered);
   **the delivery notes**; **the gap with the frame**; **the pull-request texts the QA proposes**, folded (nothing here sends them); **the captures** (the
-  thumbnails of the cache, or why there are none; a host that does not announce them is said). A held ticket keeps the old console's « dernier tour » block.
+  thumbnails of the cache, or why there are none; a host that does not announce them is said). **When the ticket changes a screen** (captures were taken, or the QA
+  says it could not: `no-tool`, `failed`) the block goes to the **head of the page, under the verdict**, with larger thumbnails; otherwise it stays in the right-hand
+  column. **A click opens a capture in large**, over the ticket's page: the image at its own size (the box scrolls both ways when the window is smaller), its caption,
+  its sub-task, its width and its place (`n sur N`), with « Précédente » and « Suivante » (also ← and →) to go to the others without closing it. **Échap** (or
+  « Fermer », or leaving the tab) closes it and changes no state of the ticket: what is open is kept in memory only, never written, never sent. A capture whose
+  image the host has not given yet cannot be opened. The caption is an agent's text, drawn as text; the image is a file of the engine's cache, never a path an
+  agent gave, and nothing is fetched from a distance. A held ticket keeps the old console's « dernier tour » block.
   Two columns at 1200 px and more, one under it (nothing overlaps at 960 px). **The boxes are yours alone**: they are kept on this machine, in the key
   `next.qaChecks`, by ticket and for the dossier they were ticked on (the commit the tests were written at, and what the tests say: a new dossier starts
   empty). They go to no host, decide no gesture and are no proof of a review. Every text of the folder is an agent's, cleaned by the engine and drawn as data:

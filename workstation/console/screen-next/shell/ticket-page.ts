@@ -15,6 +15,8 @@ import { listMenu } from "./list-menu.ts";
 import { pageWithPanel } from "./page-with-panel.ts";
 import { pilotPanel, type PilotPanelHandlers } from "./pilot-panel.ts";
 import { qaTab, type QaHandlers } from "./qa-tab.ts";
+import { captureViewer } from "./qa-viewer.ts";
+import { viewerKey } from "../ticket/qa-viewer.ts";
 import { questionsTab, type QuestionsView } from "./questions-tab.ts";
 import { reviewFoot, type FootHandlers } from "./review-foot.ts";
 import { reviewTab, type ReviewExtras, type ReviewHandlers } from "./review-tab.ts";
@@ -94,12 +96,19 @@ export function ticketPage(view: TicketView) {
     ...(page.priority.open ? [listMenu("priority-menu", priorityLines, page.priority.index, view.menuFocus, { top: 50, left: 100 },
       { onChoose: view.onPriorityChoose, onClose: view.onPriorityClose, onKey: view.onPriorityKey }, "")] : []),
   ];
+  // A capture open in large lies over the whole page (header, tabs, body) and moves nothing under it; Escape and the buttons only close it or step.
+  const qa = page.qa;
+  const viewer = qa === null || qa.viewer === null ? [] : [captureViewer(qa.viewer, view.menuFocus, {
+    onGo: (id) => view.qa.onCapture(qa.ticket, id), onClose: () => view.qa.onCaptureClose(),
+    onKey: (keystroke, v) => { const r = viewerKey(keystroke, v); if (r === null) return; if ("close" in r) view.qa.onCaptureClose(); else view.qa.onCapture(qa.ticket, r.go); },
+  })];
   const main = v_flex().id("ticket-main").flex_1().min_w_0().h_full().relative()
     .child(header)
     .child(ticketTabs({ line: page.tabs, current: page.tab, ticket: page.key, short: !view.widths.sideBeside, ...view.tabsScroll }, view.onTab))
     .children(page.panel === null ? [] : [gesturePanel(page.panel, view.panelField, view.panel)])
     .child(body(view))
     .children(page.review !== null && page.frame === "ready" ? [reviewFoot(page.review, view.review.fixes, page.decide, view.widths.sideBeside, view.review)] : [])
-    .children(menus);
+    .children(menus)
+    .children(viewer);
   return pageWithPanel("ticket-page", main, page.pilot.open ? pilotPanel(page.pilot.panel, view.pilotField, view.pilotPanel) : null, view.widths.panelOver);
 }

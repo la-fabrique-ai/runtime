@@ -15,5 +15,5 @@ export function dossierKey(commit: string | null, tests: TestLine[] | null): str
 }
 
 /** What the page reads of the boxes. */
-export type QaReads = { checked(ticket: string, dossier: string): ReadonlySet<number>; prOpen(id: string): boolean };
-export const NO_QA_READS: QaReads = { checked: () => new Set(), prOpen: () => false };
+export type QaReads = { checked(ticket: string, dossier: string): ReadonlySet<number>; prOpen(id: string): boolean; /** The capture open in large for this ticket (T-233.1), or null. */ viewing(ticket: string): string | null };
+export const NO_QA_READS: QaReads = { checked: () => new Set(), prOpen: () => false, viewing: () => null };
