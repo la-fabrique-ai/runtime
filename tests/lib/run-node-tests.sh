@@ -21,6 +21,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 export TMPDIR="$RUN_TMP"
 
+# The user's own folders (HOME, XDG_*, FORGE_*) are cut off too: see isolate-env.sh.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=isolate-env.sh
+. "$HERE/isolate-env.sh"
+
 # Every run is timed per test, by a reporter that writes to a file of its own (the usual
 # reporter stays on stdout, so the screen is what node prints by itself):
 #  - the duration budget: a test at or over FORGE_TEST_BUDGET seconds (default below)
@@ -31,7 +36,6 @@ export TMPDIR="$RUN_TMP"
 #  - the slowest tests, on request: FORGE_SLOW_TESTS=<seconds> lists, after the run, the
 #    tests that took that long or more (file, name, duration), on stdout, and appends the
 #    same lines to the file FORGE_SLOW_TESTS_FILE when it is set.
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUDGET="${FORGE_TEST_BUDGET:-90}"
 EXCEPTIONS="${FORGE_TEST_BUDGET_EXCEPTIONS:-$HERE/test-budget-exceptions.tsv}"
 TIMES="$RUN_TMP/test-times.tsv"
@@ -54,6 +58,14 @@ if [ -n "${FORGE_SLOW_TESTS:-}" ]; then
     sort -t "$(printf '\t')" -k3,3nr "$SLOW"
     if [ -n "${FORGE_SLOW_TESTS_FILE:-}" ]; then cat "$SLOW" >> "$FORGE_SLOW_TESTS_FILE"; fi
   fi
+fi
+
+# The guard: a test that wrote under the real folders anyway fails the suite.
+leaks="$(isolate_env_leaks | head -n 10)"
+if [ -n "$leaks" ]; then
+  echo "FAIL: a test wrote under the machine's real folders (first files):" >&2
+  echo "$leaks" >&2
+  if [ "$code" -eq 0 ]; then code=1; fi
 fi
 
 budget_code=0
