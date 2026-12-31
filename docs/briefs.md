@@ -380,3 +380,7 @@ into tickets and reads the annexes with it: never one ticket per annex. For a
 folder with no recognised main text it reads the files and asks you where the
 text is. The console lists the entries, grouped by project, then by set, with their
 state ([the Briefs page](console.md)).
+
+## A brief written with the Pilot: the draft
+
+A new brief written with the Pilot starts as a draft kept by the host in `.forge/drafts/<id>/` of the briefs folder (outside every set). It has a title, a text in the format of a brief, a state (`writing`, `asking`, `ready`), a revision and the instants of its creation and last write. It is not a brief: no list of briefs, link of a ticket or mission counts it. The Pilot writes it, says it waits (`asking`) or has finished (`ready`); only you deposit it (the deposit turns it into an ordinary brief of a set, by the route of `forge briefs push`, refused if the revision moved or a brief has the same name) or delete it. A draft left alone is never removed. The Pilot's verbs are in [the commands](commands.md#the-pilots-verbs-for-a-brief-draft).

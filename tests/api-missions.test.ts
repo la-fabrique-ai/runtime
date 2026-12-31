@@ -24,6 +24,7 @@ import { socketHost } from "../containers/control/src/orchestrator/host-client.t
 import type { HeldMission, MissionSpec } from "../shared/src/container-api/missions.ts";
 import { isReadRefusal, PROBABLY_A_READ } from "../shared/src/ticket/prepare-messages.ts";
 import { ASIDE_CAPABILITY } from "../shared/src/container-api/aside.ts";
+import { PILOT_DRAFTS_CAPABILITY } from "../shared/src/container-api/drafts.ts";
 import { CI_STATE_CAPABILITY } from "../shared/src/container-api/ci-state.ts";
 import { MERGED_PROOF_CAPABILITY, PR_MERGED_CAPABILITY } from "../shared/src/container-api/merged-proof.ts";
 import { REBUILD_CAPABILITY } from "../shared/src/container-api/rebuild.ts";
@@ -654,7 +655,7 @@ test("release unsets the key and stops the session", async () => {
 test("status: none only with hc up and no mission; held without terminal is lost; stopped or hc down is unknown", async () => {
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Stopped", config: { [MISSION_KEY]: JSON.stringify(held()) } });
   let r = await call(CONTROL, { op: "status" });
-  assert.deepEqual(r, { ok: true, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, PR_MERGED_CAPABILITY, "executors.pause-state"], executors: [
+  assert.deepEqual(r, { ok: true, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, PR_MERGED_CAPABILITY, "executors.pause-state", PILOT_DRAFTS_CAPABILITY], executors: [
     { name: E1, mission: null, session: "none" },
     { name: E2, mission: held(), session: "unknown" },
   ] });
@@ -671,7 +672,7 @@ test("status: a free executor whose clone has tracked changes, or whose git stat
   sessions[E2] = "working";
   setup([{ match: "/workspace/api -c core.fsmonitor=false", stdout: " M a.ts\n" }]);
   let r = await call(CONTROL, { op: "status" });
-  assert.deepEqual(r, { ok: true, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, PR_MERGED_CAPABILITY, "executors.pause-state"], executors: [
+  assert.deepEqual(r, { ok: true, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, PR_MERGED_CAPABILITY, "executors.pause-state", PILOT_DRAFTS_CAPABILITY], executors: [
     { name: E1, mission: null, session: "unknown" },
     { name: E2, mission: held(), session: "working" },
   ] });

@@ -37,6 +37,8 @@ import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAl
 import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MAX, instanceCall, listInstancesOrFail, writeForgeFile, waitAgent } from "../services/incus/incus.ts";
 import { RESTART_KEY } from "../services/incus/containers.ts";
 import { prepareMark, prepareRefusal } from "../services/project/prepare-state.ts";
+import { PILOT_DRAFTS_CAPABILITY, isDraftId } from "../../../shared/src/container-api/drafts.ts";
+import { createDraft, markDraft, writeDraft } from "../services/briefs/drafts.ts";
 import { ASIDE_ACTIONS, ASIDE_CAPABILITY, ASIDE_REASONS, isAsideAction, isAsideReason, type AsideAction, type AsideReason } from "../../../shared/src/container-api/aside.ts";
 import { asideOf, dropRedone } from "../services/project/executor-aside.ts";
 import { NOT_READY_CODE, REBUILD_CAPABILITY } from "../../../shared/src/container-api/rebuild.ts";
@@ -239,6 +241,10 @@ export type MissionRequest =
   // brief du Pilote, et les liens d'un ticket.
   | { op: "brief-write"; set: unknown; path: unknown; text: unknown }
   | { op: "brief-links"; ticket: unknown; briefs: unknown }
+  // T-262 : le brouillon de brief que le Pilote écrit (`id` null : un nouveau, dont l'hôte tire l'identifiant) et ce qu'il en dit
+  // (`asking`, `ready`). Aucun verbe ne dépose ni ne supprime un brouillon ici : ce sont les gestes de l'humain, par le protocole du poste.
+  | { op: "draft-write"; id: unknown; title: unknown; text: unknown }
+  | { op: "draft-mark"; id: unknown; state: unknown }
   // T-139 : l'orchestrateur a passé les options d'un brief aux tickets créés ; l'hôte, seul à écrire, les retire.
   | { op: "brief-options-spent"; entries: unknown }
   // Le contrôle des secrets pour ce que le Pilote dépose au carnet : la liste est à l'hôte, l'orchestrateur la lui demande.
@@ -267,13 +273,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "split", "compare", "ci-run", "ci-result", "ci-setting", "align", "refresh", "base", "seen", "brief-write", "brief-file", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell", "aside"],
+  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "split", "compare", "ci-run", "ci-result", "ci-setting", "align", "refresh", "base", "seen", "brief-write", "brief-file", "brief-links", "draft-write", "draft-mark", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell", "aside"],
   executor: ["done", "capture", "status", "ask", "no-object", "interim"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: ["marks", "ci", "pause"], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions", "captures"], capture: ["data", "label", "fresh"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check", "proof", "linked", "pr"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check", "proof", "linked", "pr"], split: ["repository", "branch", "to", "onTop"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "draft-write": ["id", "title", "text"], "draft-mark": ["id", "state"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
   "brief-file": ["set", "path", "expect", "sha256", "size", "offset", "data"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], aside: ["to", "action", "reason"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
 };
@@ -717,6 +723,10 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "brief-links", ticket: json.ticket, briefs: json.briefs };
     case "brief-options-spent":
       return { op: "brief-options-spent", entries: json.entries };
+    case "draft-write":
+      return { op: "draft-write", id: json.id, title: json.title, text: json.text };
+    case "draft-mark":
+      return { op: "draft-mark", id: json.id, state: json.state };
     case "notebook-check":
       return { op: "notebook-check", title: json.title, text: json.text, files: json.files };
     case "brief-file":
@@ -1205,6 +1215,8 @@ export async function handleMission(d: ApiDeps, caller: ProjectMember, line: str
 const briefSummary = (r: { set: unknown; path: unknown; text: unknown }): string | null =>
   typeof r.set === "string" && typeof r.path === "string" && typeof r.text === "string"
     ? `${r.set.slice(0, 64)}/${r.path.slice(0, 400)}: ${Buffer.byteLength(r.text, "utf8")} bytes` : null;
+// Le journal garde l'identifiant et la taille d'un brouillon, jamais son texte.
+const draftSummary = (id: string, text: string): string => `draft ${id}: ${Buffer.byteLength(text, "utf8")} bytes`;
 const syncSummary = (r: { set: unknown; path: unknown; text: unknown }): string | null =>
   typeof r.set === "string" && typeof r.path === "string"
     ? `${r.set.slice(0, 64)}/${r.path.slice(0, 400)}: ${typeof r.text === "string" ? `${Buffer.byteLength(r.text, "utf8")} bytes from the Studio` : "removed by the Studio"}` : null;
@@ -1221,7 +1233,7 @@ function entryFields(
     to: req !== null && "to" in req ? req.to : null,
     task: mission?.subtask ?? null,
     // Un brief écrit : son chemin et sa taille, jamais son texte.
-    outcome, error, summary: req?.op === "replace" ? `${req.branch} on ${req.base}` : req?.op === "align" ? `${req.repository}: ${req.branches.map((b) => b.branch).join(" ")}` : req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req)
+    outcome, error, summary: req?.op === "replace" ? `${req.branch} on ${req.base}` : req?.op === "align" ? `${req.repository}: ${req.branches.map((b) => b.branch).join(" ")}` : req?.op === "brief-write" ? briefSummary(req) : req?.op === "draft-write" ? (typeof req.text === "string" ? `${typeof req.id === "string" ? req.id.slice(0, 40) : "new"}: ${Buffer.byteLength(req.text, "utf8")} bytes` : null) : req?.op === "draft-mark" ? (typeof req.id === "string" && typeof req.state === "string" ? `${req.id.slice(0, 40)}: ${req.state.slice(0, 16)}` : null) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req)
       // Un `tell` : ce qui est dit et de quel ticket, jamais la ligne tapée (l'hôte l'écrit, mais le journal garde des faits).
       : req?.op === "tell" ? `${req.what} ${req.ticket}` : req?.op === "stop" ? (req.reason ?? null) : null,
     text: req === null ? null
@@ -1350,7 +1362,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         // Un arrêt marqué que ce processus ne suit pas (l'hôte a redémarré) reprend ici, au tour de l'orchestrateur.
         const rows = await status(d.ctx, p, (name, mark) => beginStop(d, name, mark, false), { marks: req.marks === true, ci: req.ci === true, pause: req.pause === true, onRedoFree: () => kickRedo(d) });
         // `capabilities` (T-183, T-184) : ce que l'hôte annonce à l'orchestrateur ; absent d'un hôte plus ancien.
-        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, PR_MERGED_CAPABILITY, PAUSE_STATE_CAPABILITY] }), quiet: true };
+        return { reply: () => ({ ok: true, executors: rows, capabilities: [ASIDE_CAPABILITY, REBUILD_CAPABILITY, CI_STATE_CAPABILITY, MERGED_PROOF_CAPABILITY, PR_MERGED_CAPABILITY, PAUSE_STATE_CAPABILITY, PILOT_DRAFTS_CAPABILITY] }), quiet: true };
       }
     case "events":
       return events(d, req.after);
@@ -1582,6 +1594,19 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "brief-write": {
       const r = writeBriefOnHost(briefsDir(p), req.set, req.path, req.text);
       return { reply: () => ({ ok: true, tickets: r.tickets, bytes: r.bytes }) };
+    }
+    case "draft-write": {
+      // L'identifiant est celui que l'hôte a rendu (sa forme est vérifiée), ou null : un brouillon neuf, dont l'hôte tire le nom.
+      if (req.id !== null && !isDraftId(req.id)) throw new ForgeError("draft-write: id must be a draft identifier the host gave, or null for a new draft");
+      const at = d.now();
+      const draft = req.id === null ? createDraft(briefsDir(p), req, at) : writeDraft(briefsDir(p), req.id, req, at);
+      return { reply: () => ({ ok: true, id: draft.id, revision: draft.revision, state: draft.state }), note: draftSummary(draft.id, draft.text) };
+    }
+    case "draft-mark": {
+      if (!isDraftId(req.id)) throw new ForgeError("draft-mark: id must be a draft identifier the host gave");
+      if (req.state !== "asking" && req.state !== "ready") throw new ForgeError("draft-mark: state must be asking or ready");
+      const draft = markDraft(briefsDir(p), req.id, req.state, d.now());
+      return { reply: () => ({ ok: true, id: draft.id, revision: draft.revision, state: draft.state }), note: `draft ${draft.id}: ${draft.state}` };
     }
     case "brief-file": {
       const r = receiveBriefFile(briefsDir(p), req);
