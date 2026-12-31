@@ -32,7 +32,10 @@ import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts"
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { endPushed, pushRepository } from "../../services/git/mirror-push.ts";
 import { ghReady, planLevels, readDeclared } from "../../services/git/mirror-levels.ts";
-import { writeSyncMirrors, writeSyncNotes, type PrLine } from "../../services/git/sync-notes.ts";
+import { readHeadPrints, writeSyncMirrors, writeSyncNotes, type PrLine } from "../../services/git/sync-notes.ts";
+import { prHeadCapability, readPrHead } from "../../services/git/pr-head.ts";
+import { syncHeadBlock } from "../../services/git/pr-stack-sync.ts";
+import { readTicket } from "../../services/host/stack.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 import { behindAction } from "../../services/host/behind.ts";
 
@@ -217,6 +220,9 @@ async function run(
   let readsPrs: boolean | undefined;
   // The state of each sub-task's pull request, kept for the console.
   const notes: Record<string, PrLine[]> = {};
+  // T-245: the print of the head block written last, by ticket (kept in the state file); the capability that says the goal is read once.
+  const prints = readHeadPrints(host.name);
+  const headCapability = prHeadCapability(ctx, host);
   for (const t of reply.tickets) {
     // A ticket outside pr-review is read only once it has a pull request: one without has nothing to merge.
     if (!READ_STATES.includes(t.status) || (t.status !== "pr-review" && t.prs.length === 0 && (t.prsToCloseCount ?? 0) === 0)) continue;
@@ -327,17 +333,38 @@ async function run(
     }
     tickets.push({ id: t.id, merged: merged.length - unproven.length, total: live.length, done, ...(unproven.length > 0 ? { unproven } : {}) });
     await closeWithoutObject(ctx, host, t.id, t.repository, whole, closing, say);
+    // The name of the team's repository (what the host's stack is keyed by) is the one of a sub-task whose pull request is in this repository.
+    const team = live.find((s) => parsePrLink(s.pr)?.repository.toLowerCase() === repository.toLowerCase())?.repository;
+    if (team !== undefined) await keepHeadBlock(ctx, host, t.id, team, repository, lines, prints, headCapability, say);
     say(done ? `${t.id}: every pull request is merged, the ticket is done.`
       : unproven.length > 0 ? `${t.id}: ${merged.length - unproven.length} of ${live.length} merged; ${unproven.join(", ")} not proven by the host, the ticket stays open`
       : `${t.id}: ${merged.length} of ${live.length} merged`);
   }
   await closeInFinishedTickets(ctx, host, closing, say);
   try {
-    writeSyncNotes(host.name, notes);
+    // The prints of the tickets this pass did not read are kept only while the host still lists the ticket.
+    const listed = new Set(reply.tickets.map((x) => x.id));
+    writeSyncNotes(host.name, notes, new Date(), Object.fromEntries(Object.entries(prints).filter(([id]) => listed.has(id))));
   } catch (e) {
     say(`the console will not show the state of the pull requests: ${p((e as Error).message)}`);
   }
   return { version: 1, at, repositories, tickets, ticketsError: null };
+}
+
+// T-245: the head block of the ticket's pull requests and the place of their titles, brought up to date when the stack changed (the print
+// in the state file says whether it did). The stack is read from the host only for a ticket that has, or had, several pull requests.
+async function keepHeadBlock(
+  ctx: Context, host: LaptopHost, id: string, team: string, repository: string, lines: PrLine[], prints: Record<string, string>,
+  headCapability: () => Promise<boolean>, say: (l: string) => void,
+): Promise<void> {
+  if (lines.length < 2 && prints[id] === undefined) return;
+  try {
+    const stack = await readTicket(ctx, host, id, team);
+    await syncHeadBlock(ctx, homedir(), repository, stack, lines, await readPrHead(stack, headCapability), prints, say);
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    say(`${id}: the head block of its pull requests is not looked at: ${p(e.message)}`);
+  }
 }
 
 // T-221: the pull requests without object of a ticket the pass has read (cancelled sub-tasks of a ticket that lives).
