@@ -15,7 +15,9 @@ export type PrLine = {
   // The branch an open PR goes into: the base, or the branch below it in a stack.
   openInto?: string;
 };
-type Notes = { version: 1; at: string; tickets: Record<string, PrLine[]> };
+// `heads` (T-245): by ticket, the print of the head block `forge sync` wrote last (pr-stack-sync.ts). Unlike the lines, it does not go
+// stale: it is what keeps a pass from reading or editing a pull request when nothing changed.
+type Notes = { version: 1; at: string; tickets: Record<string, PrLine[]>; heads?: Record<string, string> };
 
 const STALE_MS = 10 * 60_000;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -25,10 +27,10 @@ export function syncNotesPath(host: string): string {
   return join(laptopStateDir(), "sync", `${host}.json`);
 }
 
-export function writeSyncNotes(host: string, tickets: Record<string, PrLine[]>, at = new Date()): void {
+export function writeSyncNotes(host: string, tickets: Record<string, PrLine[]>, at = new Date(), heads: Record<string, string> = {}): void {
   const path = syncNotesPath(host);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const notes: Notes = { version: 1, at: at.toISOString(), tickets };
+  const notes: Notes = { version: 1, at: at.toISOString(), tickets, ...(Object.keys(heads).length === 0 ? {} : { heads }) };
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(notes) + "\n", { mode: 0o600 });
   renameSync(tmp, path);
@@ -53,6 +55,21 @@ export function readSyncNotes(host: string, now = Date.now()): Record<string, Pr
     const out: Record<string, PrLine[]> = {};
     for (const [id, list] of Object.entries(v.tickets)) {
       if (Array.isArray(list) && list.every(prLine)) out[id] = list;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+// The prints of the head blocks written last, by ticket; none when there is no file or it is unreadable (every block is then looked at
+// once more). Read whatever the age of the file.
+export function readHeadPrints(host: string): Record<string, string> {
+  try {
+    const v = JSON.parse(readFileSync(syncNotesPath(host), "utf8")) as Partial<Notes>;
+    const out: Record<string, string> = {};
+    if (typeof v.heads === "object" && v.heads !== null) {
+      for (const [id, print] of Object.entries(v.heads)) if (/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/.test(id) && typeof print === "string" && /^[0-9a-f]{64}$/.test(print)) out[id] = print;
     }
     return out;
   } catch {

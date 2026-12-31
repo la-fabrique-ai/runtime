@@ -11,6 +11,7 @@ import {
   composeStackHead, headBlockRoom, recordedPrNumber, replaceHeadBlock, withoutHeadBlock, type StackEntry, type StackHeadInput, type StackState,
 } from "../../../../shared/src/safe-text/pr-stack-head.ts";
 import { prLength } from "../../../../shared/src/safe-text/pr-text.ts";
+import { splitType } from "../../../../shared/src/safe-text/pr-title.ts";
 import type { TicketStack } from "../host/stack.ts";
 
 type Sub = TicketStack["subtasks"][number];
@@ -54,7 +55,27 @@ async function viewChecked(ctx: Context, root: string, ownerRepo: string, s: Sub
   return { title: v.title, body: typeof v.body === "string" ? v.body : "", state };
 }
 
-export type HeadWrite = { subtask: string; wrote: boolean; why?: "unchanged" | "no-marks" | "marks-misplaced" };
+export type HeadWrite = { subtask: string; wrote: boolean; why?: "unchanged" | "no-marks" | "marks-misplaced" | "refused" };
+
+const PLACE_END = / \((\d{1,3})\/(\d{1,3})\)$/;
+
+/**
+ * The title with its place "n/N" replaced, only when the title still has exactly the form forge assembles (T-244): a bare conventional
+ * type or none, the ticket's topic, an optional " - step", the place last. The rest of the title is GitHub's own text, kept byte for
+ * byte. Null when the title is not of that form (the human changed it) or the place is already right.
+ */
+export function titleWithPlace(title: string, topic: string, n: number, total: number): string | null {
+  const m = PLACE_END.exec(title);
+  if (m === null || topic === "") return null;
+  const front = title.slice(0, m.index);
+  const { type, rest } = splitType(front);
+  if (type !== "" && !front.startsWith(`${type}: `)) return null;
+  if (!(rest === topic || rest.startsWith(`${topic} - `)) || (type === "" && front !== rest)) return null;
+  if (Number(m[1]) === n && Number(m[2]) === total) return null;
+  return `${front} (${n}/${total})`;
+}
+
+const QUOTA = /rate limit|\b429\b|abuse detection/i;
 
 /**
  * Writes the head block into each pull request of the ticket, now that they are all open (and again when the stack changes).
@@ -65,10 +86,10 @@ export type HeadWrite = { subtask: string; wrote: boolean; why?: "unchanged" | "
  */
 export async function writeHeadBlocks(
   ctx: Context, root: string, ownerRepo: string, t: Pick<TicketStack, "id" | "title" | "subtasks">, urls: ReadonlyMap<string, string>,
-  opts: { goal?: string; say: (line: string) => void },
+  opts: { goal?: string; say: (line: string) => void; hadSeveral?: boolean; places?: { topic: string } },
 ): Promise<HeadWrite[]> {
   const { say } = opts;
-  if (t.subtasks.length < 2) return [];
+  if (t.subtasks.length < 2 && opts.hadSeveral !== true) return [];
   const viewed = new Map<string, Viewed>();
   try {
     for (const s of t.subtasks) {
@@ -82,25 +103,36 @@ export async function writeHeadBlocks(
     for (const [i, s] of t.subtasks.entries()) {
       const mine = viewed.get(s.id)!;
       const entries: StackEntry[] = t.subtasks.map((x) => ({ title: viewed.get(x.id)!.title, url: urls.get(x.id) ?? x.pr ?? null, state: viewed.get(x.id)!.state }));
-      const input: StackHeadInput = { ticket: t.id, ownerRepo, ticketTitle: t.title, ...(opts.goal === undefined ? {} : { goal: opts.goal }), entries, current: i };
+      const input: StackHeadInput = { ticket: t.id, ownerRepo, ticketTitle: t.title, ...(opts.goal === undefined ? {} : { goal: opts.goal }), ...(opts.hadSeveral === true ? { hadSeveral: true } : {}), entries, current: i };
       const composed = composeStackHead(input, headBlockRoom(prLength(withoutHeadBlock(mine.body))));
-      if (!composed.ok) { say(`${t.id}: ${s.id}: the head block is not written: ${composed.problems.map((p) => printable(p)).join("; ")}`); continue; }
+      if (!composed.ok) {
+        say(`${t.id}: ${s.id}: the head block is not written: ${composed.problems.map((p) => printable(p)).join("; ")}`);
+        done.push({ subtask: s.id, wrote: false, why: "refused" });
+        continue;
+      }
+      // The place of the title: only an open pull request, only a title of the assembled form (the rest of it is not rewritten).
+      const retitled = opts.places === undefined || mine.state !== "open" ? null : titleWithPlace(mine.title, opts.places.topic, i + 1, t.subtasks.length);
       const next = replaceHeadBlock(mine.body, composed.block);
+      let why: HeadWrite["why"];
       if (!next.ok) {
         if (next.reason === "bad-block") throw new ForgeError("the head block is not a block of this program");
         say(`${t.id}: ${s.id}: the pull request has ${next.reason === "no-marks" ? "no marks of the head block (removed on GitHub)" : "marks of the head block out of place"}: its text is not modified`);
-        done.push({ subtask: s.id, wrote: false, why: next.reason });
-        continue;
-      }
-      if (!next.changed) { done.push({ subtask: s.id, wrote: false, why: "unchanged" }); continue; }
-      const e = await ctx.exec(["gh", "pr", "edit", urls.get(s.id) ?? s.pr!, "--repo", ownerRepo, "--body", next.text], { cwd: root });
+        why = next.reason;
+      } else if (!next.changed) why = "unchanged";
+      const text = next.ok && next.changed ? next.text : null;
+      if (text === null && retitled === null) { done.push({ subtask: s.id, wrote: false, ...(why === undefined ? {} : { why }) }); continue; }
+      // One edit per pull request: the block and the place of the title together.
+      const args = ["gh", "pr", "edit", urls.get(s.id) ?? s.pr!, "--repo", ownerRepo, ...(text === null ? [] : ["--body", text]), ...(retitled === null ? [] : ["--title", retitled])];
+      const e = await ctx.exec(args, { cwd: root });
       if (e.code !== 0) throw new ForgeError(`gh pr edit failed: ${printable(e.stderr.trim().split("\n").at(-1) ?? "") || `exit code ${e.code}`}`);
-      done.push({ subtask: s.id, wrote: true });
+      done.push({ subtask: s.id, wrote: true, ...(why === undefined ? {} : { why }) });
     }
     return done;
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
-    say(`${t.id}: the head block is not written: ${printable(e.message)}; forge ship or forge sync tries again`);
+    say(QUOTA.test(e.message)
+      ? `${t.id}: GitHub's quota is reached: the head block is not written now; forge ship or forge sync tries again later`
+      : `${t.id}: the head block is not written: ${printable(e.message)}; forge ship or forge sync tries again`);
     return [];
   }
 }
