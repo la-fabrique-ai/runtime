@@ -143,7 +143,7 @@ export const VERBS = {
     title: z.string().min(1).max(TICKET_TITLE_MAX), text, gesture, repository: z.string().min(1).optional(), base: z.string().min(1).optional(),
   }), r.gestureResult, GESTURE),
   // Il rafraîchit les clones du Pilote (60 s aujourd'hui).
-  "ticket.prepare": write(90_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  "ticket.prepare": write(90_000, z.strictObject({ id: ticketId, answerFirst }), r.gestureResult, GESTURE),
   "ticket.note": write(30_000, z.strictObject({ id: ticketId, text, gesture, answerFirst }), r.gestureResult, GESTURE),
   "ticket.tell": write(30_000, z.strictObject({ id: ticketId, text, gesture, answerFirst }), r.gestureResult, GESTURE),
   // Le commentaire de l'humain à toute étape (T-145, capacité `ticket.comment`) : il remplace note et tell, qui restent reçus.

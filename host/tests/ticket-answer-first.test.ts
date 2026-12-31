@@ -144,3 +144,12 @@ test("the child runs the turns that joined it, once each, and gives the slot bac
   assert.equal(existsSync(join(apiDataDir(), "pilot-wakes", "T-9.again")), false);
   assert.equal(existsSync(join(apiDataDir(), "pilot-wakes", "T-9.run")), false);
 });
+
+test("the internal pilot-wake command refuses a kind or a ticket it does not know, before it reads anything", async () => {
+  const { cmdPilotWake } = await import("../src/commands/internal/pilot-wake.ts");
+  const f = project(inControl({ human: approved }));
+  await assert.rejects(() => cmdPilotWake(f.ctx, "start", "T-1"));
+  await assert.rejects(() => cmdPilotWake(f.ctx, "wake", "../T-1"));
+  await assert.rejects(() => cmdPilotWake(f.ctx, undefined, undefined));
+  assert.deepEqual(f.humanRequests, []);
+});
