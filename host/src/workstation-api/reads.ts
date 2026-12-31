@@ -63,7 +63,7 @@ import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Rev
 import type { HeldMission } from "../../../shared/src/container-api/missions.ts";
 import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
 import { humanCall, readControl } from "./control.ts";
-import { hostAlertsField } from "../services/project/host-alerts.ts";
+import { hostAlertLines, hostAlertsField } from "../services/project/host-alerts.ts";
 import { startTrace, type TraceDeps } from "./list-trace.ts";
 
 const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
