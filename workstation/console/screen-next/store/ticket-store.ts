@@ -72,6 +72,8 @@ export class TicketStore {
   /** When the last write of each ticket ended: a reading started before it does not say what the write did. */
   private wrote = new Map<string, number>();
   private reading = new Map<string, Promise<void>>();
+  /** T-248.2: the tickets whose last gesture the host wrote while the Pilot could not be told (`pilot-not-told` in the reply): the page says it in one line. The gesture is done; this is no error. */
+  private untold = new Set<string>();
   /** The tickets whose last read the host answered « not found » to: only that says the ticket is missing. */
   private unknown = new Set<string>();
   readonly writes = new Writes();
@@ -418,11 +420,27 @@ export class TicketStore {
     if (h?.loadable.phase === "ready") this.details.set(id, { ...h, loadable: { ...h.loadable, value: { ...h.loadable.value, priority: value } } });
   }
 
+  /** The reply of a gesture that is done: `pilot-not-told` among its warnings puts the line on this ticket's page, any other reply (the Pilot told, or "pending") takes it off. */
+  private markPilot(reply: unknown): void {
+    const o = this.open;
+    if (o === null) return;
+    const warnings = (reply as { warnings?: unknown }).warnings;
+    const told = !Array.isArray(warnings) || !warnings.some((w) => (w as { code?: unknown } | null)?.code === "pilot-not-told");
+    const id = rowId(o.host, o.key);
+    if (told) this.untold.delete(id); else this.untold.add(id);
+  }
+
+  /** Whether the open ticket's last gesture was written without the Pilot told: the line and its gesture are shown. */
+  pilotUntold(): boolean { const o = this.open; return o !== null && this.untold.has(rowId(o.host, o.key)); }
+
+  /** The human went to the Pilot (« Relancer le Pilote »): the line goes. */
+  dismissUntold(): void { const o = this.open; if (o !== null && this.untold.delete(rowId(o.host, o.key))) this.changed(); }
+
   private say(outcome: Awaited<ReturnType<Writes["send"]>>, done: string): void {
     const m = WORDS.ticket.panel;
     const key = this.open?.key ?? "";
     switch (outcome.kind) {
-      case "done": return this.notice(m.done(done, key), "info");
+      case "done": this.markPilot(outcome.reply); return this.notice(m.done(done, key), "info");
       case "refused": return this.notice(m.refused(outcome.message), "warning");
       case "unknown": return this.notice(m.unknown, "warning");
       case "busy": return this.notice(WORDS.gesture.busy, "warning");

@@ -32,7 +32,7 @@ export type TicketView = {
   panel: PanelHandlers;
   panelField: TextareaState | null;
   /** « Suivi »: what its page needs besides the model (the fields, the handlers). */
-  follow: Omit<FollowView, "model" | "widths" | "busy">;
+  follow: Omit<FollowView, "model" | "widths" | "busy" | "pilotUntold">;
   /** The other tabs and the Pilot's panel. */
   doc: DocHandlers;
   pilotPanel: PilotPanelHandlers;
@@ -61,7 +61,7 @@ const PRIORITIES = [0, 1, 2, 3, 4];
 
 function tabBody(view: TicketView) {
   const { page } = view;
-  if (page.tab === "follow") return followPage({ ...view.follow, model: page.follow, widths: view.widths, busy: page.busy });
+  if (page.tab === "follow") return followPage({ ...view.follow, model: page.follow, pilotUntold: page.pilotUntold, widths: view.widths, busy: page.busy });
   if (page.frame === "reading") return v_flex().flex_none().gap(12).child(shape(640, 90)).child(shape(640, 56));
   if (page.empty !== null) return div().text_size(13).text_color(COLORS.faint).child(page.empty);
   if (page.development !== null) return developmentTab(page.development, view.widths, page.busy, view.follow.subtasks);

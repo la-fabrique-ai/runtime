@@ -48,6 +48,8 @@ export type TicketPageModel = {
   development: DevelopmentModel | null;
   /** « Suivi »: the head block, the journal and « Commenter ». */
   follow: FollowModel;
+  /** T-248.2: the last gesture is written, and the Pilot could not be told: one warning line and the way to relaunch him (never a failure of the gesture). */
+  pilotUntold: boolean;
   busy: string | null;
 };
 
@@ -86,6 +88,7 @@ export function ticketPageModel(store: TicketStore, now: number = Date.now(), au
     questions: tab === "questions" ? questionsModel(detail) : null,
     development: tab === "development" ? developmentModel(summary, detail, now) : null,
     follow: followModel(summary, detail, now, list),
+    pilotUntold: store.pilotUntold(),
     busy: store.busy,
   };
 }

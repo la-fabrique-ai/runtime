@@ -173,17 +173,44 @@ export async function sendPilot(forge: Forge, text: string, conversation?: strin
 
 type GestureVerb = Extract<VerbName, `ticket.${string}` | "request.answer">;
 
+/** The gestures that give the Pilot what follows, and so take `answerFirst` (T-248.1, capability `ticket.answer-first`): the host answers when the gesture is written and wakes the Pilot after. */
+const ANSWERS_FIRST: ReadonlySet<string> = new Set([
+  "ticket.approve", "ticket.comment", "ticket.decide-brief", "ticket.launch", "ticket.note", "ticket.pause", "ticket.prepare",
+  "ticket.request-change", "ticket.resume", "ticket.tell", "ticket.withdraw-change", "request.answer",
+]);
+
+// Whether a host announces `ticket.answer-first`, read from `hello` once a minute per host; a read that fails says no (the form of before).
+const answerFirstSeen = new Map<string, { at: number; has: boolean }>();
+const ANSWER_FIRST_TTL_MS = 60_000;
+
+/** The tests' door, like `forgetEngineState`: what this process knows of the hosts' answer-first capability is forgotten. */
+export function forgetGestureForm(): void { answerFirstSeen.clear(); }
+
+async function hostAnswersFirst(host: string): Promise<boolean> {
+  const seen = answerFirstSeen.get(host);
+  if (seen !== undefined && Date.now() - seen.at < ANSWER_FIRST_TTL_MS) return seen.has;
+  const has = await call(host, "hello", {}).then((reply) => (reply.data.capabilities ?? []).includes("ticket.answer-first"), () => false);
+  answerFirstSeen.set(host, { at: Date.now(), has });
+  return has;
+}
+
 /**
- * A gesture of the screen. A gesture leaves only what is left of its own budget to start a
+ * A gesture of the screen. T-248.2: on a host that announces `ticket.answer-first`, the engine asks the host to answer as soon as the gesture is
+ * written (`answerFirst`); the host wakes the Pilot after, and a Pilot that could not be told comes back as the `pilot-not-told` warning on a
+ * gesture that is done: the engine neither starts the Pilot nor sends the gesture again, it hands the warning to the screen.
+ *
+ * On a host without the capability (the form of before), a gesture leaves only what is left of its own budget to start a
  * stopped Pilot: when its answer says `pilot-not-told`, the engine starts the Pilot with
  * pilot.start (180 s), then sends the same gesture once more, which answers `already` and,
  * the Pilot now running, wakes it. A refusal is never read as "already applied": a refused
  * replay, or a failed start, leaves the gesture's success with its warning.
  */
 export async function gesture<V extends GestureVerb>(forge: Forge, verb: V, params: Params<V>, run?: GestureRun): Promise<Called<V>> {
+  const early = ANSWERS_FIRST.has(verb) && await hostAnswersFirst(forge.host);
   // T-247.1: `run` times the write (the host's own answer, its wake of the Pilot included) and, apart, the wake this engine asks when the host did not tell the Pilot.
-  const first = await (run ? run.time("write", () => call(forge.host, verb, params)) : call(forge.host, verb, params));
-  if (!first.warnings.some((w) => w.code === "pilot-not-told")) return first;
+  const sent = early ? { ...params, answerFirst: true } as Params<V> : params;
+  const first = await (run ? run.time("write", () => call(forge.host, verb, sent)) : call(forge.host, verb, sent));
+  if (early || !first.warnings.some((w) => w.code === "pilot-not-told")) return first;
   const wake = async (): Promise<Called<V>> => {
     await call(forge.host, "pilot.start", {}, { pilot: true });
     return call(forge.host, verb, params);

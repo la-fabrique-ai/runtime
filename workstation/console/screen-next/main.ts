@@ -592,6 +592,7 @@ export default class NextConsole extends View {
       // « Retour » says the page the ticket was opened from (the page of a brief, « Tickets », « Briefs », else « À vous »).
       back: this.stores?.briefPage.open != null ? WORDS.briefs.page.back : this.stores?.tickets.active ? WORDS.menu.tickets : this.stores?.briefs.active ? WORDS.briefs.page.back : WORDS.ticket.back,
       follow: {
+        onRelaunchPilot: () => { t.dismissUntold(); if (this.stores !== null) this.openPilotPage(this.stores); },
         now: Date.now(), answerField: headQuestion === null ? null : this.answers?.field(headQuestion) ?? null, commentField: this.commentField,
         head: { chain, onGesture: (g) => this.onHeadGesture(g, page), onChoice: (text) => { if (headQuestion !== null) this.answers?.choose(headQuestion, text); } }, stack: { onOpenUrl: (url) => this.cx?.open_url(url) },
         subtasks: { onReport: (id) => f.toggleReport(id), menu: this.subtaskMenu(t), reportOpen: (id) => f.reportOpen(id) },
