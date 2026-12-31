@@ -24,7 +24,7 @@ test("a read under the threshold writes nothing; one over it writes one line of 
   assert.deepEqual(lines, []);
   c.tick(5_000);
   run(c, ctx, lines, TRACE_THRESHOLD_MS + 200);
-  assert.deepEqual(lines, ["tickets.list trace: total=1200ms control=1200ms mirrors=0ms members=0ms alerts=0ms assembly=0ms executors=2 repositories=1 tickets=3 skipped=0"]);
+  assert.deepEqual(lines, ["tickets.list trace: total=1200ms control=1200ms mirrors=0ms members=0ms assembly=0ms executors=2 repositories=1 tickets=3 skipped=0"]);
 });
 
 test("at most one line a second: the others are counted and the next line says how many", () => {
@@ -61,6 +61,6 @@ test("the line of a real read holds no ticket id, title, executor name or path",
   const out = await readTickets(f.ctx, before, { }, { now: c.now, force: () => true, write: (_c, l) => { lines.push(l); } });
   assert.deepEqual(Object.keys(out).sort(), ["awaitingReview", "problems", "tickets"]);
   assert.equal(lines.length, 1);
-  assert.match(lines[0]!, /^tickets\.list trace: total=\d+ms control=\d+ms mirrors=\d+ms members=\d+ms alerts=\d+ms assembly=\d+ms executors=1 repositories=0 tickets=1 skipped=0$/);
+  assert.match(lines[0]!, /^tickets\.list trace: total=\d+ms control=\d+ms mirrors=\d+ms members=\d+ms assembly=\d+ms executors=1 repositories=0 tickets=1 skipped=0$/);
   for (const trap of ["T-SECRET", "TITLE-TRAP", "/srv", "agent-executor"]) assert.ok(!lines[0]!.includes(trap), trap);
 });

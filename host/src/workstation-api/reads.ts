@@ -259,13 +259,12 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
     const mark = screenUnseenOf(String((line as { id?: unknown }).id));
     return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(mark ? { screenUnseen: mark } : {}) };
   }));
-  // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
   // T-134 : combien de tickets attendent la revue de l'humain (`awaits: "review"`, retenus après deux QA compris) : c'est ce nombre qui
   // règle le débit, le travail en cours n'a pas de limite. Sur les tickets lus : une lecture filtrée par statut ne compte que les siens.
   const awaitingReview = lines.filter((l) => (l as { awaits?: unknown }).awaits === "review").length;
-  // T-224.2 : les alertes de l'hôte (mémoire, disque, pauses) ne se calculent plus ici : la lecture rend le résultat gardé par le service de l'hôte.
-  const alerts = trace.time("alerts", () => hostAlertLines().lines);
-  const answer = trace.time("assembly", () => ({ tickets: lines as unknown as Result<"tickets.list">["tickets"], awaitingReview, problems: [...alerts, ...problems] }));
+  // T-225.4 : `problems` ne porte que ce qui vient du contrôle ; les alertes de l'hôte sont dans `status` (`hostAlerts`, capacité `status.host-alerts`),
+  // et la liste ne lit pas le résultat de surveillance.
+  const answer = trace.time("assembly", () => ({ tickets: lines as unknown as Result<"tickets.list">["tickets"], awaitingReview, problems }));
   const running = new Set(instances.filter((i) => i.status === "Running").map((i) => i.name));
   trace.finish(ctx, { executors: projectMembers(p).filter((m) => m.kind === "executor" && running.has(m.name)).length, repositories: asked.size, tickets: tickets.length });
   return answer;
