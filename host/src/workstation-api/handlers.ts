@@ -23,6 +23,7 @@ const executors = () => import("./executors.ts");
 const actions = () => import("./actions.ts");
 const briefs = () => import("./briefs.ts");
 const briefRequests = () => import("./brief-requests.ts");
+const drafts = () => import("./drafts.ts");
 const captures = () => import("./captures.ts");
 const contributor = () => import("./contributor.ts");
 const expiresAt = async (deadline: number) =>
@@ -54,6 +55,11 @@ export const HANDLERS: Handlers = {
   "briefs.requests": async (ctx) => (await briefRequests()).readRequestsVerb(ctx),
   "briefs.request-withdraw": async (_ctx, _p, params) => (await briefRequests()).withdrawRequest(params),
   "briefs.options-set": async (ctx, p, params, by) => (await briefRequests()).setBriefOptions(ctx, p, params, by),
+  // T-262.3 : le brouillon d'un brief (capacité `briefs.drafts`), canal de l'humain seul.
+  "drafts.list": async (_ctx, p) => (await drafts()).listDraftsVerb(p),
+  "drafts.read": async (_ctx, p, params) => (await drafts()).readDraftVerb(p, params),
+  "drafts.deposit": async (_ctx, p, params) => (await drafts()).depositDraftVerb(p, params),
+  "drafts.delete": async (_ctx, p, params) => (await drafts()).deleteDraftVerb(p, params),
   // Le carnet : lu par le canal de l'humain (le contenu d'une entrée ne sort que par là).
   "notebook.read": async (ctx, _p, params) => (await reads()).readNotebook(ctx, params),
   "notebook.consolidate": async (ctx) => (await reads()).consolidateNotebook(ctx),
