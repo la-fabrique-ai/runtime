@@ -13,13 +13,15 @@ import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/sy
 import { fetchAgents, ticketClone } from "./fetch.ts";
 import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { writeHeadBlocks, previewInput, type PreviewState } from "../../services/git/pr-stack.ts";
+import { withoutHeadBlock } from "../../../../shared/src/safe-text/pr-stack-head.ts";
 import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
 import { closePrsOfTicket } from "../../services/git/pr-close.ts";
 import { cleanPrText, withAuthorLine, type PrText } from "../../services/git/pr-text.ts";
 import { tourInputFor, tourLinks } from "../../services/git/pr-tour.ts";
 import { withoutTourBlock } from "../../../../shared/src/safe-text/pr-tour-block.ts";
 import { confirmTexts, type TextChoice, type TextItem } from "./ship-texts.ts";
-import type { TourPublication } from "../../services/git/pr.ts";
+import type { HeadPublication, TourPublication } from "../../services/git/pr.ts";
 import { notVerifiedLines, type NotVerifiedReason } from "../../../../shared/src/ticket/ci-unverified.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
@@ -212,7 +214,7 @@ export async function cmdShip(
   const head = await readPrHead(t, prHeadCapability(ctx, host));
   for (const why of head.refused) ctx.out(`the ${why}: the ticket's title is used for the topic instead`);
   const topic = head.topic ?? ticketTopic(t.title);
-  const texts = await confirmTexts(ctx, await textItems(ctx, root, ownerRepo, t, steps, specCommit, topic));
+  const texts = await confirmTexts(ctx, await textItems(ctx, root, ownerRepo, t, steps, specCommit, topic, { ...(head.goal === undefined ? {} : { goal: head.goal }), urls }));
   // Said before the question: what is already on GitHub as the team's branch is not touched (spec T-74, point 4).
   for (const [i, { plan }] of steps.entries()) {
     if (plan.shipped && !plan.rewrite && plan.commits.length === 0 && !(specCommit && i === steps.length - 1)) {
@@ -289,11 +291,11 @@ export async function cmdShip(
         await mustSucceed(`git fetch origin ${branch}`, ctx.exec(
           ["git", "fetch", "--no-prune-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
       }
-      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch)?.text, texts.get(branch)?.by, tourOf(texts.get(branch), links));
+      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch)?.text, texts.get(branch)?.by, tourOf(texts.get(branch), links), headOf(texts.get(branch)));
       // An open pull request whose text the human chose to replace.
       const chosen = texts.get(branch);
       // Only a pull request the human was shown as open: one opened since is not replaced unseen.
-      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text, chosen.by, tourOf(chosen, links));
+      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text, chosen.by, tourOf(chosen, links), headOf(chosen));
       urls.set(subtask.id, pr.url);
       prUrls.set(branch, pr.url);
       withPr.push(branch);
@@ -310,6 +312,10 @@ export async function cmdShip(
   // T-181.3: the captures go now that every pull request has its text, in a section the program adds after the checks. A failure here
   // never stops the delivery: it is said, and the pull request stays open without the image.
   await publishCaptures(ctx, ownerRepo, captureTargets, prUrls);
+
+  // T-245: every pull request of the ticket is open now: the head block is written into each, with the links the next ones did not
+  // have when the first was opened. Only what is between the marks; a failure never stops the delivery.
+  await writeHeadBlocks(ctx, root, ownerRepo, t, urls, { ...(head.goal === undefined ? {} : { goal: head.goal }), say: (l) => ctx.out(l) });
 
   // 6. The GitHub stack, when there are at least two open pull requests.
   const open = steps.filter((s) => !s.merged && urls.has(s.subtask.id)).map((s) => urls.get(s.subtask.id)!);
@@ -456,12 +462,19 @@ function tourOf(c: ReturnType<Map<string, TextChoice>["get"]>, links: Awaited<Re
   return c?.tour === undefined ? undefined : { input: c.tour.input, shown: c.tour.shown, links };
 }
 
+// The head block of the stack of a chosen text, as it was shown; undefined: none.
+function headOf(c: ReturnType<Map<string, TextChoice>["get"]>): HeadPublication | undefined {
+  return c?.head === undefined ? undefined : { input: c.head.input, shown: c.head.shown };
+}
+
 // The pull requests that have a text to show: a new one (the proposal, or the
 // mechanical text when there is none), or an
 // open one whose text on GitHub is not the proposal. An open pull request
 // without a proposal keeps what GitHub has. Nothing is created unseen.
 export async function textItems(
   ctx: Context, root: string, ownerRepo: string, t: TicketStack, steps: Step[], specCommit: boolean, topic: string,
+  // T-245: the goal of the ticket (the QA's, checked) and the addresses forge knows (this run's merged ones).
+  headCtx: { goal?: string; urls?: ReadonlyMap<string, string> } = {},
 ): Promise<TextItem[]> {
   const items: TextItem[] = [];
   for (const [i, step] of steps.entries()) {
@@ -476,7 +489,17 @@ export async function textItems(
     const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.title, carries: step.subtask.carries };
     const mechanical = async () => assemble(await mechanicalPrText(ctx, root, branch, plan.limit, plan.tip, about));
     const tour = tourInputFor(t.tour, t.id, ownerRepo, step.subtask.id) ?? undefined;
-    const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical, ...(tour ? { tour } : {}) };
+    // The list as it is known now: the open and merged ones with their address, the others "to open" without one.
+    const states: PreviewState[] = t.subtasks.map((s) => {
+      const st = steps.find((x) => x.subtask.id === s.id);
+      const title = assemble({ title: s.title, body: "" }).title;
+      const url = st?.open ?? headCtx.urls?.get(s.id) ?? s.pr;
+      if (st === undefined) return { subtask: s.id, state: "merged", url: url ?? null, title };
+      if (st.open !== undefined) return { subtask: s.id, state: "open", url: st.open, title };
+      return st.merged ? { subtask: s.id, state: "merged", url: url ?? null, title } : { subtask: s.id, state: "to-open", url: null, title };
+    });
+    const headInput = previewInput(t, ownerRepo, headCtx.goal, states, step.subtask.id);
+    const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical, ...(tour ? { tour } : {}), ...(headInput ? { head: headInput } : {}) };
     if (step.open) {
       // Without a proposal an open pull request keeps the text GitHub has.
       if (!proposal) continue;
@@ -484,7 +507,7 @@ export async function textItems(
       // What GitHub holds is the text that was published, author line included: the proposal is compared as it would be published.
       // The proposal is the assembled text: an open pull request whose text (title included) differs is only asked about, never rewritten unasked,
       // and `Keep the text on GitHub` leaves a title the human changed. The place of an open title is kept up to date by T-245, not here.
-      const a = cleanPrText({ title: text.title, body: withoutSection(withoutTourBlock(text.body)) }), b = withAuthorLine(cleanPrText(proposal));
+      const a = cleanPrText({ title: text.title, body: withoutHeadBlock(withoutSection(withoutTourBlock(text.body))) }), b = withAuthorLine(cleanPrText(proposal));
       if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });
     } else if (plan.commits.length > 0 || plan.rewrite || plan.shipped || (specCommit && i === steps.length - 1)) {
       items.push(base);
